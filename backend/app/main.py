@@ -66,6 +66,7 @@ from .auth.oidc import OidcAuthError, OidcVerifier, auth_mode
 # dependency, e.g. an MSAL/Okta SDK) without main.py failing to import.
 from .api import (
     auth as auth_api,
+    forecast,
     bulk,
     capacity,
     city_pairs,
@@ -512,6 +513,14 @@ _EXEMPT_WRITE_PATHS = {
 # (Railway's readiness/liveness checks have no SSO token to send) and the
 # config endpoint the frontend calls BEFORE it has ever logged in, to learn
 # where to send the browser to sign in.
+def _persona_gated(path: str) -> bool:
+    """Demand Forecasting writes are authorised per persona inside their
+    handlers (app/forecast/access.py: Sales may edit their own deals without
+    being an app admin), so the admin-only write gate does not apply. SSO mode
+    still requires a valid session for them, like every other request."""
+    return path.startswith("/api/forecast/") or path == "/api/forecast"
+
+
 _SSO_PUBLIC_PATHS = {
     "/api/health",
     "/api/health/live",
@@ -568,8 +577,13 @@ def _sso_auth_check(request: Request) -> Optional[JSONResponse]:
             {"detail": "Your session has expired or is invalid. Please sign in again."},
             status_code=401,
         )
-    needs_admin = request.method in _WRITE_METHODS and request.url.path not in _EXEMPT_WRITE_PATHS
-    if needs_admin and not _oidc_verifier.is_admin(claims):
+    # Kept for handlers that apply their own per-user rules (Demand
+    # Forecasting personas — app/forecast/access.py).
+    request.state.sso_claims = claims
+    request.state.sso_is_admin = _oidc_verifier.is_admin(claims)
+    needs_admin = (request.method in _WRITE_METHODS and request.url.path not in _EXEMPT_WRITE_PATHS
+                   and not _persona_gated(request.url.path))
+    if needs_admin and not request.state.sso_is_admin:
         noun = _SSO_ADMIN_NOUN.get(mode, "group")
         return JSONResponse(
             {
@@ -610,7 +624,7 @@ async def auth_guard(request: Request, call_next):
             return blocked
         return await call_next(request)
 
-    if request.method in _WRITE_METHODS:
+    if request.method in _WRITE_METHODS and not _persona_gated(request.url.path):
         if request.url.path in _EXEMPT_WRITE_PATHS:
             if _rate_limited(_client_ip(request)):
                 return JSONResponse(
@@ -910,6 +924,7 @@ app.include_router(shiptracker.router, prefix="/api")
 app.include_router(bulk.router, prefix="/api")
 app.include_router(interfaces.router, prefix="/api")
 app.include_router(projects.router, prefix="/api")
+app.include_router(forecast.router, prefix="/api")
 app.include_router(tech_lookups.router, prefix="/api")
 app.include_router(feature_requests.router, prefix="/api")
 app.include_router(solution_notes.router, prefix="/api")

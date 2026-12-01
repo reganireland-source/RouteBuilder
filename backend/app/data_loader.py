@@ -57,7 +57,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from .models import Node, CableSystem, CableSegment, InterconnectRule, SegmentCapacity, SegmentOutage, InterfaceType, TechLookupItem, Project, SolutionNote, NoteCategory, TrackedShip
+from .models import Node, CableSystem, CableSegment, InterconnectRule, SegmentCapacity, SegmentOutage, InterfaceType, TechLookupItem, Project, SolutionNote, NoteCategory, TrackedShip, TargetSite, ForecastRole, ForecastAudit
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 
@@ -166,6 +166,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "nodes", "systems", "segments", "capacity", "outages", "rules",
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
+    "target_sites", "forecast_roles", "forecast_audit", "username",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
     "tech_l1_settings",
@@ -654,6 +655,77 @@ def delete_ship_row(mmsi: str) -> bool:
     if _use_db():
         return _db_delete_one("ships", "mmsi", mmsi)
     return _file_delete_one(DATA_DIR / "ships.json", "mmsi", mmsi)
+
+
+# ── Demand Forecasting: Target Sites, in-app roles, audit log ─────────────────
+# Same JSONB document pattern as ships. Missing JSON files in file mode mean
+# "none yet".
+
+def _load_simple(key: str, table: str, pk: str, model, filename: str) -> list:
+    cached = _get(key)
+    if cached is not None:
+        return cached  # type: ignore[return-value]
+    if _use_db():
+        result = _db_load_all(table, pk, model)
+    else:
+        path = DATA_DIR / filename
+        if not path.exists():
+            return []
+        with open(path) as f:
+            result = [model(**item) for item in json.load(f)]
+    _set(key, result)
+    return result
+
+
+def load_target_sites() -> list[TargetSite]:
+    """All Target Sites, including deleted tombstones (callers filter)."""
+    return _load_simple("target_sites", "target_sites", "id", TargetSite, "target_sites.json")
+
+
+def upsert_target_site(site: TargetSite) -> TargetSite:
+    _bust("target_sites")
+    if _use_db():
+        _db_upsert_one("target_sites", "id", site.id, site.model_dump())
+    else:
+        _file_upsert_one(DATA_DIR / "target_sites.json", "id", site)
+    return site
+
+
+def load_forecast_roles() -> list[ForecastRole]:
+    # DB key column is "username" ("user" is reserved in PostgreSQL); the
+    # document field is still `user`.
+    return _load_simple("forecast_roles", "forecast_roles", "username", ForecastRole, "forecast_roles.json")
+
+
+def upsert_forecast_role(role: ForecastRole) -> ForecastRole:
+    _bust("forecast_roles")
+    if _use_db():
+        _db_upsert_one("forecast_roles", "username", role.user, role.model_dump())
+    else:
+        _file_upsert_one(DATA_DIR / "forecast_roles.json", "user", role)
+    return role
+
+
+def delete_forecast_role_row(user: str) -> bool:
+    _bust("forecast_roles")
+    if _use_db():
+        return _db_delete_one("forecast_roles", "username", user)
+    return _file_delete_one(DATA_DIR / "forecast_roles.json", "user", user)
+
+
+def load_forecast_audit() -> list[ForecastAudit]:
+    return _load_simple("forecast_audit", "forecast_audit", "id", ForecastAudit, "forecast_audit.json")
+
+
+def append_forecast_audit(events: list[ForecastAudit]) -> None:
+    if not events:
+        return
+    _bust("forecast_audit")
+    for ev in events:
+        if _use_db():
+            _db_upsert_one("forecast_audit", "id", ev.id, ev.model_dump())
+        else:
+            _file_upsert_one(DATA_DIR / "forecast_audit.json", "id", ev)
 
 
 # ── Rules ─────────────────────────────────────────────────────────────────────

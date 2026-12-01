@@ -75,6 +75,7 @@ def search_routes(request: RouteRequest):
         nodes, segments,
         service_date=request.service_date,
         systems_by_id=systems_by_id,
+        include_target_cables=request.include_target_cables,
     )
     segments_by_id = {s.id: s for s in segments}
     capacities_by_id = {c.segment_id: c for c in capacities}

@@ -23,9 +23,10 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import uuid
 from datetime import date
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from ..models import Project, ProjectUpdate, ProjectCircuit, SldConfig
 from ..data_loader import load_projects, save_projects
+from ..forecast.access import viewer_from_request
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -35,8 +36,29 @@ def _now_iso() -> str:
     return date.today().isoformat()
 
 
+# Demand Forecasting merged opportunities into Projects, so a project can be a
+# deal under NDA. Its detail must never reach anyone without the InfraDev NDA
+# persona (spec BR-09): it is left out of the list, and reads or writes of it
+# by id answer 404 as if it did not exist. The forecast API
+# (/api/forecast/...) is where Forecasting Management sees its quantities.
+def _nda_hidden(project: Project, request: Request) -> bool:
+    return project.nda and not viewer_from_request(request).sees_nda
+
+
+def _guard(project_id: str, request: Request) -> None:
+    for p in load_projects():
+        if p.id == project_id and _nda_hidden(p, request):
+            raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
+
+
+# Circuit fields owned by Demand Forecasting. A circuit saved from the Projects
+# screen (which doesn't know about them) keeps the stored values, so editing
+# it there never detaches it from its forecast solution.
+_FORECAST_CIRCUIT_FIELDS = ("solution_id", "share", "share_overridden")
+
+
 @router.get("", response_model=list[Project])
-def get_projects():
+def get_projects(request: Request):
     """GET /api/projects — list all saved projects.
 
     Params: none.
@@ -45,11 +67,11 @@ def get_projects():
 
     Auth: public read endpoint; no token required.
     """
-    return load_projects()
+    return [p for p in load_projects() if not _nda_hidden(p, request)]
 
 
 @router.post("", response_model=Project, status_code=201)
-def create_project(project: Project):
+def create_project(project: Project, request: Request):
     """POST /api/projects — create a new project.
 
     Stamps both created_at and updated_at with today's date, then persists the
@@ -63,6 +85,8 @@ def create_project(project: Project):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    if project.nda and not viewer_from_request(request).sees_nda:
+        raise HTTPException(status_code=403, detail="Only InfraDev NDA can create a deal under NDA.")
     projects = load_projects()
     if any(p.id == project.id for p in projects):
         raise HTTPException(status_code=409, detail=f"Project '{project.id}' already exists")
@@ -75,7 +99,7 @@ def create_project(project: Project):
 
 
 @router.put("/{project_id}", response_model=Project)
-def update_project(project_id: str, updates: ProjectUpdate):
+def update_project(project_id: str, updates: ProjectUpdate, request: Request):
     """PUT /api/projects/{project_id} — partially update a project.
 
     Merges the supplied fields onto the existing project and refreshes
@@ -89,6 +113,7 @@ def update_project(project_id: str, updates: ProjectUpdate):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -104,7 +129,7 @@ def update_project(project_id: str, updates: ProjectUpdate):
 
 
 @router.delete("/{project_id}", status_code=204)
-def delete_project(project_id: str):
+def delete_project(project_id: str, request: Request):
     """DELETE /api/projects/{project_id} — delete a project.
 
     Params: project_id (path) — which project to remove.
@@ -113,6 +138,7 @@ def delete_project(project_id: str):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     new_projects = [p for p in projects if p.id != project_id]
     # No rows removed => id did not exist.
@@ -126,7 +152,7 @@ def delete_project(project_id: str):
 # nested list and re-save the whole project document each time.
 
 @router.post("/{project_id}/circuits", response_model=Project, status_code=201)
-def add_circuit(project_id: str, circuit: ProjectCircuit):
+def add_circuit(project_id: str, circuit: ProjectCircuit, request: Request):
     """POST /api/projects/{project_id}/circuits — add a circuit to a project.
 
     If the incoming circuit has no circuit_id, one is generated (first 8 chars
@@ -144,6 +170,7 @@ def add_circuit(project_id: str, circuit: ProjectCircuit):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -161,7 +188,7 @@ def add_circuit(project_id: str, circuit: ProjectCircuit):
 
 
 @router.put("/{project_id}/circuits/{circuit_id}", response_model=Project)
-def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit):
+def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit, request: Request):
     """PUT /api/projects/{project_id}/circuits/{circuit_id} — replace a circuit.
 
     Replaces the matching circuit in the project's circuits list with the
@@ -178,6 +205,7 @@ def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -186,8 +214,11 @@ def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit):
             found = False
             for c in p.circuits:
                 if c.circuit_id == circuit_id:
-                    # Force the path circuit_id onto the body so it stays stable.
-                    new_circuits.append(circuit.model_copy(update={"circuit_id": circuit_id}))
+                    # Force the path circuit_id onto the body so it stays stable,
+                    # and keep forecast fields the body didn't send.
+                    kept = {f: getattr(c, f) for f in _FORECAST_CIRCUIT_FIELDS
+                            if f not in circuit.model_fields_set}
+                    new_circuits.append(circuit.model_copy(update={"circuit_id": circuit_id, **kept}))
                     found = True
                 else:
                     new_circuits.append(c)
@@ -201,7 +232,7 @@ def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit):
 
 
 @router.delete("/{project_id}/circuits/{circuit_id}", response_model=Project)
-def remove_circuit(project_id: str, circuit_id: str):
+def remove_circuit(project_id: str, circuit_id: str, request: Request):
     """DELETE /api/projects/{project_id}/circuits/{circuit_id} — remove a circuit.
 
     Drops the matching circuit from the project's circuits list and bumps
@@ -217,6 +248,7 @@ def remove_circuit(project_id: str, circuit_id: str):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -232,7 +264,7 @@ def remove_circuit(project_id: str, circuit_id: str):
 
 
 @router.put("/{project_id}/sld-config", response_model=Project)
-def update_sld_config(project_id: str, sld_config: SldConfig):
+def update_sld_config(project_id: str, sld_config: SldConfig, request: Request):
     """PUT /api/projects/{project_id}/sld-config — set a project's SLD layout.
 
     Replaces the project's Single Line Diagram configuration (the saved
@@ -246,6 +278,7 @@ def update_sld_config(project_id: str, sld_config: SldConfig):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(project_id, request)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:

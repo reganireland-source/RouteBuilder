@@ -66,6 +66,7 @@ def build_graph(
     segments: list[CableSegment],
     service_date: date | str | None = None,
     systems_by_id: dict[str, CableSystem] | None = None,
+    include_target_cables: bool = False,
 ) -> nx.Graph:
     """Build the undirected networkx graph from reference data.
 
@@ -108,6 +109,11 @@ def build_graph(
       `service_date` accepts either a date or an ISO "YYYY-MM-DD" string (the
       same shape RouteRequest carries). None — the default — means no filtering
       whatsoever, so every existing caller and client is unaffected.
+
+    Target Cables (ownership "target": cables we hold no rights on, Demand
+    Forecasting) are left out unless `include_target_cables` is True, so no
+    ordinary search can propose a route we cannot sell (spec BR-11). Demand
+    modelling turns them on explicitly.
     """
     G = nx.Graph()
 
@@ -115,6 +121,8 @@ def build_graph(
         G.add_node(node.id, **node.model_dump())
 
     for seg in filter_segments_in_service(segments, systems_by_id, parse_service_date(service_date)):
+        if not include_target_cables and str(getattr(seg.ownership, "value", seg.ownership)) == "target":
+            continue
         G.add_edge(
             seg.start_node_id,
             seg.end_node_id,

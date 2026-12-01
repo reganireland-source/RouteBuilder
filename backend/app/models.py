@@ -31,7 +31,8 @@ eol_status/eol_quarter) are cross-validated so a quarter is required exactly
 when the status says "not yet" / "retired" and forbidden otherwise.
 """
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import Optional
+from typing import Any, Literal, Optional
+import re as _re
 from enum import Enum
 
 
@@ -76,6 +77,11 @@ class Ownership(str, Enum):
     consortium = "consortium"
     integrated_lit_lease = "integrated_lit_lease"
     offnet_resell = "offnet_resell"
+    # Demand Forecasting: a cable we hold no rights on. Modelled so demand can
+    # be pathed over it ("we would need capacity on X"), but excluded from
+    # route search unless a request explicitly includes it (graph.build_graph).
+    # Promoted to a commercial tier once terms are agreed.
+    target = "target"
 
 
 class DiversityType(str, Enum):
@@ -454,6 +460,9 @@ class RouteRequest(BaseModel):
     # Resolution rules live in app/rfs.py; the filter is applied in
     # graph.build_graph so unavailable segments never enter the search graph.
     service_date: Optional[str] = None
+    # Demand Forecasting: also route over Target Cables (cables we hold no
+    # rights on). Off by default so ordinary searches never propose them.
+    include_target_cables: bool = False
 
     @field_validator("service_date")
     @classmethod
@@ -771,7 +780,109 @@ class ProjectCircuit(BaseModel):
     l1_settings: Optional[str] = None
     a_end: EndpointConfig = EndpointConfig()
     z_end: EndpointConfig = EndpointConfig()
+    # Demand Forecasting: this circuit is one CIRCUIT OPTION of a solution
+    # (route_snapshot = primary path, protect_route_snapshot = protect path).
+    # share = chance this option is the one the customer picks; None means
+    # "even split" with the solution's other non-overridden options (ALG-03).
+    solution_id: Optional[str] = None
+    share: Optional[float] = Field(default=None, ge=0, le=1)
+    share_overridden: bool = False
     sld_config_override: Optional[dict] = None
+
+
+# ── Demand Forecasting (docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md) ──
+
+_QUARTER_RE = _re.compile(r"^\d{4}-Q[1-4]$")
+
+
+def _check_quarter(v: Optional[str]) -> Optional[str]:
+    if v in (None, ""):
+        return None
+    v = v.strip().upper()
+    if not _QUARTER_RE.match(v):
+        raise ValueError("Quarter must look like 2027-Q3")
+    return v
+
+
+class ForecastEndpoint(BaseModel):
+    """One end of a forecast solution, at one of three precision levels
+    (spec §8.4 / BR-13): a PoP or site (node_id), a Target Site
+    (target_site_id), or just a city — all valid, complete end points."""
+    level: Literal["pop", "target_site", "city"]
+    node_id: Optional[str] = None
+    target_site_id: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _ref_matches_level(self):
+        if self.level == "pop" and not self.node_id:
+            raise ValueError("A PoP end point needs node_id")
+        if self.level == "target_site" and not self.target_site_id:
+            raise ValueError("A Target Site end point needs target_site_id")
+        if self.level == "city" and not (self.city and self.country):
+            raise ValueError("A city end point needs city and country")
+        return self
+
+
+class ForecastSolution(BaseModel):
+    """The end product a customer buys within an opportunity, e.g.
+    "Singapore–Tokyo Protected 100G" (spec §8.2). Its circuit options are the
+    Project's circuits whose solution_id points here."""
+    solution_id: str
+    name: str = Field(min_length=1)
+    a_end: Optional[ForecastEndpoint] = None
+    z_end: Optional[ForecastEndpoint] = None
+    bandwidth_gbps: Optional[float] = Field(default=None, gt=0)
+    quantity: int = Field(default=1, ge=1)
+    protected: bool = False
+    commercial: Literal["lease", "iru", "unknown"] = "unknown"
+    rfs_quarter: Optional[str] = None
+    probability: float = Field(default=1.0, ge=0, le=1)
+    channel: Literal["direct", "indirect"] = "direct"
+    channel_partner: Optional[str] = None
+    channel_share: float = Field(default=1.0, ge=0, le=1)
+
+    _q = field_validator("rfs_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
+
+
+class TargetSite(BaseModel):
+    """A location where we have no presence but see demand (spec §8.5). Never
+    part of route search (BR-10). `id` is the temporary node code
+    TGT-<CC>-<CITY3>-<NNN> (ALG-07); deleted sites are kept as tombstones so a
+    code is never reused."""
+    id: str
+    name: str = Field(min_length=1)
+    facility: Optional[str] = None
+    operator: Optional[str] = None
+    city: str = Field(min_length=1)
+    country: str = Field(min_length=2, max_length=2)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    notes: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[str] = None
+    promoted_to_node_id: Optional[str] = None
+    deleted: bool = False
+
+
+class ForecastRole(BaseModel):
+    """In-app persona assignment — the fallback until identity-provider groups
+    exist (spec §3). Keyed by the user's lower-cased email / username."""
+    user: str
+    roles: list[Literal["sales", "forecasting", "infradev_nda"]] = []
+
+
+class ForecastAudit(BaseModel):
+    """One audited change (BR-15): who changed which field on what, when."""
+    id: str
+    at: str
+    user: str
+    entity: str
+    entity_id: str
+    field: str
+    before: Any = None
+    after: Any = None
 
 
 class Project(BaseModel):
@@ -792,6 +903,26 @@ class Project(BaseModel):
     circuits: list[ProjectCircuit] = []
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    # ── Demand Forecasting: a Project IS an opportunity (spec §8.1). Projects
+    # saved before forecasting existed load with in_forecast=False and are
+    # shown as "not yet in the forecast" until an architect adds the detail.
+    # opportunity_id above doubles as the CRM opportunity id.
+    in_forecast: bool = False
+    source: Literal["crm", "pre_opportunity"] = "pre_opportunity"
+    pre_opportunity_id: Optional[str] = None
+    customer: Optional[str] = None
+    owner: Optional[str] = None
+    close_quarter: Optional[str] = None
+    crm_probability: Optional[float] = Field(default=None, ge=0, le=1)
+    probability_override: Optional[float] = Field(default=None, ge=0, le=1)
+    probability_override_reason: Optional[str] = None
+    crm_stage: Optional[str] = None
+    status: Literal["open", "won", "lost", "absent"] = "open"
+    nda: bool = False
+    notes: Optional[str] = None
+    solutions: list[ForecastSolution] = []
+
+    _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 
 
 class ProjectUpdate(BaseModel):
