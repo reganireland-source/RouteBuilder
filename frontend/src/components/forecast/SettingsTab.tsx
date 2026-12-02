@@ -1,0 +1,326 @@
+/**
+ * SettingsTab — forecast-wide settings (Forecasting Management edits; others
+ * read), the Enrichment Wizard's alias rules, and in-app persona roles.
+ *
+ *   Confidence bands   firm / likely thresholds on P(opportunity) × P(solution)
+ *   Horizon, currency  default quarters shown; currency of target/win prices
+ *   Auto-enrichment    also search routes for high-confidence readings
+ *   CRM stages         which stage names mean won / lost
+ *   CRM columns        extra header names per import field (on top of the
+ *                      built-in Salesforce spellings)
+ *   Alias rules        "this text means that end point / system / nothing"
+ *   Roles              in-app persona fallback until identity groups exist
+ */
+import { useEffect, useState } from 'react'
+import { api } from '../../api/client'
+import type {
+  SampleDataStatus, AliasRule, CableNode, CableSystem, ForecastEndpoint, ForecastRole, ForecastRoleRecord, ForecastSettings, ForecastViewer, TargetSite,
+} from '../../types'
+import { useTheme } from '../../theme'
+import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { EndpointPicker } from './EndpointPicker'
+import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
+
+type T = ReturnType<typeof useTheme>
+
+const IMPORT_FIELDS: [string, string][] = [
+  ['opportunity_id', 'Opportunity ID'], ['opportunity_name', 'Opportunity name'], ['customer', 'Customer'],
+  ['owner', 'Owner'], ['solution_architect', 'Solution architect'], ['stage', 'Stage'],
+  ['commit_status', 'Commit status'], ['description', 'Description'], ['probability', 'Probability'],
+  ['close_date', 'Close date'], ['nda', 'NDA flag'], ['pre_opportunity_id', 'RouteBuilder ID'],
+  ['product', 'Product'], ['bandwidth', 'Bandwidth'], ['quantity', 'Quantity'], ['a_end', 'A-end'], ['z_end', 'Z-end'],
+  ['path', 'Path / route'], ['term', 'Term'], ['rfs', 'RFS date'], ['target_price', 'Target price'],
+]
+
+const list = (v: string) => v.split(',').map(x => x.trim()).filter(Boolean)
+
+export function SettingsTab({ viewer, settings, onSettings, nodes, sites, systems }: {
+  viewer: ForecastViewer
+  settings: ForecastSettings | null
+  onSettings: (s: ForecastSettings) => void
+  nodes: CableNode[]
+  sites: TargetSite[]
+  systems: CableSystem[]
+}) {
+  const t = useTheme()
+  const phone = useMaxWidth(PHONE_PX)
+  const canEdit = viewer.roles.includes('forecasting') || viewer.app_admin
+  return (
+    <div style={scrollerStyle(phone)}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 900 }}>
+        {settings && <SettingsForm t={t} key={JSON.stringify(settings)} s={settings} canEdit={canEdit} onSaved={onSettings} />}
+        <AliasRules t={t} viewer={viewer} nodes={nodes} sites={sites} systems={systems} />
+        {canEdit && <Roles t={t} />}
+        {viewer.roles.includes('infradev_nda') && <SampleData t={t} />}
+      </div>
+    </div>
+  )
+}
+
+function Section({ t, title, hint, children }: { t: T; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div>
+        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: t.text }}>{title}</h3>
+        {hint && <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 2 }}>{hint}</div>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+      {label}{children}
+    </label>
+  )
+}
+
+function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; canEdit: boolean; onSaved: (s: ForecastSettings) => void }) {
+  const [firm, setFirm] = useState(String(Math.round(s.band_firm * 100)))
+  const [likely, setLikely] = useState(String(Math.round(s.band_likely * 100)))
+  const [horizon, setHorizon] = useState(String(s.horizon_quarters))
+  const [currency, setCurrency] = useState(s.currency)
+  const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
+  const [won, setWon] = useState(s.won_stages.join(', '))
+  const [lost, setLost] = useState(s.lost_stages.join(', '))
+  const [cols, setCols] = useState<Record<string, string>>(Object.fromEntries(Object.entries(s.crm_columns).map(([k, v]) => [k, v.join(', ')])))
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save() {
+    setError(null); setMsg(null)
+    try {
+      const saved = await api.saveForecastSettings({
+        ...s, band_firm: Number(firm) / 100, band_likely: Number(likely) / 100, horizon_quarters: Math.round(Number(horizon)) || 8,
+        currency: currency.trim().toUpperCase(), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
+        crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
+      })
+      onSaved(saved); setMsg('Saved.')
+    } catch (e) { setError(errText(e)) }
+  }
+
+  const ro = !canEdit
+  return (
+    <>
+      <Section t={t} title="Forecast" hint={ro ? 'Only Forecasting Management can change these.' : undefined}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+          <Labelled t={t} label="Firm at or above %"><input disabled={ro} value={firm} onChange={e => setFirm(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Likely at or above %"><input disabled={ro} value={likely} onChange={e => setLikely(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Quarters shown"><input disabled={ro} value={horizon} onChange={e => setHorizon(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Price currency"><input disabled={ro} value={currency} maxLength={3} onChange={e => setCurrency(e.target.value)} style={inputStyle(t)} /></Labelled>
+        </div>
+        <div style={{ fontSize: 11.5, color: t.textMuted }}>Bands apply to P(opportunity) × P(solution); below "likely" is speculative.</div>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
+          <input type="checkbox" disabled={ro} checked={routes} onChange={e => setRoutes(e.target.checked)} />
+          Auto-enrichment also finds routes for high-confidence readings (so they count on segments and systems)
+        </label>
+      </Section>
+      <Section t={t} title="CRM stages" hint="Comma-separated. A stage containing one of these words is won or lost; anything else is open.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
+          <Labelled t={t} label="Won stages"><input disabled={ro} value={won} onChange={e => setWon(e.target.value)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Lost stages"><input disabled={ro} value={lost} onChange={e => setLost(e.target.value)} style={inputStyle(t)} /></Labelled>
+        </div>
+      </Section>
+      <Section t={t} title="CRM columns" hint="Extra column headers per field, comma-separated, tried before the built-in Salesforce names. Leave blank to use the built-ins.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+          {IMPORT_FIELDS.map(([k, label]) => (
+            <Labelled key={k} t={t} label={label}>
+              <input disabled={ro} value={cols[k] ?? ''} onChange={e => setCols({ ...cols, [k]: e.target.value })} placeholder="built-in names" style={inputStyle(t)} />
+            </Labelled>
+          ))}
+        </div>
+      </Section>
+      {canEdit && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button type="button" onClick={() => void save()} style={iconBtn(t, t.green)}>Save settings</button>
+          {msg && <span style={{ fontSize: 12, color: t.green }}>{msg}</span>}
+          {error && <span style={{ fontSize: 12, color: t.red }}>⚠ {error}</span>}
+        </div>
+      )}
+    </>
+  )
+}
+
+function aliasTarget(r: AliasRule, nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>): string {
+  if (r.kind === 'endpoint') return endpointLabel(r.endpoint, nodesById, sitesById)
+  return r.kind === 'system' ? 'system ' + r.system_id : 'ignore'
+}
+
+function withRole(roles: ForecastRole[], role: ForecastRole, on: boolean): ForecastRole[] {
+  return on ? [...roles, role] : roles.filter(x => x !== role)
+}
+
+function AliasRules({ t, viewer, nodes, sites, systems }: {
+  t: T; viewer: ForecastViewer; nodes: CableNode[]; sites: TargetSite[]; systems: CableSystem[]
+}) {
+  const [rules, setRules] = useState<AliasRule[]>([])
+  const [pattern, setPattern] = useState('')
+  const [kind, setKind] = useState<AliasRule['kind']>('endpoint')
+  const [endpoint, setEndpoint] = useState<ForecastEndpoint | null>(null)
+  const [systemId, setSystemId] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
+  const sitesById = Object.fromEntries(sites.map(s => [s.id, s]))
+  const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
+
+  useEffect(() => { api.getAliasRules().then(setRules).catch(() => setRules([])) }, [])
+
+  async function add() {
+    setError(null)
+    try {
+      const r = await api.createAliasRule({ pattern, kind, endpoint: kind === 'endpoint' ? endpoint : null, system_id: kind === 'system' ? systemId : null })
+      setRules(prev => [...prev.filter(x => x.pattern.toLowerCase() !== r.pattern.toLowerCase()), r])
+      setPattern(''); setEndpoint(null); setSystemId('')
+    } catch (e) { setError(errText(e)) }
+  }
+  async function remove(id: string) {
+    setError(null)
+    try { await api.deleteAliasRule(id); setRules(prev => prev.filter(r => r.id !== id)) } catch (e) { setError(errText(e)) }
+  }
+
+  const ready = pattern.trim() && (kind === 'ignore' || (kind === 'endpoint' && endpoint) || (kind === 'system' && systemId))
+  return (
+    <Section t={t} title="Alias rules" hint="Teach the Enrichment Wizard what your CRM's wording means. Taught matches count as high confidence.">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {rules.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>No rules yet.</div>}
+        {rules.map(r => (
+          <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: t.text, flexWrap: 'wrap' }}>
+            <code style={{ color: t.blue }}>“{r.pattern}”</code>
+            <span style={{ color: t.textMuted }}>→ {aliasTarget(r, nodesById, sitesById)}</span>
+            <span style={{ color: t.textFaint, fontSize: 11 }}>{r.created_by}</span>
+            {(seesAll || r.created_by === viewer.user) && (
+              <button type="button" onClick={() => void remove(r.id)} style={{ ...iconBtn(t), padding: '2px 8px', marginLeft: 'auto' }}>Delete</button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, alignItems: 'end' }}>
+        <Labelled t={t} label="When the CRM says"><input value={pattern} onChange={e => setPattern(e.target.value)} placeholder="e.g. SG3" style={inputStyle(t)} /></Labelled>
+        <Labelled t={t} label="It means">
+          <select value={kind} onChange={e => setKind(e.target.value as AliasRule['kind'])} style={inputStyle(t)}>
+            <option value="endpoint">An end point</option><option value="system">A cable system</option><option value="ignore">Nothing — ignore it</option>
+          </select>
+        </Labelled>
+        {kind === 'system' && (
+          <Labelled t={t} label="System">
+            <select value={systemId} onChange={e => setSystemId(e.target.value)} style={inputStyle(t)}>
+              <option value="">Choose…</option>{systems.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Labelled>
+        )}
+      </div>
+      {kind === 'endpoint' && (
+        <EndpointPicker label="End point" value={endpoint} onChange={setEndpoint} nodes={nodes} sites={sites} onSiteCreated={() => undefined} />
+      )}
+      {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
+      <button type="button" onClick={() => void add()} disabled={!ready} style={{ ...iconBtn(t, ready ? t.green : undefined), alignSelf: 'flex-start', opacity: ready ? 1 : 0.5 }}>Add rule</button>
+    </Section>
+  )
+}
+
+function Roles({ t }: { t: T }) {
+  const [roles, setRoles] = useState<ForecastRoleRecord[]>([])
+  const [user, setUser] = useState('')
+  const [pick, setPick] = useState<ForecastRole[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const all: ForecastRole[] = ['sales', 'forecasting', 'infradev_nda']
+  useEffect(() => { api.getForecastRoles().then(setRoles).catch(() => setRoles([])) }, [])
+
+  async function save(u: string, r: ForecastRole[]) {
+    setError(null)
+    try {
+      const rec = await api.setForecastRoles(u, r)
+      setRoles(prev => [...prev.filter(x => x.user !== rec.user), rec].sort((a, b) => a.user.localeCompare(b.user)))
+    } catch (e) { setError(errText(e)) }
+  }
+  async function remove(u: string) {
+    setError(null)
+    try { await api.deleteForecastRoles(u); setRoles(prev => prev.filter(x => x.user !== u)) } catch (e) { setError(errText(e)) }
+  }
+
+  return (
+    <Section t={t} title="Roles" hint="In-app personas, used alongside identity-provider groups (SSO). Keyed by e-mail or username.">
+      {roles.map(r => (
+        <div key={r.user} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: t.text }}>
+          <span style={{ minWidth: 180, fontWeight: 700 }}>{r.user}</span>
+          {all.map(role => (
+            <label key={role} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <input type="checkbox" checked={r.roles.includes(role)}
+                onChange={e => void save(r.user, withRole(r.roles, role, e.target.checked))} />
+              {ROLE_LABEL[role]}
+            </label>
+          ))}
+          <button type="button" onClick={() => void remove(r.user)} style={{ ...iconBtn(t), padding: '2px 8px', marginLeft: 'auto' }}>Remove</button>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: t.text }}>
+        <input value={user} onChange={e => setUser(e.target.value)} placeholder="name@company.com" style={{ ...inputStyle(t), flex: '0 1 220px' }} />
+        {all.map(role => (
+          <label key={role} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            <input type="checkbox" checked={pick.includes(role)} onChange={e => setPick(e.target.checked ? [...pick, role] : pick.filter(x => x !== role))} />
+            {ROLE_LABEL[role]}
+          </label>
+        ))}
+        <button type="button" disabled={!user.trim() || !pick.length} onClick={() => { void save(user.trim().toLowerCase(), pick); setUser(''); setPick([]) }}
+          style={{ ...iconBtn(t, t.green), opacity: user.trim() && pick.length ? 1 : 0.5 }}>Add</button>
+      </div>
+      {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
+    </Section>
+  )
+}
+
+/** Simulated demand to try the features with. Loads in the background
+ *  (it runs a route search per corridor), removes in one click. */
+function SampleData({ t }: { t: T }) {
+  const [st, setSt] = useState<SampleDataStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const running = st?.job.state === 'running'
+
+  useEffect(() => { api.getSampleData().then(setSt).catch(e => setError(errText(e))) }, [])
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => { api.getSampleData().then(setSt).catch(() => undefined) }, 2500)
+    return () => clearInterval(timer)
+  }, [running])
+
+  async function load(reset: boolean) {
+    setError(null)
+    try { const job = await api.loadSampleData(reset); setSt(prev => ({ loaded: prev?.loaded ?? false, job })) }
+    catch (e) { setError(errText(e)) }
+  }
+  async function remove() {
+    setError(null)
+    try { await api.removeSampleData(); setSt(await api.getSampleData()) } catch (e) { setError(errText(e)) }
+  }
+
+  const levels = st?.by_enrichment ?? {}
+  return (
+    <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature: about 45 CRM opportunities (imported through the real import), a dozen manual pre-opportunities, Target Sites, a planned Target Cable, an RFP bid three ways, lit / dark fibre / spectrum, prices. Everything is tagged and removed in one click.">
+      {st?.loaded && !running && (
+        <div style={{ fontSize: 12, color: t.text }}>
+          Loaded: {st.crm_deals} CRM deals · {st.pre_opportunities} pre-opportunities ·
+          {' '}{levels.verified ?? 0} verified, {levels.auto_high ?? 0} auto high, {levels.auto_low ?? 0} auto low, {levels.unenriched ?? 0} unenriched
+        </div>
+      )}
+      {running && (
+        <div role="status" style={{ fontSize: 12, color: t.textMuted }}>
+          ⏳ {st?.job.stage} · {st?.job.route_searches ?? 0} route searches · {st?.job.seconds ?? 0}s (about 90 seconds in all)
+        </div>
+      )}
+      {st?.job.state === 'done' && st.job.result?.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: t.orange }}>{n}</div>)}
+      {(st?.job.error || error) && <div style={{ fontSize: 12, color: t.red }}>⚠ {st?.job.error ?? error}</div>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!st?.loaded && !running && <button type="button" disabled={running} onClick={() => void load(false)} style={iconBtn(t, t.green)}>Load simulated demand</button>}
+        {st?.loaded && <button type="button" disabled={running} onClick={() => void load(true)} style={iconBtn(t, t.blue)}>Reload</button>}
+        {st?.loaded && <button type="button" disabled={running} onClick={() => void remove()} style={iconBtn(t, t.red)}>Remove it all</button>}
+        {st?.loaded && <>
+          <button type="button" onClick={() => void api.downloadSampleSnapshot(1)} style={iconBtn(t)}>Download CRM snapshot (week 1)</button>
+          <button type="button" onClick={() => void api.downloadSampleSnapshot(2)} style={iconBtn(t)} title="Changed probabilities, won/lost, dropped and new deals, one automatic merge">Download next week's snapshot (week 2)</button>
+        </>}
+      </div>
+      {st?.loaded && <div style={{ fontSize: 11.5, color: t.textFaint }}>Try the week-2 file under CRM import to see changed, absent, new and merged deals. Sales owners to type as your name: priya nair, daniel kwok, mei lin chen, tom walker, ana silva, kenji sato.</div>}
+    </Section>
+  )
+}

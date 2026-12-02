@@ -1,0 +1,592 @@
+/**
+ * AnalyticsTab — the forward view of demand (spec §6, Phase 3).
+ *
+ *   Demand       a ranked list (system, segment, city pair, country pair, site,
+ *                customer) and, for the one you pick, demand over time stacked
+ *                by confidence; click a quarter for the top contributing deals
+ *   Unmet demand demand we cannot serve — no presence, not on our system, no
+ *                route yet, owned but full — with Top Target Sites / Target
+ *                Cables and "what if we popped out / leased it" toggles
+ *   Map          segment thickness = demand, colour = headroom against Free
+ *   Price        demand by customer target price on one route against the Free
+ *                capacity we have: a supply / demand view to set price points
+ *
+ * Only verified and high-confidence automatic demand counts (spec §4a); the
+ * banner above every view says how much of the pipeline that is.
+ *
+ * Mixed demand — lit capacity and fibre pairs / spectrum — can be shown side
+ * by side ("1.5 FP + 2 T lit"), all as capacity, or all as fibre pairs, using
+ * each cable's design capacity per fibre pair. Anything that cannot convert
+ * is marked *.
+ */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { api } from '../../api/client'
+import type {
+  CableNode, CableSegment, CableSystem, DemandBand, DemandGrouping, DemandGroup, DemandMetric, DemandView, Drilldown, ForecastCoverage,
+  ForecastViewer, PriceCurve, TargetSite, UnmetView,
+} from '../../types'
+import { useTheme } from '../../theme'
+import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import {
+  BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
+} from './charts'
+import type { Series } from './charts'
+import { UNIT_LABEL, errText, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import type { UnitMode } from './forecastUi'
+
+const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
+
+type T = ReturnType<typeof useTheme>
+type View = 'demand' | 'unmet' | 'map' | 'price'
+type Mode = 'cumulative' | 'new'
+
+interface Filters {
+  unit: UnitMode
+  mode: Mode
+  from: string
+  to: string
+  bands: DemandBand[]
+  includeWon: boolean
+  serviceType: '' | 'lit' | 'fibre' | 'spectrum'
+  commercial: '' | 'lease' | 'iru'
+  assumeSites: string[]
+  assumeCables: string[]
+}
+
+const DEFAULTS: Filters = {
+  unit: 'separate', mode: 'cumulative', from: '', to: '', bands: ['firm', 'likely', 'speculative'], includeWon: false,
+  serviceType: '', commercial: '', assumeSites: [], assumeCables: [],
+}
+
+function query(f: Filters, extra: Record<string, string | number | undefined> = {}, whatIf = false): string {
+  const p = new URLSearchParams()
+  if (f.from) p.set('from', f.from)
+  if (f.to) p.set('to', f.to)
+  p.set('bands', [...f.bands, ...(f.includeWon ? ['won'] : [])].join(','))
+  if (f.includeWon) p.set('include_won', 'true')
+  if (f.serviceType) p.set('service_type', f.serviceType)
+  if (f.commercial) p.set('commercial', f.commercial)
+  if (whatIf && f.assumeSites.length) p.set('assume_sites', f.assumeSites.join(','))
+  if (whatIf && f.assumeCables.length) p.set('assume_cables', f.assumeCables.join(','))
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== '') p.set(k, String(v))
+  return p.toString()
+}
+
+const GROUP_LABEL: Record<DemandGrouping, string> = {
+  system: 'Cable system', segment: 'Segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP',
+  reason: 'Reason', customer: 'Customer',
+}
+
+/** The unit(s) to chart for a mode: one chart per metric. */
+function metricsFor(unit: UnitMode): { metric: DemandMetric; title: string; kind: 'gbps' | 'fp' }[] {
+  if (unit === 'gbps') return [{ metric: 'eq_gbps', title: 'Demand as capacity', kind: 'gbps' }]
+  if (unit === 'fp') return [{ metric: 'eq_fp', title: 'Demand as fibre pairs', kind: 'fp' }]
+  return [{ metric: 'gbps', title: 'Lit capacity', kind: 'gbps' }, { metric: 'fp', title: 'Dark fibre and spectrum', kind: 'fp' }]
+}
+
+const fmtKind = (kind: 'gbps' | 'fp') => (kind === 'fp' ? (v: number) => (v === 0 ? '0' : `${Math.round(v * 100) / 100}`) : (v: number) => (v === 0 ? '0' : fmtGbps(v)))
+
+export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal }: {
+  viewer: ForecastViewer
+  nodes: CableNode[]
+  segments: CableSegment[]
+  systems: CableSystem[]
+  sites: TargetSite[]
+  currency: string
+  onOpenDeal: (id: string) => void
+}) {
+  const t = useTheme()
+  const phone = useMaxWidth(PHONE_PX)
+  const [view, setView] = useState<View>('demand')
+  const [f, setF] = useState<Filters>(DEFAULTS)
+  const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
+  const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
+  const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
+  const toggleBand = (b: DemandBand) => set({ bands: f.bands.includes(b) ? f.bands.filter(x => x !== b) : [...f.bands, b] })
+
+  return (
+    <div style={scrollerStyle(phone)}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <CoverageBanner t={t} c={coverage} />
+        <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
+        <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
+              style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
+          {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} />}
+          {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
+          {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
+          {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
+        </Suspense>
+      </div>
+    </div>
+  )
+}
+
+// ── Banner and toolbar ───────────────────────────────────────────────────────
+
+function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
+  if (!c || c.deals === 0) return null
+  const notCounted = c.levels.unenriched.deals + c.levels.auto_low.deals
+  return (
+    <div role="status" style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'baseline', padding: '8px 12px', borderRadius: 8, background: t.bgCard, border: `1px solid ${t.border}`, fontSize: 12, color: t.text }}>
+      <span><b>{c.levels.verified.deals + c.levels.auto_high.deals}</b> of {c.deals} deals counted</span>
+      <span style={{ color: t.textMuted }}>{c.levels.verified.deals} verified · {c.levels.auto_high.deals} auto high confidence</span>
+      {notCounted > 0 && <span style={{ color: t.orange }}>{notCounted} not counted yet ({c.levels.unenriched.deals} unenriched, {c.levels.auto_low.deals} low confidence)</span>}
+      {c.excluded_low.solutions > 0 && <span style={{ color: t.textFaint }}>≈ {fmtGbps(c.excluded_low.gbps)}{c.excluded_low.fp > 0 ? ` + ${fmtFp(c.excluded_low.fp)}` : ''} left out</span>}
+    </div>
+  )
+}
+
+function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
+  t: T; f: Filters; set: (p: Partial<Filters>) => void; toggleBand: (b: DemandBand) => void; showWhatIf: boolean
+}) {
+  const qs = quarterOptions(20)
+  const sel = (v: string, on: (v: string) => void, opts: [string, string][], label: string) => (
+    <select aria-label={label} value={v} onChange={e => on(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+      {opts.map(([val, text]) => <option key={val} value={val}>{text}</option>)}
+    </select>
+  )
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {sel(f.unit, v => set({ unit: v as UnitMode }), Object.entries(UNIT_LABEL), 'Units')}
+      {sel(f.mode, v => set({ mode: v as Mode }), [['cumulative', 'Cumulative'], ['new', 'New each quarter']], 'Mode')}
+      {sel(f.from, v => set({ from: v }), [['', 'From: this quarter'], ...qs.map(q => [q, `From ${q}`] as [string, string])], 'From quarter')}
+      {sel(f.to, v => set({ to: v }), [['', 'To: default horizon'], ...qs.map(q => [q, `To ${q}`] as [string, string])], 'To quarter')}
+      {sel(f.serviceType, v => set({ serviceType: v as Filters['serviceType'] }), [['', 'Lit + fibre + spectrum'], ['lit', 'Lit only'], ['fibre', 'Dark fibre only'], ['spectrum', 'Spectrum only']], 'Service type')}
+      {sel(f.commercial, v => set({ commercial: v as Filters['commercial'] }), [['', 'Lease + IRU'], ['lease', 'Lease'], ['iru', 'IRU']], 'Commercial')}
+      <span style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
+        {(['firm', 'likely', 'speculative'] as DemandBand[]).map(b => (
+          <label key={b} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="checkbox" checked={f.bands.includes(b)} onChange={() => toggleBand(b)} />
+            <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: bandColor(t, b), display: 'inline-block' }} />{BAND_LABEL[b]}
+          </label>
+        ))}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input type="checkbox" checked={f.includeWon} onChange={e => set({ includeWon: e.target.checked })} /> Include won
+        </label>
+      </span>
+      {showWhatIf && (f.assumeSites.length > 0 || f.assumeCables.length > 0) && (
+        <button type="button" onClick={() => set({ assumeSites: [], assumeCables: [] })} style={iconBtn(t, t.orange)}>Clear what-if</button>
+      )}
+    </div>
+  )
+}
+
+function Message({ t, children, tone }: { t: T; children: React.ReactNode; tone?: string }) {
+  return <div style={{ fontSize: 12.5, color: tone ?? t.textFaint, padding: '14px 4px' }}>{children}</div>
+}
+
+/** Fetch whenever `deps` change. Results are tagged with the deps they were
+ *  fetched for, so a slow earlier response never shows under newer filters;
+ *  `loading` is simply "the latest result is for other deps". */
+function useFetch<V>(load: (() => Promise<V>) | null, deps: unknown[]): { data: V | null; error: string | null; loading: boolean } {
+  const key = JSON.stringify(deps)
+  const [res, setRes] = useState<{ key: string; data: V | null; error: string | null }>({ key: '', data: null, error: null })
+  useEffect(() => {
+    if (!load) return
+    let alive = true
+    load().then(data => { if (alive) setRes({ key, data, error: null }) })
+      .catch(e => { if (alive) setRes({ key, data: null, error: errText(e) }) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return { data: res.data, error: res.key === key ? res.error : null, loading: !!load && res.key !== key }
+}
+
+// ── Demand ───────────────────────────────────────────────────────────────────
+
+function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, includeWon: boolean, enabled: DemandBand[]): Series[] {
+  const src = g.series[mode][metric]
+  return (['firm', 'likely', 'speculative', 'won'] as DemandBand[])
+    .filter(b => (b === 'won' ? includeWon : enabled.includes(b)))
+    .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: src[b] }))
+}
+
+function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
+  t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void
+}) {
+  const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
+  const [picked, setPicked] = useState<string | null>(null)
+  const [qIndex, setQIndex] = useState<number | null>(null)
+  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
+
+  const groups = data?.groups ?? []
+  const current = groups.find(g => g.key === picked) ?? groups[0] ?? null
+  const max = Math.max(...groups.map(g => g.total.eq_gbps), 1e-9)
+  const maxFp = Math.max(...groups.map(g => g.total.eq_fp), 1e-9)
+  const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (g !== 'customer' || seesAll))
+
+  return (
+    <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
+      <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
+        <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center' }}>
+          <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: 1 }}>
+            {options.map(g => <option key={g} value={g}>By {GROUP_LABEL[g].toLowerCase()}</option>)}
+          </select>
+          <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{data ? `${data.group_count} · ${data.deals} deals` : ''}</span>
+        </div>
+        <div style={{ maxHeight: phone ? 260 : 620, overflowY: 'auto' }}>
+          {loading && !data && <Message t={t}>Loading…</Message>}
+          {error && <Message t={t} tone={t.red}>⚠ {error}</Message>}
+          {data && groups.length === 0 && <Message t={t}>No counted demand in this window. Verify deals, load simulated demand in Settings, or widen the filters.</Message>}
+          {groups.map(g => (
+            <RankBar key={g.key} t={t} label={g.label} selected={g.key === current?.key} onClick={() => { setPicked(g.key); setQIndex(null) }}
+              value={fmtTotal(g.total, f.unit)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'}`}
+              share={f.unit === 'fp' || (f.unit === 'separate' && g.total.eq_gbps === 0) ? g.total.eq_fp / maxFp : g.total.eq_gbps / max}
+              color={t.blue}
+              badge={groupBy === 'segment' && (g.excess_gbps ?? []).some(x => x > 0) ? 'FULL' : undefined} />
+          ))}
+        </div>
+      </div>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
+        {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} />}
+        {current && data && qIndex != null && <DrilldownPanel t={t} f={f} groupBy={groupBy} g={current} quarter={data.quarters[qIndex]} onOpenDeal={onOpenDeal} onClose={() => setQIndex(null)} />}
+      </div>
+    </div>
+  )
+}
+
+function unconvertedOf(g: DemandGroup, unit: UnitMode): number {
+  if (unit === 'gbps') return g.total.unconv_fp
+  return unit === 'fp' ? g.total.unconv_gbps : 0
+}
+
+function designNoteOf(g: DemandGroup, groupBy: DemandGrouping): string {
+  if (g.design_t) return ' · design ' + g.design_t + ' Tbps per fibre pair'
+  return groupBy === 'segment' || groupBy === 'system' ? ' · no design capacity per FP set' : ''
+}
+
+/** A segment's Free capacity as a reference line in the chart's unit. */
+function freeLine(g: DemandGroup, metric: DemandMetric, kind: 'gbps' | 'fp'): { label: string; value: number } | null {
+  if (g.free_gbps == null || metric === 'fp') return null
+  if (kind === 'gbps') return { label: 'Free ' + fmtGbps(g.free_gbps), value: g.free_gbps }
+  if (!g.design_t) return null
+  const fp = g.free_gbps / (g.design_t * 1000)
+  return { label: 'Free ' + fmtFp(fp), value: fp }
+}
+
+function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
+  t: T; g: DemandGroup; view: DemandView; f: Filters; groupBy: DemandGrouping; qIndex: number | null; onQ: (i: number) => void
+}) {
+  const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9)
+  const full = g.excess_gbps ?? []
+  const firstFull = full.findIndex(x => x > 0)
+  const unconverted = unconvertedOf(g, f.unit)
+  const designNote = designNoteOf(g, groupBy)
+  return (
+    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div>
+        <div style={{ fontSize: 15, fontWeight: 800, color: t.text }}>{g.label}</div>
+        <div style={{ fontSize: 11.5, color: t.textMuted }}>
+          {GROUP_LABEL[groupBy]} · {g.deals} deal{g.deals === 1 ? '' : 's'} · {fmtTotal(g.total, f.unit)} by {shortQuarter(view.quarters[view.quarters.length - 1])}
+          {designNote}
+        </div>
+        {firstFull >= 0 && (
+          <div style={{ fontSize: 12, color: t.red, fontWeight: 700, marginTop: 4 }}>
+            ⚠ Demand passes Free capacity ({fmtGbps(g.free_gbps ?? 0)}) from {view.quarters[firstFull]} — over by {fmtGbps(Math.max(...full))} at the peak.
+          </div>
+        )}
+        {unconverted > 1e-9 && <div style={{ fontSize: 11.5, color: t.orange, marginTop: 4 }}>* {f.unit === 'gbps' ? fmtFp(unconverted) : fmtGbps(unconverted)} cannot be converted: no design capacity per fibre pair on these cables (Reference Data → Systems).</div>}
+      </div>
+      {charts.length === 0 && <Message t={t}>No demand of this kind.</Message>}
+      {charts.map(c => (
+        <StackedBars key={c.metric} title={c.title} unitLabel={f.mode === 'cumulative' ? 'cumulative' : 'new each quarter'} quarters={view.quarters}
+          series={bandSeries(t, g, c.metric, f.mode, f.includeWon, f.bands)} format={fmtKind(c.kind)}
+          line={f.mode === 'cumulative' ? freeLine(g, c.metric, c.kind) : null} selected={qIndex} onSelect={onQ} />
+      ))}
+    </div>
+  )
+}
+
+function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
+  t: T; f: Filters; groupBy: DemandGrouping; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
+}) {
+  const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
+  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.serviceType, f.commercial, groupBy, f.unit])
+  return (
+    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+        <div style={{ flex: 1, fontSize: 13, fontWeight: 800, color: t.text }}>Top deals · {g.label} · {f.mode === 'cumulative' ? 'by' : 'in'} {quarter}</div>
+        <button type="button" onClick={onClose} style={iconBtn(t)}>Close</button>
+      </div>
+      {error && <Message t={t} tone={t.red}>⚠ {error}</Message>}
+      {!data && !error && <Message t={t}>Loading…</Message>}
+      {data && (
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <div style={{ fontSize: 11.5, color: t.textMuted, marginBottom: 4 }}>{data.deals} deal{data.deals === 1 ? '' : 's'} · {fmtTotal(data.total, f.unit)}</div>
+          {data.contributors.map((c, i) => (
+            <div key={(c.id ?? '') + i} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '6px 0', borderTop: `1px solid ${t.border}`, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11, color: t.textFaint, width: 18 }}>{i + 1}</span>
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: t.text }}>
+                  {c.nda ? '🔒 ' : ''}{c.id && !c.redacted ? (
+                    <button type="button" onClick={() => onOpenDeal(c.id!)} style={{ background: 'none', border: 'none', padding: 0, color: t.blue, cursor: 'pointer', font: 'inherit', fontWeight: 600, textAlign: 'left' }}>{c.name}</button>
+                  ) : c.name}
+                </div>
+                <div style={{ fontSize: 11, color: t.textFaint }}>{[c.customer, c.code, c.owner, c.status !== 'open' ? c.status : null].filter(Boolean).join(' · ')}</div>
+                <div style={{ fontSize: 11, color: t.textMuted }}>{c.lines.join(' · ')}</div>
+              </div>
+              <span style={{ display: 'flex', gap: 3 }}>{c.bands.map(b => <span key={b} title={BAND_LABEL[b]} style={{ fontSize: 9.5, fontWeight: 800, color: bandColor(t, b), border: `1px solid ${bandColor(t, b)}88`, borderRadius: 3, padding: '0 4px' }}>{BAND_LABEL[b]}</span>)}</span>
+              <b style={{ fontSize: 12.5, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtTotal(c.values, f.unit)}</b>
+            </div>
+          ))}
+          {data.others.count > 0 && (
+            <div style={{ display: 'flex', gap: 10, padding: '6px 0', borderTop: `1px solid ${t.border}`, fontSize: 12, color: t.textMuted }}>
+              <span style={{ flex: 1 }}>{data.others.count} other deal{data.others.count === 1 ? '' : 's'} (not in the top 10, or not yours to see)</span>
+              <b style={{ color: t.text }}>{fmtTotal(data.others.values, f.unit)}</b>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Unmet demand ─────────────────────────────────────────────────────────────
+
+function reasonSeriesOf(t: T, data: UnmetView, mode: Mode, metric: DemandMetric, includeWon: boolean): Series[] {
+  const bands = data.bands.filter(b => b !== 'won' || includeWon)
+  const at = (r: string, i: number) => bands.reduce((sum, b) => sum + (data.by_reason[r].series[mode][metric][b]?.[i] ?? 0), 0)
+  return REASON_ORDER.filter(r => data.by_reason[r]).map(r => ({
+    key: r, label: REASON_LABEL[r], color: reasonColor(t, r), values: data.quarters.map((_, i) => at(r, i)),
+  }))
+}
+
+function siteSub(s: { deals: number; nearest_on_net?: { distance_km: number; node_id: string } | null }): string {
+  const near = s.nearest_on_net ? ' · ' + s.nearest_on_net.distance_km + ' km from ' + s.nearest_on_net.node_id : ''
+  return plural(s.deals, 'deal') + near
+}
+
+function UnmetPanel({ t, phone, f, set, sites, systems }: {
+  t: T; phone: boolean; f: Filters; set: (p: Partial<Filters>) => void; sites: TargetSite[]; systems: CableSystem[]
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const { data, error, loading } = useFetch<UnmetView>(() => api.getUnmet(query(f, {}, true)),
+    [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join()])
+  const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
+  const kind: 'gbps' | 'fp' = f.unit === 'fp' ? 'fp' : 'gbps'
+  const fmtAmt = (v: Partial<Record<DemandMetric, number>>) => fmtTotal(v, f.unit === 'separate' ? 'separate' : f.unit)
+  const siteName = Object.fromEntries(sites.map(s => [s.id, s.name]))
+  const sysName = Object.fromEntries(systems.map(s => [s.id, s.name]))
+
+  const reasonSeries = useMemo(() => (data ? reasonSeriesOf(t, data, f.mode, metric, f.includeWon) : []), [data, t, f.mode, metric, f.includeWon])
+
+  if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
+  if (!data) return <Message t={t}>{loading ? 'Loading…' : 'No data.'}</Message>
+  const totalOf = (r: string) => data.by_reason[r]?.total
+  const sum = (m: DemandMetric) => Object.values(data.by_reason).reduce((s, x) => s + x.total[m], 0)
+  const unmetShare = sum(metric) > 0 ? (sum(metric) - (totalOf('serviceable')?.[metric] ?? 0)) / sum(metric) : 0
+  const topSites = showAll ? data.target_sites : data.target_sites.slice(0, 5)
+  const maxSite = Math.max(...data.target_sites.map(s => s.values[metric]), 1e-9)
+  const maxCable = Math.max(...data.target_cables.map(s => s.values[metric]), 1e-9)
+  const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter(x => x !== id) : [...list, id])
+  const whatIf = f.assumeSites.length > 0 || f.assumeCables.length > 0
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {whatIf && (
+        <div role="status" style={{ padding: '8px 12px', borderRadius: 8, border: `1px solid ${t.orange}77`, background: t.orange + '14', fontSize: 12, color: t.text }}>
+          What-if: assuming {[...f.assumeSites.map(s => siteName[s] ?? s), ...f.assumeCables.map(c => sysName[c] ?? c)].join(', ')} — {' '}
+          {data.baseline_by_reason ? `unmet was ${fmtAmt(Object.fromEntries((['gbps', 'fp', 'eq_gbps', 'eq_fp', 'unconv_gbps', 'unconv_fp'] as DemandMetric[]).map(m => [m, Object.entries(data.baseline_by_reason!).filter(([k]) => k !== 'serviceable').reduce((s, [, v]) => s + v.total[m], 0)])))}` : ''}.
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
+        {REASON_ORDER.map(r => {
+          const base = data.baseline_by_reason?.[r]?.total
+          return (
+            <div key={r} style={{ padding: 10, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard, borderLeft: `4px solid ${reasonColor(t, r)}` }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{REASON_LABEL[r]}</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{totalOf(r) ? fmtAmt(totalOf(r)!) : '—'}</div>
+              {base && <div style={{ fontSize: 11, color: t.textFaint }}>was {fmtAmt(base)}</div>}
+              <div style={{ fontSize: 11, color: t.textFaint }}>{data.by_reason[r]?.deals ?? 0} deal{(data.by_reason[r]?.deals ?? 0) === 1 ? '' : 's'}</div>
+            </div>
+          )
+        })}
+      </div>
+      <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
+        <StackedBars title={`Demand by whether we can serve it · ${Math.round(unmetShare * 100)}% is unmet`} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (f.unit === 'fp' ? ', as fibre pairs' : ', as capacity')}
+          quarters={data.quarters} series={reasonSeries} format={fmtKind(kind)} />
+      </div>
+      <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
+        <Ranking t={t} title="Top Target Sites" hint="Places we are not present. Tick to ask: what if we popped out here?" empty="No demand is waiting on a Target Site.">
+          {topSites.map(s => (
+            <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 6, borderBottom: `1px solid ${t.border}` }}>
+              <input type="checkbox" aria-label={`Assume we are present at ${s.label}`} checked={f.assumeSites.includes(s.id)} onChange={() => set({ assumeSites: toggle(f.assumeSites, s.id) })} style={{ marginLeft: 8 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <RankBar t={t} label={s.label} value={fmtAmt(s.values)} share={s.values[metric] / maxSite} color={reasonColor(t, 'no_presence')}
+                  sub={siteSub(s)} />
+              </div>
+            </div>
+          ))}
+          {data.target_sites.length > 5 && (
+            <button type="button" onClick={() => setShowAll(!showAll)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, padding: '6px 10px', cursor: 'pointer' }}>
+              {showAll ? 'Show top 5' : `Show all ${data.target_sites.length}`}
+            </button>
+          )}
+        </Ranking>
+        <Ranking t={t} title="Target Cables wanted" hint="Cables we hold no rights on. Tick to ask: what if we leased it?" empty="No demand is waiting on a Target Cable.">
+          {data.target_cables.map(c => (
+            <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, borderBottom: `1px solid ${t.border}` }}>
+              <input type="checkbox" aria-label={`Assume we lease ${c.label}`} checked={f.assumeCables.includes(c.id)} onChange={() => set({ assumeCables: toggle(f.assumeCables, c.id) })} style={{ marginLeft: 8 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <RankBar t={t} label={c.label} value={fmtAmt(c.values)} share={c.values[metric] / maxCable} color={reasonColor(t, 'not_on_system')}
+                  sub={`${c.deals} deal${c.deals === 1 ? '' : 's'}`} />
+              </div>
+            </div>
+          ))}
+        </Ranking>
+      </div>
+      <Ranking t={t} title="Owned but full" hint="Segments where cumulative demand passes Free capacity — the augmentation list." empty="No segment is over its Free capacity in this window.">
+        {data.full_segments.slice(0, 15).map(s => (
+          <div key={s.segment_id} style={{ display: 'flex', gap: 10, padding: '7px 10px', borderBottom: `1px solid ${t.border}`, alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <span style={{ flex: 1, minWidth: 180, fontSize: 12.5, fontWeight: 600, color: t.text }}>{s.label}</span>
+            <span style={{ fontSize: 11.5, color: t.textMuted }}>Free {fmtGbps(s.free_gbps ?? 0)}</span>
+            <span style={{ fontSize: 11.5, color: t.red, fontWeight: 700 }}>full from {s.first_full}</span>
+            <b style={{ fontSize: 12.5, color: t.text }}>+{fmtGbps(s.max_excess_gbps)} needed</b>
+          </div>
+        ))}
+      </Ranking>
+    </div>
+  )
+}
+
+function Ranking({ t, title, hint, empty, children }: { t: T; title: string; hint: string; empty: string; children: React.ReactNode }) {
+  const has = Array.isArray(children) ? children.some(Boolean) && (children as unknown[]).flat().length > 0 : !!children
+  return (
+    <section style={{ flex: 1, minWidth: 0, width: '100%', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
+      <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}` }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: t.text }}>{title}</div>
+        <div style={{ fontSize: 11, color: t.textFaint }}>{hint}</div>
+      </div>
+      {has ? children : <Message t={t}>{empty}</Message>}
+    </section>
+  )
+}
+
+// ── Map ──────────────────────────────────────────────────────────────────────
+
+function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNode[]; segments: CableSegment[] }) {
+  const base = useCallback(() => Promise.all([
+    api.getDemand(query(f, { group_by: 'segment', limit: 2000 })),
+    api.getDemand(query(f, { group_by: 'site', limit: 500 })),
+  ]), [f])
+  const { data, error } = useFetch(base, [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
+  if (!data) return <Message t={t}>Loading…</Message>
+  if (data[0].groups.length === 0) return <Message t={t}>No routed demand to draw yet.</Message>
+  return <DemandMap view={data[0]} sites={data[1]} nodes={nodes} segments={segments} unit={f.unit === 'fp' ? 'fp' : 'gbps'} />
+}
+
+// ── Price ────────────────────────────────────────────────────────────────────
+
+function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: string; seesAll: boolean }) {
+  const [groupBy, setGroupBy] = useState<DemandGrouping>('city_pair')
+  const [key, setKey] = useState('')
+  const [unit, setUnit] = useState<'gbps' | 'fp' | 'lit' | 'fibre'>('gbps')
+  const [basis, setBasis] = useState<'monthly' | 'one_off'>('monthly')
+  const [quarter, setQuarter] = useState('')
+  const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  const options = routes.data?.groups ?? []
+  const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options, unit)
+  const curve = useFetch<PriceCurve>(chosen ? () => api.getPriceCurve(query(f, { group_by: groupBy, key: chosen, unit, basis, quarter })) : null,
+    [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  const unitIsFp = unit === 'fp' || unit === 'fibre'
+  const fmtQty = (v: number) => (unitIsFp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
+  const per = unit === 'lit' || unit === 'gbps' ? 'per Gbps' : 'per fibre pair'
+  const fmtP = (v: number) => fmtMoney(v, currency)
+  const points = (curve.data?.points ?? []).map(p => ({
+    price: p.price, quantity: p.quantity, cumulative: p.cumulative, color: bandColor(t, p.band),
+    label: p.label, detail: p.lines, bandLabel: BAND_LABEL[p.band],
+  }))
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ fontSize: 12, color: t.textMuted }}>
+        How much demand is willing to pay what on one route, against the Free capacity we have there. Each block is a deal: as wide as its weighted quantity, as tall as the
+        target (or win) price the customer gave. Highest price first — where our Free capacity line cuts the stairs is the price that clears it.
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <select aria-label="Route type" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setKey('') }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          {(['city_pair', 'country_pair', 'segment', 'system', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+        </select>
+        <select aria-label="Route" value={chosen} onChange={e => setKey(e.target.value)} style={{ ...inputStyle(t), flex: '1 1 240px' }}>
+          {options.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+        </select>
+        <select aria-label="Price per" value={unit} onChange={e => setUnit(e.target.value as typeof unit)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          <option value="gbps">All, per Gbps</option><option value="fp">All, per fibre pair</option><option value="lit">Lit only, per Gbps</option><option value="fibre">Fibre / spectrum only, per FP</option>
+        </select>
+        <select aria-label="Price basis" value={basis} onChange={e => setBasis(e.target.value as typeof basis)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          <option value="monthly">Monthly prices (lease)</option><option value="one_off">One-off prices (IRU)</option>
+        </select>
+        <select aria-label="Up to quarter" value={quarter} onChange={e => setQuarter(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          <option value="">All quarters</option>{quarterOptions(16).map(q => <option key={q} value={q}>Up to {q}</option>)}
+        </select>
+      </div>
+      {curve.error && <Message t={t} tone={t.red}>⚠ {curve.error}</Message>}
+      {!chosen && <Message t={t}>No demand on any route yet.</Message>}
+      {curve.data && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: t.text }}>{curve.data.label} <span style={{ fontWeight: 500, color: t.textFaint, fontSize: 12 }}>· price {per}, {basis === 'monthly' ? 'per month' : 'one-off'}, {currency}</span></div>
+          {points.length === 0
+            ? <Message t={t}>No deal on this route has a {basis === 'monthly' ? 'monthly' : 'one-off'} price in this unit. Add a customer target price on the solutions.</Message>
+            : <PriceStaircase points={points} supply={curve.data.supply} formatQty={fmtQty} formatPrice={fmtP} />}
+          <Legend t={t} items={(['firm', 'likely', 'speculative', 'won'] as DemandBand[]).filter(b => points.some(p => p.bandLabel === BAND_LABEL[b])).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b) }))} />
+          <PriceNotes t={t} unpriced={curve.data.unpriced.count} ndaHidden={curve.data.nda_hidden} />
+          {points.length > 0 && <PriceTable t={t} points={points} per={per} fmtP={fmtP} fmtQty={fmtQty} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The route with the most demand in the price unit — a sensible first pick. */
+function richestRoute(groups: DemandGroup[], unit: 'gbps' | 'fp' | 'lit' | 'fibre'): string {
+  const fibre = unit === 'fp' || unit === 'fibre'
+  let best = groups[0]
+  for (const g of groups) {
+    if ((fibre ? g.total.fp : g.total.gbps) > (fibre ? best.total.fp : best.total.gbps)) best = g
+  }
+  return best?.key ?? ''
+}
+
+function PriceNotes({ t, unpriced, ndaHidden }: { t: T; unpriced: number; ndaHidden: number }) {
+  if (unpriced === 0 && ndaHidden === 0) return null
+  return (
+    <div style={{ fontSize: 11.5, color: t.textFaint }}>
+      {unpriced > 0 && <>{plural(unpriced, 'deal')} on this route {unpriced === 1 ? 'has' : 'have'} no price in this unit. </>}
+      {ndaHidden > 0 && <>{plural(ndaHidden, 'NDA deal')} not shown (price is deal detail).</>}
+    </div>
+  )
+}
+
+interface TablePoint { price: number; quantity: number; cumulative: number; label: string; detail: string; bandLabel: string }
+
+function PriceTable({ t, points, per, fmtP, fmtQty }: {
+  t: T; points: TablePoint[]; per: string; fmtP: (v: number) => string; fmtQty: (v: number) => string
+}) {
+  const cell: React.CSSProperties = { padding: '3px 8px', borderBottom: '1px solid ' + t.border }
+  const heads = ['Deal', 'Confidence', 'Price ' + per, 'Quantity', 'Cumulative']
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse', fontSize: 11.5, color: t.text, minWidth: 420, width: '100%' }}>
+        <thead><tr>{heads.map((h, i) => <th key={h} style={{ ...cell, textAlign: i > 1 ? 'right' : 'left', color: t.textFaint }}>{h}</th>)}</tr></thead>
+        <tbody>{points.map((p, i) => (
+          <tr key={i}>
+            <td style={cell}>{p.label}<div style={{ color: t.textFaint }}>{p.detail}</div></td>
+            <td style={cell}>{p.bandLabel}</td>
+            <td style={{ ...cell, textAlign: 'right' }}>{fmtP(p.price)}</td>
+            <td style={{ ...cell, textAlign: 'right' }}>{fmtQty(p.quantity)}</td>
+            <td style={{ ...cell, textAlign: 'right' }}>{fmtQty(p.cumulative)}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}

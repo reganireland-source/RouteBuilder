@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -544,6 +544,57 @@ export const api = {
   createTargetSite:        (body: TargetSiteInput) => post<TargetSite & TargetSiteCheck>('/api/forecast/target-sites', body),
   updateTargetSite:        (id: string, body: TargetSiteInput) => put<TargetSite>(`/api/forecast/target-sites/${enc(id)}`, body),
   deleteTargetSite:        (id: string) => del(`/api/forecast/target-sites/${enc(id)}`),
+  promoteTargetSite:       (id: string, nodeId: string) => post<TargetSite>(`/api/forecast/target-sites/${enc(id)}/promote`, { node_id: nodeId }),
+  promoteTargetCable:      (body: { system_id?: string | null; segment_ids?: string[]; ownership?: string }) => post<{ promoted: string[] }>('/api/forecast/target-cables/promote', body),
+  // Phase 2 (backend app/api/forecast_crm.py)
+  getForecastSettings:     () => get<ForecastSettings>('/api/forecast/settings'),
+  saveForecastSettings:    (body: ForecastSettings) => put<ForecastSettings>('/api/forecast/settings', body),
+  validateCrmImport:       (file: File) => uploadFile<ImportPreview>('/api/forecast/import/validate', file),
+  applyCrmImport:          (file: File, merges: Record<string, string>) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('merges', JSON.stringify(merges))
+    return uploadForm<ImportBatch>('/api/forecast/import/apply', form)
+  },
+  getImportHistory:        () => get<ImportBatch[]>('/api/forecast/import/history'),
+  verifyForecastSolutions: (id: string, solutionIds: string[] = []) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/verify`, { solution_ids: solutionIds }),
+  autoEnrichOpportunity:   (id: string) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/auto-enrich`, {}),
+  autoEnrichAll:           (ids: string[] = []) => post<Record<string, number>>('/api/forecast/auto-enrich', { ids }),
+  mergePreOpportunity:     (preId: string, crmId: string) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(preId)}/merge`, { crm_opportunity: crmId }),
+  wizardProposals:         (id: string) => post<{ proposals: WizardProposal[] }>(`/api/forecast/wizard/${enc(id)}`, {}),
+  wizardApply:             (id: string, proposals: unknown[]) => post<ForecastOpportunity>(`/api/forecast/wizard/${enc(id)}/apply`, { proposals }),
+  getAliasRules:           () => get<AliasRule[]>('/api/forecast/alias-rules'),
+  createAliasRule:         (body: { pattern: string; kind: AliasRule['kind']; endpoint?: ForecastEndpoint | null; system_id?: string | null }) => post<AliasRule>('/api/forecast/alias-rules', body),
+  deleteAliasRule:         (id: string) => del(`/api/forecast/alias-rules/${enc(id)}`),
+  // Phase 3 (backend app/api/forecast_analytics.py) — `query` is a prepared query string
+  getDemand:               (query: string) => get<DemandView>(`/api/forecast/demand?${query}`),
+  getDrilldown:            (query: string) => get<Drilldown>(`/api/forecast/demand/drilldown?${query}`),
+  getUnmet:                (query: string) => get<UnmetView>(`/api/forecast/unmet?${query}`),
+  getPriceCurve:           (query: string) => get<PriceCurve>(`/api/forecast/price-curve?${query}`),
+  getForecastAudit:        (entityId?: string) => get<ForecastAuditEvent[]>('/api/forecast/audit' + (entityId ? '?entity_id=' + enc(entityId) : '')),
+  // Phase 4 (backend app/api/forecast_groups.py)
+  getLinkedGroups:         () => get<LinkedGroupView[]>('/api/forecast/linked-groups'),
+  createLinkedGroup:       (body: LinkedGroupInput) => post<LinkedGroupView>('/api/forecast/linked-groups', body),
+  updateLinkedGroup:       (id: string, body: LinkedGroupInput) => put<LinkedGroupView>(`/api/forecast/linked-groups/${enc(id)}`, body),
+  setLinkedShares:         (id: string, items: { opportunity_id: string; solution_id: string; channel_share: number; duplicates_solution?: string | null }[]) => put<LinkedGroupView>(`/api/forecast/linked-groups/${enc(id)}/shares`, { items }),
+  deleteLinkedGroup:       (id: string) => del(`/api/forecast/linked-groups/${enc(id)}`),
+  getSampleData:           () => get<SampleDataStatus>('/api/forecast/sample-data'),
+  loadSampleData:          (reset: boolean) => post<SampleDataStatus['job']>(`/api/forecast/sample-data${reset ? '?reset=true' : ''}`, {}),
+  removeSampleData:        () => delJson<Record<string, number>>('/api/forecast/sample-data'),
+  /** The simulated weekly CRM export as a file the browser saves. */
+  downloadSampleSnapshot:  async (week: 1 | 2) => {
+    const res = await fetch(`${BASE_URL}/api/forecast/sample-data/crm-snapshot?week=${week}`, { headers: authHeaders() })
+    if (!res.ok) throw new Error(`${res.status}`)
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `sample-crm-snapshot-week${week}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  },
+  getForecastRoles:        () => get<ForecastRoleRecord[]>('/api/forecast/roles'),
+  setForecastRoles:        (user: string, roles: ForecastRoleRecord['roles']) => put<ForecastRoleRecord>(`/api/forecast/roles/${enc(user)}`, { user, roles }),
+  deleteForecastRoles:     (user: string) => del(`/api/forecast/roles/${enc(user)}`),
 
   // Feature Requests
   getFeatureRequests:    ()                                                         => get<FeatureRequest[]>('/api/feature-requests'),

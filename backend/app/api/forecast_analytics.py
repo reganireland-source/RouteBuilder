@@ -105,6 +105,8 @@ def _records(f: Filters, group_by: str, net: demand.Network, svcs) -> list:
 def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
     out = {k: v for k, v in g.items() if k not in ("new", "cumulative")}
     out["series"] = {"new": g["new"], "cumulative": g["cumulative"]}
+    if group_by == "system":
+        out["design_t"] = net.system_design_t(g["key"])
     if group_by == "site" and g["key"].startswith("site:"):
         site = net.sites.get(g["key"][5:])
         if site:
@@ -289,6 +291,32 @@ def _unit_price(s: demand.Service, unit: str, design_t: Optional[float]) -> tupl
     return (per_gbps, "gbps") if lit else (per_fp, "fp")
 
 
+def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str) -> Optional[float]:
+    """Free capacity on the route, in the curve's unit: a segment's own; a
+    system's tightest segment; for city / country pairs the best routed
+    option's bottleneck (what we could actually carry end to end)."""
+    to_unit = lambda free_g, d: free_g if unit in ("gbps", "lit") else (free_g / (d * 1000) if d else None)  # noqa: E731
+    if group_by == "segment":
+        cap = net.capacity.get(key)
+        return to_unit(cap.available_capacity_t * 1000, net.design_t(key)) if cap else None
+    if group_by == "system":
+        frees = [(net.capacity[sid].available_capacity_t * 1000, net.design_t(sid))
+                 for sid, seg in net.segments.items() if seg.system_id == key and sid in net.capacity]
+        if not frees:
+            return None
+        free, d = min(frees, key=lambda x: x[0])
+        return to_unit(free, d)
+    best = None
+    for r in recs:
+        path = next((segs for role, segs in r.svc.paths if role == "primary"), [])
+        frees = [net.capacity[sid].available_capacity_t * 1000 for sid, _, _ in path if sid in net.capacity]
+        if path and len(frees) == len(path):
+            val = to_unit(min(frees), r.design_t)
+            if val is not None and (best is None or val > best):
+                best = val
+    return best
+
+
 @router.get("/price-curve")
 def price_curve(request: Request, group_by: Grouping = "city_pair", key: str = Query(...),
                 quarter: Optional[str] = None, unit: Literal["gbps", "fp", "lit", "fibre"] = "gbps",
@@ -307,27 +335,29 @@ def price_curve(request: Request, group_by: Grouping = "city_pair", key: str = Q
         qi = demand.q_index(quarter)
         recs = [r for r in recs if demand.q_index(r.svc.quarter) <= qi]
     points, unpriced, hidden = [], {"count": 0, "eq_gbps": 0.0}, 0
-    seen: set = set()
+    # One point per solution: a solution's options are alternatives, so their
+    # weighted quantities add up to the solution's demand on this route.
+    by_solution: dict = {}
     for r in recs:
-        sid = (r.svc.opp.id, r.svc.solution_id, r.svc.option_id)
-        if sid in seen:
-            continue                   # a service on several segments of this group counts once
-        seen.add(sid)
+        by_solution.setdefault((r.svc.opp.id, r.svc.solution_id), {})[r.svc.option_id] = r
+    for options in by_solution.values():
+        rs = list(options.values())
+        r = rs[0]
         if r.svc.sol.price_basis != basis:
             continue
         if unit in ("lit", "fibre") and (r.svc.sol.service_type == "lit") != (unit == "lit"):
             continue
         price, metric = _unit_price(r.svc, {"lit": "lit", "fibre": "fibre"}.get(unit, unit), r.design_t)
-        vals = r.values()
+        vals = [x.values() for x in rs]
         if price is None:
             unpriced["count"] += 1
-            unpriced["eq_gbps"] += vals["eq_gbps"]
+            unpriced["eq_gbps"] += sum(v["eq_gbps"] for v in vals)
             continue
         p = r.svc.opp
         if p.nda and not f.viewer.sees_nda:
             hidden += 1
             continue                   # an NDA deal's price is deal detail (BR-09)
-        qty = vals[metric]
+        qty = sum(v[metric] for v in vals)
         label = (p.name if logic.can_view(p, f.viewer) else "Other deal")
         points.append({"price": price, "quantity": qty, "band": r.svc.band, "label": label,
                        "lines": r.svc.summary_text, "status": p.status,
@@ -337,19 +367,7 @@ def price_curve(request: Request, group_by: Grouping = "city_pair", key: str = Q
     for pt in points:
         running += pt["quantity"]
         pt["cumulative"] = running
-    supply = None
-    if group_by == "segment":
-        cap = net.capacity.get(key)
-        d = net.design_t(key)
-        if cap:
-            free = cap.available_capacity_t * 1000
-            supply = free if unit in ("gbps", "lit") else (free / (d * 1000) if d else None)
-    elif group_by == "system":
-        frees = [(net.capacity[sid].available_capacity_t * 1000, net.design_t(sid))
-                 for sid, seg in net.segments.items() if seg.system_id == key and sid in net.capacity]
-        if frees:
-            free, d = min(frees, key=lambda x: x[0])
-            supply = free if unit in ("gbps", "lit") else (free / (d * 1000) if d else None)
+    supply = _supply(group_by, key, net, recs, unit)
     label = recs[0].label if recs else key
     return {"group_by": group_by, "key": key, "label": label, "unit": unit, "basis": basis,
             "currency": settings.currency, "points": points, "unpriced": unpriced, "nda_hidden": hidden,

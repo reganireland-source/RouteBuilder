@@ -14,8 +14,8 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.2 |
-| Status | **Phase 1 built** (foundations); Phases 2–4 designed |
+| Version | 0.3 |
+| Status | **Phases 1–4 built** in the POC; money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
 | POC codebase | `reganireland-source/RouteBuilder` (FastAPI backend, React + TypeScript frontend) |
@@ -25,10 +25,12 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 1 — Foundations | Data model, manual and pre-opportunity entry, Target Sites, Target Cables, personas, NDA redaction | **Built** (v0.2) — see §17 |
-| 2 — Import and wizard | Weekly CRM snapshot import, enrichment queue, Enrichment Wizard, alias rules, pre-opp ↔ CRM linking | Not started |
-| 3 — Analytics | Demand lines, time-series views, unmet demand, Top 5 Target Sites, demand map, drill-down | Not started |
-| 4 — Linked deals | Linked Groups with channel shares, pop-out and buy-capacity what-if views | Not started |
-| Later | Money (price per route × weighted demand), direct Salesforce integration | Not planned yet |
+| 2 — Import and wizard | Weekly CRM snapshot import, enrichment levels, Enrichment Wizard, alias rules, pre-opp ↔ CRM merge | **Built** (v0.3) — see §18 |
+| 3 — Analytics | Demand lines, time-series views, unmet demand, Top Target Sites, demand map, drill-down, price curve | **Built** (v0.3) — see §19 |
+| 4 — Linked deals | Linked Groups with channel shares, what-if (pop out / lease a cable) views | **Built** (v0.3) — see §20 |
+| Units | Lit capacity, dark fibre and spectrum as demand; design capacity per fibre pair | **Built** (v0.3) — see §21 |
+| Sample data | Simulated customers and deals, loadable and removable in one click | **Built** (v0.3) — see §22 |
+| Later | Revenue and business cases (price × demand, beyond the price curve), direct Salesforce integration | Not planned yet |
 
 Each section below is tagged **[Designed]**, **[Built]** or **[Changed in build]**. A
 rebuild should treat **[Built]** sections as the reference behaviour and the POC code
@@ -39,6 +41,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.3 | 2026-12-02 | Phases 2–4 built, plus lit / dark fibre / spectrum units, design capacity per FP, customer target / win price and price curves, enrichment levels (unenriched, auto low, auto high, verified), the commit-status CRM field, simulated demand data. New §18–§23; BR-18–BR-25. Supersedes the provisional CRM file (§11) and the 'unenriched deals count at city-pair level' rule BR-16. |
 | 0.2 | 2026-12-02 | Phase 1 built. §3, §8–§10, §12, §14 updated to as-built; ALG-06 and ALG-08 refined during the build; new §17 (as-built notes, code map, POC limitations). |
 
 ### 0.3 How to use this document with GitHub Copilot
@@ -148,7 +151,7 @@ Target Sites are kept as tombstones so codes are never reused. In-app role recor
 | BR-13 | A City end point is a valid, complete end point. Its route terminates at a cable landing station in that city; metro tail demand is out of scope and not flagged. |
 | BR-14 | Won deals are reported as won. They do not change capacity, Reserved or Used. |
 | BR-15 | Changes to probability overrides, shares, paths, NDA status and links are audit-logged (who, when, before, after). |
-| BR-16 | Unenriched opportunities still contribute demand at city-pair level where both end points can be recognised. |
+| BR-16 | ~~Unenriched opportunities still contribute demand at city-pair level.~~ **Superseded by BR-18:** unenriched and low-confidence readings do not count. |
 | BR-17 | When a pre-opportunity and a CRM opportunity are linked, only one counts in the forecast, and the pre-opportunity's notes and enrichment carry over. |
 
 ## 5. User journeys [Designed]
@@ -598,3 +601,211 @@ full-screen workspace (`frontend/src/components/forecast/`):
 3. **Audit log** is append-only in a JSONB table without a viewing screen.
 4. Saving an opportunity rewrites the whole Project document (as the Projects API
    always has); the rebuild should use row-level child tables for solutions/options.
+
+---
+
+# Part C — Phases 2–4, units and sample data (v0.3)
+
+## 18. Phase 2 as built — CRM import, enrichment levels, wizard [Built]
+
+### 18.1 Enrichment levels (new business rules)
+The goal is for **every opportunity to be verified by a solution architect**. Until
+then it carries one of four levels, and only the last two count in the forecast.
+
+| Level | Meaning | Counts |
+|---|---|---|
+| `unenriched` | No solutions yet | No |
+| `auto_low` | Read automatically from CRM text, but not sure | No |
+| `auto_high` | Read automatically, both end points matched exactly (or by a taught alias) and the unit/size was stated | **Yes** |
+| `verified` | Entered by a person, confirmed in the Enrichment Wizard, or verified with the Verify button | **Yes** |
+
+An opportunity's level is its weakest solution's level. Stored per solution
+(`ForecastSolution.enrichment`, `auto_confidence`, `auto_source`, `verified_by`, `verified_at`).
+
+| ID | Rule |
+|---|---|
+| BR-18 | Only `verified` and `auto_high` solutions contribute demand to any total, chart or ranking. Coverage (deals and demand per level, verified share) is returned with every demand view so the gap is always visible. |
+| BR-19 | CRM import auto-enriches new, reappeared and re-worded (name, description, line items changed) opportunities that have no verified solution. A deal with **any** verified solution is never touched by auto-enrichment. Re-running replaces only that deal's earlier automatic solutions. |
+| BR-20 | A solution becomes `verified` only by a person: adding it manually, confirming it in the Enrichment Wizard (which replaces automatic readings), or pressing Verify. Verify is refused (422) while a lit solution has no bandwidth or either end point is missing. Editing an automatic solution does not verify it. |
+| BR-17 (extended) | Merging a pre-opportunity into its CRM opportunity: the pre-opportunity's solutions, circuit options, notes, solution architect, override and NDA flag carry over; the pre-opportunity gets `status = merged`, `merged_into`, and no longer lists or counts. |
+
+**High-confidence rule (code: `backend/app/forecast/auto_enrich.py` → `classify`):**
+`auto_high` iff A-end and Z-end confidence ∈ {exact, alias} **and** service type
+and size confidence are both `exact`. Everything else with at least one solution is `auto_low`.
+
+### 18.2 CRM import
+Salesforce-style flat file, CSV (UTF-8 with or without BOM; `,` `;` or tab) or XLSX
+(first sheet). A full snapshot keyed by opportunity ID; several rows with the same ID
+are line items of one opportunity. Code: `backend/app/forecast/crm_import.py`,
+`backend/app/api/forecast_crm.py`.
+
+| Field | Accepted column names (case/punctuation ignored; more can be added in Settings → CRM columns) |
+|---|---|
+| Opportunity ID (required) | Opportunity ID, Opp ID, Opportunity Number, 18 Digit Opportunity ID, Id, CRM ID |
+| Name | Opportunity Name, Opportunity, Name, Deal Name |
+| Customer | Account Name, Account, Customer |
+| Owner / architect | Opportunity Owner (Email), Owner, Account Manager / Solution Architect, SA, Presales |
+| Stage | Stage, Opportunity Stage, Sales Stage |
+| Commit status | Forecast Category (Name), Commit Status, Forecast Status |
+| Description | Opportunity Description, Description, Summary |
+| Probability | Probability, Probability (%), Prob (0–100 or 0–1) |
+| Close date | Close Date, Expected Close Date, Close Quarter, Fiscal Period (any common date format or `2027-Q3` / `Q3 2027` / `Q3 FY27`) |
+| NDA | NDA, Under NDA, Confidential (Yes/True/1/X) — an import can set NDA, never clear it |
+| RouteBuilder ID | RouteBuilder ID, Pre-opportunity ID (explicit merge key) |
+| Line items | Product, Bandwidth, Quantity, A-End, Z-End, Path / Route, Term, RFS / Required Date, Target Price |
+
+Unmapped columns are kept in `crm_fields` for reference. Stages containing one of
+`won_stages` / `lost_stages` (Settings) become `won` / `lost`.
+
+Flow: **Validate** (no writes) returns column mapping, new / changed (field-level diffs)
+/ unchanged / absent / reappeared, and likely pre-opportunity matches; **Apply** then
+writes. CRM-owned fields only are updated (BR-02): name, description, customer, owner,
+solution architect (never cleared by a blank column), stage, commit status, probability,
+close quarter, status, raw columns and line items. Matches: explicit (file carries the
+RouteBuilder ID, or the pre-opportunity records the CRM ID) are merged unless unticked;
+name/customer similarity ≥ 0.75 is only a suggestion, merged only when ticked.
+Absent = status `absent`, history and enrichment kept (BR-03).
+
+### 18.3 Enrichment Wizard (ALG-09 as built)
+Rule-based; no LLM or external service. `backend/app/forecast/wizard.py`.
+1. Fold case/accents, split into words.
+2. **Alias rules first** (kinds: end point, cable system, ignore) — taught from the wizard ("Remember that 'SG3' means this") or Settings.
+3. Gazetteer, longest phrase first: node ids and names, Target Site ids/names/facilities, node cities, city abbreviations (SG, HKG, TYO, LAX, SYD …); then fuzzy (difflib ≥ 0.85) city names. Cities outrank a node of the same name.
+4. Units: lit (`2 x 100G`, `100GE x 4`, `1T`, `500M`); dark fibre (`dark fibre`, `2 FP`, `fibre pair`); spectrum (`quarter/half/third/three-quarter spectrum`, `1/2`, `N GHz` as a share of 4800 GHz C-band); protection words; IRU / lease; term; RFS date; target price.
+5. End points pair in reading order. Sources: CRM line items first (one proposal per line), else name + description + CRM columns + notes.
+6. Route search per proposal (protected = diverse pair), up to three options, cached per end-point pair.
+7. Each field carries a confidence (alias / exact / fuzzy / guessed / missing). The UI never saves without confirmation (wizard apply = verified).
+
+### 18.4 API (Phase 2) — all under `/api/forecast`
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET/PUT | `/settings` | all read / Forecasting write | Bands, horizon, currency, CRM columns, won/lost stages, auto-enrich routes |
+| POST | `/import/validate` · `/import/apply` | Forecasting, InfraDev | Multipart file (+ `merges` JSON on apply) |
+| GET | `/import/history` | same | Applied batches |
+| POST | `/opportunities/{id}/merge` | editors | Merge a pre-opportunity into a CRM opportunity |
+| POST | `/opportunities/{id}/verify` | editors | Verify all or listed solutions |
+| POST | `/opportunities/{id}/auto-enrich` · `/auto-enrich` | editors / Forecasting | Re-read one / every unverified deal |
+| POST | `/wizard/{id}` · `/wizard/{id}/apply` | editors | Proposals with route options; apply creates **verified** solutions, replacing automatic ones |
+| GET/POST/DELETE | `/alias-rules[/{id}]` | all / creator or Forecasting | Taught wording |
+
+## 19. Phase 3 as built — analytics [Built]
+
+Code: `backend/app/forecast/demand.py` (pure functions), `backend/app/api/forecast_analytics.py`;
+UI `frontend/src/components/forecast/AnalyticsTab.tsx`, `charts.tsx`, `DemandMap.tsx`.
+
+### 19.1 Demand lines (ALG-02/05 as built)
+A **service** is one circuit option of one counted solution (BR-18) with its weighted demand
+(ALG-01) in both units, its quarter (`rfs_quarter`, else close quarter, else now), confidence band
+(`firm` ≥ 75%, `likely` ≥ 40%, else `speculative`, from P(opportunity) × P(solution); `won` for won deals),
+primary path and — for protected solutions — protect path. A solution with no options is one unrouted service.
+
+Groupings: `system` (once per path per system), `segment` (full demand on every segment of every path),
+`city_pair`, `country_pair`, `site`, `reason`, `customer` (once per service). Series are cumulative
+(running sum, with demand that started before the window carried in) and new-per-quarter; verified:
+cumulative = running sum of new.
+
+**Reason (serviceability), per service:** an end at an unpromoted Target Site → `no_presence`;
+a path over a Target Cable segment → `not_on_system`; no options → `unrouted`; else `serviceable`.
+Separately, per segment and quarter, cumulative demand (as capacity, excluding won) above the segment's
+Free capacity is "owned but full" (`excess_gbps`; `first_full` quarter).
+**What-if:** `assume_sites` treats those Target Sites as popped out, `assume_cables` (system or segment ids)
+treats those Target Cables as leased; the response also returns the baseline for comparison.
+
+### 19.2 Endpoints
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/demand` | `group_by`, `from`, `to`, `bands`, `include_won`, `service_type`, `commercial`, `source`, `assume_*`; returns groups with series, totals, coverage, overall |
+| GET | `/demand/drilldown` | Top contributing opportunities for one group and quarter; NDA deals shown as "NDA deal · quantities"; deals the viewer may not see roll into `others` |
+| GET | `/unmet` | By-reason series; Target Site and Target Cable rankings; owned-but-full segments; what-if |
+| GET | `/price-curve` | See §21.3 |
+| POST | `/target-sites/{id}/promote` | Site → existing PoP (Forecasting/InfraDev). Demand at the site resolves to the PoP from then on (BR-24) |
+| POST | `/target-cables/promote` | Target Cable segments → a commercial tier (Forecasting). Saved paths keep their segment ids, so history follows |
+| GET | `/audit` | Change history (BR-15); NDA deals' events hidden without InfraDev NDA |
+
+Totals include NDA quantities for everyone (BR-09). `customer` grouping and the audit log are Forecasting/InfraDev only.
+
+### 19.3 Views (frontend)
+**Demand** (ranked list + stacked-by-confidence quarters chart; click a quarter for the top 10 deals; segment free-capacity
+line and FULL flag), **Unmet demand** (reason cards and chart, Top Target Sites and Target Cables with what-if tickboxes,
+owned-but-full list), **Map** (segment thickness = demand, colour = headroom against Free, Target Site circles, quarter
+slider; lines follow segment ocean waypoints and unwrap at the antimeridian), **Price** (§21.3). Every chart has a hover
+tooltip and "Show as table". Filters: units, cumulative / new, quarter range, service type, lease / IRU, bands, include won.
+Chart colours follow the validated data-viz palette (ordinal blue for confidence bands; first four categorical slots for reasons).
+
+## 20. Phase 4 as built — linked deals [Built]
+Code: `backend/app/api/forecast_groups.py`, `frontend/.../LinkedTab.tsx`. Forecasting / InfraDev only; NDA members need InfraDev NDA.
+- `LinkedGroup{id, name, members[{opportunity_id, role direct|indirect, partner}]}`; a deal is in at most one group (`Project.linked_group_id`).
+- Linking: exactly one direct deal. Indirect solutions default to `channel_share = 0` and `duplicates_solution = "<deal id>/<solution id>"` of the direct solution with the same city pair and service type (or the direct deal's only solution) — **100/0/0**. Shares can be changed (e.g. 60/40).
+- **ALG-04 / BR-08 as built:** for each need — the direct solution, plus every solution whose `duplicates_solution` points at it — `Σ channel_share ≤ 1 + 1e-9`; saves that break it return 422. Weighted demand multiplies `channel_share` (ALG-01), so a linked RFP bid four ways counts once. Dissolving a group resets every member to standalone at 100%.
+
+## 21. Units, design capacity per FP, prices [Built]
+
+### 21.1 Service types (BR-21)
+`ForecastSolution.service_type`: **`lit`** (capacity: `bandwidth_gbps` per circuit), **`fibre`** (a dark fibre pair per circuit),
+**`spectrum`** (`spectrum_fraction` of a fibre pair per circuit — ⅛, ¼, ⅓, ½, ¾, 1). `quantity` multiplies each.
+Weighted demand is held in two units, **lit Gbps** and **fibre pairs (FP)**; a solution has one of them (the other is 0):
+`weighted = unit × quantity × P_opp × P_sol × option share × channel share`. Spectrum without a fraction is rejected.
+
+### 21.2 Design capacity per FP and aggregation (BR-21)
+`CableSystem.design_capacity_per_fp_t` (Tbps one fibre pair is designed to carry), overridden per segment by
+`CableSegment.design_capacity_per_fp_t`; edited in Reference Data (API fields on systems and segments).
+Every view can show demand three ways: **separate** (`1.5 FP + 2 T lit`), **all as capacity** (`eq_gbps = Gbps + FP × design × 1000`), or
+**all as fibre pairs** (`eq_fp = FP + Gbps ÷ (design × 1000)`). A system or segment group uses its own design capacity; a city/country pair
+or site uses the lowest design capacity along the option's primary path. Demand that cannot convert (no design capacity) is returned as
+`unconv_gbps` / `unconv_fp` and shown with `*`.
+
+### 21.3 Prices and the price curve (BR-22)
+Per solution: `target_price` (what the customer wants to pay), `win_price` (agreed once won), `price_basis` (`monthly` for leases/MRC or `one_off` for IRUs/NRC),
+per circuit, in `ForecastSettings.currency`. **NDA deals' prices are deal detail** (removed for viewers without InfraDev NDA).
+`GET /price-curve?group_by&key&unit&basis&quarter`: one point per **solution** on the route (its options' weighted quantities add up), price per unit
+(per Gbps or per FP; lit and fibre prices convert through design capacity), sorted highest price first with a running total — the demand curve.
+`supply` is the Free capacity in the same unit: a segment's own, a system's tightest segment, or for pairs the best routed option's bottleneck.
+The UI draws the staircase against a dashed Free-capacity line and says at which price the Free capacity is used up. The axis is cut at 4× Free capacity when one deal dwarfs the rest.
+Revenue/business cases beyond this remain future work.
+
+### 21.4 Other new fields
+`Project.crm_commit_status` (Salesforce forecast category: Commit / Best Case / Pipeline / Omitted — shown, not used in the maths), `Project.description`,
+`crm_fields`, `crm_lines`, `crm_last_seen`, `merged_into`, `linked_group_id`, status `merged`. New documents: `ForecastSettings`, `AliasRule`, `CrmImportBatch`, `LinkedGroup`
+(tables `forecast_settings`, `forecast_alias_rules`, `forecast_imports`, `forecast_linked_groups`). Customer slicing: `group_by=customer` (§19.2).
+
+## 22. Simulated demand data [Built]
+Code: `backend/app/forecast/sample_data.py`, `backend/app/api/forecast_sample.py`, Settings → "Simulated demand" (InfraDev NDA only).
+Everything is fictional (invented customers for BFSI, manufacturing, technology, carrier, OTT, hyperscaler and multinational sectors).
+`POST /forecast/sample-data` starts a **background job** (about 90 s: a route search per corridor) and the page polls `GET /forecast/sample-data`.
+It creates: 6 Target Sites (`created_by = sample-data`); a planned Target Cable (`SIM-TGT-JAVA`, Jakarta–Perth); design capacity per FP on systems with none; alias rules;
+~53 CRM opportunities imported **through the real import** from a generated week-1 snapshot (including won, lost, NDA, line-item RFP, dark fibre, spectrum, text-only, vague);
+13 manual pre-opportunities with routed options (simplex, protected, dark fibre, spectrum, Target Site and Target Cable demand, override with reason, NDA, a merge candidate);
+a linked RFP group (direct + two partner bids); simulated architects have verified about a third.
+`GET /forecast/sample-data/crm-snapshot?week=2` downloads next week's file (changed probabilities, won/lost, 3 dropped, 3 new, 1 explicit merge) to try the import diff.
+`DELETE` removes everything tagged (`sim-` ids, opportunity ids `0068s…SIM`, `SIM-` segments/systems, the sample Target Sites) and resets design capacities it set.
+Not for production: remove it before real data is loaded.
+
+## 23. As-built notes and POC limitations (v0.3)
+
+### 23.1 Code map (additions to §17.1)
+| Concern | POC location |
+|---|---|
+| Enrichment levels, auto-enrichment, route cache | `backend/app/forecast/auto_enrich.py` |
+| CRM parsing, mapping, diff, merge | `backend/app/forecast/crm_import.py` |
+| Enrichment Wizard rules | `backend/app/forecast/wizard.py` |
+| Demand lines and aggregation | `backend/app/forecast/demand.py` |
+| Linked-deal rules (ALG-04) | `backend/app/forecast/logic.py` (`channel_errors`, `match_direct_solution`) |
+| APIs | `backend/app/api/forecast_crm.py`, `forecast_analytics.py`, `forecast_groups.py`, `forecast_sample.py` |
+| UI | `frontend/src/components/forecast/` — `ForecastWorkspace`, `AnalyticsTab`, `charts`, `DemandMap`, `ImportTab`, `LinkedTab`, `SettingsTab`, `EnrichmentWizard` |
+| Tests | `backend/tests/test_forecast_phase1.py` (13), `test_forecast_phase2_4.py` (26), `test_forecast_sample_data.py` (1) |
+
+### 23.2 Test coverage added (spec §14)
+T2.1 re-import never changes enrichment · T2.2 absent / reappeared · T2.3 wizard readings, taught aliases · T2.4 pre-opportunity and CRM count once ·
+enrichment levels (only verified + high count; low and unenriched excluded; verify needs completion; never overwrite verified) ·
+T3.1 reconciliation · T3.2 cumulative = running sum of new · T3.3 drill-down totals, NDA redaction · T3.4 unmet reasons ·
+owned-but-full · Target Cable and Target Site promotion · customer view restricted · price curve ordering and supply ·
+T4.1 channel shares over 100% rejected · T4.2 linked RFP counts once · fibre/spectrum weighting and design-capacity conversion ·
+sample data load, week-2 import, clean removal.
+
+### 23.3 Limitations to address in the rebuild
+1. Admin-key identity is self-declared (see §17.3). The rebuild should use SSO groups for the three personas.
+2. **Auto-enrichment runs route searches inside the import request** (1–3 s per distinct end-point pair, cached within one import). A large first import can take minutes; the enterprise rebuild should queue it. Sample-data loading is the same, run as an in-process thread whose status lives in memory (per process).
+3. Demand is recalculated on every read from the stored opportunities (no materialised demand-line table) — fine for hundreds of deals; materialise for thousands.
+4. Price curves use each deal's target price as stated; there is no currency conversion, discounting or term normalisation beyond monthly vs one-off.
+5. The demand map draws segments straight or via ocean waypoints, not the KML cable geometry.
+6. Open: the real CRM export's column names (the sample file is a stand-in — send an anonymised export and the aliases in §18.2 / Settings → CRM columns will be aligned).

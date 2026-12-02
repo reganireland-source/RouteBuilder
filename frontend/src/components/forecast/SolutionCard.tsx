@@ -19,7 +19,10 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
-import { endpointLabel, errText, fmtGbps, pct, quarterOptions, routeSystems, routeUsesTargetCable } from './forecastUi'
+import {
+  ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
+  routeUsesTargetCable, solutionSize, spectrumLabel,
+} from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
@@ -27,8 +30,9 @@ const BANDWIDTHS = [1, 10, 100, 400, 800, 1000]
 
 export function blankSolution(): ForecastSolutionInput {
   return {
-    name: '', a_end: null, z_end: null, bandwidth_gbps: 100, quantity: 1, protected: false,
-    commercial: 'unknown', rfs_quarter: null, probability: 1, channel: 'direct', channel_partner: null, channel_share: 1,
+    name: '', a_end: null, z_end: null, service_type: 'lit', bandwidth_gbps: 100, spectrum_fraction: null, quantity: 1,
+    protected: false, commercial: 'unknown', rfs_quarter: null, probability: 1, channel: 'direct', channel_partner: null,
+    channel_share: 1, target_price: null, win_price: null, price_basis: 'monthly',
   }
 }
 
@@ -40,9 +44,10 @@ interface Ctx {
   sitesById: Record<string, TargetSite>
   systemsById: Record<string, CableSystem>
   onSiteCreated: (s: TargetSite) => void
+  currency: string
 }
 
-export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption }: {
+export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
   ctx: Ctx
@@ -52,11 +57,15 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
   onAddOption: (body: ForecastOptionInput) => Promise<void>
   onUpdateOption: (cid: string, body: ForecastOptionInput) => Promise<void>
   onDeleteOption: (cid: string) => Promise<void>
+  onVerify: () => Promise<void>
 }) {
   const t = useTheme()
   const [editing, setEditing] = useState(false)
   const [finding, setFinding] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [verifyError, setVerifyError] = useState<string | null>(null)
+  const level = ENRICHMENT[solution.enrichment ?? 'verified']
+  const levelColor = enrichmentColor(t, solution.enrichment ?? 'verified')
   const sum = opp.summary.solutions[solution.solution_id]
   const options = opp.circuits.filter(c => c.solution_id === solution.solution_id)
 
@@ -64,18 +73,34 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
       <div style={{ padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap', borderBottom: `1px solid ${t.border}` }}>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{solution.name}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{solution.name}</span>
+            <span title={level.hint} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.04em', color: levelColor, border: `1px solid ${levelColor}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
+              {level.icon} {level.label}{level.counts ? '' : ' · not counted'}
+            </span>
+          </div>
           <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 2 }}>
             {endpointLabel(solution.a_end, ctx.nodesById, ctx.sitesById)} → {endpointLabel(solution.z_end, ctx.nodesById, ctx.sitesById)}
           </div>
-          <SolutionFacts t={t} s={solution} />
+          <SolutionFacts t={t} s={solution} currency={ctx.currency} />
+          {solution.enrichment !== 'verified' && solution.auto_source && (
+            <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3, overflowWrap: 'anywhere' }}>Read from: “{solution.auto_source}”</div>
+          )}
+          {solution.enrichment === 'verified' && solution.verified_by && (
+            <div style={{ fontSize: 10.5, color: t.textFaint, marginTop: 2 }}>Verified by {solution.verified_by}{solution.verified_at ? ` · ${solution.verified_at.slice(0, 10)}` : ''}</div>
+          )}
+          {verifyError && <div style={{ fontSize: 11, color: t.red, marginTop: 3 }}>⚠ {verifyError}</div>}
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtGbps(sum?.weighted_gbps ?? 0)}</div>
+          <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtDemand(sum?.weighted_gbps ?? 0, sum?.weighted_fp ?? 0)}</div>
           <div style={{ fontSize: 10, color: t.textFaint }}>weighted demand</div>
         </div>
         {editable && !editing && (
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {solution.enrichment !== 'verified' && (
+              <button type="button" title="Confirm this reading is right — it then counts as verified"
+                onClick={() => { setVerifyError(null); onVerify().catch(e => setVerifyError(errText(e))) }} style={iconBtn(t, t.green)}>✓ Verify</button>
+            )}
             <button type="button" onClick={() => setEditing(true)} style={iconBtn(t, t.blue)}>Edit</button>
             <button type="button" onClick={() => setConfirmDelete(true)} style={iconBtn(t, t.red)}>Delete</button>
           </div>
@@ -101,7 +126,8 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         )}
         {options.map(c => (
           <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} ctx={ctx} editable={editable}
-            share={sum?.options?.[c.circuit_id]?.share ?? 0} weighted={sum?.options?.[c.circuit_id]?.weighted_gbps ?? 0}
+            share={sum?.options?.[c.circuit_id]?.share ?? 0}
+            weighted={fmtDemand(sum?.options?.[c.circuit_id]?.weighted_gbps ?? 0, sum?.options?.[c.circuit_id]?.weighted_fp ?? 0)}
             onUpdate={body => onUpdateOption(c.circuit_id, body)} onDelete={() => onDeleteOption(c.circuit_id)} />
         ))}
         {editable && !finding && (
@@ -116,20 +142,30 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
   )
 }
 
-function SolutionFacts({ t, s }: { t: T; s: ForecastSolution }) {
+function channelFact(s: ForecastSolution): string | null {
+  if (s.channel !== 'indirect') return null
+  const via = s.channel_partner ? ' via ' + s.channel_partner : ''
+  return 'indirect' + via + ' · channel ' + pct(s.channel_share)
+}
+
+function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency: string }) {
+  const per = s.price_basis === 'one_off' ? ' one-off' : '/mo'
   const facts = [
-    s.bandwidth_gbps ? `${s.quantity} × ${fmtGbps(s.bandwidth_gbps)}` : 'bandwidth not set',
+    solutionSize(s),
     s.protected ? 'protected' : 'unprotected',
     s.commercial === 'unknown' ? null : s.commercial.toUpperCase(),
     s.rfs_quarter ? `RFS ${s.rfs_quarter}` : 'RFS not set',
     `solution ${pct(s.probability)}`,
+    s.target_price != null ? `target ${fmtMoney(s.target_price, currency)}${per}` : null,
+    s.win_price != null ? `won at ${fmtMoney(s.win_price, currency)}${per}` : null,
+    channelFact(s),
   ].filter(Boolean)
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
 }
 
 function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, onDelete }: {
   t: T; c: ProjectCircuit; solution: ForecastSolution; ctx: Ctx; editable: boolean
-  share: number; weighted: number
+  share: number; weighted: string
   onUpdate: (body: ForecastOptionInput) => Promise<void>; onDelete: () => Promise<void>
 }) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -168,7 +204,7 @@ function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, o
           <button type="button" onClick={() => void setShare(null)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 11, cursor: 'pointer' }}>reset</button>
         )}
       </div>
-      <div style={{ fontSize: 12, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 54, textAlign: 'right' }}>{fmtGbps(weighted)}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 54, textAlign: 'right' }}>{weighted}</div>
       {editable && <button type="button" aria-label="Remove option" onClick={() => void onDelete()} style={{ ...iconBtn(t), padding: '3px 8px' }}>✕</button>}
     </div>
   )
@@ -202,12 +238,27 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
         <Labelled t={t} label="Name"><input value={d.name} placeholder={autoName(d, ctx)} onChange={e => setD({ ...d, name: e.target.value })} style={inputStyle(t)} /></Labelled>
-        <Labelled t={t} label="Bandwidth per circuit">
-          <select value={d.bandwidth_gbps ?? ''} onChange={e => setD({ ...d, bandwidth_gbps: e.target.value ? Number(e.target.value) : null })} style={inputStyle(t)}>
-            {BANDWIDTHS.map(b => <option key={b} value={b}>{fmtGbps(b)}</option>)}
+        <Labelled t={t} label="What is sold">
+          <select value={d.service_type} onChange={e => setD(withServiceType(d, e.target.value as ForecastSolutionInput['service_type']))} style={inputStyle(t)}>
+            <option value="lit">Lit capacity</option><option value="fibre">Dark fibre pair</option><option value="spectrum">Spectrum</option>
           </select>
         </Labelled>
-        <Labelled t={t} label="Quantity"><input type="number" min={1} value={d.quantity} onChange={e => setD({ ...d, quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })} style={inputStyle(t)} /></Labelled>
+        {d.service_type === 'lit' && (
+          <Labelled t={t} label="Bandwidth per circuit">
+            <select value={d.bandwidth_gbps ?? ''} onChange={e => setD({ ...d, bandwidth_gbps: e.target.value ? Number(e.target.value) : null })} style={inputStyle(t)}>
+              {[...new Set([...BANDWIDTHS, ...(d.bandwidth_gbps ? [d.bandwidth_gbps] : [])])].sort((a, b) => a - b)
+                .map(b => <option key={b} value={b}>{fmtGbps(b)}</option>)}
+            </select>
+          </Labelled>
+        )}
+        {d.service_type === 'spectrum' && (
+          <Labelled t={t} label="Share of a fibre pair">
+            <select value={String(d.spectrum_fraction ?? 0.25)} onChange={e => setD({ ...d, spectrum_fraction: Number(e.target.value) })} style={inputStyle(t)}>
+              {SPECTRUM_FRACTIONS.map(f => <option key={f.value} value={String(f.value)}>{f.label}</option>)}
+            </select>
+          </Labelled>
+        )}
+        <Labelled t={t} label={QTY_LABEL[d.service_type]}><input type="number" min={1} value={d.quantity} onChange={e => setD({ ...d, quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })} style={inputStyle(t)} /></Labelled>
         <Labelled t={t} label="Target RFS">
           <select value={d.rfs_quarter ?? ''} onChange={e => setD({ ...d, rfs_quarter: e.target.value || null })} style={inputStyle(t)}>
             <option value="">Not set</option>
@@ -223,6 +274,19 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
           <input type="number" min={0} max={100} value={Math.round(d.probability * 100)} onChange={e => setD({ ...d, probability: Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100 })} style={inputStyle(t)} />
         </Labelled>
       </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+        <Labelled t={t} label={`Customer target price (${ctx.currency})`}>
+          <input inputMode="decimal" value={d.target_price ?? ''} placeholder="per circuit" onChange={e => setD({ ...d, target_price: money(e.target.value) })} style={inputStyle(t)} />
+        </Labelled>
+        <Labelled t={t} label={`Win price (${ctx.currency})`}>
+          <input inputMode="decimal" value={d.win_price ?? ''} placeholder="once agreed" onChange={e => setD({ ...d, win_price: money(e.target.value) })} style={inputStyle(t)} />
+        </Labelled>
+        <Labelled t={t} label="Price is">
+          <select value={d.price_basis} onChange={e => setD({ ...d, price_basis: e.target.value as ForecastSolutionInput['price_basis'] })} style={inputStyle(t)}>
+            <option value="monthly">Monthly (lease / MRC)</option><option value="one_off">One-off (IRU / NRC)</option>
+          </select>
+        </Labelled>
+      </div>
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }}>
         <input type="checkbox" checked={d.protected} onChange={e => setD({ ...d, protected: e.target.checked })} />
         Protected — each option has a primary and a protect path
@@ -236,13 +300,31 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
   )
 }
 
+const QTY_LABEL: Record<ForecastSolutionInput['service_type'], string> = {
+  lit: 'Circuits', fibre: 'Fibre pairs', spectrum: 'Spectrum slices',
+}
+
+/** Switching what is sold keeps only the size field that applies. */
+function withServiceType(d: ForecastSolutionInput, service_type: ForecastSolutionInput['service_type']): ForecastSolutionInput {
+  if (service_type === 'lit') return { ...d, service_type, bandwidth_gbps: d.bandwidth_gbps ?? 100, spectrum_fraction: null }
+  if (service_type === 'spectrum') return { ...d, service_type, bandwidth_gbps: null, spectrum_fraction: d.spectrum_fraction ?? 0.25 }
+  return { ...d, service_type, bandwidth_gbps: null, spectrum_fraction: null }
+}
+
+function money(v: string): number | null {
+  const n = Number(v.replace(/[^0-9.]/g, ''))
+  return v.trim() === '' || !Number.isFinite(n) ? null : n
+}
+
 function autoName(d: ForecastSolutionInput, ctx: Ctx): string {
   const end = (ep: ForecastSolutionInput['a_end']) => {
     if (!ep) return '?'
     if (ep.level === 'pop') return ctx.nodesById[ep.node_id ?? '']?.city ?? ep.node_id ?? '?'
     return ep.city ?? '?'
   }
-  const bw = d.bandwidth_gbps ? ' ' + fmtGbps(d.bandwidth_gbps).replace(' ', '') : ''
+  let bw = d.bandwidth_gbps ? ' ' + fmtGbps(d.bandwidth_gbps).replace(' ', '') : ''
+  if (d.service_type === 'fibre') bw = ' Dark Fibre'
+  if (d.service_type === 'spectrum') bw = ` ${spectrumLabel(d.spectrum_fraction)} Spectrum`
   return `${end(d.a_end)}–${end(d.z_end)}${d.protected ? ' Protected' : ''}${bw}`
 }
 

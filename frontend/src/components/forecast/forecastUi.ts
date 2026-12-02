@@ -127,3 +127,98 @@ export function errText(e: unknown): string {
   const parts = msg.split(/:\s(?=\D)/)
   return parts[parts.length - 1] ?? msg
 }
+
+// ── Demand units (spec §8.9) ─────────────────────────────────────────────────
+
+/** How mixed demand is shown: lit and fibre pairs side by side, or all of it
+ *  in one unit using each cable's design capacity per fibre pair. */
+export type UnitMode = 'separate' | 'gbps' | 'fp'
+
+export const UNIT_LABEL: Record<UnitMode, string> = {
+  separate: 'Lit + fibre pairs',
+  gbps: 'All as capacity',
+  fp: 'All as fibre pairs',
+}
+
+/** 1.5 → "1.5 FP", 0.25 → "0.25 FP". */
+export function fmtFp(fp: number): string {
+  return `${Math.round(fp * 100) / 100} FP`
+}
+
+/** "1.5 FP + 2 T lit", "400 G", "0.5 FP". */
+export function fmtDemand(gbps: number, fp: number): string {
+  const lit = gbps > 1e-9, pairs = fp > 1e-9
+  if (lit && pairs) return `${fmtFp(fp)} + ${fmtGbps(gbps)} lit`
+  if (pairs) return fmtFp(fp)
+  return fmtGbps(gbps)
+}
+
+type Totals = Partial<Record<'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp', number>>
+
+/** A total in the chosen unit, flagging what could not convert (no design
+ *  capacity per fibre pair on that cable). */
+export function fmtTotal(v: Totals, unit: UnitMode): string {
+  if (unit === 'separate') return fmtDemand(v.gbps ?? 0, v.fp ?? 0)
+  if (unit === 'gbps') {
+    const rest = (v.unconv_fp ?? 0) > 1e-9 ? ` + ${fmtFp(v.unconv_fp ?? 0)}*` : ''
+    return fmtGbps(v.eq_gbps ?? 0) + rest
+  }
+  const rest = (v.unconv_gbps ?? 0) > 1e-9 ? ` + ${fmtGbps(v.unconv_gbps ?? 0)}*` : ''
+  return fmtFp(v.eq_fp ?? 0) + rest
+}
+
+/** The number to chart/rank by for a unit mode (separate ranks by lit). */
+export function unitMetric(unit: UnitMode, kind: 'lit' | 'fp' = 'lit'): 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' {
+  if (unit === 'gbps') return 'eq_gbps'
+  if (unit === 'fp') return 'eq_fp'
+  return kind === 'lit' ? 'gbps' : 'fp'
+}
+
+export const SPECTRUM_FRACTIONS: { value: number; label: string }[] = [
+  { value: 0.125, label: '⅛ (12.5%)' },
+  { value: 0.25, label: '¼ quarter' },
+  { value: 1 / 3, label: '⅓ third' },
+  { value: 0.5, label: '½ half' },
+  { value: 0.75, label: '¾ three quarters' },
+  { value: 1, label: 'Full fibre pair' },
+]
+
+export function spectrumLabel(f: number | null | undefined): string {
+  const hit = SPECTRUM_FRACTIONS.find(x => Math.abs(x.value - (f ?? 0)) < 1e-6)
+  return hit ? hit.label.split(' ')[0] : `${Math.round((f ?? 0) * 100)}%`
+}
+
+/** "2 × 100 G", "2 × dark fibre pair", "1 × ½ FP spectrum". */
+export function solutionSize(s: { service_type?: string; bandwidth_gbps?: number | null; spectrum_fraction?: number | null; quantity: number }): string {
+  if (s.service_type === 'fibre') return `${s.quantity} × dark fibre pair`
+  if (s.service_type === 'spectrum') return `${s.quantity} × ${spectrumLabel(s.spectrum_fraction)} FP spectrum`
+  return s.bandwidth_gbps ? `${s.quantity} × ${fmtGbps(s.bandwidth_gbps)}` : 'bandwidth not set'
+}
+
+export function fmtMoney(v: number | null | undefined, currency = 'USD'): string {
+  if (v == null) return '—'
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: v < 100 ? 2 : 0 }).format(v)
+  } catch {
+    return `${currency} ${Math.round(v).toLocaleString()}`
+  }
+}
+
+// ── Enrichment levels (spec §4a) ─────────────────────────────────────────────
+
+export const ENRICHMENT: Record<'unenriched' | 'auto_low' | 'auto_high' | 'verified', { icon: string; label: string; counts: boolean; hint: string }> = {
+  unenriched: { icon: '○', label: 'Unenriched', counts: false, hint: 'No solutions yet — not counted in the forecast.' },
+  auto_low: { icon: '◔', label: 'Auto · low confidence', counts: false, hint: 'Read from CRM text but unsure — not counted until an architect completes and verifies it.' },
+  auto_high: { icon: '◕', label: 'Auto · high confidence', counts: true, hint: 'Read from CRM text with exact matches — counted, waiting for an architect to verify.' },
+  verified: { icon: '●', label: 'Verified', counts: true, hint: 'Entered or confirmed by a solution architect.' },
+}
+
+/** Theme colour per level (always shown with its icon and label). */
+export function enrichmentColor(t: { red: string; orange: string; blue: string; green: string }, level: keyof typeof ENRICHMENT): string {
+  return { unenriched: t.red, auto_low: t.orange, auto_high: t.blue, verified: t.green }[level]
+}
+
+/** "1 solution", "3 solutions". */
+export function plural(n: number, word: string): string {
+  return n + ' ' + word + (n === 1 ? '' : 's')
+}

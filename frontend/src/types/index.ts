@@ -174,6 +174,8 @@ export interface CableSystem {
   rfs_quarter?: string | null
   fiber_pair_count?: number | null
   consortium_owners?: string[] | null
+  /** Demand Forecasting: lit Tbps one fibre pair is designed to carry. */
+  design_capacity_per_fp_t?: number | null
 }
 
 /**
@@ -197,6 +199,8 @@ export interface CableSegment {
   reliability: number
   cost_weight: number
   ownership: Ownership
+  /** Overrides the system's design capacity per fibre pair (Tbps). */
+  design_capacity_per_fp_t?: number | null
   latency: number
   waypoints?: [number, number][]
   verification_status?: VerificationStatus
@@ -1301,7 +1305,11 @@ export interface ForecastSolution {
   name: string
   a_end: ForecastEndpoint | null
   z_end: ForecastEndpoint | null
+  /** lit = capacity (bandwidth_gbps per circuit); fibre = a dark fibre pair;
+   *  spectrum = spectrum_fraction of a fibre pair (0.25 = quarter). */
+  service_type: ForecastServiceType
   bandwidth_gbps: number | null
+  spectrum_fraction?: number | null
   quantity: number
   protected: boolean
   commercial: 'lease' | 'iru' | 'unknown'
@@ -1310,18 +1318,47 @@ export interface ForecastSolution {
   channel: 'direct' | 'indirect'
   channel_partner?: string | null
   channel_share: number
+  /** Customer's target price / agreed win price per circuit (settings currency). */
+  target_price?: number | null
+  win_price?: number | null
+  price_basis: 'monthly' | 'one_off'
+  /** Linked deals: "<opportunity id>/<solution id>" this indirect solution duplicates. */
+  duplicates_solution?: string | null
+  /** verified = entered/confirmed by a person; auto_* = read from CRM text.
+   *  Only verified and auto_high count in the forecast. */
+  enrichment: SolutionEnrichment
+  auto_confidence?: Record<string, string>
+  auto_source?: string | null
+  verified_by?: string | null
+  verified_at?: string | null
 }
 
-export type ForecastSolutionInput = Omit<ForecastSolution, 'solution_id'>
+export type SolutionEnrichment = 'verified' | 'auto_high' | 'auto_low'
+export type EnrichmentLevel = 'unenriched' | 'auto_low' | 'auto_high' | 'verified'
+
+export interface ForecastCoverage {
+  levels: Record<EnrichmentLevel, { deals: number; gbps: number; fp: number }>
+  deals: number
+  counted: { gbps: number; fp: number }
+  excluded_low: { gbps: number; fp: number; solutions: number }
+  verified_share: number | null
+}
+
+export type ForecastServiceType = 'lit' | 'fibre' | 'spectrum'
+
+export type ForecastSolutionInput = Omit<ForecastSolution, 'solution_id' | 'duplicates_solution' | 'enrichment' | 'auto_confidence' | 'auto_source' | 'verified_by' | 'verified_at'>
 
 /** Probability and weighted demand per solution/option (spec ALG-01). */
 export interface ForecastSummary {
   probability: number
   weighted_gbps: number
+  /** Fibre pairs: dark fibre (1 per circuit) + spectrum fractions. */
+  weighted_fp: number
   solutions: Record<string, {
     weighted_gbps: number
+    weighted_fp: number
     has_options: boolean
-    options?: Record<string, { share: number; weighted_gbps: number }>
+    options?: Record<string, { share: number; weighted_gbps: number; weighted_fp: number }>
   }>
 }
 
@@ -1347,13 +1384,20 @@ export interface ForecastOpportunity {
   probability_override?: number | null
   probability_override_reason?: string | null
   crm_stage?: string | null
-  status: 'open' | 'won' | 'lost' | 'absent'
+  crm_commit_status?: string | null
+  description?: string | null
+  status: 'open' | 'won' | 'lost' | 'absent' | 'merged'
   nda: boolean
   notes?: string | null
+  crm_fields?: Record<string, string>
+  crm_lines?: Record<string, string>[]
+  crm_last_seen?: string | null
+  linked_group_id?: string | null
   solutions: ForecastSolution[]
   circuits: ProjectCircuit[]
   summary: ForecastSummary
-  enrichment_status: 'none' | 'partial' | 'complete'
+  enrichment_status: EnrichmentLevel
+  routing_status: 'none' | 'partial' | 'complete'
   created_at?: string | null
   updated_at?: string | null
 }
@@ -1367,7 +1411,7 @@ export interface ForecastOpportunityInput {
   probability_override_reason?: string | null
   notes?: string | null
   nda?: boolean
-  status?: ForecastOpportunity['status']
+  status?: Exclude<ForecastOpportunity['status'], 'merged'>
   in_forecast?: boolean
   account_manager?: string | null
   solution_architect?: string | null
@@ -1398,14 +1442,198 @@ export interface TargetSite {
   notes?: string | null
   created_by?: string | null
   created_at?: string | null
+  promoted_to_node_id?: string | null
   nearest_on_net?: NearestOnNet | null
 }
 
-export type TargetSiteInput = Omit<TargetSite, 'id' | 'created_by' | 'created_at' | 'nearest_on_net'>
+export type TargetSiteInput = Omit<TargetSite, 'id' | 'created_by' | 'created_at' | 'nearest_on_net' | 'promoted_to_node_id'>
 
 export interface NearestOnNet { node_id: string; name: string; city?: string | null; distance_km: number }
 
 export interface TargetSiteCheck {
   duplicates: { site: TargetSite; distance_km: number; reason: string }[]
   nearest_on_net: NearestOnNet | null
+}
+
+// ── Demand Forecasting Phases 2–4 ──
+
+export interface ForecastSettings {
+  id?: string
+  band_firm: number
+  band_likely: number
+  horizon_quarters: number
+  currency: string
+  auto_enrich_routes?: boolean
+  crm_columns: Record<string, string[]>
+  won_stages: string[]
+  lost_stages: string[]
+}
+
+export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
+
+export interface ImportPreview {
+  filename: string
+  rows: number
+  opportunities: number
+  mapping: Record<string, string>
+  unmapped: string[]
+  errors: string[]
+  counts: { new: number; changed: number; unchanged: number; absent: number; reappeared: number; matches: number }
+  new: {
+    crm_id: string; name: string; customer?: string | null; crm_stage?: string | null; status: string
+    crm_probability?: number | null; close_quarter?: string | null; owner?: string | null
+    crm_commit_status?: string | null; nda: boolean; lines: number
+    match?: ImportDealRef & { pre_opportunity_id?: string | null; why: string; explicit: boolean }
+  }[]
+  changed: (ImportDealRef & { crm_id: string; diffs: { field: string; before: unknown; after: unknown }[]; details_hidden: boolean })[]
+  absent: (ImportDealRef & { crm_id: string })[]
+  reappeared: (ImportDealRef & { crm_id: string })[]
+}
+
+export interface ImportBatch {
+  id: string; uploaded_by: string; uploaded_at: string; filename: string; row_count: number; opportunities: number
+  added: string[]; changed: string[]; absent: string[]; reappeared: string[]; merged: string[]; errors: string[]
+  auto_enriched?: Partial<Record<EnrichmentLevel | 'kept_verified', number>>
+}
+
+export type WizardConfidence = 'alias' | 'exact' | 'fuzzy' | 'guessed' | 'missing'
+
+export interface WizardEnd { endpoint: ForecastEndpoint | null; label: string | null; confidence: WizardConfidence; matched: string | null }
+
+export interface WizardOption {
+  label: string; search_label: string; route_snapshot: Route; protect_route_snapshot: Route | null; length_km: number
+}
+
+export interface WizardProposal {
+  name: string; source_text: string; pairing: string
+  a_end: WizardEnd; z_end: WizardEnd
+  service_type: ForecastServiceType; bandwidth_gbps: number | null; spectrum_fraction: number | null; quantity: number
+  protected: boolean; commercial: 'lease' | 'iru' | 'unknown'; term: string | null; rfs_quarter: string | null
+  systems_hint: string[]; target_price: number | null
+  level: 'auto_high' | 'auto_low'
+  confidence: Record<string, WizardConfidence>
+  options: WizardOption[]
+}
+
+export interface AliasRule {
+  id: string; pattern: string; kind: 'endpoint' | 'system' | 'ignore'
+  endpoint?: ForecastEndpoint | null; system_id?: string | null; created_by?: string | null; created_at?: string | null
+}
+
+export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'reason' | 'customer'
+export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won'
+export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp'
+/** series[metric][band][quarter index] */
+export type DemandSeries = Record<DemandMetric, Record<DemandBand, number[]>>
+
+export interface DemandGroup {
+  key: string
+  label: string
+  deals: number
+  total: Record<DemandMetric, number>
+  carried_in: Record<DemandMetric, Record<DemandBand, number>>
+  series: { new: DemandSeries; cumulative: DemandSeries }
+  // segment grouping
+  ownership?: string | null
+  system_id?: string | null
+  design_t?: number | null
+  free_gbps?: number | null
+  reserved_gbps?: number | null
+  total_gbps?: number | null
+  excess_gbps?: number[]
+  // site grouping
+  lat?: number; lng?: number; target_site?: boolean
+}
+
+export interface DemandView {
+  group_by: DemandGrouping
+  quarters: string[]
+  bands: DemandBand[]
+  currency: string
+  band_thresholds: { firm: number; likely: number }
+  groups: DemandGroup[]
+  group_count: number
+  overall: Record<DemandMetric, number>
+  deals: number
+  coverage: ForecastCoverage
+}
+
+export interface DrilldownRow {
+  id?: string; name?: string; customer?: string | null; nda?: boolean; redacted?: boolean; status?: string
+  close_quarter?: string | null; owner?: string | null; code?: string | null
+  values: Record<DemandMetric, number>; bands: DemandBand[]; quarters: string[]; lines: string[]
+}
+
+export interface Drilldown {
+  group_by: DemandGrouping; key: string; label: string; quarter: string; mode: 'cumulative' | 'new'
+  total: Record<DemandMetric, number>
+  contributors: DrilldownRow[]
+  others: { count: number; values: Record<DemandMetric, number> }
+  deals: number
+}
+
+export interface UnmetRanking {
+  id: string; label: string; deals: number; values: Record<DemandMetric, number>
+  lat?: number | null; lng?: number | null; city?: string | null; country?: string | null
+  nearest_on_net?: NearestOnNet | null; segments?: string[]
+}
+
+export interface UnmetView {
+  quarters: string[]
+  bands: DemandBand[]
+  by_reason: Record<string, { total: Record<DemandMetric, number>; series: { new: DemandSeries; cumulative: DemandSeries }; deals: number }>
+  baseline_by_reason?: Record<string, { total: Record<DemandMetric, number> }>
+  target_sites: UnmetRanking[]
+  target_cables: UnmetRanking[]
+  full_segments: { segment_id: string; label: string; system_id: string | null; free_gbps: number | null; excess_gbps: number[]; max_excess_gbps: number; first_full: string | null }[]
+  assumed: { sites: string[]; cables: string[] }
+}
+
+export interface PricePoint {
+  price: number; quantity: number; cumulative: number; band: DemandBand; label: string; lines: string; status: string; id: string | null
+}
+
+export interface PriceCurve {
+  group_by: DemandGrouping; key: string; label: string; unit: 'gbps' | 'fp' | 'lit' | 'fibre'; basis: 'monthly' | 'one_off'
+  currency: string; points: PricePoint[]; unpriced: { count: number; eq_gbps: number }; nda_hidden: number; supply: number | null
+}
+
+export interface LinkedMemberView {
+  opportunity_id: string; role: 'direct' | 'indirect'; partner?: string | null; name: string; customer?: string | null
+  nda: boolean; redacted: boolean; status: string; code?: string | null
+  solutions: {
+    solution_id: string; key: string | null; name: string; service_type: ForecastServiceType; channel: string
+    channel_share: number; duplicates_solution: string | null; weighted_gbps: number; weighted_fp: number
+  }[]
+}
+
+export interface LinkedGroupView {
+  id: string; name: string; notes?: string | null; created_by?: string | null; created_at?: string | null
+  members: LinkedMemberView[]; errors: string[]; weighted_gbps: number
+}
+
+export interface LinkedGroupInput {
+  name: string; notes?: string | null
+  members: { opportunity_id: string; role: 'direct' | 'indirect'; partner?: string | null }[]
+}
+
+export interface ForecastAuditEvent { id: string; at: string; user: string; entity: string; entity_id: string; field: string; before: unknown; after: unknown }
+
+export interface ForecastRoleRecord { user: string; roles: ForecastRole[] }
+
+export interface SampleDataJob {
+  state: 'idle' | 'running' | 'done' | 'error'
+  stage: string
+  route_searches: number
+  seconds: number | null
+  result: { crm_deals: number; pre_opportunities: number; target_sites: number; notes: string[]; by_enrichment: Record<string, number> } | null
+  error: string | null
+}
+
+export interface SampleDataStatus {
+  loaded: boolean
+  crm_deals?: number
+  pre_opportunities?: number
+  by_enrichment?: Record<string, number>
+  job: SampleDataJob
 }

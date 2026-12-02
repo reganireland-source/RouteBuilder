@@ -1,0 +1,114 @@
+/**
+ * DemandMap — where demand lands on the network (spec §6 "Demand map").
+ *
+ *   Segment line thickness  weighted demand on the segment (cumulative to the
+ *                           chosen quarter), in the chosen unit
+ *   Segment line colour     headroom against that segment's Free capacity:
+ *                             blue    within half of Free
+ *                             orange  over half of Free
+ *                             red     over Free — augmentation needed
+ *                             grey    no capacity record, or a Target Cable
+ *   Target Site circles     unmet demand into a place we are not present
+ *
+ * Lines are straight node-to-node (the map is a planning view, not the cable
+ * route). Drag the quarter slider to watch the network fill.
+ */
+import { useMemo, useState } from 'react'
+import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip } from 'react-leaflet'
+import type { CableNode, CableSegment, DemandGroup, DemandView } from '../../types'
+import { useTheme } from '../../theme'
+import { Legend, shortQuarter } from './charts'
+import { fmtGbps } from './forecastUi'
+
+/** Segment geometry: start, its ocean waypoints (lat/lng), end — with
+ *  longitudes unwrapped so a trans-Pacific line crosses the antimeridian the
+ *  short way instead of cutting across Asia. */
+function segmentPath(seg: CableSegment, a: CableNode, b: CableNode): [number, number][] {
+  const pts: [number, number][] = [[a.lat, a.lng], ...((seg.waypoints ?? []) as [number, number][]), [b.lat, b.lng]]
+  const out: [number, number][] = []
+  let prev = pts[0][1]
+  for (const [lat, lng] of pts) {
+    let l = lng
+    while (l - prev > 180) l -= 360
+    while (l - prev < -180) l += 360
+    out.push([lat, l])
+    prev = l
+  }
+  return out
+}
+
+export function DemandMap({ view, sites, nodes, segments, unit }: {
+  /** group_by=segment view. */
+  view: DemandView
+  /** group_by=site view (Target Sites carry lat/lng). */
+  sites: DemandView | null
+  nodes: CableNode[]
+  segments: CableSegment[]
+  unit: 'gbps' | 'fp'
+}) {
+  const t = useTheme()
+  const [qi, setQi] = useState(Math.min(3, view.quarters.length - 1))
+  const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
+  const segById = useMemo(() => Object.fromEntries(segments.map(s => [s.id, s])), [segments])
+  const metric = unit === 'fp' ? 'eq_fp' : 'eq_gbps'
+  const valueAt = (g: DemandGroup) => view.bands.reduce((s, b) => s + (b === 'won' ? 0 : g.series.cumulative[metric][b][qi] ?? 0), 0)
+  const rows = view.groups.map(g => ({ g, v: valueAt(g), seg: segById[g.key] })).filter(r => r.v > 1e-9 && r.seg)
+  const max = Math.max(...rows.map(r => r.v), 1e-9)
+  const siteRows = (sites?.groups ?? []).filter(g => g.target_site && g.lat != null)
+    .map(g => ({ g, v: view.bands.reduce((s, b) => s + (b === 'won' ? 0 : g.series.cumulative[metric][b][qi] ?? 0), 0) })).filter(r => r.v > 1e-9)
+  const siteMax = Math.max(...siteRows.map(r => r.v), 1e-9)
+  const fmt = (v: number) => (unit === 'fp' ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
+
+  const colourOf = (g: DemandGroup, v: number): { color: string; label: string } => {
+    if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, label: 'no capacity record / Target Cable' }
+    let demandG = v
+    if (unit === 'fp') demandG = g.design_t ? v * g.design_t * 1000 : 0
+    if (demandG > g.free_gbps) return { color: t.red, label: 'over Free capacity' }
+    if (demandG > g.free_gbps / 2) return { color: t.orange, label: 'over half of Free' }
+    return { color: t.blue, label: 'within Free capacity' }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text, flex: '1 1 260px' }}>
+          Cumulative demand to <b style={{ minWidth: 60 }}>{shortQuarter(view.quarters[qi])}</b>
+          <input type="range" min={0} max={view.quarters.length - 1} value={qi} onChange={e => setQi(Number(e.target.value))} aria-label="Quarter" style={{ flex: 1 }} />
+        </label>
+        <Legend t={t} items={[
+          { key: 'a', label: 'within Free', color: t.blue }, { key: 'b', label: 'over half of Free', color: t.orange },
+          { key: 'c', label: 'over Free', color: t.red }, { key: 'd', label: 'unknown / Target Cable', color: t.textFaint },
+          { key: 'e', label: 'Target Site demand', color: t.green },
+        ]} />
+      </div>
+      <div style={{ height: 460, borderRadius: 8, overflow: 'hidden', border: `1px solid ${t.border}` }}>
+        <MapContainer center={[10, 130]} zoom={3} minZoom={2} style={{ height: '100%', width: '100%', background: t.bgDeep }} worldCopyJump>
+          <TileLayer key={t.mapTileUrl} url={t.mapTileUrl} attribution={t.mapAttribution} />
+          {rows.sort((a, b) => a.v - b.v).map(({ g, v, seg }) => {
+            const a = nodesById[seg.start_node_id], b = nodesById[seg.end_node_id]
+            if (!a || !b) return null
+            const c = colourOf(g, v)
+            return (
+              <Polyline key={g.key} positions={segmentPath(seg, a, b)}
+                pathOptions={{ color: c.color, weight: 2 + 12 * Math.sqrt(v / max), opacity: 0.85, dashArray: g.ownership === 'target' ? '2 6' : undefined }}>
+                <Tooltip sticky>
+                  <b>{g.label}</b><br />{fmt(v)} demand · {c.label}
+                  {g.free_gbps != null && <><br />Free {fmtGbps(g.free_gbps)}</>}
+                </Tooltip>
+              </Polyline>
+            )
+          })}
+          {siteRows.map(({ g, v }) => (
+            <CircleMarker key={g.key} center={[g.lat!, g.lng!]} radius={6 + 14 * Math.sqrt(v / siteMax)}
+              pathOptions={{ color: t.green, fillColor: t.green, fillOpacity: 0.35, weight: 2 }}>
+              <Tooltip><b>{g.label}</b><br />{fmt(v)} unmet · {g.deals} deal{g.deals === 1 ? '' : 's'}</Tooltip>
+            </CircleMarker>
+          ))}
+        </MapContainer>
+      </div>
+      <div style={{ fontSize: 11, color: t.textFaint }}>
+        {rows.length} segments carry demand by {shortQuarter(view.quarters[qi])}. Lines follow each segment's ocean waypoints where they exist, otherwise run straight between nodes — a planning view.
+      </div>
+    </div>
+  )
+}
