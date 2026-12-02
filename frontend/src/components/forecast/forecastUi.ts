@@ -72,6 +72,11 @@ export function routeSystems(route: Route | null | undefined, systemsById: Recor
   return names.join(' → ')
 }
 
+/** The segment ids a route runs over, end to end, in order. */
+export function routeSegmentIds(route: Route | null | undefined): string[] {
+  return (route?.segments ?? []).map(s => s.segment_id)
+}
+
 export function routeUsesTargetCable(route: Route | null | undefined): boolean {
   return !!route?.segments.some(s => s.ownership === 'target')
 }

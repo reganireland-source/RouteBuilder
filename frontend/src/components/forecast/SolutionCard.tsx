@@ -26,7 +26,7 @@ import { OptionFinder } from './OptionFinder'
 import type { FullSelectTarget } from './OptionFinder'
 import {
   ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
-  routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
+  routeSegmentIds, routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
   parsePercent,
 } from './forecastUi'
 
@@ -42,10 +42,15 @@ export function blankSolution(): ForecastSolutionInput {
   }
 }
 
+/** The code typeface for ids and segment names. */
+const CODE_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+
 interface Ctx {
   nodes: CableNode[]
   /** The network's segments, so the deal's map can draw a circuit along its cables. */
   segments?: CableSegment[]
+  /** Segment id → its full name, for the tooltip on a segment code. */
+  segmentNames?: Record<string, string>
   connected: Set<string>
   sites: TargetSite[]
   nodesById: Record<string, CableNode>
@@ -179,6 +184,22 @@ function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
 }
 
+/** A route as the segments it runs over — "TGA-SYD-AKL | AJC-SYD-GUM | …" — set as code, since demand is mapped to segments. */
+function SegmentChain({ t, ids, names, protect = false }: { t: T; ids: string[]; names?: Record<string, string>; protect?: boolean }) {
+  if (ids.length === 0) return <div style={{ color: t.textFaint, fontSize: 11 }}>no segments</div>
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6, rowGap: 1, fontFamily: CODE_FONT, fontSize: 11, lineHeight: 1.45, color: protect ? t.textMuted : t.text }}>
+      {protect && <span style={{ color: t.textFaint }}>protect:</span>}
+      {ids.map((id, i) => (
+        <span key={`${id}:${i}`} style={{ whiteSpace: 'nowrap' }}>
+          <span title={names?.[id] ?? id}>{id}</span>
+          {i < ids.length - 1 && <span aria-hidden style={{ color: t.textFaint, marginLeft: 6 }}>|</span>}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {
   t: T; c: ProjectCircuit; solution: ForecastSolution; color: string; pattern: CircuitPattern; ctx: Ctx; editable: boolean
   onViewRoute?: (route: Route, label: string) => void
@@ -203,7 +224,8 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: t.bgDeep, flexWrap: 'wrap' }}>
       <LineSample color={color} pattern={pattern} />
       <div style={{ flex: 1, minWidth: 180, fontSize: 12 }}>
-        <div style={{ color: t.text }}>{c.label || routeSystems(route, ctx.systemsById)}</div>
+        <div title={c.label || routeSystems(route, ctx.systemsById)}><SegmentChain t={t} ids={routeSegmentIds(route)} names={ctx.segmentNames} /></div>
+        {protect && <SegmentChain t={t} ids={routeSegmentIds(protect)} names={ctx.segmentNames} protect />}
         <div style={{ color: t.textFaint, fontSize: 11 }}>
           {Math.round(route.total_length_km).toLocaleString()} km{solution.protected && protect ? ' · with protect path' : ''}
           {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Target Cable</span>}

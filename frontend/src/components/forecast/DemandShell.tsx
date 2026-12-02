@@ -169,7 +169,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 
   const onSiteCreated = useCallback((s: TargetSite) => { setSites(prev => [...prev.filter(x => x.id !== s.id), s]) }, [setSites])
   const ctx = useMemo(() => ({
-    nodes, segments, sites, onSiteCreated, currency: settings?.currency ?? 'USD',
+    nodes, segments, segmentNames: Object.fromEntries(segments.map(s => [s.id, s.name])), sites, onSiteCreated, currency: settings?.currency ?? 'USD',
     connected: new Set(segments.flatMap(s => [s.start_node_id, s.end_node_id])),
     nodesById: Object.fromEntries(nodes.map(n => [n.id, n])),
     sitesById: Object.fromEntries(sites.map(s => [s.id, s])),

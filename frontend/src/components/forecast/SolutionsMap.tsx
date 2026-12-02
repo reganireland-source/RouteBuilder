@@ -7,7 +7,7 @@
  * end-to-end line between its end points.
  */
 import { useMemo } from 'react'
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip } from 'react-leaflet'
+import { CircleMarker, MapContainer, Polyline, TileLayer } from 'react-leaflet'
 import { useTheme } from '../../theme'
 import type { CableNode, CableSegment, CableSystem, ForecastOpportunity, ForecastSolution, ProjectCircuit, TargetSite } from '../../types'
 import { geoLines, normalizeLng, normalizeLngPath } from '../../mapGeometry'
@@ -102,7 +102,6 @@ export function SolutionsMap({ opp, ctx }: { opp: ForecastOpportunity; ctx: Ctx 
     ...c.paths.map((p, n) => ({ key: `${c.id}:${n}`, path: shifted(p, c.lane * LANE_PX, k), color: s.color, c, protect: false })),
   ]))
   const unrouted = sols.filter(s => s.circuits.every(c => c.paths.length === 0) && s.a && s.z)
-  const labelled = new Set<string>()
 
   return (
     <section aria-label="Map of this deal's solutions" style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
@@ -121,17 +120,11 @@ export function SolutionsMap({ opp, ctx }: { opp: ForecastOpportunity; ctx: Ctx 
             <Polyline key={l.key} positions={l.path} interactive={false}
               pathOptions={{ color: l.color, weight: CIRCUIT_WEIGHT, opacity: l.protect ? 0.55 : 1, dashArray: l.c.pattern.dash, lineCap: l.c.pattern.round ? 'round' : 'butt' }} />,
           ])}
-          {sols.flatMap((s, i) => [s.a, s.z].map((p, e) => {
-            if (!p) return null
-            const first = !labelled.has(p.key)
-            labelled.add(p.key)
-            return (
-              <CircleMarker key={`${s.id}:${e}`} center={[p.lat, normalizeLng(p.lng)]} radius={Math.max(4, 9 - 1.8 * i)} interactive={false}
-                pathOptions={{ color: '#ffffff', weight: 1.5, fillColor: s.color, fillOpacity: 1 }}>
-                {first && <Tooltip permanent direction="top" offset={[0, -6]}>{p.label}</Tooltip>}
-              </CircleMarker>
-            )
-          }))}
+          {/* No place labels — the picture is the solutions themselves; each end point is a dot in its solution's colour. */}
+          {sols.flatMap((s, i) => [s.a, s.z].map((p, e) => p && (
+            <CircleMarker key={`${s.id}:${e}`} center={[p.lat, normalizeLng(p.lng)]} radius={Math.max(4, 9 - 1.8 * i)} interactive={false}
+              pathOptions={{ color: '#ffffff', weight: 1.5, fillColor: s.color, fillOpacity: 1 }} />
+          )))}
         </MapContainer>
       </div>
       <Legend sols={sols} />
