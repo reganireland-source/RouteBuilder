@@ -88,7 +88,8 @@ class Filters:
         return bool(d.q or d.owner or d.architect or d.stage or d.commit or d.status or d.level or d.source or d.segment
                     or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
                     or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None
-                    or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None)
+                    or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None
+                    or d.on_segment or d.on_system)
 
     def allowed_ids(self) -> Optional[set]:
         """Opportunity ids the deal filters keep, or None when not slicing.
@@ -144,12 +145,14 @@ def _filters(
     protected: Optional[bool] = None,
     lead_family: list[str] = Query([]), lead_type: list[str] = Query([]), evidence: list[str] = Query([]),
     watchlist: Optional[bool] = None, stale: Optional[bool] = None, include_watchlist: bool = False,
+    on_segment: list[str] = Query([]), on_system: list[str] = Query([]),
 ) -> Filters:
     deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
                           source=source, segment=segment, vertical=vertical, quarter=close, service=service,
                           prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
                           protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
-                          watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days)
+                          watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days,
+                          on_segment=on_segment, on_system=on_system)
     f = Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
     f.include_watchlist = include_watchlist
     return f

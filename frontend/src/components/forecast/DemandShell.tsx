@@ -28,10 +28,11 @@ import { PHONE_PX, inputStyle, useMaxWidth } from '../fullViewChrome'
 import type { DemandLayerData } from '../DemandMapLayer'
 import { DealsTab } from './DealsTab'
 import { DEFAULT_DEMAND_VIEW } from './demandView'
+import type { CarryKind } from './DemandMapControls'
 import type { DemandViewFilters } from './demandView'
 import { NarrowContext } from './narrow'
 import { SitesTab } from './SitesTab'
-import { ROLE_LABEL, errText } from './forecastUi'
+import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 
 const DashboardTab = lazy(() => import('./DashboardTab').then(m => ({ default: m.DashboardTab })))
 const MapPage = lazy(() => import('./MapPage').then(m => ({ default: m.MapPage })))
@@ -154,12 +155,19 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const identityKey = identityKeyOf(viewer)
   const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); go('deals') }
   const showDeals = (f: DealFilters) => { setDealFilters(f); setFocusDeal(null); go('deals') }
+  // A cable picked on the map, carried across: onto the Deals list (open deals that run over it),
+  // or onto the demand view's slice so the Dashboard, Analytics and the map all follow it.
+  const carry = (kind: CarryKind, filter: Partial<DealFilters>) => {
+    if (kind === 'deals') { showDeals({ ...EMPTY_FILTERS, ...dv.slice, scope: 'all', status: dv.slice.status.length ? dv.slice.status : ['open'], ...filter }); return }
+    setDv(prev => { const slice = { ...prev.slice, ...filter }; return { ...prev, slice, sliceKey: JSON.stringify(slice) } })
+    go('dashboard')
+  }
 
   const body = viewer && (
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
       focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
-      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={onViewRoute} />
+      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={onViewRoute} onCarry={carry} />
   )
 
   return (
@@ -293,12 +301,13 @@ function PageBody(p: {
   goDeal: (id: string) => void; showDeals: (f: DealFilters) => void; go: (p: Page) => void
   renderMap: (layer: DemandLayerData | null) => React.ReactNode
   onViewRoute: (route: Route, label: string) => void
+  onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
   const t = useTheme()
   const { page, viewer, identityKey: key } = p
   switch (page) {
     case 'dashboard': return <DashboardTab key={key} viewer={viewer} dv={p.dv} setDv={p.setDv} onShowDeals={p.showDeals} onGo={p.go} />
-    case 'map': return <MapPage renderMap={p.renderMap} dv={p.dv} setDv={p.setDv} nodes={p.nodes} segments={p.segments} sites={p.sites} deal={p.openDeal} onClearDeal={() => p.setOpenDeal(null)} onOpenDeal={p.goDeal} />
+    case 'map': return <MapPage renderMap={p.renderMap} dv={p.dv} setDv={p.setDv} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites} deal={p.openDeal} onClearDeal={() => p.setOpenDeal(null)} onOpenDeal={p.goDeal} onCarry={p.onCarry} />
     case 'analytics': return (
       <AnalyticsTab key={key} viewer={viewer} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites}
         currency={p.settings?.currency ?? 'USD'} onOpenDeal={p.goDeal} f={p.dv} setF={p.setDv} embedded onShowDeals={p.showDeals} />

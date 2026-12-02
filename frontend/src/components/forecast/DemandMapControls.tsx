@@ -8,17 +8,22 @@
  */
 import { createPortal } from 'react-dom'
 import { api } from '../../api/client'
-import type { DemandBand, Drilldown } from '../../types'
+import type { DealFilters, DemandBand, Drilldown } from '../../types'
 import { useTheme } from '../../theme'
 import { BAND_LABEL, bandColor, shortQuarter } from './charts'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import type { MapLayerState } from './useDemandMapLayer'
 import { DEAL_COLOR } from './useDemandMapLayer'
-import { fmtGbps, plural, titleCase } from './forecastUi'
+import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
+import { useState } from 'react'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onClearPick, onOpenDeal, dealName }: {
+/** What a picked cable can be carried across to: where, and the cable it belongs to. */
+export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
+export type CarryKind = 'deals' | 'slice'
+
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -28,6 +33,10 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
+  /** The picked cable's name and cable system (for the carry-over actions). */
+  describe: (segmentKey: string) => CarryInfo
+  /** Carry the picked cable across as a filter: open the deals, or slice the dashboard and analytics. */
+  onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
   const t = useTheme()
   if (!host) return null
@@ -75,15 +84,17 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
         {swatch(t.blue, 'within Free')}{swatch(t.orange, 'over half of Free')}{swatch(t.red, 'over Free')}{swatch(t.textFaint, 'unknown / Target Cable')}
         {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
-      {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} />}
+      {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}
     </div>,
     host,
   )
 }
 
-function Picked({ t, dv, segmentKey, quarter, fp, onClear, onOpenDeal }: {
+function Picked({ t, dv, segmentKey, quarter, fp, onClear, onOpenDeal, info, onCarry }: {
   t: ReturnType<typeof useTheme>; dv: DemandViewFilters; segmentKey: string; quarter: string | undefined; fp: boolean; onClear: () => void; onOpenDeal: (id: string) => void
+  info: CarryInfo; onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
+  const [whole, setWhole] = useState(false)
   const metric = fp ? 'eq_fp' : 'eq_gbps'
   const { data, error } = useFetch<Drilldown>(quarter ? () => api.getDrilldown(demandQuery(dv, { group_by: 'segment', key: segmentKey, quarter, mode: 'cumulative', metric, limit: 6 })) : null,
     [segmentKey, quarter, metric, dv.bands.join(), dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
@@ -106,6 +117,36 @@ function Picked({ t, dv, segmentKey, quarter, fp, onClear, onOpenDeal }: {
         </button>
       ))}
       {data && data.others.count > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>+ {data.others.count} more · {fmt(data.others.values[metric])}</div>}
+      <CarryActions t={t} segmentKey={segmentKey} info={info} whole={whole} setWhole={setWhole} onCarry={onCarry} />
+    </div>
+  )
+}
+
+/** Carry the picked cable across the other pages as a filter. The filter is the same one the Deals
+ *  list, Analytics and the Dashboard all share, so it shows there as a removable chip. */
+function CarryActions({ t, segmentKey, info, whole, setWhole, onCarry }: {
+  t: ReturnType<typeof useTheme>; segmentKey: string; info: CarryInfo; whole: boolean; setWhole: (b: boolean) => void
+  onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
+}) {
+  const canWhole = !!info.systemId
+  const useWhole = whole && canWhole
+  const filter = (): Partial<DealFilters> => {
+    if (useWhole) { cableLabels.set(info.systemId!, info.systemLabel ?? info.systemId!); return { onSegment: [], onSystem: [info.systemId!] } }
+    cableLabels.set(segmentKey, info.label)
+    return { onSegment: [segmentKey], onSystem: [] }
+  }
+  const btn: React.CSSProperties = { padding: '3px 9px', borderRadius: 6, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }
+  return (
+    <div style={{ borderTop: `1px dashed ${t.border}`, paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+      {canWhole && (
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11.5, color: t.textMuted }}>
+          <input type="checkbox" checked={whole} onChange={e => setWhole(e.target.checked)} /> The whole cable: <b style={{ color: t.text }}>{info.systemLabel}</b>
+        </label>
+      )}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button type="button" onClick={() => onCarry('deals', filter())} style={btn} title="Open the Deals page filtered to deals that run over this">Open these deals →</button>
+        <button type="button" onClick={() => onCarry('slice', filter())} style={btn} title="Slice the Dashboard and Analytics (and this map) to deals that run over this">Slice dashboard →</button>
+      </div>
     </div>
   )
 }

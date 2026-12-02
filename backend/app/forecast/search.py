@@ -152,6 +152,21 @@ def _pick(o, key: str):
     return o.get(key) if isinstance(o, dict) else getattr(o, key, None)
 
 
+def _route_ids(n: Project) -> tuple[frozenset, frozenset]:
+    """The cable segments and cable systems a deal's circuit options run over (primary and protect)."""
+    segs: set[str] = set()
+    systems: set[str] = set()
+    for c in n.circuits:
+        for snap in (c.route_snapshot, c.protect_route_snapshot):
+            for rs in (_pick(snap, "segments") or []) if snap is not None else []:
+                seg_id, sys_id = _pick(rs, "segment_id"), _pick(rs, "system_id")
+                if seg_id:
+                    segs.add(seg_id)
+                if sys_id:
+                    systems.add(sys_id)
+    return frozenset(segs), frozenset(systems)
+
+
 def _elements(n: Project) -> dict[str, str]:
     """Everything about a deal's solutions and circuits, as lower-case text for
     searching: places (end points and every node on a route), cable systems and
@@ -196,6 +211,7 @@ def _derive(p: Project) -> dict:
         "options": len(n.circuits),
         "elements": _elements(n), "ref_key": key,
     }
+    d["segment_ids"], d["system_ids"] = _route_ids(n)
     _derived[p.id] = (p, d)
     return d
 
@@ -315,6 +331,8 @@ class Filters:
     watchlist: Optional[bool] = None          # open manual signals kept out of the firm forecast
     stale: Optional[bool] = None              # not touched for stale_days
     stale_days: int = 45
+    on_segment: list[str] = field(default_factory=list)   # deals with a circuit option over any of these cable segments
+    on_system: list[str] = field(default_factory=list)    # ... or over any of these cable systems
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -362,6 +380,14 @@ def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool
         if hidden:
             return False
         if bool(p.linked_group_id) != f.linked:
+            return False
+    if f.on_segment or f.on_system:
+        # Routes are a restricted dimension for an NDA deal the viewer cannot see (it never matches).
+        if hidden:
+            return False
+        if f.on_segment and not (d["segment_ids"] & set(f.on_segment)):
+            return False
+        if f.on_system and not (d["system_ids"] & set(f.on_system)):
             return False
     for fld, op, val in q.compares:
         have = {"prob": d["prob"] * 100, "gbps": d["gbps"], "fp": d["fp"]}[fld]

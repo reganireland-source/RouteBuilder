@@ -17,7 +17,7 @@ import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
-import { ENRICHMENT, activeFilterCount, filtersActive, titleCase } from './forecastUi'
+import { ENRICHMENT, activeFilterCount, cableLabels, filtersActive, titleCase } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 
 type T = ReturnType<typeof useTheme>
@@ -123,7 +123,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
         ))}
         <button type="button" onClick={() => setMore(!more)} aria-expanded={more} style={{ ...iconBtn(t), padding: '4px 10px', fontSize: 12 }}>{more ? 'Fewer filters' : 'More filters'}</button>
         {filtersActive(filters) && (
-          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '' })}
+          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [] })}
             style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
         )}
       </div>}
@@ -161,6 +161,15 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
   )
 }
 
+/** Chips for the cable a map pick carried across (a segment or a whole cable system). */
+function cableChips(filters: DealFilters, onChange: (p: Partial<DealFilters>) => void): { key: string; text: string; remove: () => void }[] {
+  const name = (v: string) => cableLabels.get(v) ?? v
+  return [
+    ...filters.onSegment.map(v => ({ key: `seg:${v}`, text: `On cable segment: ${name(v)}`, remove: () => onChange({ onSegment: filters.onSegment.filter(x => x !== v) }) })),
+    ...filters.onSystem.map(v => ({ key: `sys:${v}`, text: `On cable: ${name(v)}`, remove: () => onChange({ onSystem: filters.onSystem.filter(x => x !== v) }) })),
+  ]
+}
+
 function Chips({ t, filters, onChange, people }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean }) {
   const chips: { key: string; text: string; remove: () => void }[] = []
   for (const p of PICKERS) {
@@ -169,6 +178,7 @@ function Chips({ t, filters, onChange, people }: { t: T; filters: DealFilters; o
       chips.push({ key: `${p.dim}:${v}`, text: `${p.label}: ${(p.format ?? ((x: string) => x))(v)}`, remove: () => onChange({ [p.key]: (filters[p.key] as string[]).filter(x => x !== v) } as Partial<DealFilters>) })
     }
   }
+  chips.push(...cableChips(filters, onChange))
   if (filters.probMin || filters.probMax) chips.push({ key: 'prob', text: `Probability ${filters.probMin || 0}–${filters.probMax || 100}%`, remove: () => onChange({ probMin: '', probMax: '' }) })
   for (const [k, label] of [['nda', 'NDA'], ['linked', 'Linked'], ['inForecast', 'In forecast'], ['protectedOnly', 'Protected'], ['watchlist', 'Watchlist'], ['stale', 'Stale']] as const) {
     if (filters[k]) chips.push({ key: k, text: `${label}: ${filters[k] === 'yes' ? 'yes' : 'no'}`, remove: () => onChange({ [k]: '' } as Partial<DealFilters>) })

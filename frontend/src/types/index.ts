@@ -1749,6 +1749,8 @@ export interface DealFilters {
   nda: YesNoAny; linked: YesNoAny; inForecast: YesNoAny; protectedOnly: YesNoAny
   leadFamily: string[]; leadType: string[]; evidence: string[]
   watchlist: YesNoAny; stale: YesNoAny
+  /** Deals with a circuit option over these cable segments / cable systems (carried over from the map). */
+  onSegment: string[]; onSystem: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──

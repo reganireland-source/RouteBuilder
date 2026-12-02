@@ -230,8 +230,11 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
-  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '',
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [],
 }
+
+/** Readable names for cable segments / systems picked on the map (ids alone mean nothing on a filter chip). */
+export const cableLabels = new Map<string, string>()
 
 const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence'] as const
 
@@ -244,6 +247,11 @@ function appendTriState(p: URLSearchParams, f: DealFilters): void {
 }
 
 /** Filters → query string. `quarter` travels as `close` (the close quarter). */
+function appendCables(p: URLSearchParams, f: DealFilters) {
+  for (const v of f.onSegment) p.append('on_segment', v)
+  for (const v of f.onSystem) p.append('on_system', v)
+}
+
 export function dealQuery(f: DealFilters, extra: Record<string, string | number | boolean | undefined> = {}): string {
   const p = new URLSearchParams()
   if (f.q.trim()) p.set('q', f.q.trim())
@@ -252,6 +260,7 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
   for (const v of f.quarter) p.append('close', v)
   for (const v of f.leadFamily) p.append('lead_family', v)
   for (const v of f.leadType) p.append('lead_type', v)
+  appendCables(p, f)
   if (f.probMin.trim() !== '') p.set('prob_min', f.probMin.trim())
   if (f.probMax.trim() !== '') p.set('prob_max', f.probMax.trim())
   appendTriState(p, f)
@@ -261,7 +270,7 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
 
 /** How many filters (not counting the search box) are active. */
 export function activeFilterCount(f: DealFilters): number {
-  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length
   return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly, f.watchlist, f.stale].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
 }
 

@@ -323,3 +323,27 @@ def test_list_rows_carry_what_in_situ_editing_needs(client):
     assert row["probability_override"] == pytest.approx(0.35) and row["probability"] == pytest.approx(0.35)
     hidden = next(i for i in _deals(client, headers=FORECASTING)["items"] if i["redacted"])
     assert hidden["crm_probability"] is None and hidden["probability_override"] is None
+
+
+def test_filter_to_deals_on_a_cable_segment_or_system(client):
+    """Picking a cable on the map slices the deal list, dashboard and analytics to the deals that
+    run over it: `on_segment` / `on_system` (spec §28.3)."""
+    from tests.test_forecast_phase1 import _a_route
+    deal = _routed_deal(client)
+    _, route = _a_route(client)
+    seg = route["segments"][0]
+    other = _deals(client)["total"]                    # (just the one deal exists, so make a second without a route)
+    assert other == 1
+    from tests.test_forecast_phase1 import _deal
+    plain = _deal(client, INFRADEV, name="No route", crm_probability=0.5)
+    ids = lambda **p: [i["id"] for i in _deals(client, **p)["items"]]  # noqa: E731
+    assert ids() and set(ids()) == {deal["id"], plain["id"]}
+    assert ids(on_segment=seg["segment_id"]) == [deal["id"]]
+    assert ids(on_system=seg["system_id"]) == [deal["id"]]
+    assert ids(on_segment="NOT-A-SEGMENT") == [] and ids(on_system="NOPE") == []
+    assert ids(on_segment=[seg["segment_id"], "NOT-A-SEGMENT"]) == [deal["id"]]       # any of them
+    # the analytics take the same slice (the dashboard's numbers follow the map)
+    r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", "on_segment": "NOT-A-SEGMENT"})
+    assert r.status_code == 200 and r.json()["deals"] == 0
+    r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", "on_segment": seg["segment_id"]})
+    assert r.status_code == 200 and r.json()["deals"] == 1
