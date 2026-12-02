@@ -195,3 +195,10 @@ html {
   width: 14px; height: 14px; border-radius: 50%; background: var(--rb-thumb, #fff); border: 3px solid var(--rb-fill, #5b9cf6); box-shadow: 0 1px 5px rgba(0,0,0,0.45);
 }
 @media (prefers-reduced-motion: reduce) { .rb-range::-webkit-slider-thumb { transition: none !important; } }
+
+/* "Skip to content": off-screen until it takes keyboard focus. */
+.rb-skip {
+  position: absolute; left: 8px; top: -48px; z-index: 5000; padding: 8px 14px; border-radius: 6px;
+  background: var(--rb-accent, #5b9cf6); color: #0b1220; font-weight: 700; font-size: 13px; text-decoration: none;
+}
+.rb-skip:focus { top: 8px; }

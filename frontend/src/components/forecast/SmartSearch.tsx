@@ -124,7 +124,7 @@ export function SmartSearch({ filters, onChange, facets }: {
             const head = i === 0 || items[i - 1].group !== s.group
             return (
               <div key={s.key}>
-                {head && <div style={{ padding: '6px 12px 2px', fontSize: 10, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: t.textFaint }}>{s.group}</div>}
+                {head && <div style={{ padding: '6px 12px 2px', fontSize: 11, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: t.textFaint }}>{s.group}</div>}
                 <div role="option" aria-selected={i === active} tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(s) }} onMouseEnter={() => setActive(i)}
                   style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '5px 12px', cursor: 'pointer', background: i === active ? t.blue + '22' : 'transparent', fontSize: 12.5, color: t.text }}>
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</span>

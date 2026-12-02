@@ -48,7 +48,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
   })
   const q = state.quarters[state.qi]
   const swatch = (color: string, label: string, round = false) => (
-    <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: t.textMuted }}>
+    <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: t.textMuted }}>
       <span aria-hidden style={{ width: round ? 9 : 14, height: round ? 9 : 4, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
     </span>
   )

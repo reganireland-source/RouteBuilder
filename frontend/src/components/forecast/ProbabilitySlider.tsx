@@ -47,7 +47,7 @@ export function ProbabilitySlider({ value, onChange, allowUnset = false, disable
           style={{ ['--rb-pct' as string]: `${pct}%`, ['--rb-fill' as string]: fill, ['--rb-track' as string]: t.bgDeep, ['--rb-thumb' as string]: t.bgCard, flex: 1, minWidth: 90 }} />
         <span style={{ minWidth: 92, display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
           <b style={{ fontSize: 17, color: unset ? t.textFaint : t.text, fontVariantNumeric: 'tabular-nums' }}>{unset ? unsetText : `${pct}%`}</b>
-          {!unset && <span style={{ fontSize: 10.5, fontWeight: 700, color: fill, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{BAND_LABEL[band]}</span>}
+          {!unset && <span style={{ fontSize: 11, fontWeight: 700, color: fill, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{BAND_LABEL[band]}</span>}
         </span>
       </div>
       {chips && !disabled && (

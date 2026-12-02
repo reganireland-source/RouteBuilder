@@ -54,7 +54,7 @@ export function startsOnWatchlist(cat: LeadCatalogue | null, d: Pick<LeadDraft, 
 
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}{children}
     </label>
   )
@@ -131,7 +131,7 @@ export function LeadBadges({ t, type, evidence, watchlist, stale, compact }: {
   t: T; type?: string | null; evidence?: string | null; watchlist?: boolean; stale?: boolean; compact?: boolean
 }) {
   const chip = (text: string, color: string, title?: string) => (
-    <span key={text} title={title} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>{text}</span>
+    <span key={text} title={title} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap', maxWidth: compact ? 150 : undefined, overflow: 'hidden', textOverflow: 'ellipsis' }}>{text}</span>
   )
   const weak = evidence === 'rumour' || evidence === 'inference'
   return (

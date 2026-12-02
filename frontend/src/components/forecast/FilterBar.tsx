@@ -135,7 +135,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
 
 function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void }) {
   const tri = (label: string, key: 'nda' | 'linked' | 'inForecast' | 'protectedOnly' | 'watchlist' | 'stale', yes: string, no: string) => (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
       <select value={filters[key]} onChange={e => onChange({ [key]: e.target.value } as Partial<DealFilters>)} style={{ ...inputStyle(t), textTransform: 'none', fontWeight: 400 }}>
         <option value="">Any</option><option value="yes">{yes}</option><option value="no">{no}</option>
@@ -143,7 +143,7 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
     </label>
   )
   const num = (label: string, key: 'probMin' | 'probMax') => (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
       <select value={filters[key]} onChange={e => onChange({ [key]: e.target.value } as Partial<DealFilters>)} style={{ ...inputStyle(t), width: 84, textTransform: 'none', fontWeight: 400 }}>
         <option value="">Any</option>

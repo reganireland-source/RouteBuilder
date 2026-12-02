@@ -4,6 +4,7 @@
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md.
  */
 import type { CableNode, CableSystem, ForecastEndpoint, ForecastRole, Route, TargetSite } from '../../types'
+import { readable } from '../../utils/contrast'
 
 export const ROLE_LABEL: Record<ForecastRole, string> = {
   sales: 'Sales / Solutions',
@@ -226,8 +227,10 @@ export const ENRICHMENT: Record<'unenriched' | 'auto_low' | 'auto_high' | 'verif
 }
 
 /** Theme colour per level (always shown with its icon and label). */
-export function enrichmentColor(t: { red: string; orange: string; blue: string; green: string }, level: keyof typeof ENRICHMENT): string {
-  return { unenriched: t.red, auto_low: t.orange, auto_high: t.blue, verified: t.green }[level]
+export function enrichmentColor(t: { red: string; orange: string; blue: string; green: string; bgCard?: string }, level: keyof typeof ENRICHMENT): string {
+  const c = { unenriched: t.red, auto_low: t.orange, auto_high: t.blue, verified: t.green }[level]
+  // Used for small text as well as dots and bars, so it is lifted until it reads on the card surface.
+  return t.bgCard ? readable(c, t.bgCard) : c
 }
 
 /** "1 solution", "3 solutions". */

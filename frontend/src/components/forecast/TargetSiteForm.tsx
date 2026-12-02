@@ -111,7 +111,7 @@ function Field({ t, label, value, onChange, placeholder, maxLength }: {
   t: T; label: string; value: string; onChange: (v: string) => void; placeholder?: string; maxLength?: number
 }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} maxLength={maxLength}
         style={{ ...inputStyle(t), textTransform: 'none', fontWeight: 400, letterSpacing: 0 }} />

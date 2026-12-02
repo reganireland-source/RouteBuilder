@@ -236,7 +236,7 @@ function Footer({ t, count, hasResults, adding, canSearch, choosing, onAddSelect
 }
 
 function labelStyle(t: T) {
-  return { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
+  return { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
 }
 
 function NodeSelect({ t, label, value, options, onChange }: {
@@ -269,7 +269,7 @@ function ResultRow({ t, n, c, systemsById, busy, showPair, ticked, onTick, onAdd
           {c.protect && <> · protect: {routeSystems(c.protect, systemsById)} ({Math.round(c.protect.total_length_km).toLocaleString()} km)</>}
         </div>
       </div>
-      {target && <span style={{ fontSize: 10, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>TARGET CABLE</span>}
+      {target && <span style={{ fontSize: 11, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>TARGET CABLE</span>}
       <button type="button" onClick={onAdd} disabled={busy} style={{ ...iconBtn(t, t.green), padding: '4px 10px' }}>Add option</button>
     </div>
   )

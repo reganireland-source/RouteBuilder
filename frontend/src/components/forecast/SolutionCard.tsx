@@ -83,7 +83,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         <div style={{ flex: 1, minWidth: 200 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{solution.name}</span>
-            <span title={level.hint} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.04em', color: levelColor, border: `1px solid ${levelColor}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
+            <span title={level.hint} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.04em', color: levelColor, border: `1px solid ${levelColor}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
               {level.icon} {level.label}{level.counts ? '' : ' · not counted'}
             </span>
           </div>
@@ -95,13 +95,13 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
             <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3, overflowWrap: 'anywhere' }}>Read from: “{solution.auto_source}”</div>
           )}
           {solution.enrichment === 'verified' && solution.verified_by && (
-            <div style={{ fontSize: 10.5, color: t.textFaint, marginTop: 2 }}>Verified by {solution.verified_by}{solution.verified_at ? ` · ${solution.verified_at.slice(0, 10)}` : ''}</div>
+            <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>Verified by {solution.verified_by}{solution.verified_at ? ` · ${solution.verified_at.slice(0, 10)}` : ''}</div>
           )}
           {verifyError && <div style={{ fontSize: 11, color: t.red, marginTop: 3 }}>⚠ {verifyError}</div>}
         </div>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtDemand(sum?.weighted_gbps ?? 0, sum?.weighted_fp ?? 0)}</div>
-          <div style={{ fontSize: 10, color: t.textFaint }}>weighted demand</div>
+          <div style={{ fontSize: 11, color: t.textFaint }}>weighted demand</div>
         </div>
         {editable && !editing && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -125,7 +125,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         </div>
       )}
       <div style={{ padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
           Circuit options {options.length > 1 && <span style={{ textTransform: 'none', fontWeight: 500 }}>· the customer picks one</span>}
         </div>
         {options.length === 0 && !finding && (
@@ -357,7 +357,7 @@ function autoName(d: ForecastSolutionInput, ctx: Ctx): string {
 
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}{children}
     </label>
   )

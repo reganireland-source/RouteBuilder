@@ -133,17 +133,20 @@ function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
 }) {
   const qs = quarterOptions(20)
   const sel = (v: string, on: (v: string) => void, opts: [string, string][], label: string) => (
-    <select aria-label={label} value={v} onChange={e => on(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-      {opts.map(([val, text]) => <option key={val} value={val}>{text}</option>)}
-    </select>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+      <select value={v} onChange={e => on(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+        {opts.map(([val, text]) => <option key={val} value={val}>{text}</option>)}
+      </select>
+    </label>
   )
   return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      {sel(f.unit, v => set({ unit: v as UnitMode }), Object.entries(UNIT_LABEL), 'Units')}
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      {sel(f.unit, v => set({ unit: v as UnitMode }), Object.entries(UNIT_LABEL), 'Measure')}
       {sel(f.mode, v => set({ mode: v as Mode }), [['cumulative', 'Cumulative'], ['new', 'New each quarter']], 'Mode')}
-      {sel(f.from, v => set({ from: v }), [['', 'From: this quarter'], ...qs.map(q => [q, `From ${q}`] as [string, string])], 'From quarter')}
-      {sel(f.to, v => set({ to: v }), [['', 'To: default horizon'], ...qs.map(q => [q, `To ${q}`] as [string, string])], 'To quarter')}
-      {sel(f.serviceType, v => set({ serviceType: v as Filters['serviceType'] }), [['', 'Lit + fibre + spectrum'], ['lit', 'Lit only'], ['fibre', 'Dark fibre only'], ['spectrum', 'Spectrum only']], 'Service type')}
+      {sel(f.from, v => set({ from: v }), [['', 'This quarter'], ...qs.map(q => [q, `From ${q}`] as [string, string])], 'From quarter')}
+      {sel(f.to, v => set({ to: v }), [['', 'Default horizon'], ...qs.map(q => [q, `To ${q}`] as [string, string])], 'To quarter')}
+      {sel(f.serviceType, v => set({ serviceType: v as Filters['serviceType'] }), [['', 'Lit + fibre + spectrum'], ['lit', 'Lit only'], ['fibre', 'Dark fibre only'], ['spectrum', 'Spectrum only']], 'Service')}
       {sel(f.commercial, v => set({ commercial: v as Filters['commercial'] }), [['', 'Lease + IRU'], ['lease', 'Lease'], ['iru', 'IRU']], 'Commercial')}
       <span style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
         {(['firm', 'likely', 'speculative'] as DemandBand[]).map(b => (
@@ -311,7 +314,7 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
                 <div style={{ fontSize: 11, color: t.textFaint }}>{[c.customer, c.code, c.owner, c.status !== 'open' ? c.status : null].filter(Boolean).join(' · ')}</div>
                 <div style={{ fontSize: 11, color: t.textMuted }}>{c.lines.join(' · ')}</div>
               </div>
-              <span style={{ display: 'flex', gap: 3 }}>{c.bands.map(b => <span key={b} title={BAND_LABEL[b]} style={{ fontSize: 9.5, fontWeight: 800, color: bandColor(t, b), border: `1px solid ${bandColor(t, b)}88`, borderRadius: 3, padding: '0 4px' }}>{BAND_LABEL[b]}</span>)}</span>
+              <span style={{ display: 'flex', gap: 3 }}>{c.bands.map(b => <span key={b} title={BAND_LABEL[b]} style={{ fontSize: 11, fontWeight: 800, color: bandColor(t, b), border: `1px solid ${bandColor(t, b)}88`, borderRadius: 3, padding: '0 4px' }}>{BAND_LABEL[b]}</span>)}</span>
               <b style={{ fontSize: 12.5, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtTotal(c.values, f.unit)}</b>
             </div>
           ))}
@@ -379,8 +382,8 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
         {REASON_ORDER.map(r => {
           const base = data.baseline_by_reason?.[r]?.total
           return (
-            <div key={r} style={{ padding: 10, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard, borderLeft: `4px solid ${reasonColor(t, r)}` }}>
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{REASON_LABEL[r]}</div>
+            <div key={r} style={{ padding: 10, borderRadius: 8, border: `1px solid ${reasonColor(t, r)}99`, background: t.bgCard }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{REASON_LABEL[r]}</div>
               <div style={{ fontSize: 18, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{totalOf(r) ? fmtAmt(totalOf(r)!) : '—'}</div>
               {base && <div style={{ fontSize: 11, color: t.textFaint }}>was {fmtAmt(base)}</div>}
               <div style={{ fontSize: 11, color: t.textFaint }}>{data.by_reason[r]?.deals ?? 0} deal{(data.by_reason[r]?.deals ?? 0) === 1 ? '' : 's'}</div>

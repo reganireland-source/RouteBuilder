@@ -18,6 +18,7 @@
  * RouteBuilder's own (kept permanently); segment, vertical, stage and seller
  * are read-only CRM values, replaced weekly.
  */
+import { Kpi } from './Kpi'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, EnrichmentLevel, ForecastViewer, LevelCounts, PipelineGroup, PipelineGroupBy, PipelineResult } from '../../types'
@@ -98,15 +99,7 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
 
 // ── Headline and funnel ──────────────────────────────────────────────────────
 
-function Card({ t, label, value, sub, tone }: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) {
-  return (
-    <div style={{ flex: '1 1 200px', padding: 12, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard, borderLeft: `4px solid ${tone ?? t.border}` }}>
-      <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {sub && <div style={{ fontSize: 11.5, color: t.textMuted }}>{sub}</div>}
-    </div>
-  )
-}
+function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
 
 function Headline({ t, r, onShow }: { t: T; r: PipelineResult; onShow: () => void }) {
   const tt = r.totals
@@ -118,7 +111,7 @@ function Headline({ t, r, onShow }: { t: T; r: PipelineResult; onShow: () => voi
         sub="confirmed by a solution architect" />
       <Card t={t} label="Not complete" value={tt.not_complete.toLocaleString()} tone={enrichmentColor(t, 'unenriched')}
         sub={<>{lv.auto_high} ready to verify · {lv.auto_low} needs completing · {lv.unenriched} not started
-          <br /><button type="button" onClick={onShow} style={{ background: 'none', border: 'none', color: t.blue, padding: 0, cursor: 'pointer', fontSize: 11.5 }}>Show these deals</button></>} />
+          <br /><button type="button" onClick={onShow} style={{ background: 'none', border: 'none', color: t.blue, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>Show these deals</button></>} />
       <Card t={t} label="Demand waiting on verification" value={fmtDemand(tt.waiting_gbps, tt.waiting_fp)} tone={enrichmentColor(t, 'auto_low')}
         sub={<>{fmtDemand(tt.counted_gbps, tt.counted_fp)} counted now · {tt.urgent_incomplete} incomplete close this quarter or next</>} />
     </div>
@@ -146,7 +139,7 @@ function Funnel({ t, r, onLevel }: { t: T; r: PipelineResult; onLevel: (l: Enric
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
         {[...ORDER].reverse().map(l => (
           <button key={l} type="button" onClick={() => onLevel(l)} title={ENRICHMENT[l].hint}
-            style={{ textAlign: 'left', padding: '8px 10px', borderRadius: 8, border: `1px solid ${t.border}`, borderLeft: `4px solid ${enrichmentColor(t, l)}`, background: 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}>
+            style={{ textAlign: 'left', padding: '8px 10px', borderRadius: 8, border: `1px solid ${enrichmentColor(t, l)}88`, background: 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: t.textMuted }}>{ENRICHMENT[l].icon} {ENRICHMENT[l].label}</div>
             <div style={{ fontSize: 20, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{tt.by_level[l].toLocaleString()} <span style={{ fontSize: 12, fontWeight: 500, color: t.textFaint }}>{tt.deals ? pct(tt.by_level[l] / tt.deals) : ''}</span></div>
             <div style={{ fontSize: 11, color: t.textFaint }}>{ENRICHMENT[l].counts ? 'counted in the forecast' : 'not counted yet'}</div>
@@ -198,9 +191,9 @@ function Breakdown({ t, r, by, onBy, seesAll, slice, onShow }: {
   const rows = sorted(r.groups, key, desc, by)
   const cell: React.CSSProperties = { padding: '6px 8px', borderBottom: `1px solid ${t.border}`, fontSize: 12, color: t.text }
   const head = (label: string, k: SortKey, right = true) => (
-    <th style={{ ...cell, textAlign: right ? 'right' : 'left', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em' }} aria-sort={ariaSort(key === k, desc)}>
+    <th style={{ ...cell, textAlign: right ? 'right' : 'left', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }} aria-sort={ariaSort(key === k, desc)}>
       <button type="button" onClick={() => { if (key === k) setDesc(!desc); else { setKey(k); setDesc(k !== 'label') } }}
-        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit', fontWeight: 700, color: key === k ? t.blue : t.textFaint }}>
+        style={{ background: 'none', border: 'none', padding: '5px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit', fontWeight: 700, color: key === k ? t.blue : t.textFaint }}>
         {label}{sortArrow(key === k, desc)}
       </button>
     </th>
@@ -219,7 +212,7 @@ function Breakdown({ t, r, by, onBy, seesAll, slice, onShow }: {
         <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 820 }}>
           <thead><tr>
             {head('Group', 'label', false)}{head('Deals', 'deals')}
-            <th style={{ ...cell, width: 230, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.textFaint, textAlign: 'left' }}>Progress</th>
+            <th style={{ ...cell, width: 230, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.textFaint, textAlign: 'left' }}>Progress</th>
             {head('Verified', 'verified_share')}{head('Not complete', 'not_complete')}{head('Waiting demand', 'waiting')}{head('Closing soon', 'urgent')}
           </tr></thead>
           <tbody>
@@ -288,7 +281,7 @@ function Biggest({ t, r, onOpen }: { t: T; r: PipelineResult; onOpen: (id: strin
             </div>
             <div style={{ fontSize: 11, color: t.textFaint }}>{[d.customer, d.architect ? 'SA ' + titleCase(d.architect) : 'no architect', d.close_quarter ? 'closes ' + d.close_quarter : null].filter(Boolean).join(' · ')}</div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }}>
-              <span style={{ fontSize: 9.5, fontWeight: 800, color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px' }}>{ENRICHMENT[level].label}</span>
+              <span style={{ fontSize: 11, fontWeight: 800, color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px' }}>{ENRICHMENT[level].label}</span>
               <span style={{ fontSize: 11, color: t.textMuted }}>{d.reasons.slice(0, 2).join(' · ')}</span>
             </div>
           </button>

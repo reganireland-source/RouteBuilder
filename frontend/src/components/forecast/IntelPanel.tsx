@@ -32,7 +32,7 @@ const STATUS_LABEL: Record<string, string> = { open: 'Open', actioned: 'Actioned
 
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}{children}
     </label>
   )
@@ -90,9 +90,9 @@ export function IntelPanel({ cat, viewer, onSpawned }: {
             <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
               <b style={{ fontSize: 13, color: t.text }}>{i.nda ? '🔒 ' : ''}{i.title}</b>
               <LeadBadges t={t} type={i.type} evidence={i.evidence} />
-              <span style={{ fontSize: 10.5, color: t.textMuted, border: `1px solid ${t.border}`, borderRadius: 3, padding: '0 5px' }}>{leadLabel(i.impact)}</span>
-              <span style={{ fontSize: 10.5, color: i.status === 'open' ? t.green : t.textFaint }}>{STATUS_LABEL[i.status]}</span>
-              <span style={{ fontSize: 10.5, color: t.textFaint, marginLeft: 'auto' }}>{i.id}</span>
+              <span style={{ fontSize: 11, color: t.textMuted, border: `1px solid ${t.border}`, borderRadius: 3, padding: '0 5px' }}>{leadLabel(i.impact)}</span>
+              <span style={{ fontSize: 11, color: i.status === 'open' ? t.green : t.textFaint }}>{STATUS_LABEL[i.status]}</span>
+              <span style={{ fontSize: 11, color: t.textFaint, marginLeft: 'auto' }}>{i.id}</span>
             </div>
             {i.summary && <div style={{ fontSize: 12, color: t.textMuted, marginTop: 3 }}>{i.summary}</div>}
             <div style={{ fontSize: 11, color: t.textFaint, marginTop: 4 }}>
@@ -261,7 +261,7 @@ function IntelForm({ t, cat, viewer, initial, onCancel, onSaved }: {
       {ty && <div style={{ fontSize: 11.5, color: t.textMuted }}><b style={{ color: t.text }}>{ty.label}.</b> {ty.description}{ty.requires.length ? ` Needs: ${ty.requires.map(r => r.replace(/_/g, ' ')).join(', ')}.` : ''}</div>}
       <Labelled t={t} label="Detail"><textarea value={summary} onChange={e => setSummary(e.target.value)} rows={3} style={{ ...sel, resize: 'vertical' }} /></Labelled>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Places it touches (city and 2-letter country)</span>
+        <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Places it touches (city and 2-letter country)</span>
         {places.map((p, i) => (
           <div key={i} style={{ display: 'flex', gap: 6 }}>
             <input aria-label="City" value={p.city} placeholder="City" onChange={e => setPlaces(places.map((x, j) => j === i ? { ...x, city: e.target.value } : x))} style={{ ...sel, flex: 1 }} />

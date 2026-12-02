@@ -118,7 +118,7 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
-  const m = { l: 56, r: 10, t: 12, b: 26 }
+  const m = { l: 56, r: 10, t: 22, b: 26 }
   const iw = width - m.l - m.r
   const ih = height - m.t - m.b
   const n = quarters.length
@@ -136,7 +136,7 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
     <figure ref={ref as React.RefObject<HTMLElement> as never} style={{ margin: 0, position: 'relative' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
         <figcaption style={{ fontSize: 12, fontWeight: 700, color: t.text, flex: 1 }}>{title}{unitLabel ? <span style={{ color: t.textFaint, fontWeight: 500 }}> · {unitLabel}</span> : null}</figcaption>
-        <button type="button" onClick={() => setAsTable(!asTable)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 11, cursor: 'pointer' }}>
+        <button type="button" onClick={() => setAsTable(!asTable)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer', padding: '4px 2px', fontFamily: 'inherit' }}>
           {asTable ? 'Show chart' : 'Show as table'}
         </button>
       </div>
@@ -162,7 +162,7 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
           {ticks.map(v => (
             <g key={v}>
               <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={t.border} strokeWidth={1} opacity={v === 0 ? 1 : 0.6} />
-              <text x={m.l - 6} y={y(v) + 4} fontSize={10} textAnchor="end" fill={t.textFaint}>{format(v)}</text>
+              <text x={m.l - 6} y={y(v) + 4} fontSize={11} textAnchor="end" fill={t.textFaint}>{format(v)}</text>
             </g>
           ))}
           {quarters.map((q, i) => {
@@ -177,7 +177,8 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
                   acc += v
                   return <rect key={s.key} x={cx - barW / 2} y={y1} width={barW} height={Math.max(0, y0 - y1)} fill={s.color} stroke={surface} strokeWidth={1} />
                 })}
-                {i % stride === 0 && <text x={cx} y={height - 8} fontSize={10} textAnchor="middle" fill={selected === i ? t.text : t.textFaint} fontWeight={selected === i ? 700 : 400}>{(xLabel ?? shortQuarter)(q)}</text>}
+                {totals[i] > 1e-9 && band >= 44 && <text x={cx} y={y(totals[i]) - 5} fontSize={11} textAnchor="middle" fill={t.text} fontWeight={600} style={{ fontVariantNumeric: 'tabular-nums' }} pointerEvents="none">{format(totals[i])}</text>}
+                {i % stride === 0 && <text x={cx} y={height - 8} fontSize={11} textAnchor="middle" fill={selected === i ? t.text : t.textFaint} fontWeight={selected === i ? 700 : 400}>{(xLabel ?? shortQuarter)(q)}</text>}
                 {selected === i && <rect x={cx - barW / 2 - 2} y={m.t} width={barW + 4} height={ih} fill="none" stroke={t.text} strokeWidth={1.5} strokeDasharray="3 3" rx={2} />}
                 <rect x={cx - band / 2} y={m.t} width={band} height={ih + m.b} fill="transparent" style={{ cursor: onSelect ? 'pointer' : 'default' }}
                   onMouseEnter={() => setHover(i)} onClick={() => onSelect?.(i)} />
@@ -188,7 +189,7 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
             <g pointerEvents="none">
               <polyline fill="none" stroke={line.color ?? t.text} strokeWidth={2} strokeDasharray="6 4"
                 points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(lineVals[i])}`).join(' ')} />
-              <text x={width - m.r - 2} y={y(lineVals[n - 1]) - 5} fontSize={10} textAnchor="end" fill={t.text} fontWeight={700}>{line.label}</text>
+              <text x={width - m.r - 2} y={y(lineVals[n - 1]) - 5} fontSize={11} textAnchor="end" fill={t.text} fontWeight={700}>{line.label}</text>
             </g>
           )}
         </svg>
@@ -261,10 +262,10 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
         {yAxis.ticks.map(v => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={t.border} strokeWidth={1} opacity={v === 0 ? 1 : 0.6} />
-            <text x={m.l - 6} y={y(v) + 4} fontSize={10} textAnchor="end" fill={t.textFaint}>{formatPrice(v)}</text>
+            <text x={m.l - 6} y={y(v) + 4} fontSize={11} textAnchor="end" fill={t.textFaint}>{formatPrice(v)}</text>
           </g>
         ))}
-        {xTicks.map(v => <text key={v} x={x(v)} y={height - 10} fontSize={10} textAnchor="middle" fill={t.textFaint}>{formatQty(v)}</text>)}
+        {xTicks.map(v => <text key={v} x={x(v)} y={height - 10} fontSize={11} textAnchor="middle" fill={t.textFaint}>{formatQty(v)}</text>)}
         {points.map((p, i) => {
           const x0 = x(p.cumulative - p.quantity), x1 = x(p.cumulative)
           if (x0 >= m.l + iw) return null
@@ -279,10 +280,10 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
         {supply != null && (
           <g pointerEvents="none">
             <line x1={x(supply)} x2={x(supply)} y1={m.t} y2={m.t + ih} stroke={t.text} strokeWidth={2} strokeDasharray="6 4" />
-            <text x={Math.min(x(supply) + 5, width - 90)} y={m.t + 11} fontSize={10} fontWeight={700} fill={t.text}>Free {formatQty(supply)}</text>
+            <text x={Math.min(x(supply) + 5, width - 90)} y={m.t + 11} fontSize={11} fontWeight={700} fill={t.text}>Free {formatQty(supply)}</text>
           </g>
         )}
-        <text x={m.l + iw / 2} y={height - 0} fontSize={10} textAnchor="middle" fill={t.textFaint}>cumulative demand, highest price first</text>
+        <text x={m.l + iw / 2} y={height - 0} fontSize={11} textAnchor="middle" fill={t.textFaint}>cumulative demand, highest price first</text>
       </svg>
       {hover != null && points[hover] && (
         <div role="tooltip" style={{
@@ -318,14 +319,14 @@ export function RankBar({ t, label, sub, value, share, color, selected, onClick,
         background: selected ? t.bgCardSelected : 'transparent', fontFamily: 'inherit' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
         <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-        {badge && <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.04em', color: t.red, border: `1px solid ${t.red}88`, borderRadius: 3, padding: '0 4px' }}>{badge}</span>}
+        {badge && <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.04em', color: t.red, border: `1px solid ${t.red}88`, borderRadius: 3, padding: '0 4px' }}>{badge}</span>}
         <span style={{ fontSize: 12, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</span>
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 3 }}>
         <div style={{ flex: 1, height: 5, borderRadius: 3, background: t.bgDeep, overflow: 'hidden' }}>
           <div style={{ width: `${Math.max(1, Math.min(100, share * 100))}%`, height: '100%', background: color }} />
         </div>
-        {sub && <span style={{ fontSize: 10.5, color: t.textFaint, whiteSpace: 'nowrap' }}>{sub}</span>}
+        {sub && <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{sub}</span>}
       </div>
     </button>
   )

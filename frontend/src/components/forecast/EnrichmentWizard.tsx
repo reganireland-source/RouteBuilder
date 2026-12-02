@@ -159,7 +159,7 @@ function Conf({ t, c }: { t: T; c: WizardConfidence | undefined }) {
   if (c === 'exact' || c === 'alias') color = t.green
   else if (c === 'missing') color = t.red
   return (
-    <span title={`Confidence: ${CONF[c].label}`} style={{ fontSize: 10, fontWeight: 700, color, whiteSpace: 'nowrap' }}>
+    <span title={`Confidence: ${CONF[c].label}`} style={{ fontSize: 11, fontWeight: 700, color, whiteSpace: 'nowrap' }}>
       {CONF[c].icon} {CONF[c].label}
     </span>
   )
@@ -171,7 +171,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
   const aChanged = !sameEnd(d.a_end, p.a_end.endpoint)
   const zChanged = !sameEnd(d.z_end, p.z_end.endpoint)
   const optionsDropped = aChanged || zChanged || d.protected !== p.protected
-  const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
+  const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, opacity: d.keep ? 1 : 0.65 }}>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: t.text }}>
@@ -246,7 +246,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
         {p.term && <span style={{ color: t.textFaint, marginLeft: 8 }}>term read: {p.term}</span>}
       </label>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Circuit options found</div>
+        <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Circuit options found</div>
         {optionsDropped && p.options.length > 0 && (
           <div style={{ fontSize: 11.5, color: t.orange }}>End points or protection changed — these options no longer apply. Add options after applying.</div>
         )}

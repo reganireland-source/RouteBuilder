@@ -12,6 +12,7 @@
  * Signals, intel and classes are RouteBuilder's own, kept permanently. The CRM
  * is never changed by any of it.
  */
+import { Kpi } from './Kpi'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, ForecastViewer, LeadAnalytics } from '../../types'
@@ -61,15 +62,7 @@ export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
 
 // ── Signals ──────────────────────────────────────────────────────────────────
 
-function Card({ t, label, value, sub, tone }: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) {
-  return (
-    <div style={{ flex: '1 1 200px', padding: 12, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard, borderLeft: `4px solid ${tone ?? t.border}` }}>
-      <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {sub && <div style={{ fontSize: 11.5, color: t.textMuted }}>{sub}</div>}
-    </div>
-  )
-}
+function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
 
 function Section({ t, title, hint, children }: { t: T; title: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -169,7 +162,7 @@ function Signals({ t, viewer, onShowDeals, onOpenDeal }: { t: T; viewer: Forecas
 }
 
 function linkBtn(t: T): React.CSSProperties {
-  return { background: 'none', border: 'none', color: t.blue, padding: 0, cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit' }
+  return { background: 'none', border: 'none', color: t.blue, padding: '4px 0', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' }
 }
 
 // ── Conversion ───────────────────────────────────────────────────────────────
@@ -184,7 +177,7 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
     return fam && fam.signals > 0 ? [{ code: f.code, label: f.label, st: fam, family: true }, ...types.map(r => ({ ...r, family: false }))] : []
   })
   const cell = (v: number | null) => (v == null ? <span style={{ color: t.textFaint }}>—</span> : pct(v))
-  const th: React.CSSProperties = { textAlign: 'right', padding: '4px 8px', fontSize: 10.5, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}`, whiteSpace: 'nowrap' }
+  const th: React.CSSProperties = { textAlign: 'right', padding: '4px 8px', fontSize: 11, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}`, whiteSpace: 'nowrap' }
   return (
     <Section t={t} title="How signals of each kind have turned out"
       hint={<>Of the signals that have been <b>decided</b> (reached the CRM and been won or lost, or retired or lost without becoming a deal). Fewer than {min} decided
@@ -205,7 +198,7 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
                     <td style={{ padding: '5px 8px', fontWeight: r.family ? 800 : 500, paddingLeft: r.family ? 8 : 22 }}>{r.label}</td>
                     <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.st.signals}</td>
                     <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.st.open}</td>
-                    <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.st.resolved}{few && <span title={`Fewer than ${min} decided`} style={{ color: t.orange, marginLeft: 4, fontSize: 10.5 }}>few</span>}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.st.resolved}{few && <span title={`Fewer than ${min} decided`} style={{ color: t.orange, marginLeft: 4, fontSize: 11 }}>few</span>}</td>
                     <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{cell(r.st.conversion_rate)}</td>
                     <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{cell(r.st.win_rate)}</td>
                     <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.st.avg_days_to_convert != null ? Math.round(r.st.avg_days_to_convert) : <span style={{ color: t.textFaint }}>—</span>}</td>
@@ -226,7 +219,7 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
 function Classes({ t }: { t: T }) {
   const { cat } = useLeadCatalogue()
   if (!cat) return <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>
-  const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', fontSize: 10.5, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}` }
+  const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', fontSize: 11, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}` }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ fontSize: 12.5, color: t.text }}>

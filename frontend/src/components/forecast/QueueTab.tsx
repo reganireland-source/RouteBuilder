@@ -151,7 +151,7 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
                   </label>
                   <span style={{ marginLeft: 'auto', fontSize: 11.5, color: t.textFaint }}>{result ? `${result.total} in this list` : ''}</span>
                 </div>
-                {result && items.length === 0 && <Empty t={t} r={result} />}
+                {result && items.length === 0 && <Empty t={t} r={result} seesAll={seesAll} mode={mode} onWorkload={() => setMode('workload')} />}
                 {items.map(i => (
                   <QueueCard key={i.id} t={t} item={i} active={i.id === selected} unassigned={architect === 'unassigned'} architects={workload?.architects ?? []}
                     onOpen={() => choose(i.id)} onChanged={refresh} />
@@ -274,11 +274,16 @@ function emptyText(r: QueueResult, done: boolean): string {
   return 'Nothing in this list. Deals appear here when you are their solution architect and they are not yet verified.'
 }
 
-function Empty({ t, r }: { t: T; r: QueueResult }) {
+function Empty({ t, r, seesAll, mode, onWorkload }: { t: T; r: QueueResult; seesAll: boolean; mode: Mode; onWorkload: () => void }) {
   const done = r.progress.open_deals > 0 && r.counts.ready + r.counts.needs_completing + r.counts.not_started === 0
   return (
     <div style={{ padding: 18, borderRadius: 8, border: `1px dashed ${t.border}`, fontSize: 13, color: done ? t.green : t.textFaint }}>
       {emptyText(r, done)}
+      {!done && seesAll && mode === 'queue' && (
+        <div style={{ marginTop: 10 }}>
+          <button type="button" onClick={onWorkload} style={{ ...iconBtn(t, t.blue) }}>See everyone’s workload</button>
+        </div>
+      )}
     </div>
   )
 }
@@ -304,11 +309,11 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
   }
 
   return (
-    <div style={{ border: `1px solid ${active ? t.blue : t.border}`, borderLeft: `3px solid ${color}`, borderRadius: 8, background: active ? t.bgCardSelected : t.bgCard, padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div style={{ border: `1px solid ${active ? t.blue : color + '88'}`, borderRadius: 8, background: active ? t.bgCardSelected : t.bgCard, padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 4 }}>
       <button type="button" onClick={onOpen} style={{ background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', textAlign: 'left', color: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 3 }}>
         <span style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
           <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: t.text }}>{item.nda ? '🔒 ' : ''}{item.name}</span>
-          <span title="Priority: demand × urgency × probability" style={{ fontSize: 10.5, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>#{Math.round(item.priority)}</span>
+          <span title="Priority: demand × urgency × probability" style={{ fontSize: 11, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>#{Math.round(item.priority)}</span>
         </span>
         <span style={{ fontSize: 11.5, color: t.textMuted }}>{[item.customer, item.segment, item.vertical].filter(Boolean).join(' · ')}</span>
         <span style={{ fontSize: 11.5, color: t.textFaint }}>
@@ -316,11 +321,11 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
         </span>
       </button>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px' }}>{item.state_label}</span>
+        <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px' }}>{item.state_label}</span>
         {item.weighted_gbps + item.weighted_fp > 0 && <span style={{ fontSize: 11.5, fontWeight: 700, color: t.text }}>{fmtDemand(item.weighted_gbps, item.weighted_fp)}</span>}
         <span style={{ flex: 1 }} />
         {item.state === 'ready' && item.ready && (
-          <button type="button" disabled={busy} onClick={() => void verify()} style={{ ...iconBtn(t, t.green), padding: '2px 10px', fontSize: 11.5 }}>✓ Verify</button>
+          <button type="button" disabled={busy} onClick={() => void verify()} style={{ ...iconBtn(t, t.green), padding: '4px 10px', fontSize: 11.5 }}>✓ Verify</button>
         )}
       </div>
       {item.reasons.length > 0 && (
@@ -353,7 +358,7 @@ function Workload({ t, w, onOpen }: { t: T; w: WorkloadResult | null; onOpen: (n
         {w.totals.verified} of {w.totals.open_deals} open deals verified ({pct(w.totals.open_deals ? w.totals.verified / w.totals.open_deals : 0)}) · {w.totals.waiting} waiting on an architect. Click a row to open that queue.
       </div>
       <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 880 }}>
-        <thead><tr>{heads.map((h, i) => <th key={h} style={{ ...cell, textAlign: i === 0 ? 'left' : 'right', color: t.textFaint, fontWeight: 700, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</th>)}</tr></thead>
+        <thead><tr>{heads.map((h, i) => <th key={h} style={{ ...cell, textAlign: i === 0 ? 'left' : 'right', color: t.textFaint, fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</th>)}</tr></thead>
         <tbody>
           {w.architects.map(a => (
             <tr key={a.architect ?? 'unassigned'} tabIndex={0} onClick={() => onOpen(a.architect)} onKeyDown={e => { if (e.key === 'Enter') onOpen(a.architect) }} style={{ cursor: 'pointer' }}>

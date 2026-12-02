@@ -12,6 +12,7 @@
  * respects who is looking (NDA deals are quantities only). The slice at the top
  * narrows everything on the page to a segment, vertical, seller… exactly as in Analytics.
  */
+import { Kpi } from './Kpi'
 import { api } from '../../api/client'
 import type { DealFilters, DemandBand, DemandGroup, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
 import { useTheme } from '../../theme'
@@ -104,7 +105,7 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
 function Toolbar({ t, dv, setDv, fp }: { t: T; dv: DemandViewFilters; setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>; fp: boolean }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-      <h2 style={{ margin: 0, fontSize: 18, color: t.text }}>Dashboard</h2>
+      <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: t.text }}>Dashboard</h1>
       <span style={{ fontSize: 12, color: t.textMuted }}>The forecast at a glance. Only verified and high-confidence demand counts.</span>
       <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
         <button type="button" aria-pressed={!fp} onClick={() => setDv(p => ({ ...p, unit: 'gbps' }))} style={chip(t, !fp)}>Capacity</button>
@@ -205,21 +206,13 @@ function Unmet({ t, d, onGo }: { t: T; d: Data; onGo: Go }) {
 }
 
 const chip = (t: T, on: boolean): React.CSSProperties => ({
-  padding: '3px 11px', borderRadius: 14, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+  padding: '5px 11px', borderRadius: 14, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
   border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted,
 })
-const linkBtn = (t: T): React.CSSProperties => ({ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit', padding: 0 })
+const linkBtn = (t: T): React.CSSProperties => ({ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', padding: '4px 2px' })
 const rowBtn = (t: T): React.CSSProperties => ({ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, color: t.text, padding: '2px 0' })
 
-function Tile({ t, label, value, sub, tone, onClick }: { t: T; label: string; value: string; sub?: string; tone: string; onClick?: () => void }) {
-  return (
-    <button type="button" onClick={onClick} style={{ flex: '1 1 170px', minWidth: 150, textAlign: 'left', cursor: onClick ? 'pointer' : 'default', fontFamily: 'inherit', padding: '11px 13px', borderRadius: 8, border: `1px solid ${t.border}`, borderLeft: `4px solid ${tone}`, background: t.bgCard, color: t.text }}>
-      <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {sub && <div style={{ fontSize: 11, color: t.textMuted }}>{sub}</div>}
-    </button>
-  )
-}
+function Tile(p: { t: T; label: string; value: string; sub?: string; tone: string; onClick?: () => void }) { return <Kpi {...p} /> }
 
 function Action({ t, n, label, onClick }: { t: T; n: number; label: string; onClick: () => void }) {
   return (
@@ -233,9 +226,9 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
   return (
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: '10px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-        <span style={{ fontSize: 11, fontWeight: 800, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{title}</span>
-        {hint && <span style={{ fontSize: 11, color: t.textFaint }}>{hint}</span>}
-        <span style={{ marginLeft: 'auto' }}>{action}</span>
+        <span style={{ fontSize: 11, fontWeight: 700, color: t.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>{title}</span>
+        {hint && <span title={hint} style={{ fontSize: 11, color: t.textFaint, flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hint}</span>}
+        <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>{action}</span>
       </div>
       {children}
     </section>

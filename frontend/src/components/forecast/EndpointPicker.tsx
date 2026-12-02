@@ -73,7 +73,7 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+        <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
         <LevelSwitch t={t} level={level} onChange={l => { setLevel(l); setOpen(true); setCreating(false); inputRef.current?.focus() }} />
       </div>
       <div style={{ fontSize: 12, color: value ? t.text : t.textFaint }}>
@@ -90,7 +90,7 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
               <button key={h.key} type="button" onMouseDown={() => pick(h.value)}
                 style={{ display: 'block', width: '100%', textAlign: 'left', padding: '7px 10px', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`, cursor: 'pointer', fontFamily: 'inherit' }}>
                 <div style={{ fontSize: 12, color: t.text }}>{h.label}</div>
-                <div style={{ fontSize: 10.5, color: t.textFaint }}>{h.sub}</div>
+                <div style={{ fontSize: 11, color: t.textFaint }}>{h.sub}</div>
               </button>
             ))}
             {level === 'target_site' && (

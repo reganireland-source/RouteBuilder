@@ -120,7 +120,7 @@ function Stat({ t, label, value, tone }: { t: T; label: string; value: number; t
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minWidth: 80 }}>
       <span style={{ fontSize: 20, fontWeight: 800, color: tone ?? t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
-      <span style={{ fontSize: 10.5, color: t.textFaint }}>{label}</span>
+      <span style={{ fontSize: 11, color: t.textFaint }}>{label}</span>
     </div>
   )
 }

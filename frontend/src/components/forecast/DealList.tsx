@@ -110,14 +110,14 @@ function Row({ t, d, a, table, narrow }: { t: T; d: DealRow; a: ListActions; tab
 }
 
 function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: (typeof HEADERS)[number]; active: boolean; dir: 'asc' | 'desc'; onSort: (k: string) => void }) {
-  if (!h.sort) return <div role="columnheader" style={{ fontSize: 10.5, fontWeight: 800, color: t.textFaint }}>{h.label}{h.from && <span style={{ fontSize: 8, color: t.green }}> RB</span>}</div>
+  if (!h.sort) return <div role="columnheader" style={{ fontSize: 11, fontWeight: 800, color: t.textFaint }}>{h.label}{h.from && <span style={{ fontSize: 11, color: t.green }}> RB</span>}</div>
   let aria: 'ascending' | 'descending' | 'none' = 'none'
   if (active) aria = dir === 'asc' ? 'ascending' : 'descending'
   return (
     <div role="columnheader" aria-sort={aria} style={{ textAlign: h.align ?? 'left' }}>
-      <button type="button" onClick={() => onSort(h.sort!)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: active ? t.blue : t.textFaint }}>
+      <button type="button" onClick={() => onSort(h.sort!)} style={{ background: 'none', border: 'none', padding: '5px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: active ? t.blue : t.textFaint }}>
         {h.label}{active && (dir === 'asc' ? ' ▲' : ' ▼')}
-        {h.from && <span aria-label={h.from === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ marginLeft: 4, fontSize: 8, fontWeight: 800, color: h.from === 'RB' ? t.green : t.textFaint }}>{h.from}</span>}
+        {h.from && <span aria-label={h.from === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ marginLeft: 4, fontSize: 11, fontWeight: 800, color: h.from === 'RB' ? t.green : t.textFaint }}>{h.from}</span>}
       </button>
     </div>
   )
@@ -141,7 +141,7 @@ function Pick({ t, value, options, onChange, label, disabled, width, title }: {
           border: `1px solid ${hot ? t.border : 'transparent'}`, borderRadius: 6, padding: '2px 16px 2px 5px', width: '100%', minWidth: 0 }}>
         {options.map(([v, l]) => <option key={v || '∅'} value={v}>{l}</option>)}
       </select>
-      <span aria-hidden style={{ position: 'absolute', right: 5, fontSize: 8, color: t.textFaint, pointerEvents: 'none', opacity: hot ? 1 : 0.55 }}>▾</span>
+      <span aria-hidden style={{ position: 'absolute', right: 5, fontSize: 11, color: t.textFaint, pointerEvents: 'none', opacity: hot ? 1 : 0.55 }}>▾</span>
     </span>
   )
 }
@@ -167,8 +167,8 @@ function ProbCell({ t, d, a, onOverride }: { t: T; d: DealRow; a: ListActions; o
   return (
     <button type="button" {...still} onClick={e => { e.stopPropagation(); onOverride() }}
       title={overridden ? `Overridden (the CRM says ${pct(d.crm_probability)}). Click to change.` : `The CRM says ${pct(d.crm_probability)}. Click to override it with a reason.`}
-      style={{ font: 'inherit', fontSize: 12, color: overridden ? t.orange : t.text, background: 'none', border: `1px dashed ${t.border}`, borderRadius: 6, padding: '1px 6px', cursor: 'pointer' }}>
-      {text} <span aria-hidden style={{ fontSize: 8, color: t.textFaint }}>▾</span>
+      style={{ font: 'inherit', fontSize: 12, color: overridden ? t.orange : t.text, background: 'none', border: `1px dashed ${t.border}`, borderRadius: 6, padding: '3px 7px', minHeight: 24, cursor: 'pointer' }}>
+      {text} <span aria-hidden style={{ fontSize: 11, color: t.textFaint }}>▾</span>
     </button>
   )
 }
@@ -197,10 +197,10 @@ function LevelCell({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   const can = editRules(d).verify
   return (
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-      <span title={lvl.hint} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>{lvl.icon} {lvl.label}</span>
+      <span title={lvl.hint} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>{lvl.icon} {lvl.label}</span>
       {can && (
         <button type="button" {...still} onClick={e => { e.stopPropagation(); a.onVerify(d.id) }} disabled={a.busyId === d.id}
-          title="Confirm this deal's solutions as correct (you are the solution architect)" style={{ ...iconBtn(t, t.green), padding: '0 7px', fontSize: 11 }}>✓ Verify</button>
+          title="Confirm this deal's solutions as correct (you are the solution architect)" style={{ ...iconBtn(t, t.green), padding: '3px 8px', minHeight: 24, fontSize: 11 }}>✓ Verify</button>
       )}
     </span>
   )
@@ -236,6 +236,8 @@ function Flags({ t, d }: { t: T; d: DealRow }) {
   )
 }
 
+/** Record ids and codes: data, so set like data. */
+const MONO: React.CSSProperties = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '1em' }
 const rowBase = (t: T, selected = false): React.CSSProperties => ({ borderBottom: `1px solid ${t.border}`, cursor: 'pointer', background: selected ? t.blue + '14' : 'transparent', boxShadow: selected ? `inset 3px 0 0 ${t.blue}` : 'none' })
 const onEnter = (open: () => void) => (e: React.KeyboardEvent) => { if (e.key === 'Enter') open() }
 
@@ -251,13 +253,14 @@ function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; nar
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
         <span aria-hidden title={lvl.label} style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: enrichmentColor(t, d.enrichment_status) }} />
         <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-        <Flags t={t} d={d} />
         <span title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}
           style={{ fontSize: 12.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: lvl.counts ? t.text : t.textFaint, textDecoration: lvl.counts ? 'none' : 'line-through', whiteSpace: 'nowrap' }}>
           {fmtDemand(d.weighted_gbps, d.weighted_fp)}
         </span>
       </div>
+      {narrow && <div style={{ paddingLeft: 16 }}><Flags t={t} d={d} /></div>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: narrow ? 'wrap' : 'nowrap', paddingLeft: 16 }}>
+        {!narrow && <Flags t={t} d={d} />}
         <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: t.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who || <span style={{ color: t.textFaint }}>no customer</span>}</span>
         <ArchitectCell t={t} d={d} a={a} />
         <CloseCell t={t} d={d} a={a} />
@@ -279,7 +282,7 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   const [override, setOverride] = useState(false)
   const lvl = ENRICHMENT[d.enrichment_status]
   const cell: React.CSSProperties = { fontSize: 12, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
-  const sub: React.CSSProperties = { fontSize: 10.5, color: t.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+  const sub: React.CSSProperties = { fontSize: 11, color: t.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
   return (
     <div role="row" tabIndex={0} onClick={() => a.onOpen(d.id)} onKeyDown={onEnter(() => a.onOpen(d.id))}
       style={{ ...rowBase(t, a.selectedId === d.id), padding: '7px 12px', opacity: a.busyId === d.id ? 0.6 : 1 }}>
@@ -287,9 +290,12 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
         <span aria-hidden title={lvl.label} style={{ width: 9, height: 9, borderRadius: 5, background: enrichmentColor(t, d.enrichment_status) }} />
         <div role="cell" style={cell}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
-            <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.name}</span><Flags t={t} d={d} />
+            <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }} title={d.name}>{d.name}</span>
           </div>
-          <div style={sub}>{[d.code, d.headline].filter(Boolean).join(' · ')}</div>
+          <div style={{ ...sub, display: 'flex', gap: 6, alignItems: 'center' }}>
+            <Flags t={t} d={d} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><span style={MONO}>{d.code}</span>{d.headline ? ` · ${d.headline}` : ''}</span>
+          </div>
         </div>
         <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}</div></div>
         <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : '—'}<div><ArchitectCell t={t} d={d} a={a} /></div></div>

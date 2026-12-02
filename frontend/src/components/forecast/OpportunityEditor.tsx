@@ -233,7 +233,7 @@ function VerifyAll({ t, count, onVerify }: { t: T; count: number; onVerify: () =
 function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; onShowOnMap?: () => void }) {
   const stat = (label: string, value: string) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-      <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
       <span style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
     </div>
   )
@@ -267,7 +267,7 @@ function PanelHead({ t, kind, note }: { t: T; kind: 'crm' | 'rb'; note: React.Re
   const color = crm ? t.textMuted : t.green
   return (
     <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap', marginBottom: 8 }}>
-      <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color, border: `1px solid ${color}88`, borderRadius: 4, padding: '1px 7px' }}>
+      <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color, border: `1px solid ${color}88`, borderRadius: 4, padding: '1px 7px' }}>
         {crm ? '🔒 From the CRM · read-only' : '✎ RouteBuilder · kept permanently'}
       </span>
       <span style={{ fontSize: 11.5, color: t.textMuted }}>{note}</span>
@@ -278,14 +278,14 @@ function PanelHead({ t, kind, note }: { t: T; kind: 'crm' | 'rb'; note: React.Re
 function Fact({ t, label, value }: { t: T; label: string; value: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-      <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
       <span style={{ fontSize: 12.5, color: t.text, overflowWrap: 'anywhere' }}>{value === null || value === undefined || value === '' ? <span style={{ color: t.textFaint }}>—</span> : value}</span>
     </div>
   )
 }
 
 function panelStyle(t: T, accent: string): React.CSSProperties {
-  return { border: `1px solid ${t.border}`, borderLeft: `3px solid ${accent}`, borderRadius: 8, background: t.bgCard, padding: 12 }
+  return { border: `1px solid ${accent}77`, borderRadius: 8, background: t.bgCard, padding: 12 }
 }
 
 function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
@@ -482,7 +482,7 @@ function Expand({ t, label, hint, startOpen = false, children }: { t: T; label: 
 
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}{children}
     </label>
   )

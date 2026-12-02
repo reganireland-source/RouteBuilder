@@ -382,7 +382,7 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
     finally { setSaving(false) }
   }
 
-  const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
+  const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
       <div style={{ fontSize: 15, fontWeight: 700, color: t.text }}>New pre-opportunity</div>

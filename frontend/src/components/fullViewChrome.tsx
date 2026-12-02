@@ -34,6 +34,7 @@
  * ============================================================================
  */
 import { createContext, useContext, useEffect, useState } from 'react'
+import { readable } from '../utils/contrast'
 import { useTheme } from '../theme'
 
 /** Shorthand for the active theme object, used pervasively as a `t` prop. */
@@ -407,7 +408,7 @@ export function iconBtn(t: T, color?: string) {
     padding: '6px 11px', borderRadius: 6, cursor: 'pointer',
     border: `1px solid ${color ?? t.border}`,
     background: color ? color + '18' : 'transparent',
-    color: color ?? t.textMuted,
+    color: color ? readable(color, t.bgCard) : t.textMuted,
     fontSize: 12, fontWeight: 700, fontFamily: 'inherit', whiteSpace: 'nowrap',
   } as const
 }

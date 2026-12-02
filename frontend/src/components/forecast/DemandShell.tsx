@@ -35,6 +35,7 @@ import type { DemandViewFilters } from './demandView'
 import { NarrowContext } from './narrow'
 import { SearchRefsContext } from './searchRefs'
 import type { SearchRefs } from './searchRefs'
+import { NavIcon } from './NavIcon'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 
@@ -65,7 +66,7 @@ function loadSaved(): Saved | null {
   } catch { return null }
 }
 
-interface NavItem { id: Page; label: string; icon: string; show: boolean; badge?: number | null }
+interface NavItem { id: Page; label: string; show: boolean; badge?: number | null }
 interface NavGroup { title: string; items: NavItem[] }
 
 function loadName(): string {
@@ -102,21 +103,21 @@ function useForecastData(name: string, viewAs: string) {
 function navFor(seesAll: boolean, queueCount: number | null, siteCount: number): NavGroup[] {
   return [
     { title: 'Overview', items: [
-      { id: 'dashboard', label: 'Dashboard', icon: '▦', show: true },
-      { id: 'map', label: 'Map', icon: '🗺', show: true },
-      { id: 'analytics', label: 'Analytics', icon: '📈', show: true },
+      { id: 'dashboard', label: 'Dashboard', show: true },
+      { id: 'map', label: 'Map', show: true },
+      { id: 'analytics', label: 'Analytics', show: true },
     ] },
     { title: 'Work', items: [
-      { id: 'deals', label: 'Deals', icon: '☰', show: true },
-      { id: 'queue', label: 'Enrichment queue', icon: '✓', show: true, badge: queueCount },
-      { id: 'pipeline', label: 'Pipeline', icon: '⏱', show: true },
-      { id: 'linked', label: 'Linked deals', icon: '⛓', show: seesAll },
-      { id: 'leads', label: 'Signals & intel', icon: '✦', show: true },
+      { id: 'deals', label: 'Deals', show: true },
+      { id: 'queue', label: 'Enrichment queue', show: true, badge: queueCount },
+      { id: 'pipeline', label: 'Pipeline', show: true },
+      { id: 'linked', label: 'Linked deals', show: seesAll },
+      { id: 'leads', label: 'Signals & intel', show: true },
     ] },
-    { title: 'Reference', items: [{ id: 'sites', label: 'Target Sites', icon: '📍', show: true, badge: siteCount }] },
+    { title: 'Reference', items: [{ id: 'sites', label: 'Target Sites', show: true, badge: siteCount }] },
     { title: 'Admin', items: [
-      { id: 'import', label: 'CRM import', icon: '⇪', show: seesAll },
-      { id: 'settings', label: 'Settings', icon: '⚙', show: true },
+      { id: 'import', label: 'CRM import', show: seesAll },
+      { id: 'settings', label: 'Settings', show: true },
     ] },
   ]
 }
@@ -217,13 +218,15 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   return (
     <NarrowContext.Provider value={phone}>
       <SearchRefsContext.Provider value={searchRefs}>
-      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit' }}>
+      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums' }}>
+        <a href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }} className="rb-skip">Skip to content</a>
         <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} />
         {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {!phone && <Rail t={t} nav={nav} page={page} go={go} />}
-          <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            {error && <div style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+          <main id="main" tabIndex={-1} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            {error && <div role="alert" style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+            <PageTitle t={t} page={page} phone={phone} />
             <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>{body}</Suspense>
           </main>
         </div>
@@ -233,25 +236,53 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   )
 }
 
+// Every page has one heading. The Dashboard draws its own (beside its controls); the Map and Deals pages need
+// every pixel, so theirs is there for screen readers only.
+const PAGE_TITLE: Record<Page, string> = {
+  dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', pipeline: 'Pipeline',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', import: 'CRM import', settings: 'Settings',
+}
+const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
+
+function PageTitle({ t, page, phone }: { t: T; page: Page; phone: boolean }) {
+  if (page === 'dashboard') return null
+  const quiet = page === 'map' || page === 'deals'
+  return <h1 style={quiet ? SR_ONLY : { margin: 0, padding: phone ? '10px 12px 0' : '14px 16px 0', fontSize: 18, fontWeight: 700, color: t.text, flexShrink: 0 }}>{PAGE_TITLE[page]}</h1>
+}
+
 // ── Chrome ───────────────────────────────────────────────────────────────────
 
 function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton }: {
   t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; themeButton: React.ReactNode
 }) {
-  const link: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', textDecoration: 'none', padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${t.border}`, color: t.textMuted }
-  return (
-    <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: phone ? '8px 12px' : '8px 16px', borderBottom: `1px solid ${t.border}`, background: t.bgPanel, flexShrink: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-        <img src="/favicon.svg" alt="" style={{ width: 26, height: 26 }} />
-        <div style={{ lineHeight: 1.15 }}>
-          <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteDemand</div>
-          {!phone && <div style={{ fontSize: 10.5, color: t.textFaint }}>Demand forecasting · RouteSuite</div>}
-        </div>
+  const link: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textDecoration: 'none', padding: '5px 9px', borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${t.border}`, color: t.textMuted }
+  const logo = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+      <img src="/favicon.svg" alt="" style={{ width: 26, height: 26 }} />
+      <div style={{ lineHeight: 1.15 }}>
+        <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteDemand</div>
+        {!phone && <div style={{ fontSize: 11, color: t.textFaint }}>Demand forecasting · RouteSuite</div>}
       </div>
+    </div>
+  )
+  const builder = <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
+  const identity = <IdentityBar t={t} phone={phone} viewer={viewer} name={name} onName={onName} viewAs={viewAs} onViewAs={onViewAs} />
+  // A phone gets two compact rows (the app and its way out; who you are) instead of a wrapped pile.
+  if (phone) {
+    return (
+      <header style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 12px', borderBottom: `1px solid ${t.border}`, background: t.bgPanel, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{logo}<span style={{ flex: 1 }} />{builder}{themeButton}</div>
+        {identity}
+      </header>
+    )
+  }
+  return (
+    <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '8px 16px', borderBottom: `1px solid ${t.border}`, background: t.bgPanel, flexShrink: 0 }}>
+      {logo}
       <a href="/suite.html" style={link} title="Back to the RouteSuite portal">RouteSuite ↗</a>
-      <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
+      {builder}
       <span style={{ flex: 1 }} />
-      <IdentityBar t={t} viewer={viewer} name={name} onName={onName} viewAs={viewAs} onViewAs={onViewAs} />
+      {identity}
       {themeButton}
     </header>
   )
@@ -265,14 +296,14 @@ function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p:
         if (!items.length) return null
         return (
           <div key={g.title}>
-            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.textFaint, padding: '0 8px 4px' }}>{g.title}</div>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: t.textFaint, padding: '0 8px 4px' }}>{g.title}</div>
             {items.map(i => (
               <button key={i.id} type="button" onClick={() => go(i.id)} aria-current={page === i.id ? 'page' : undefined}
                 style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left', padding: '7px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: page === i.id ? 700 : 500,
                   background: page === i.id ? t.blue + '22' : 'transparent', color: page === i.id ? t.blue : t.text }}>
-                <span aria-hidden style={{ width: 18, textAlign: 'center' }}>{i.icon}</span>
+                <NavIcon id={i.id} />
                 <span style={{ flex: 1 }}>{i.label}</span>
-                {!!i.badge && <span style={{ fontSize: 10.5, fontWeight: 800, padding: '0 6px', borderRadius: 8, background: t.bgDeep, color: t.textMuted }}>{i.badge}</span>}
+                {!!i.badge && <span style={{ fontSize: 11, fontWeight: 700, padding: '0 7px', borderRadius: 8, background: t.bgDeep, color: t.textMuted, fontVariantNumeric: 'tabular-nums' }}>{i.badge}</span>}
               </button>
             ))}
           </div>
@@ -295,33 +326,35 @@ function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go:
   )
 }
 
-function IdentityBar({ t, viewer, name, onName, viewAs, onViewAs }: {
-  t: T; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void
+function IdentityBar({ t, phone, viewer, name, onName, viewAs, onViewAs }: {
+  t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void
 }) {
   const [draft, setDraft] = useState(name)
   if (!viewer) return null
   const roles = viewer.roles
   const allRoles: ForecastRole[] = ['sales', 'forecasting', 'infradev_nda']
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: phone ? 'nowrap' : 'wrap' }}>
       {viewer.mode === 'admin_key' && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
-          Your name
-          <input value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onName(draft)}
-            onKeyDown={e => { if (e.key === 'Enter') onName(draft) }} placeholder="needed to save"
-            style={{ ...inputStyle(t), width: 150, flex: '0 0 auto', borderColor: viewer.needs_name ? t.orange : t.border }} />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint, flex: phone ? 1 : undefined, minWidth: 0 }}>
+          {!phone && 'Your name'}
+          <input aria-label="Your name" value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onName(draft)}
+            onKeyDown={e => { if (e.key === 'Enter') onName(draft) }} placeholder={phone ? 'Your name (to save)' : 'needed to save'}
+            style={{ ...inputStyle(t), width: phone ? '100%' : 150, flex: '0 0 auto', borderColor: viewer.needs_name ? t.orange : t.border }} />
         </label>
       )}
-      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-        {roles.length === 0 && <span style={{ fontSize: 11, color: t.red }}>No forecasting role</span>}
-        {roles.map(r => (
-          <span key={r} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 4, color: t.blue, border: `1px solid ${t.blue}66` }}>{ROLE_LABEL[r]}</span>
-        ))}
-      </div>
+      {!phone && (
+        <div role="group" aria-label="Your access" title="What you can see and do here" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {roles.length === 0 && <span style={{ fontSize: 11, color: t.red }}>No forecasting role</span>}
+          {roles.map(r => (
+            <span key={r} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 10, color: t.textMuted, background: t.bgDeep }}>{ROLE_LABEL[r]}</span>
+          ))}
+        </div>
+      )}
       {(roles.length > 1 || viewAs) && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
-          View as
-          <select value={viewAs} onChange={e => onViewAs(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          {!phone && 'View as'}
+          <select aria-label="View as" value={viewAs} onChange={e => onViewAs(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
             <option value="">All my roles</option>
             {allRoles.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </select>

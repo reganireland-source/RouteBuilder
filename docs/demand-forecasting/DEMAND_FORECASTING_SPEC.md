@@ -43,6 +43,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 1.3 | 2026-12-02 | **Usability review** of RouteDemand (§28.17): page headings and skip link, an 11 px / 4.5:1 / 24 px floor, shared KPI tile and tabular figures, chart totals, drawn nav icons, labelled analytics controls, names no longer squeezed out of the deal list, compact phone header. |
 | 1.2 | 2026-12-02 | **Focus on one deal on the map** (§28.16): fade or hide the other demand and the network, bolder deal drawing, zoom to the deal. Deals page documented as list **or** full edit (§28.5). |
 | 1.1 | 2026-12-02 | **Circuit options: quick select and full select** (§28.14): a solution resolved only at city level no longer asks for a PoP — all the city's nodes are searched, ranked by RouteBuilder's weighting, and ticked routes added in one go; "Full select" hands the solution to RouteBuilder to generate routes and add the ticked ones to it. **Smart search picker** (§28.15): the search box resolves typed text into customer, cable system or segment, place, seller, architect, segment, vertical or stage filters. |
 | 1.0 | 2026-12-02 | **Probability is always a slider or a dropdown, never typed** (§28.13), after a bug where "50%" typed into a probability box was read as not-a-number and stored as 0; **constant saving** (§28.11): every deal field saves itself shortly after it changes (opportunity, lead detail, solution), with a status line, and the weighted demand, summary and deal list follow at once; **return-to-place** (§28.7): a banner in RouteBuilder takes you back to the exact page, deal and filters you left; **carry a map selection across** (§28.12): a picked cable segment or whole cable system becomes a filter shared by Deals, Dashboard and Analytics; end-point picker fixes. |
@@ -1107,6 +1108,17 @@ The search box on the Deals list, Dashboard and Analytics still searches every f
 
 ### 28.16 Focusing on one deal on the map (BR-55)
 When a deal is drawn on the Map page, a card (top left) offers: **Other demand — Show · Fade · Hide** (default **Fade**: the other cables' demand lines and circles stay as a faint backdrop at ~20% opacity; Hide removes them), **Network — Show · Hide** (Hide removes the background cables and nodes, leaving only the deal), and **⤢ Zoom to this deal** (frames its end points and routes; a newly shown deal is framed automatically). The deal itself is drawn bolder in every mode — a wide white halo, thicker legs (dashed for the end-to-end line, solid for routed options) and larger end-point markers — so it reads clearly even with everything shown. The settings apply only while a deal is shown; without one the map is unchanged.
+
+### 28.17 Usability and visual standards (BR-56)
+A review against Nielsen's ten heuristics, WCAG 2.2 AA (contrast 4.5:1, target size 24 px, headings, skip link, labels) and data-visualisation practice produced these standing rules for every RouteDemand page:
+
+- **One heading per page** (`h1`), a skip-to-content link, and a labelled control for every input; Map and Deals keep their heading for screen readers only so they keep every pixel.
+- **Nothing under 11 px**, and small text must reach 4.5:1 on its surface — red/orange/blue status text is lifted per theme (`readable()` in `utils/contrast.ts`; also applied to `iconBtn`). Pointer targets are at least 24 px tall, including the inline-edit controls in the deal table.
+- **Figures look like figures**: tabular numerals throughout, units set smaller and quieter than the number, record ids in monospace, one shared `Kpi` tile (a colour key square, not a side stripe) with equal heights, stack totals printed above each chart bar.
+- **Drawn icons** in the navigation rail (one stroke weight) instead of emoji or symbols; role chips read as tags, not buttons.
+- **Names first**: a deal's name is never squeezed out by badges — lead-type badges sit on the second line (their own line on a phone), the CRM/RB provenance markers stay in the column headers.
+- **Analytics controls carry visible labels** (Measure, Mode, From quarter, To quarter, Service, Commercial); the Slice bar is one short line with the CRM-values explanation as a tooltip; an empty Enrichment queue offers the next step ("See everyone's workload").
+- **Phone**: the header is two compact rows (the app and its way out; who you are).
 
 ### 28.10 Tests and limits
 Verified in a browser (demo data): the application page and its rail, the dashboard, the master–detail Deals page, the wide table, in-place edits persisting on the server, the Map page with the open deal drawn, the phone layout (no horizontal overflow), the portal card linking to `/demand.html`; and the production build emits both `index.html` and `demand.html`. Backend: `test_forecast_search.py` (search reach, NDA, the row fields in-place editing needs), `test_forecast_leads.py` (a lead saves with missing "needed" fields).

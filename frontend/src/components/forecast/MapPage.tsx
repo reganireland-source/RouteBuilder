@@ -92,7 +92,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
           </div>
           <Seg t={t} label="Other demand" value={focus} onChange={setFocus} options={[['show', 'Show'], ['fade', 'Fade'], ['hide', 'Hide']]} />
           <Seg t={t} label="Network" value={hideNetwork ? 'hide' : 'show'} onChange={v => setHideNetwork(v === 'hide')} options={[['show', 'Show'], ['hide', 'Hide']]} />
-          <button type="button" onClick={() => setZoomN(n => n + 1)} style={{ alignSelf: 'flex-start', padding: '3px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }}>⤢ Zoom to this deal</button>
+          <button type="button" onClick={() => setZoomN(n => n + 1)} style={{ alignSelf: 'flex-start', padding: '5px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }}>⤢ Zoom to this deal</button>
         </div>
       )}
       {carried.length > 0 && (
@@ -121,11 +121,11 @@ function Seg<V extends string>({ t, label, value, onChange, options }: {
 }) {
   return (
     <div role="group" aria-label={label} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-      <span style={{ width: 92, fontSize: 10.5, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: t.textFaint }}>{label}</span>
+      <span style={{ width: 92, fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: t.textFaint }}>{label}</span>
       <span style={{ display: 'inline-flex', border: `1px solid ${t.border}`, borderRadius: 14, overflow: 'hidden' }}>
         {options.map(([v, text]) => (
           <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}
-            style={{ padding: '2px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: value === v ? t.blue + '30' : 'transparent', color: value === v ? t.blue : t.textMuted }}>{text}</button>
+            style={{ padding: '4px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: value === v ? t.blue + '30' : 'transparent', color: value === v ? t.blue : t.textMuted }}>{text}</button>
         ))}
       </span>
     </div>

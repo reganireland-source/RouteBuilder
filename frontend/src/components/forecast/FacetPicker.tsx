@@ -64,9 +64,9 @@ export function FacetPicker({ label, options, selected, onChange, format, blankC
           border: `1px solid ${active ? t.blue : t.border}`, background: active ? t.blue + '1f' : t.bgInput, color: active ? t.blue : t.text, opacity: disabled ? 0.5 : 1,
         }}>
         {label}
-        {tag && <span aria-label={tag === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.05em', opacity: 0.75 }}>{tag}</span>}
-        {active && <span style={{ fontSize: 10.5, fontWeight: 800, background: t.blue, color: t.bgBase, borderRadius: 8, padding: '0 6px' }}>{selected.length}</span>}
-        <span aria-hidden style={{ fontSize: 9, opacity: 0.7 }}>▾</span>
+        {tag && <span aria-label={tag === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', opacity: 0.75 }}>{tag}</span>}
+        {active && <span style={{ fontSize: 11, fontWeight: 800, background: t.blue, color: t.bgBase, borderRadius: 8, padding: '0 6px' }}>{selected.length}</span>}
+        <span aria-hidden style={{ fontSize: 11, opacity: 0.7 }}>▾</span>
       </button>
       {open && (
         <div role="listbox" aria-multiselectable aria-label={label} style={{
