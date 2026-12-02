@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <title>RouteDemand</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    />
+    <!-- Leaflet's CSS is imported in src/demand/main.tsx and bundled by Vite. It used
+         to be pulled from unpkg.com here, which SonarQube flagged (Web:S5725):
+         a CDN <link> with no integrity hash lets a compromised CDN inject
+         arbitrary CSS, and makes rendering depend on a third-party host. -->
+
+    <link rel="stylesheet" href="/rb-global.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/demand/main.tsx"></script>
+  </body>
+</html>

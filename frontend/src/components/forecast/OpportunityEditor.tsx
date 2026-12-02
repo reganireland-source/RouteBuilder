@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  DealRow, ForecastAuditEvent, ForecastOpportunity, ForecastOpportunityInput, ForecastOptionInput, ForecastSolutionInput, ForecastViewer,
+  DealRow, ForecastAuditEvent, ForecastOpportunity, ForecastOpportunityInput, ForecastOptionInput, ForecastSolutionInput, ForecastViewer, Route,
 } from '../../types'
 import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -71,7 +71,7 @@ function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportuni
   }
 }
 
-export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard }: {
+export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard, onShowOnMap, onViewRoute }: {
   opp: ForecastOpportunity
   viewer: ForecastViewer
   ctx: Ctx
@@ -81,6 +81,10 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   onMerged: (crmId: string) => void
   /** Open the Enrichment Wizard straight away (the work queue does this for deals that still need reading). */
   autoWizard?: boolean
+  /** RouteDemand: draw this deal on the map page. */
+  onShowOnMap?: () => void
+  /** RouteDemand: look at a circuit in RouteBuilder. */
+  onViewRoute?: (route: Route, label: string) => void
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
@@ -114,7 +118,7 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <SummaryBar t={t} opp={opp} />
+      <SummaryBar t={t} opp={opp} onShowOnMap={opp.redacted ? undefined : onShowOnMap} />
       {opp.redacted
         ? <RedactedNote t={t} />
         : <HeaderForm key={opp.id + (opp.updated_at ?? '')} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
@@ -147,7 +151,7 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
           onAddOption={b => sol.addOpt(s.solution_id, b)}
           onUpdateOption={(cid, b) => sol.saveOpt(s.solution_id, cid, b)}
           onDeleteOption={cid => sol.delOpt(s.solution_id, cid)}
-          onVerify={() => sol.verify([s.solution_id])} />
+          onVerify={() => sol.verify([s.solution_id])} onViewRoute={onViewRoute} />
       ))}
       {editable && !adding && (
         <button type="button" onClick={() => setAdding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add solution</button>
@@ -214,7 +218,7 @@ function VerifyAll({ t, count, onVerify }: { t: T; count: number; onVerify: () =
   )
 }
 
-function SummaryBar({ t, opp }: { t: T; opp: ForecastOpportunity }) {
+function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; onShowOnMap?: () => void }) {
   const stat = (label: string, value: string) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
@@ -231,6 +235,7 @@ function SummaryBar({ t, opp }: { t: T; opp: ForecastOpportunity }) {
       {(opp.status === 'retired' || (opp.status === 'lost' && opp.source === 'pre_opportunity'))
         ? <span style={{ alignSelf: 'center', fontSize: 11, color: t.textMuted, fontWeight: 700 }}>Closed out — not counted</span>
         : !opp.in_forecast && <span style={{ alignSelf: 'center', fontSize: 11, color: t.orange, fontWeight: 700 }}>{opp.source === 'pre_opportunity' && opp.status === 'open' ? '👁 Watchlist — not in the firm forecast' : 'Not yet in the forecast'}</span>}
+          {onShowOnMap && <button type="button" onClick={onShowOnMap} style={{ ...iconBtn(t, t.blue), marginLeft: 'auto', alignSelf: 'center' }} title="Draw this deal's end points and routes on the demand map">🗺 Show on map</button>}
     </div>
   )
 }

@@ -308,3 +308,18 @@ def test_route_elements_of_an_nda_deal_are_not_searchable_without_infradev(clien
     assert _deals(client, headers=INFRADEV, q=cable)["total"] == 1
     assert _deals(client, headers=FORECASTING, q=cable)["total"] == 0             # not even their existence leaks
     assert _deals(client, headers=FORECASTING, q="australia")["total"] == 0
+
+
+def test_list_rows_carry_what_in_situ_editing_needs(client):
+    """The deal list edits probability, close quarter, architect and include-in-forecast in place:
+    each row says what the CRM figure is and whether an override is set (never for a hidden NDA deal)."""
+    _import(client)
+    by = {i["name"]: i for i in _deals(client)["items"]}
+    row = by["Meridian Bank APAC"]
+    assert row["crm_probability"] == pytest.approx(0.5) and row["probability_override"] is None and row["can_edit"]
+    client.put(f"/api/forecast/opportunities/{row['id']}", headers=INFRADEV,
+               json={"probability_override": 0.35, "probability_override_reason": "customer asked to slow down"})
+    row = next(i for i in _deals(client)["items"] if i["id"] == row["id"])
+    assert row["probability_override"] == pytest.approx(0.35) and row["probability"] == pytest.approx(0.35)
+    hidden = next(i for i in _deals(client, headers=FORECASTING)["items"] if i["redacted"])
+    assert hidden["crm_probability"] is None and hidden["probability_override"] is None

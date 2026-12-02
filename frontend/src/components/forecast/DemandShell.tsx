@@ -1,0 +1,318 @@
+/**
+ * DemandShell — the RouteDemand application, full screen.
+ * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md (§28).
+ *
+ * RouteDemand is a separate application in the RouteSuite (its own page, demand.html),
+ * at the same level as RouteBuilder. It shares the infrastructure — sign-in, the API,
+ * the network reference data, the theme and the map component — but none of
+ * RouteBuilder's route-design screens. To see a circuit it hands off to RouteBuilder.
+ *
+ * Layout: a header (app name, suite links, who you are), a navigation rail, and one page
+ * at a time using the full width:
+ *   Overview   Dashboard · Map · Analytics
+ *   Work       Deals · Enrichment queue · Pipeline · Linked deals · Signals & intel
+ *   Reference  Target Sites
+ *   Admin      CRM import · Settings
+ * The current page is kept in the URL hash, so a reload (or a link from RouteBuilder)
+ * lands where you were.
+ *
+ * Who you are decides what you see (spec §3) and the SERVER enforces it. In admin-key
+ * deployments there is no per-user sign-in, so you type your name once; "View as" lets
+ * someone with several personas check what a lesser one sees.
+ */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { api, setForecastIdentity } from '../../api/client'
+import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, Route, TargetSite } from '../../types'
+import { useTheme } from '../../theme'
+import { PHONE_PX, inputStyle, useMaxWidth } from '../fullViewChrome'
+import type { DemandLayerData } from '../DemandMapLayer'
+import { DealsTab } from './DealsTab'
+import { DEFAULT_DEMAND_VIEW } from './demandView'
+import type { DemandViewFilters } from './demandView'
+import { NarrowContext } from './narrow'
+import { SitesTab } from './SitesTab'
+import { ROLE_LABEL, errText } from './forecastUi'
+
+const DashboardTab = lazy(() => import('./DashboardTab').then(m => ({ default: m.DashboardTab })))
+const MapPage = lazy(() => import('./MapPage').then(m => ({ default: m.MapPage })))
+const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })))
+const QueueTab = lazy(() => import('./QueueTab').then(m => ({ default: m.QueueTab })))
+const PipelineTab = lazy(() => import('./PipelineTab').then(m => ({ default: m.PipelineTab })))
+const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
+const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
+const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTab })))
+const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
+
+type T = ReturnType<typeof useTheme>
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'import' | 'settings'
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'import', 'settings']
+const NAME_KEY = 'rb.forecastUser'
+
+interface NavItem { id: Page; label: string; icon: string; show: boolean; badge?: number | null }
+interface NavGroup { title: string; items: NavItem[] }
+
+function loadName(): string {
+  try { return localStorage.getItem(NAME_KEY) ?? '' } catch { return '' }
+}
+
+function pageFromHash(): Page {
+  const h = window.location.hash.replace('#', '') as Page
+  return PAGES.includes(h) ? h : 'dashboard'
+}
+
+const canSeeAll = (v: ForecastViewer | null) => !!v && (v.roles.includes('forecasting') || v.roles.includes('infradev_nda'))
+const identityKeyOf = (v: ForecastViewer | null) => (v ? v.user + '|' + v.roles.join() : '')
+
+/** Who is using this, the Target Sites, the settings and the architect's queue size.
+ *  Identity headers go on every request; "view as" never outlives the page. */
+function useForecastData(name: string, viewAs: string) {
+  const [viewer, setViewer] = useState<ForecastViewer | null>(null)
+  const [sites, setSites] = useState<TargetSite[]>([])
+  const [settings, setSettings] = useState<ForecastSettings | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [queueCount, setQueueCount] = useState<number | null>(null)
+  useEffect(() => {
+    setForecastIdentity(name, viewAs)
+    api.forecastMe().then(setViewer).catch(e => setError(errText(e)))
+    api.getTargetSites().then(setSites).catch(() => setSites([]))
+    api.getForecastSettings().then(setSettings).catch(() => setSettings(null))
+    api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
+  }, [name, viewAs])
+  useEffect(() => () => setForecastIdentity(loadName(), ''), [])
+  return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
+}
+
+function navFor(seesAll: boolean, queueCount: number | null, siteCount: number): NavGroup[] {
+  return [
+    { title: 'Overview', items: [
+      { id: 'dashboard', label: 'Dashboard', icon: '▦', show: true },
+      { id: 'map', label: 'Map', icon: '🗺', show: true },
+      { id: 'analytics', label: 'Analytics', icon: '📈', show: true },
+    ] },
+    { title: 'Work', items: [
+      { id: 'deals', label: 'Deals', icon: '☰', show: true },
+      { id: 'queue', label: 'Enrichment queue', icon: '✓', show: true, badge: queueCount },
+      { id: 'pipeline', label: 'Pipeline', icon: '⏱', show: true },
+      { id: 'linked', label: 'Linked deals', icon: '⛓', show: seesAll },
+      { id: 'leads', label: 'Signals & intel', icon: '✦', show: true },
+    ] },
+    { title: 'Reference', items: [{ id: 'sites', label: 'Target Sites', icon: '📍', show: true, badge: siteCount }] },
+    { title: 'Admin', items: [
+      { id: 'import', label: 'CRM import', icon: '⇪', show: seesAll },
+      { id: 'settings', label: 'Settings', icon: '⚙', show: true },
+    ] },
+  ]
+}
+
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute }: {
+  nodes: CableNode[]
+  segments: CableSegment[]
+  systems: CableSystem[]
+  /** The shared map component, drawing the given demand layer (supplied by the page that mounts the shell). */
+  renderMap: (layer: DemandLayerData | null) => React.ReactNode
+  /** The theme toggle, supplied by the page that owns the theme. */
+  themeButton: React.ReactNode
+  /** Hand a circuit's route to RouteBuilder to look at it there. */
+  onViewRoute: (route: Route, label: string) => void
+}) {
+  const t = useTheme()
+  const phone = useMaxWidth(PHONE_PX)
+  const [name, setName] = useState(loadName)
+  const [viewAs, setViewAs] = useState('')
+  const [page, setPageState] = useState<Page>(pageFromHash)
+  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs)
+  const [focusDeal, setFocusDeal] = useState<string | null>(null)
+  const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
+  const [dv, setDv] = useState<DemandViewFilters>(DEFAULT_DEMAND_VIEW)
+  const [openDeal, setOpenDeal] = useState<ForecastOpportunity | null>(null)
+
+  const go = useCallback((p: Page) => {
+    setPageState(p)
+    try { window.history.replaceState(null, '', `#${p}`) } catch { /* sandboxed */ }
+  }, [])
+  useEffect(() => {
+    const on = () => setPageState(pageFromHash())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+
+  const onSiteCreated = useCallback((s: TargetSite) => { setSites(prev => [...prev.filter(x => x.id !== s.id), s]) }, [setSites])
+  const ctx = useMemo(() => ({
+    nodes, sites, onSiteCreated, currency: settings?.currency ?? 'USD',
+    connected: new Set(segments.flatMap(s => [s.start_node_id, s.end_node_id])),
+    nodesById: Object.fromEntries(nodes.map(n => [n.id, n])),
+    sitesById: Object.fromEntries(sites.map(s => [s.id, s])),
+    systemsById: Object.fromEntries(systems.map(s => [s.id, s])),
+  }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency])
+
+  const saveName = (v: string) => {
+    setName(v)
+    try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
+  }
+  const seesAll = canSeeAll(viewer)
+  const nav = navFor(seesAll, queueCount, sites.filter(s => !s.promoted_to_node_id).length)
+  const identityKey = identityKeyOf(viewer)
+  const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); go('deals') }
+  const showDeals = (f: DealFilters) => { setDealFilters(f); setFocusDeal(null); go('deals') }
+
+  const body = viewer && (
+    <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
+      sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
+      focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
+      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={onViewRoute} />
+  )
+
+  return (
+    <NarrowContext.Provider value={phone}>
+      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit' }}>
+        <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} />
+        {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {!phone && <Rail t={t} nav={nav} page={page} go={go} />}
+          <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            {error && <div style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+            <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>{body}</Suspense>
+          </main>
+        </div>
+      </div>
+    </NarrowContext.Provider>
+  )
+}
+
+// ── Chrome ───────────────────────────────────────────────────────────────────
+
+function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton }: {
+  t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; themeButton: React.ReactNode
+}) {
+  const link: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', textDecoration: 'none', padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${t.border}`, color: t.textMuted }
+  return (
+    <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: phone ? '8px 12px' : '8px 16px', borderBottom: `1px solid ${t.border}`, background: t.bgPanel, flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+        <img src="/favicon.svg" alt="" style={{ width: 26, height: 26 }} />
+        <div style={{ lineHeight: 1.15 }}>
+          <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteDemand</div>
+          {!phone && <div style={{ fontSize: 10.5, color: t.textFaint }}>Demand forecasting · RouteSuite</div>}
+        </div>
+      </div>
+      <a href="/suite.html" style={link} title="Back to the RouteSuite portal">RouteSuite ↗</a>
+      <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
+      <span style={{ flex: 1 }} />
+      <IdentityBar t={t} viewer={viewer} name={name} onName={onName} viewAs={viewAs} onViewAs={onViewAs} />
+      {themeButton}
+    </header>
+  )
+}
+
+function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
+  return (
+    <nav aria-label="RouteDemand" style={{ width: 208, flexShrink: 0, overflowY: 'auto', padding: '10px 8px', borderRight: `1px solid ${t.border}`, background: t.bgPanel, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {nav.map(g => {
+        const items = g.items.filter(i => i.show)
+        if (!items.length) return null
+        return (
+          <div key={g.title}>
+            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.textFaint, padding: '0 8px 4px' }}>{g.title}</div>
+            {items.map(i => (
+              <button key={i.id} type="button" onClick={() => go(i.id)} aria-current={page === i.id ? 'page' : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left', padding: '7px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: page === i.id ? 700 : 500,
+                  background: page === i.id ? t.blue + '22' : 'transparent', color: page === i.id ? t.blue : t.text }}>
+                <span aria-hidden style={{ width: 18, textAlign: 'center' }}>{i.icon}</span>
+                <span style={{ flex: 1 }}>{i.label}</span>
+                {!!i.badge && <span style={{ fontSize: 10.5, fontWeight: 800, padding: '0 6px', borderRadius: 8, background: t.bgDeep, color: t.textMuted }}>{i.badge}</span>}
+              </button>
+            ))}
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
+  return (
+    <nav aria-label="RouteDemand" style={{ display: 'flex', gap: 2, overflowX: 'auto', padding: '0 8px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, flexShrink: 0 }}>
+      {nav.flatMap(g => g.items).filter(i => i.show).map(i => (
+        <button key={i.id} type="button" onClick={() => go(i.id)} aria-current={page === i.id ? 'page' : undefined}
+          style={{ padding: '9px 11px', background: 'none', border: 'none', borderBottom: `2px solid ${page === i.id ? t.blue : 'transparent'}`, color: page === i.id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+          {i.label}{i.badge ? ` (${i.badge})` : ''}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+function IdentityBar({ t, viewer, name, onName, viewAs, onViewAs }: {
+  t: T; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void
+}) {
+  const [draft, setDraft] = useState(name)
+  if (!viewer) return null
+  const roles = viewer.roles
+  const allRoles: ForecastRole[] = ['sales', 'forecasting', 'infradev_nda']
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      {viewer.mode === 'admin_key' && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
+          Your name
+          <input value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onName(draft)}
+            onKeyDown={e => { if (e.key === 'Enter') onName(draft) }} placeholder="needed to save"
+            style={{ ...inputStyle(t), width: 150, flex: '0 0 auto', borderColor: viewer.needs_name ? t.orange : t.border }} />
+        </label>
+      )}
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        {roles.length === 0 && <span style={{ fontSize: 11, color: t.red }}>No forecasting role</span>}
+        {roles.map(r => (
+          <span key={r} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 4, color: t.blue, border: `1px solid ${t.blue}66` }}>{ROLE_LABEL[r]}</span>
+        ))}
+      </div>
+      {(roles.length > 1 || viewAs) && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
+          View as
+          <select value={viewAs} onChange={e => onViewAs(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+            <option value="">All my roles</option>
+            {allRoles.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </label>
+      )}
+    </div>
+  )
+}
+
+// ── Pages ────────────────────────────────────────────────────────────────────
+
+type Ctx = Parameters<typeof DealsTab>[0]['ctx']
+
+function PageBody(p: {
+  page: Page; viewer: ForecastViewer; identityKey: string; ctx: Ctx
+  nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]
+  sites: TargetSite[]; setSites: (s: TargetSite[]) => void
+  settings: ForecastSettings | null; setSettings: (s: ForecastSettings | null) => void
+  dv: DemandViewFilters; setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
+  focusDeal: string | null; dealFilters: DealFilters | null
+  openDeal: ForecastOpportunity | null; setOpenDeal: (o: ForecastOpportunity | null) => void
+  setQueueCount: (n: number | null) => void
+  goDeal: (id: string) => void; showDeals: (f: DealFilters) => void; go: (p: Page) => void
+  renderMap: (layer: DemandLayerData | null) => React.ReactNode
+  onViewRoute: (route: Route, label: string) => void
+}) {
+  const t = useTheme()
+  const { page, viewer, identityKey: key } = p
+  switch (page) {
+    case 'dashboard': return <DashboardTab key={key} viewer={viewer} dv={p.dv} setDv={p.setDv} onShowDeals={p.showDeals} onGo={p.go} />
+    case 'map': return <MapPage renderMap={p.renderMap} dv={p.dv} setDv={p.setDv} nodes={p.nodes} segments={p.segments} sites={p.sites} deal={p.openDeal} onClearDeal={() => p.setOpenDeal(null)} onOpenDeal={p.goDeal} />
+    case 'analytics': return (
+      <AnalyticsTab key={key} viewer={viewer} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites}
+        currency={p.settings?.currency ?? 'USD'} onOpenDeal={p.goDeal} f={p.dv} setF={p.setDv} embedded onShowDeals={p.showDeals} />
+    )
+    case 'deals': return (
+      <DealsTab key={key} viewer={viewer} ctx={p.ctx} focus={p.focusDeal} initialFilters={p.dealFilters} onDealChange={p.setOpenDeal}
+        onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} />
+    )
+    case 'queue': return <QueueTab key={key} viewer={viewer} ctx={p.ctx} onCount={p.setQueueCount} onOpenDeal={p.goDeal} />
+    case 'pipeline': return <PipelineTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
+    case 'linked': return <LinkedTab key={key} />
+    case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
+    case 'sites': return <SitesTab t={t} phone={false} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
+    case 'import': return <ImportTab key={key} viewer={viewer} />
+    default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />
+  }
+}

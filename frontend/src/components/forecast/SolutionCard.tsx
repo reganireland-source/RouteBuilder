@@ -47,7 +47,7 @@ interface Ctx {
   currency: string
 }
 
-export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify }: {
+export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
   ctx: Ctx
@@ -58,6 +58,8 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
   onUpdateOption: (cid: string, body: ForecastOptionInput) => Promise<void>
   onDeleteOption: (cid: string) => Promise<void>
   onVerify: () => Promise<void>
+  /** Open this circuit in RouteBuilder (RouteDemand hands routes over rather than drawing them). */
+  onViewRoute?: (route: Route, label: string) => void
 }) {
   const t = useTheme()
   const [editing, setEditing] = useState(false)
@@ -125,7 +127,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
           <div style={{ fontSize: 12, color: t.textFaint }}>No options yet — this solution counts at city-pair level until one is added.</div>
         )}
         {options.map(c => (
-          <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} ctx={ctx} editable={editable}
+          <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} ctx={ctx} editable={editable} onViewRoute={onViewRoute}
             share={sum?.options?.[c.circuit_id]?.share ?? 0}
             weighted={fmtDemand(sum?.options?.[c.circuit_id]?.weighted_gbps ?? 0, sum?.options?.[c.circuit_id]?.weighted_fp ?? 0)}
             onUpdate={body => onUpdateOption(c.circuit_id, body)} onDelete={() => onDeleteOption(c.circuit_id)} />
@@ -163,8 +165,9 @@ function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
 }
 
-function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, onDelete }: {
+function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {
   t: T; c: ProjectCircuit; solution: ForecastSolution; ctx: Ctx; editable: boolean
+  onViewRoute?: (route: Route, label: string) => void
   share: number; weighted: string
   onUpdate: (body: ForecastOptionInput) => Promise<void>; onDelete: () => Promise<void>
 }) {
@@ -205,6 +208,9 @@ function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, o
         )}
       </div>
       <div style={{ fontSize: 12, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 54, textAlign: 'right' }}>{weighted}</div>
+      {onViewRoute && (
+        <button type="button" onClick={() => onViewRoute(route, c.label || c.search_label || solution.name)} title="Open this circuit in RouteBuilder" style={{ ...iconBtn(t, t.blue), padding: '3px 8px', fontSize: 11 }}>View in RouteBuilder ↗</button>
+      )}
       {editable && <button type="button" aria-label="Remove option" onClick={() => void onDelete()} style={{ ...iconBtn(t), padding: '3px 8px' }}>✕</button>}
     </div>
   )

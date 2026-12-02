@@ -24,8 +24,6 @@ const KmlLibrary = lazy(() => import('./components/KmlLibrary').then(m => ({ def
 // Same reasoning: only an admin modeling a cable we don't own ever opens this.
 const CableImportWizard = lazy(() => import('./components/CableImportWizard').then(m => ({ default: m.CableImportWizard })))
 const ShipTrackerDialog = lazy(() => import('./components/ShipTrackerDialog').then(m => ({ default: m.ShipTrackerDialog })))
-import type { DemandLayerData } from './components/DemandMapLayer'
-const ForecastWorkspace = lazy(() => import('./components/forecast/ForecastWorkspace').then(m => ({ default: m.ForecastWorkspace })))
 const ShipFullView = lazy(() => import('./components/ShipFullView').then(m => ({ default: m.ShipFullView })))
 import { NodeFinder } from './components/NodeFinder'
 import { CityPairPanel } from './components/CityPairPanel'
@@ -756,16 +754,6 @@ export default function App() {
   const [kmlLibraryOpen, setKmlLibraryOpen] = useState(false)
   const [cableImportOpen, setCableImportOpen] = useState(false)
   const [shipTrackerOpen, setShipTrackerOpen] = useState(false)
-  const [forecastOpen, setForecastOpen] = useState(false)
-  // RouteDemand: the demand the core map draws (published by the workspace in the left panel),
-  // the element the workspace's map control card is portalled into, and the panel's width.
-  const [demandLayer, setDemandLayer] = useState<DemandLayerData | null>(null)
-  const [demandHost, setDemandHost] = useState<HTMLElement | null>(null)
-  const [demandVisited, setDemandVisited] = useState(false)
-  const [demandWidth, setDemandWidth] = useState(() => {
-    try { return Math.max(440, Math.min(900, Number(localStorage.getItem('rb.demandPanelW')) || 600)) } catch { return 600 }
-  })
-  const leftWidth = mode === 'routedemand' ? demandWidth : 440
   // Geometry being examined during an import — drawn over the network so the
   // cuts can be checked against it, and never stored. `key` is bumped per
   // request so re-previewing the same path still re-fits the map.
@@ -1051,6 +1039,21 @@ export default function App() {
     api.getKmlPaths().then(r => setKmlPaths(r.paths)).catch(() => {})
   }, [])
 
+  // RouteDemand hands over a circuit to look at (a sessionStorage note, then a jump to "/").
+  // Show it exactly as if it had just been found by a search, once, then forget it.
+  useEffect(() => {
+    if (nodes.length === 0) return
+    try {
+      const raw = sessionStorage.getItem('rb.showRoute')
+      if (!raw) return
+      sessionStorage.removeItem('rb.showRoute')
+      const { route } = JSON.parse(raw) as { route: Route; label?: string }
+      setResponse({ routes: [route], primary_routes: [route], diverse_routes: [], total_found: 1 })
+      setSelectedRouteIds([route.id])
+    } catch { /* a malformed note is simply ignored */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodes.length])
+
   // True while the user is actively assembling a route by hand in RouteManual.
   const manualBuilding = mode === 'routemanual' && !!manualState
 
@@ -1080,7 +1083,6 @@ export default function App() {
     if (next === 'countryviewer') setShowSegmentLabels(true)
     if (next !== 'routemanual') { setManualState(null); setManualFinishConfirm(null) }
     if (next === 'outageviewer') setShowAllOutages(true)
-    if (next === 'routedemand') setDemandVisited(true)
     setMode(next)
   }
 
@@ -1586,11 +1588,6 @@ export default function App() {
           <ShipFullView ship={mapShip} onClose={() => setMapShipMmsi(null)} />
         </Suspense>
       )}
-      {forecastOpen && (
-        <Suspense fallback={null}>
-          <ForecastWorkspace onClose={() => setForecastOpen(false)} nodes={nodes} segments={segments} systems={systems} />
-        </Suspense>
-      )}
     </>
   )
 
@@ -1638,7 +1635,7 @@ export default function App() {
           shipsOnMap={shipsOnMap}
           onToggleShipsOnMap={toggleShipsOnMap}
           onOpenShipTracker={() => setShipTrackerOpen(true)}
-          onOpenForecast={() => setForecastOpen(true)}
+          onOpenForecast={() => { window.location.href = '/demand.html' }}
           onShipClick={setMapShipMmsi}
           serviceChoice={serviceChoice}
           onServiceChoiceChange={setServiceChoice}
@@ -1996,9 +1993,9 @@ export default function App() {
 
         {/* Left panel */}
         <div role="complementary" aria-label="Search and navigation" style={{
-          width: leftOpen ? leftWidth : 0, flexShrink: 0, display: 'flex', flexDirection: 'column', position: 'relative',
+          width: leftOpen ? 440 : 0, flexShrink: 0, display: 'flex', flexDirection: 'column',
           background: theme.bgPanel, borderRight: leftOpen ? `1px solid ${theme.border}` : 'none',
-          overflow: 'hidden', transition: mode === 'routedemand' ? 'none' : 'width 0.3s ease',
+          overflow: 'hidden', transition: 'width 0.3s ease',
         }}>
           <div style={{ padding: '14px 16px 10px', borderBottom: `1px solid ${theme.border}` }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 2 }}>
@@ -2026,6 +2023,18 @@ export default function App() {
                   RouteSuite ↗
                 </a>
               </Tooltip>
+              <Tooltip label="Open RouteDemand — demand forecasting (a separate application in the suite)">
+                <a
+                  href="/demand.html"
+                  style={{
+                    fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', textDecoration: 'none',
+                    padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0,
+                    border: `1px solid ${theme.border}`, color: theme.textMuted, background: 'transparent',
+                  }}
+                >
+                  RouteDemand ↗
+                </a>
+              </Tooltip>
             </div>
             <p style={{ fontSize: 11, color: theme.textFaint }}>International Telco · Subsea Circuit Design</p>
           </div>
@@ -2034,7 +2043,7 @@ export default function App() {
                  and countries. Sits above the mode tabs because it works in
                  every mode: picking a result navigates without changing what
                  you were doing (see handleAssetSelect). ── */}
-          <div style={{ padding: '0 14px 10px', display: mode === 'routedemand' ? 'none' : undefined }}>
+          <div style={{ padding: '0 14px 10px' }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <AssetSearch
@@ -2074,10 +2083,6 @@ export default function App() {
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M3 6l9-3 9 3M3 18l9 3 9-3"/></svg>
                     RouteBuilder
                   </button>
-                  <button className="rb-btn-motion" style={topTabStyle(mode === 'routedemand')} onClick={() => { if (mode !== 'routedemand') safeSwitchMode('routedemand') }}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>
-                    RouteDemand
-                  </button>
                   <button className="rb-btn-motion" style={topTabStyle(isExplorer)} onClick={() => { if (!isExplorer) safeSwitchMode('countryviewer') }}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                     NetworkExplorer
@@ -2100,7 +2105,7 @@ export default function App() {
                     interaction-mode strip (Move/Waypoints/Create/Delete) inside its
                     own panel body instead, since it isn't part of the Builder/Explorer
                     grouping. */}
-                {mode !== 'networkeditor' && mode !== 'routedemand' && (
+                {mode !== 'networkeditor' && (
                   <div style={{ display: 'flex', borderBottom: `1px solid ${theme.border}`, background: theme.bgDeep }}>
                     {isBuilder ? (
                       <>
@@ -2130,16 +2135,7 @@ export default function App() {
 
           {/* Left-panel body: swaps its contents based on the active mode.
               Each `mode === '...'` block below mounts that mode's control panel. */}
-          <div style={{ flex: 1, minHeight: 0, overflowY: mode === 'routemanual' || mode === 'routedemand' ? 'hidden' : 'auto', display: 'flex', flexDirection: 'column', padding: mode === 'routemanual' || mode === 'routedemand' ? 0 : '16px' }}>
-            {/* RouteDemand: the forecast tool as the panel for this mode. Once opened it stays
-                mounted (hidden in other modes) so filters and the open deal are still there
-                when you come back; the map layer is only passed to the map while in this mode. */}
-            {(demandVisited || mode === 'routedemand') && (
-              <Suspense fallback={<div style={{ padding: 16, fontSize: 12, color: theme.textFaint }}>Loading RouteDemand…</div>}>
-                <ForecastWorkspace embedded active={mode === 'routedemand'} mapHost={demandHost} onMapLayer={setDemandLayer}
-                  onClose={() => safeSwitchMode('routebuilder')} nodes={nodes} segments={segments} systems={systems} />
-              </Suspense>
-            )}
+          <div style={{ flex: 1, overflowY: mode === 'routemanual' ? 'hidden' : 'auto', display: 'flex', flexDirection: 'column', padding: mode === 'routemanual' ? 0 : '16px' }}>
             {/* Chop Import overlays whichever mode is underneath, the same
                 way it did as a bottom-docked panel before — it does not
                 change `mode` itself, just what these two columns show while
@@ -2225,21 +2221,6 @@ export default function App() {
           </div>
           <AdminBar />
           <HealthBar dataLoaded={nodes.length > 0} mapsProvider={config.maps_provider} />
-          {mode === 'routedemand' && leftOpen && (
-            <div role="separator" aria-orientation="vertical" aria-label="Resize the RouteDemand panel" title="Drag to resize"
-              onMouseDown={e => {
-                e.preventDefault()
-                const startX = e.clientX; const startW = demandWidth
-                let w = startW
-                const move = (ev: MouseEvent) => { w = Math.max(440, Math.min(900, startW + ev.clientX - startX)); setDemandWidth(w) }
-                const up = () => {
-                  window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up)
-                  try { localStorage.setItem('rb.demandPanelW', String(w)) } catch { /* private mode */ }
-                }
-                window.addEventListener('mousemove', move); window.addEventListener('mouseup', up)
-              }}
-              style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: 6, cursor: 'col-resize', zIndex: 5, background: 'transparent' }} />
-          )}
         </div>
 
         {/* Left panel collapse toggle */}
@@ -2398,8 +2379,6 @@ export default function App() {
 
         {/* Map */}
         <div role="main" aria-label="Network map" style={{ flex: 1, position: 'relative' }}>
-          {/* RouteDemand's map controls are portalled in here (see forecast/DemandMapControls.tsx) */}
-          <div ref={setDemandHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
 
           {/* Country Node Diagram button */}
           {mode === 'countryviewer' && countryHighlight && (
@@ -2523,7 +2502,6 @@ export default function App() {
               // reported as "the map still looks like it's in KML Import
               // mode" even though the panel had genuinely closed.
               kmlChop={kmlImportOpen ? kmlChopMapProps : null}
-              demandLayer={mode === 'routedemand' ? demandLayer : null}
               searchPin={searchPin ?? undefined}
               nearestNodeIds={nearestNodeIds}
               hideNonActive={hideNonActive}
@@ -2535,7 +2513,7 @@ export default function App() {
               backhaulOnly={backhaulOnly}
               countryHighlight={countryHighlight}
               assetFilter={assetFilterMatch}
-              panelWidth={(leftOpen ? leftWidth : 0) + (middleOpen ? 520 : 0)}
+              panelWidth={(leftOpen ? 440 : 0) + (middleOpen ? 520 : 0)}
               manualState={mode === 'routemanual' ? manualState : null}
               manualCandidates={mode === 'routemanual' ? manualCandidates : []}
               onManualNodeClick={mode === 'routemanual' ? handleManualNodeClick : undefined}

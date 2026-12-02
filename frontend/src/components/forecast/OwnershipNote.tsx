@@ -16,9 +16,9 @@ export function OwnershipNote({ compact }: { compact?: boolean }) {
   const t = useTheme()
   if (compact) {
     return (
-      <div style={{ fontSize: 11.5, color: t.textMuted, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-        <span><b style={{ color: t.textMuted }}>🔒 CRM</b> columns are read-only and replaced by each weekly import.</span>
-        <span><b style={{ color: t.green }}>✎ RouteBuilder</b> enrichment is entered here and kept permanently — an import never changes it.</span>
+      <div style={{ fontSize: 11, color: t.textFaint, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        <span><b style={{ color: t.textMuted }}>🔒 CRM</b> fields: read-only, replaced weekly</span>
+        <span><b style={{ color: t.green }}>✎ RouteBuilder</b>: yours, kept permanently</span>
       </div>
     )
   }

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { execSync } from 'child_process'
+import { resolve } from 'path'
 
 const gitOrDefault = (cmd: string, fallback: string) => {
   try { return execSync(cmd).toString().trim() || fallback }
@@ -22,6 +23,12 @@ export default defineConfig({
     __BUILD_DATE__: JSON.stringify(buildDate),
   },
   plugins: [react()],
+  // Two application pages share one build: RouteBuilder (index.html) and RouteDemand (demand.html).
+  build: {
+    rollupOptions: {
+      input: { main: resolve(__dirname, 'index.html'), demand: resolve(__dirname, 'demand.html') },
+    },
+  },
   server: {
     proxy: {
       '/api': {

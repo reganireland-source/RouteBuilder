@@ -71,18 +71,22 @@ const EXAMPLES: [string, string][] = [
   ['evidence:rumour', 'how sure we are the signal is real'],
 ]
 
-export function FilterBar({ filters, onChange, facets, blank, people }: {
+export function FilterBar({ filters, onChange, facets, blank, people, compact = false }: {
   filters: DealFilters
   onChange: (patch: Partial<DealFilters>) => void
   facets: Facets
   blank?: Record<FacetDim, number> | null
   /** May the viewer filter by seller, architect, stage, commit status and free text? */
   people: boolean
+  /** Search plus one "Filters" button; the pickers open on request (for lists that need the room). */
+  compact?: boolean
 }) {
   const t = useTheme()
   useLeadCatalogue()                       // labels for the driver / type / evidence filters
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
+  const [open, setOpen] = useState(false)
+  const showPickers = !compact || open
   const shownPickers = PICKERS.filter(p => (people || !p.people) && (!p.more || more))
   const n = activeFilterCount(filters)
 
@@ -94,6 +98,11 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
             placeholder='Search deals, customers, cities, countries, cables, routes…   try  cable:eac  country:japan  owner:priya'
             style={{ ...inputStyle(t), flex: 1, minWidth: 0 }} />
           <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
+          {compact && (
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...iconBtn(t, n ? t.blue : undefined), padding: '4px 10px', whiteSpace: 'nowrap' }}>
+              Filters{n ? ` (${n})` : ''} {open ? '▴' : '▾'}
+            </button>
+          )}
           {help && (
             <div role="dialog" aria-label="Search help" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, width: 'min(460px, 92vw)', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontSize: 12, color: t.textMuted }}>Every word must match. Click an example to try it.</div>
@@ -107,7 +116,7 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
           )}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      {showPickers && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         {shownPickers.map(p => (
           <FacetPicker key={p.dim} label={p.label} options={facets?.[p.dim] ?? []} selected={filters[p.key] as string[]}
             onChange={v => onChange({ [p.key]: v } as Partial<DealFilters>)} format={p.format} blankCount={blank?.[p.dim]} tag={p.tag} />
@@ -117,8 +126,8 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
           <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '' })}
             style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
         )}
-      </div>
-      {more && <MoreFilters t={t} filters={filters} onChange={onChange} />}
+      </div>}
+      {showPickers && more && <MoreFilters t={t} filters={filters} onChange={onChange} />}
       <Chips t={t} filters={filters} onChange={onChange} people={people} />
     </div>
   )

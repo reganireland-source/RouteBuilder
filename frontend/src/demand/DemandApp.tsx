@@ -1,0 +1,94 @@
+/**
+ * DemandApp — the RouteDemand application page: loads the shared network reference data,
+ * owns the theme, and mounts the full-screen shell (components/forecast/DemandShell.tsx).
+ *
+ * The map on the Map page is RouteBuilder's own map component (NetworkMap), given a demand
+ * layer instead of routes. To look at a circuit in detail, RouteDemand hands the route to
+ * RouteBuilder (a sessionStorage note, then a jump to "/") — see App.tsx where it is picked up.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api } from '../api/client'
+import type { AppConfig, CableNode, CableSegment, CableSystem, Route, SegmentCapacity } from '../types'
+import { NetworkMap } from '../components/Map'
+import type { MapStyle } from '../components/Map'
+import type { DemandLayerData } from '../components/DemandMapLayer'
+import { DemandShell } from '../components/forecast/DemandShell'
+import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeMode } from '../theme'
+
+/** localStorage key shared by the suite's applications for the chosen theme. */
+const THEME_KEY = 'rb.theme'
+/** sessionStorage key RouteBuilder reads to show a circuit handed over from RouteDemand. */
+export const SHOW_ROUTE_KEY = 'rb.showRoute'
+
+const THEMES: Record<ThemeMode, Theme> = { dark: darkTheme, dusk: duskTheme, light: lightTheme }
+const NEXT: Record<ThemeMode, ThemeMode> = { dark: 'dusk', dusk: 'light', light: 'dark' }
+const ICON: Record<ThemeMode, string> = { dark: '🌅', dusk: '☀️', light: '🌙' }
+
+function loadTheme(): ThemeMode {
+  try {
+    const v = localStorage.getItem(THEME_KEY)
+    if (v === 'dark' || v === 'dusk' || v === 'light') return v
+  } catch { /* private mode */ }
+  return 'dusk'
+}
+
+export function DemandApp() {
+  const [mode, setMode] = useState<ThemeMode>(loadTheme)
+  const theme = THEMES[mode]
+  const [nodes, setNodes] = useState<CableNode[]>([])
+  const [segments, setSegments] = useState<CableSegment[]>([])
+  const [systems, setSystems] = useState<CableSystem[]>([])
+  const [capacity, setCapacity] = useState<SegmentCapacity[]>([])
+  const [config, setConfig] = useState<AppConfig | null>(null)
+  const [mapStyle, setMapStyle] = useState<MapStyle>('standard')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    Promise.all([api.getNodes(), api.getSegments(), api.getSystems(), api.getCapacity(), api.getConfig()])
+      .then(([n, s, sys, c, cfg]) => { setNodes(n); setSegments(s); setSystems(sys); setCapacity(c); setConfig(cfg) })
+      .catch(e => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+
+  // Same bridge to browser-native surfaces (focus ring, scrollbars) as RouteBuilder.
+  useEffect(() => {
+    const root = document.documentElement.style
+    root.setProperty('--rb-accent', theme.blue)
+    root.setProperty('--rb-bg-deep', theme.bgDeep)
+    root.setProperty('--rb-border-subtle', theme.borderSubtle)
+    root.setProperty('--rb-text-faintest', theme.textFaintest)
+    root.colorScheme = mode === 'light' ? 'light' : 'dark'
+    document.body.style.background = theme.bgBase
+  }, [theme, mode])
+
+  const toggleTheme = () => {
+    const next = NEXT[mode]
+    setMode(next)
+    try { localStorage.setItem(THEME_KEY, next) } catch { /* private mode */ }
+  }
+  const themeButton = (
+    <button type="button" onClick={toggleTheme} title={`Switch to ${NEXT[mode]}`} aria-label={`Switch to ${NEXT[mode]} theme`}
+      style={{ background: 'transparent', border: `1px solid ${theme.border}`, borderRadius: 6, color: theme.textMuted, cursor: 'pointer', padding: '4px 9px', fontSize: 14 }}>
+      {ICON[mode]}
+    </button>
+  )
+
+  const onViewRoute = useCallback((route: Route, label: string) => {
+    try { sessionStorage.setItem(SHOW_ROUTE_KEY, JSON.stringify({ route, label })) } catch { /* private mode */ }
+    window.location.href = '/'
+  }, [])
+
+  const renderMap = useCallback((layer: DemandLayerData | null) => (
+    <NetworkMap nodes={nodes} segments={segments} selectedRoutes={[]} capacity={capacity} pinnedRoutes={[]} selectedSystems={[]}
+      livingWorld={false} mapsProvider={config?.maps_provider} mapStyle={mapStyle} onMapStyleChange={setMapStyle} demandLayer={layer} />
+  ), [nodes, segments, capacity, config?.maps_provider, mapStyle])
+
+  const ready = useMemo(() => nodes.length > 0 && segments.length > 0, [nodes, segments])
+  return (
+    <ThemeContext.Provider value={theme}>
+      {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
+      {ready
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} />
+        : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteDemand…</div>}
+    </ThemeContext.Provider>
+  )
+}

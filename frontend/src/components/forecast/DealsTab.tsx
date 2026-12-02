@@ -17,17 +17,18 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, FacetValue, ForecastOpportunity, ForecastViewer } from '../../types'
+import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, FacetValue, ForecastOpportunity, ForecastViewer, Route } from '../../types'
 import { useTheme } from '../../theme'
-import { useNarrow } from './narrow'
+import { DealList, useBoxWidth } from './DealList'
+import type { Patch } from './DealList'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { FilterBar } from './FilterBar'
-import { BLANK_LEAD, LeadBadges, OptionalLead, leadInput, startsOnWatchlist, type LeadDraft } from './LeadFields'
+import { BLANK_LEAD, OptionalLead, leadInput, startsOnWatchlist, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
 import {
-  EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, pct, quarterOf, quarterOptions, titleCase,
+  EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, pct, quarterOf, quarterOptions,
 } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -35,15 +36,6 @@ type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
 type Facets = Record<FacetDim, FacetValue[]>
 
 const LEVEL_ORDER: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high', 'verified']
-const COLUMNS = 'minmax(230px,2.3fr) minmax(150px,1.4fr) minmax(130px,1.1fr) 112px 112px 118px 70px 52px 104px 148px'
-
-const HEADERS: { label: string; sort: string; align?: 'right'; from: 'CRM' | 'RB' }[] = [
-  { label: 'Deal', sort: 'name', from: 'CRM' }, { label: 'Customer', sort: 'customer', from: 'CRM' }, { label: 'Segment · Vertical', sort: 'segment', from: 'CRM' },
-  { label: 'Seller', sort: 'owner', from: 'CRM' }, { label: 'Architect', sort: 'architect', from: 'CRM' }, { label: 'Stage', sort: 'stage', from: 'CRM' },
-  { label: 'Close', sort: 'close', from: 'CRM' }, { label: 'Prob.', sort: 'probability', align: 'right', from: 'CRM' }, { label: 'Demand', sort: 'demand', align: 'right', from: 'RB' },
-  { label: 'Enrichment', sort: 'level', from: 'RB' },
-]
-
 interface Preset { id: string; label: string; patch: Partial<DealFilters>; people?: boolean }
 const PRESETS: Preset[] = [
   { id: 'all', label: 'All deals', patch: {} },
@@ -62,13 +54,17 @@ function samePatch(f: DealFilters, patch: Partial<DealFilters>): boolean {
   return keys.every(k => JSON.stringify(f[k]) === JSON.stringify(patch[k]))
 }
 
-export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange }: {
+export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute }: {
   viewer: ForecastViewer
   ctx: Ctx
   initialFilters: DealFilters | null
   focus: string | null
   /** Told which deal is open (null when none), so the map can draw it. */
   onDealChange?: (o: ForecastOpportunity | null) => void
+  /** RouteDemand: draw the open deal on the map page. */
+  onShowOnMap?: () => void
+  /** RouteDemand: look at a circuit in RouteBuilder. */
+  onViewRoute?: (route: Route, label: string) => void
 }) {
   const t = useTheme()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
@@ -87,6 +83,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange }: {
   const [creating, setCreating] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const lastFacetKey = useRef('')
   const listScroll = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
@@ -122,7 +119,25 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange }: {
   }, [selected])
 
   useEffect(() => { onDealChange?.(selected ? detail : null) }, [selected, detail, onDealChange])
-  useEffect(() => () => onDealChange?.(null), [onDealChange])
+
+  // ── Edit in place: change a key field on the list row, without opening the deal ──
+  // The row updates at once; the page is then re-read so demand, level and the filter
+  // counts are the server's own figures. A refusal (e.g. a missing reason) is shown and undone.
+  async function editDeal(id: string, patch: Patch, optimistic: Partial<DealRow>) {
+    setResult(r => (r ? { ...r, items: r.items.map(x => (x.id === id ? { ...x, ...optimistic } : x)) } : r))
+    setBusyId(id); setError(null)
+    try { await api.updateForecastOpportunity(id, patch) } catch (e) { setError(errText(e)) }
+    finally { setBusyId(null); lastFacetKey.current = ''; setReload(n => n + 1) }
+  }
+  async function verifyDeal(id: string) {
+    setBusyId(id); setError(null)
+    try {
+      const r = await api.bulkVerify([id])
+      if (r.skipped.length) setError(r.skipped[0].reason)
+    } catch (e) { setError(errText(e)) }
+    finally { setBusyId(null); lastFacetKey.current = ''; setReload(n => n + 1) }
+  }
+  const architects = (facets?.architect ?? []).map(f => f.value)
 
   function open(id: string) {
     listScroll.current = scroller.current?.scrollTop ?? 0
@@ -150,52 +165,103 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange }: {
   const items = result?.items ?? []
   const index = selected ? items.findIndex(d => d.id === selected) : -1
   const inDetail = !!selected || creating
+  // With room to spare (RouteDemand has the whole screen) the open deal sits BESIDE the list
+  // (master–detail) instead of replacing it, so you keep your place, your filters and your scroll.
+  const [boxRef, boxW] = useBoxWidth()
+  const split = boxW >= 1000
+  const closeDetail = () => { setSelected(null); setDetail(null); setCreating(false) }
 
+  const listView = (
+    <ListPane t={t} seesAll={seesAll} filters={filters} change={change} facets={facets} blank={blank} message={message} error={inDetail ? null : error}
+      result={result} busy={busy} pageSize={pageSize} onPageSize={n => { setPageSize(n); setOffset(0) }} sort={sort} dir={dir} setSort={setSort} setDir={setDir} setOffset={setOffset}
+      sortBy={sortBy} items={items} autoEnrichAll={() => void autoEnrichAll()} onNew={() => { setCreating(true); setSelected(null); setDetail(null) }}
+      actions={{ onOpen: open, onEdit: (id, p, o) => void editDeal(id, p, o), onVerify: id => void verifyDeal(id), architects, busyId, selectedId: selected }} />
+  )
+  const detailView = (
+    <DetailPane t={t} viewer={viewer} ctx={ctx} split={split} index={index} items={items} total={result?.total} selected={selected} detail={detail} creating={creating} error={error}
+      open={open} back={back} closeDetail={closeDetail} setDetail={setDetail} setSelected={setSelected} setCreating={setCreating} bump={() => setReload(n => n + 1)}
+      onShowOnMap={onShowOnMap} onViewRoute={onViewRoute} />
+  )
+
+  if (split) {
+    const pane: React.CSSProperties = { overflowY: 'auto', minHeight: 0, padding: 16 }
+    return (
+      <div ref={boxRef} style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        <div ref={scroller} style={{ ...pane, width: inDetail ? 'clamp(440px, 40%, 580px)' : '100%', flexShrink: 0, borderRight: inDetail ? `1px solid ${t.border}` : 'none' }}>{listView}</div>
+        {inDetail && <div style={{ ...pane, flex: 1, minWidth: 0, background: t.bgBase }}>{detailView}</div>}
+      </div>
+    )
+  }
   return (
-    <div ref={scroller} style={{ ...scrollerStyle(false), flex: 1, minHeight: 0 }}>
-      {!inDetail && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            {PRESETS.filter(p => !p.people || seesAll).map(p => (
-              <button key={p.id} type="button" aria-pressed={samePatch(filters, p.patch)}
-                onClick={() => change(p.id === 'all' ? { ...EMPTY_FILTERS, scope: seesAll ? 'all' : 'mine' } : { ...EMPTY_FILTERS, scope: seesAll ? 'all' : 'mine', ...p.patch })}
-                style={presetStyle(t, samePatch(filters, p.patch))}>{p.label}</button>
-            ))}
-            <span style={{ flex: 1 }} />
-            <button type="button" onClick={() => { setCreating(true); setSelected(null); setDetail(null) }} style={iconBtn(t, t.green)}>+ New pre-opportunity</button>
-            {seesAll && <button type="button" onClick={() => void autoEnrichAll()} title="Read every unverified deal's CRM text again (verified deals are never changed)" style={iconBtn(t, t.blue)}>Auto-enrich all</button>}
-          </div>
-          <FilterBar filters={filters} onChange={change} facets={facets} blank={blank} people={seesAll} />
-          <OwnershipNote compact />
-          {message && <div style={{ fontSize: 12, color: t.textMuted }}>{message}</div>}
-          {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
-          <Summary t={t} r={result} busy={busy} pageSize={pageSize} onPageSize={n => { setPageSize(n); setOffset(0) }} />
-          <DealTable t={t} items={items} sort={sort} dir={dir} onSort={sortBy} onOpen={open} busy={busy} filtered={filtersActive(filters)} loaded={!!result} />
-          <Pager t={t} r={result} onOffset={setOffset} />
-        </div>
+    <div ref={boxRef} style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div ref={scroller} style={{ ...scrollerStyle(false), flex: 1, minHeight: 0 }}>{inDetail ? detailView : listView}</div>
+    </div>
+  )
+}
+
+function ListPane(p: {
+  t: T; seesAll: boolean; filters: DealFilters; change: (patch: Partial<DealFilters>) => void; facets: Facets | null; blank: Record<FacetDim, number> | null
+  message: string | null; error: string | null; result: DealSearch | null; busy: boolean; pageSize: number; onPageSize: (n: number) => void
+  sort: string; dir: 'asc' | 'desc'; setSort: (s: string) => void; setDir: React.Dispatch<React.SetStateAction<'asc' | 'desc'>>; setOffset: (n: number) => void
+  sortBy: (k: string) => void; items: DealRow[]; autoEnrichAll: () => void; onNew: () => void; actions: Parameters<typeof DealList>[0]['actions']
+}) {
+  const { t, seesAll, filters, change } = p
+  return (
+
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {PRESETS.filter(p => !p.people || seesAll).map(p => (
+          <button key={p.id} type="button" aria-pressed={samePatch(filters, p.patch)}
+            onClick={() => change(p.id === 'all' ? { ...EMPTY_FILTERS, scope: seesAll ? 'all' : 'mine' } : { ...EMPTY_FILTERS, scope: seesAll ? 'all' : 'mine', ...p.patch })}
+            style={presetStyle(t, samePatch(filters, p.patch))}>{p.label}</button>
+        ))}
+        <span style={{ flex: 1 }} />
+        <button type="button" onClick={p.onNew} style={iconBtn(t, t.green)}>+ New pre-opportunity</button>
+      </div>
+      <FilterBar filters={filters} onChange={change} facets={p.facets} blank={p.blank} people={seesAll} compact />
+      <OwnershipNote compact />
+      {p.message && <div style={{ fontSize: 12, color: t.textMuted }}>{p.message}</div>}
+      {p.error && <div style={{ fontSize: 12, color: t.red }}>⚠ {p.error}</div>}
+      <Summary t={t} r={p.result} busy={p.busy} pageSize={p.pageSize} onPageSize={p.onPageSize}
+        sort={p.sort} dir={p.dir} onSort={k => { p.setSort(k); p.setDir(SORT_FIRST_ASC.has(k) ? 'asc' : 'desc'); p.setOffset(0) }} onDir={() => p.setDir(d => (d === 'asc' ? 'desc' : 'asc'))}
+        onAutoEnrich={seesAll ? p.autoEnrichAll : undefined} />
+      <DealList items={p.items} sort={p.sort} dir={p.dir} onSort={p.sortBy} busy={p.busy} filtered={filtersActive(filters)} loaded={!!p.result} actions={p.actions} />
+      <Pager t={t} r={p.result} onOffset={p.setOffset} />
+    </div>
+  )
+}
+
+function DetailPane(p: {
+  t: T; viewer: ForecastViewer; ctx: Ctx; split: boolean; index: number; items: DealRow[]; total: number | undefined
+  selected: string | null; detail: ForecastOpportunity | null; creating: boolean; error: string | null
+  open: (id: string) => void; back: () => void; closeDetail: () => void
+  setDetail: (o: ForecastOpportunity | null) => void; setSelected: (id: string | null) => void; setCreating: (b: boolean) => void; bump: () => void
+  onShowOnMap?: () => void; onViewRoute?: (route: Route, label: string) => void
+}) {
+  const { t, items, index } = p
+  const count = p.total == null ? '' : ' (' + p.total.toLocaleString() + ')'
+  const backLabel = p.split ? '✕ Close' : '← Back to results' + count
+  return (
+
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" onClick={p.split ? p.closeDetail : p.back} style={iconBtn(t)}>{backLabel}</button>
+        {index >= 0 && (
+          <>
+            <button type="button" disabled={index <= 0} onClick={() => p.open(items[index - 1].id)} style={{ ...iconBtn(t), opacity: index <= 0 ? 0.4 : 1 }}>‹ Previous</button>
+            <button type="button" disabled={index >= items.length - 1} onClick={() => p.open(items[index + 1].id)} style={{ ...iconBtn(t), opacity: index >= items.length - 1 ? 0.4 : 1 }}>Next ›</button>
+            <span style={{ fontSize: 11.5, color: t.textFaint }}>{index + 1} of {items.length} on this page</span>
+          </>
+        )}
+      </div>
+      {p.creating && (
+        <NewDeal t={t} viewer={p.viewer} onCancel={p.split ? p.closeDetail : p.back} onCreated={o => { p.setCreating(false); p.setSelected(o.id); p.setDetail(o); p.bump() }} />
       )}
-      {inDetail && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" onClick={back} style={iconBtn(t)}>← Back to results{result ? ` (${result.total.toLocaleString()})` : ''}</button>
-            {index >= 0 && (
-              <>
-                <button type="button" disabled={index <= 0} onClick={() => open(items[index - 1].id)} style={{ ...iconBtn(t), opacity: index <= 0 ? 0.4 : 1 }}>‹ Previous</button>
-                <button type="button" disabled={index >= items.length - 1} onClick={() => open(items[index + 1].id)} style={{ ...iconBtn(t), opacity: index >= items.length - 1 ? 0.4 : 1 }}>Next ›</button>
-                <span style={{ fontSize: 11.5, color: t.textFaint }}>{index + 1} of {items.length} on this page</span>
-              </>
-            )}
-          </div>
-          {creating && (
-            <NewDeal t={t} viewer={viewer} onCancel={back} onCreated={o => { setCreating(false); setSelected(o.id); setDetail(o) }} />
-          )}
-          {selected && !detail && !error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading deal…</div>}
-          {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
-          {selected && detail && (
-            <OpportunityEditor key={detail.id} opp={detail} viewer={viewer} ctx={ctx} onChanged={setDetail}
-              onDeleted={back} onMerged={crmId => { setDetail(null); setSelected(crmId) }} />
-          )}
-        </div>
+      {p.selected && !p.detail && !p.error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading deal…</div>}
+      {p.error && <div style={{ fontSize: 12, color: t.red }}>⚠ {p.error}</div>}
+      {p.selected && p.detail && (
+        <OpportunityEditor key={p.detail.id} opp={p.detail} viewer={p.viewer} ctx={p.ctx} onChanged={o => { p.setDetail(o); p.bump() }}
+          onDeleted={p.split ? () => { p.closeDetail(); p.bump() } : p.back} onMerged={crmId => { p.setDetail(null); p.setSelected(crmId) }} onShowOnMap={p.onShowOnMap} onViewRoute={p.onViewRoute} />
       )}
     </div>
   )
@@ -210,7 +276,13 @@ function presetStyle(t: T, on: boolean): React.CSSProperties {
 
 // ── Summary, table, paging ───────────────────────────────────────────────────
 
-function Summary({ t, r, busy, pageSize, onPageSize }: { t: T; r: DealSearch | null; busy: boolean; pageSize: number; onPageSize: (n: number) => void }) {
+const SORTS: [string, string][] = [['updated', 'Recently changed'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
+const SORT_FIRST_ASC = new Set(['name', 'customer', 'owner', 'architect', 'stage', 'segment'])
+
+function Summary({ t, r, busy, pageSize, onPageSize, sort, dir, onSort, onDir, onAutoEnrich }: {
+  t: T; r: DealSearch | null; busy: boolean; pageSize: number; onPageSize: (n: number) => void
+  sort: string; dir: 'asc' | 'desc'; onSort: (k: string) => void; onDir: () => void; onAutoEnrich?: () => void
+}) {
   if (!r) return <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>
   const from = r.total === 0 ? 0 : r.offset + 1
   const to = Math.min(r.total, r.offset + r.items.length)
@@ -222,7 +294,15 @@ function Summary({ t, r, busy, pageSize, onPageSize }: { t: T; r: DealSearch | n
       <span>counted demand <b style={{ color: t.text }}>{fmtDemand(r.totals.counted_gbps, r.totals.counted_fp)}</b></span>
       <span style={{ flex: '1 1 200px', maxWidth: 360 }}><LevelBar t={t} counts={lv} total={r.total} /></span>
       <span><b style={{ color: t.text }}>{pct(verified)}</b> verified</span>
-      <label style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+      <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+        <select aria-label="Sort by" value={SORTS.some(([k]) => k === sort) ? sort : ''} onChange={e => onSort(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          {!SORTS.some(([k]) => k === sort) && <option value="">Sorted by column</option>}
+          {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <button type="button" onClick={onDir} aria-label={dir === 'asc' ? 'Ascending' : 'Descending'} title="Reverse the order" style={{ ...iconBtn(t), padding: '3px 8px' }}>{dir === 'asc' ? '▲' : '▼'}</button>
+      </span>
+      {onAutoEnrich && <button type="button" onClick={onAutoEnrich} title="Read every unverified deal's CRM text again (verified deals are never changed)" style={{ ...iconBtn(t, t.blue), padding: '3px 9px' }}>Auto-enrich all</button>}
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         per page
         <select value={pageSize} onChange={e => onPageSize(Number(e.target.value))} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           {[25, 50, 100, 200].map(n => <option key={n} value={n}>{n}</option>)}
@@ -238,111 +318,6 @@ function LevelBar({ t, counts, total }: { t: T; counts: Record<EnrichmentLevel, 
     <div role="img" aria-label={LEVEL_ORDER.map(l => `${ENRICHMENT[l].label} ${counts[l]}`).join(', ')}
       style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', background: t.bgDeep }}>
       {LEVEL_ORDER.filter(l => counts[l] > 0).map(l => <div key={l} title={`${ENRICHMENT[l].label}: ${counts[l]}`} style={{ flex: counts[l], background: enrichmentColor(t, l) }} />)}
-    </div>
-  )
-}
-
-function DealTable({ t, items, sort, dir, onSort, onOpen, busy, filtered, loaded }: {
-  t: T; items: DealRow[]; sort: string; dir: 'asc' | 'desc'; onSort: (k: string) => void; onOpen: (id: string) => void; busy: boolean; filtered: boolean; loaded: boolean
-}) {
-  const phone = useNarrow()
-  if (loaded && items.length === 0) {
-    return (
-      <div style={{ padding: 24, fontSize: 13, color: t.textFaint, border: `1px dashed ${t.border}`, borderRadius: 8 }}>
-        {filtered ? 'No deals match these filters. Remove a filter, or clear them all.' : 'No deals yet. Import a CRM snapshot, add a pre-opportunity, or load simulated demand in Settings.'}
-      </div>
-    )
-  }
-  if (phone) {
-    return (
-      <div role="list" aria-label="Deals" style={{ display: 'flex', flexDirection: 'column', gap: 8, opacity: busy ? 0.7 : 1 }}>
-        {items.map(d => <DealCard key={d.id} t={t} d={d} onOpen={onOpen} />)}
-      </div>
-    )
-  }
-  return (
-    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, overflow: 'auto', background: t.bgCard, opacity: busy ? 0.7 : 1 }}>
-      <div role="table" aria-label="Deals" style={{ minWidth: 1180 }}>
-        <div role="row" style={{ display: 'grid', gridTemplateColumns: COLUMNS, gap: 8, padding: '7px 12px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, position: 'sticky', top: 0, zIndex: 1 }}>
-          {HEADERS.map(h => <HeaderCell key={h.sort} t={t} h={h} active={sort === h.sort} dir={dir} onSort={onSort} />)}
-        </div>
-        {items.map(d => <DealRowView key={d.id} t={t} d={d} onOpen={onOpen} />)}
-      </div>
-    </div>
-  )
-}
-
-/** A deal as a card, for phones (the table needs the width). */
-function DealCard({ t, d, onOpen }: { t: T; d: DealRow; onOpen: (id: string) => void }) {
-  const lvl = ENRICHMENT[d.enrichment_status]
-  const level = enrichmentColor(t, d.enrichment_status)
-  const line = [d.customer, d.segment, d.vertical].filter(Boolean).join(' · ')
-  const who = [d.owner ? titleCase(d.owner) : null, d.architect ? 'SA ' + titleCase(d.architect) : null].filter(Boolean).join(' · ')
-  return (
-    <button type="button" role="listitem" onClick={() => onOpen(d.id)}
-      style={{ textAlign: 'left', padding: '10px 12px', borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-        <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: t.text }}>{d.nda ? '🔒 ' : ''}{d.name}</span>
-        <span style={{ fontSize: 12.5, fontWeight: 700, color: lvl.counts ? t.text : t.textFaint, textDecoration: lvl.counts ? 'none' : 'line-through' }}>{fmtDemand(d.weighted_gbps, d.weighted_fp)}</span>
-      </div>
-      {line && <div style={{ fontSize: 11.5, color: t.textMuted }}>{line}</div>}
-      {who && <div style={{ fontSize: 11.5, color: t.textFaint }}>{who}</div>}
-      <div style={{ fontSize: 11.5, color: t.textFaint }}>{[d.stage, d.close_quarter, pct(d.probability)].filter(Boolean).join(' · ')}</div>
-      <span title={lvl.hint} style={{ alignSelf: 'flex-start', fontSize: 10, fontWeight: 800, color: level, border: `1px solid ${level}77`, borderRadius: 3, padding: '0 5px' }}>{lvl.icon} {lvl.label}</span>
-    </button>
-  )
-}
-
-function sortMark(active: boolean, dir: 'asc' | 'desc'): string {
-  if (!active) return ''
-  return dir === 'asc' ? ' ▲' : ' ▼'
-}
-
-function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: { label: string; sort: string; align?: 'right'; from: 'CRM' | 'RB' }; active: boolean; dir: 'asc' | 'desc'; onSort: (k: string) => void }) {
-  let aria: 'ascending' | 'descending' | 'none' = 'none'
-  if (active) aria = dir === 'asc' ? 'ascending' : 'descending'
-  return (
-    <div role="columnheader" aria-sort={aria} style={{ textAlign: h.align ?? 'left' }}>
-      <button type="button" onClick={() => onSort(h.sort)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: active ? t.blue : t.textFaint }}>
-        {h.label}{sortMark(active, dir)}
-        <span aria-label={h.from === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ marginLeft: 4, fontSize: 8, fontWeight: 800, color: h.from === 'RB' ? t.green : t.textFaint, opacity: 0.85 }}>{h.from}</span>
-      </button>
-    </div>
-  )
-}
-
-function Dash({ t }: { t: T }) { return <span style={{ color: t.textFaint }}>—</span> }
-
-function DealRowView({ t, d, onOpen }: { t: T; d: DealRow; onOpen: (id: string) => void }) {
-  const lvl = ENRICHMENT[d.enrichment_status]
-  const cell: React.CSSProperties = { fontSize: 12, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
-  const sub: React.CSSProperties = { fontSize: 10.5, color: t.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-  const level = enrichmentColor(t, d.enrichment_status)
-  return (
-    <div role="row" tabIndex={0} onClick={() => onOpen(d.id)} onKeyDown={e => { if (e.key === 'Enter') onOpen(d.id) }}
-      style={{ display: 'grid', gridTemplateColumns: COLUMNS, gap: 8, padding: '8px 12px', borderBottom: `1px solid ${t.border}`, alignItems: 'center', cursor: 'pointer' }}>
-      <div role="cell" style={cell}>
-        <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.nda ? '🔒 ' : ''}{d.name}</div>
-        <div style={sub}>{[d.code, d.headline].filter(Boolean).join(' · ')}</div>
-        {(d.lead_type || d.watchlist || d.stale) && <LeadBadges t={t} type={d.lead_type} evidence={d.evidence} watchlist={d.watchlist} stale={d.stale} compact />}
-      </div>
-      <div role="cell" style={cell}>{d.customer ?? <Dash t={t} />}</div>
-      <div role="cell" style={cell}>
-        {d.redacted ? <Dash t={t} /> : (<><div>{d.segment ?? <Dash t={t} />}</div><div style={sub}>{d.vertical ?? ''}</div></>)}
-      </div>
-      <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : <Dash t={t} />}</div>
-      <div role="cell" style={cell}>{d.architect ? titleCase(d.architect) : <Dash t={t} />}</div>
-      <div role="cell" style={cell}>{d.stage ?? <Dash t={t} />}{d.commit_status ? <div style={sub}>{d.commit_status}</div> : null}</div>
-      <div role="cell" style={cell}>{d.close_quarter ?? <Dash t={t} />}</div>
-      <div role="cell" style={{ ...cell, textAlign: 'right' }}>{pct(d.probability)}</div>
-      <div role="cell" style={{ ...cell, textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: lvl.counts ? 'none' : 'line-through', color: lvl.counts ? t.text : t.textFaint }}
-        title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}>
-        {fmtDemand(d.weighted_gbps, d.weighted_fp)}
-      </div>
-      <div role="cell" style={cell}>
-        <span title={lvl.hint} style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.03em', color: level, border: `1px solid ${level}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>{lvl.icon} {lvl.label}</span>
-        {d.status !== 'open' && <div style={sub}>{d.status === 'absent' ? 'Absent from CRM' : d.status}</div>}
-      </div>
     </div>
   )
 }

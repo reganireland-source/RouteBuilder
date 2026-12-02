@@ -89,7 +89,7 @@ export type DiversityType = 'none' | 'terrestrial_origin' | 'terrestrial_destina
  *    waypoints and create nodes/segments+capacity directly on the map
  *    (NetworkEditor). Desktop only; hidden from non-admins entirely.
  */
-export type AppMode = 'routebuilder' | 'routemanual' | 'routedemand' | 'systemviewer' | 'nodefinder' | 'citypair' | 'countryviewer' | 'outageviewer' | 'networkeditor'
+export type AppMode = 'routebuilder' | 'routemanual' | 'systemviewer' | 'nodefinder' | 'citypair' | 'countryviewer' | 'outageviewer' | 'networkeditor'
 
 /**
  * Global app configuration served by GET /api/config and editable by admins.
@@ -1693,6 +1693,9 @@ export interface DealRow {
   updated_at?: string | null
   can_edit: boolean
   /** An open manual signal kept out of the firm forecast. */
+  /** The CRM's own figure, and an architect's override of it (what in-place editing needs). */
+  crm_probability?: number | null
+  probability_override?: number | null
   watchlist?: boolean
   /** A manual signal nobody has touched for the stale threshold. */
   stale?: boolean
@@ -1733,6 +1736,9 @@ export interface DealSearch {
   facet_blank?: Record<FacetDim, number>
 }
 
+/** A tri-state filter: any (''), yes or no. */
+export type YesNoAny = '' | 'yes' | 'no'
+
 /** The filters shared by the Deals list and the Analytics slice. */
 export interface DealFilters {
   q: string
@@ -1740,9 +1746,9 @@ export interface DealFilters {
   owner: string[]; architect: string[]; stage: string[]; commit: string[]; status: string[]; level: string[]
   source: string[]; segment: string[]; vertical: string[]; quarter: string[]; service: string[]
   probMin: string; probMax: string
-  nda: '' | 'yes' | 'no'; linked: '' | 'yes' | 'no'; inForecast: '' | 'yes' | 'no'; protectedOnly: '' | 'yes' | 'no'
+  nda: YesNoAny; linked: YesNoAny; inForecast: YesNoAny; protectedOnly: YesNoAny
   leadFamily: string[]; leadType: string[]; evidence: string[]
-  watchlist: '' | 'yes' | 'no'; stale: '' | 'yes' | 'no'
+  watchlist: YesNoAny; stale: YesNoAny
 }
 
 // ── Architect enrichment work queue (spec §25) ──

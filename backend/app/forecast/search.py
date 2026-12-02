@@ -250,6 +250,8 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         "enrichment_status": d["level"], "routing_status": d["routing"], "solution_count": len(d["solutions"]),
         "service_types": d["services"], "protected": d["protected"], "updated_at": p.updated_at,
         "can_edit": logic.can_edit(p, viewer) and not hidden,
+        "crm_probability": None if hidden else p.crm_probability,
+        "probability_override": None if hidden else p.probability_override,
         "watchlist": is_watchlist(p), "stale": is_stale(p, stale_days),
     }
     if hidden:

@@ -237,14 +237,21 @@ html,body {
 
 /* ── FORECASTER card ─────────────────── */
 .card-forecaster {
-  border-color: rgba(167,139,250,0.14);
-  border-style: dashed;
-  opacity: 0.58;
-  cursor: not-allowed;
-  filter: saturate(0.55);
+  border-color: rgba(167,139,250,0.26);
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+  display: flex;
 }
-.card-forecaster::before { border-color: rgba(167,139,250,0.4); border-top-style: dashed; border-left-style: dashed; }
-.card-forecaster::after  { border-color: rgba(167,139,250,0.18); }
+.card-forecaster::before { border-color: rgba(167,139,250,0.65); }
+.card-forecaster::after  { border-color: rgba(167,139,250,0.25); }
+.card-forecaster:hover {
+  border-color: rgba(167,139,250,0.5);
+  box-shadow: 0 0 32px rgba(167,139,250,0.12), 0 0 64px rgba(167,139,250,0.06);
+  transform: translateY(-3px);
+}
+.card-forecaster:hover .icon-ring { box-shadow: 0 0 16px rgba(167,139,250,0.3); }
 .card-forecaster .card-glow {
   background: radial-gradient(ellipse 180% 120% at 0% 0%, var(--violet-06), transparent 60%);
 }
@@ -322,6 +329,11 @@ html,body {
   color: #030a10;
 }
 .cta-builder:hover { box-shadow: 0 0 22px rgba(0,229,255,0.45); }
+.cta-forecaster {
+  background: var(--violet);
+  color: #0b0716;
+}
+.cta-forecaster:hover { box-shadow: 0 0 22px rgba(167,139,250,0.45); }
 .cta svg { transition: transform 0.2s; }
 .cta:hover svg { transform: translateX(3px); }
 
@@ -478,8 +490,8 @@ html,body {
       </div>
     </div>
 
-    <!-- RouteForecaster -->
-    <div class="card card-forecaster">
+    <!-- RouteDemand — demand forecasting (was the RouteForecaster placeholder) -->
+    <a class="card card-forecaster" href="/demand.html">
       <div class="card-glow"></div>
       <div class="card-inner">
         <div class="icon-ring icon-ring-forecaster">
@@ -503,18 +515,17 @@ html,body {
         </div>
         <div>
           <div class="card-eyebrow">Application</div>
-          <div class="card-name card-name-forecaster">RouteForecaster</div>
+          <div class="card-name card-name-forecaster">RouteDemand</div>
         </div>
-        <p class="card-desc">Demand forecasting and strategic analytics to drive infrastructure investment decisions. Capacity modelling, traffic growth projections, and investment case generation.</p>
-        <div class="badge badge-future">
-          <svg width="9" height="9" viewBox="0 0 9 9" fill="currentColor" opacity=".7">
-            <rect x="1" y="4" width="7" height="5" rx="1"/>
-            <path d="M2.5 4V2.8a2 2 0 014 0V4" stroke="currentColor" stroke-width="1.2" fill="none"/>
+        <p class="card-desc">Demand forecasting and strategic analytics to drive infrastructure investment decisions. Track opportunities from CRM and the field, see demand land on the network by cable, route and customer, and find where to build next.</p>
+        <div class="cta cta-forecaster">
+          Enter Application
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path d="M2 6h8M7 3l3 3-3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          Future Scope
         </div>
       </div>
-    </div>
+    </a>
 
   </div><!-- /cards -->
 
