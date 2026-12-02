@@ -24,7 +24,7 @@ import { OptionFinder } from './OptionFinder'
 import type { FullSelectTarget } from './OptionFinder'
 import {
   ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
-  routeUsesTargetCable, solutionSize, spectrumLabel,
+  routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
   parsePercent,
 } from './forecastUi'
 
@@ -102,6 +102,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtDemand(sum?.weighted_gbps ?? 0, sum?.weighted_fp ?? 0)}</div>
           <div style={{ fontSize: 11, color: t.textFaint }}>weighted demand</div>
+          <div title="size × quantity × probability" style={{ fontSize: 11, color: t.textFaint }}>= {weightedWorking(solution, opp.summary.probability)}</div>
         </div>
         {editable && !editing && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

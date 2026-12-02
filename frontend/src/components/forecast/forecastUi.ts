@@ -153,6 +153,14 @@ export const UNIT_LABEL: Record<UnitMode, string> = {
   fp: 'All as fibre pairs',
 }
 
+/** How a solution's weighted demand is worked out: "2 × 100 G × 35%" (size × quantity, then each probability that applies). */
+export function weightedWorking(s: { service_type?: string; bandwidth_gbps?: number | null; spectrum_fraction?: number | null; quantity: number; probability: number; channel_share: number }, oppProb: number): string {
+  const parts = [solutionSize(s), `${pct(oppProb)} probability`]
+  if (s.probability !== 1) parts.push(`${pct(s.probability)} this solution`)
+  if (s.channel_share !== 1) parts.push(`${pct(s.channel_share)} channel share`)
+  return parts.join(' × ')
+}
+
 /** 1.5 → "1.5 FP", 0.25 → "0.25 FP". */
 export function fmtFp(fp: number): string {
   return `${Math.round(fp * 100) / 100} FP`

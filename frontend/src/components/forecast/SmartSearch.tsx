@@ -2,7 +2,9 @@
  * SmartSearch — the one search box, with a picker that resolves what you type.
  *
  * Typing still searches every field live (names, customers, solutions, cities, countries, cables, routes…).
- * As you type, a picker offers what the text could BE, grouped, and picking one turns it into a proper filter
+ * As you type, a picker offers what the text could BE — each row carries the same type badge RouteBuilder's
+ * asset search uses (SYSTEM, SEGMENT, POP, CITY, COUNTRY) plus CUSTOMER, SELLER and the other deal values —
+ * and picking one turns it into a proper filter
  * chip — so "C2C" can become the cable system C2C rather than every deal that mentions it, "acme" the customer
  * Acme, "los angeles" the place. Pick as many as you like; each becomes a removable chip and they combine.
  *
@@ -16,6 +18,8 @@
 import { useContext, useMemo, useRef, useState } from 'react'
 import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
+import type { Theme } from '../../theme'
+import { KIND_ACCENT } from '../AssetSearch'
 import { inputStyle } from '../fullViewChrome'
 import { cableLabels, titleCase } from './forecastUi'
 import { SearchRefsContext } from './searchRefs'
@@ -23,9 +27,26 @@ import type { SearchRefs } from './searchRefs'
 
 type Facets = Record<FacetDim, FacetValue[]> | null
 
-interface Suggestion { key: string; group: string; label: string; sub?: string; apply: Partial<DealFilters> }
+/** What a suggestion is. The first five are RouteBuilder's own asset kinds (same words, same colours). */
+type Badge = 'SYSTEM' | 'SEGMENT' | 'POP' | 'CLS' | 'CITY' | 'COUNTRY' | 'CUSTOMER' | 'SELLER' | 'ARCHITECT' | 'MARKET' | 'VERTICAL' | 'STAGE'
 
-const PER_GROUP = 4
+interface Suggestion { key: string; badge: Badge; label: string; sub?: string; apply: Partial<DealFilters> }
+
+const BADGE_ACCENT: Record<Badge, (t: Theme) => string> = {
+  SYSTEM: KIND_ACCENT.system, SEGMENT: KIND_ACCENT.segment, POP: KIND_ACCENT.node, CLS: KIND_ACCENT.node, CITY: KIND_ACCENT.city, COUNTRY: KIND_ACCENT.country,
+  CUSTOMER: t => t.yellow, SELLER: t => t.textMuted, ARCHITECT: t => t.textMuted, MARKET: t => t.textMuted, VERTICAL: t => t.textMuted, STAGE: t => t.textMuted,
+}
+
+/** The type chip: tinted fill and ring, as in RouteBuilder's asset search. */
+function TypeBadge({ badge }: { badge: Badge }) {
+  const t = useTheme()
+  const c = BADGE_ACCENT[badge](t)
+  return (
+    <span style={{ flexShrink: 0, marginLeft: 'auto', fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', padding: '1px 6px', borderRadius: 3, background: c + '22', border: `1px solid ${c}55`, color: c }}>{badge}</span>
+  )
+}
+
+const PER_GROUP = 4   // per kind
 
 function cutAt(s: string, token: string): string {
   const i = s.indexOf(token)
@@ -43,16 +64,16 @@ function countryName(code: string): string | null {
 function has(hay: string, needle: string): boolean { return hay.toLowerCase().includes(needle) }
 
 /** Values of one facet that contain the text, minus the ones already picked. */
-function fromFacet(group: string, key: keyof DealFilters, facet: FacetValue[] | undefined, text: string, picked: string[], label = (v: string) => v): Suggestion[] {
+function fromFacet(badge: Badge, key: keyof DealFilters, facet: FacetValue[] | undefined, text: string, picked: string[], label = (v: string) => v): Suggestion[] {
   return (facet ?? []).filter(f => has(f.value, text) && !picked.includes(f.value)).slice(0, PER_GROUP)
-    .map(f => ({ key: `${String(key)}:${f.value}`, group, label: label(f.value), sub: `${f.count} deal${f.count === 1 ? '' : 's'}`, apply: { [key]: [...picked, f.value] } as Partial<DealFilters> }))
+    .map(f => ({ key: `${String(key)}:${f.value}`, badge, label: label(f.value), sub: `${f.count} deal${f.count === 1 ? '' : 's'}`, apply: { [key]: [...picked, f.value] } as Partial<DealFilters> }))
 }
 
 function fromCables(refs: SearchRefs, text: string, f: DealFilters): Suggestion[] {
   const systems = refs.systems.filter(s => (has(s.name, text) || has(s.id, text)) && !f.onSystem.includes(s.id)).slice(0, PER_GROUP)
-    .map(s => ({ key: `sys:${s.id}`, group: 'Cable system', label: s.name, sub: s.id, apply: { onSystem: [...f.onSystem, s.id] } }))
+    .map(s => ({ key: `sys:${s.id}`, badge: 'SYSTEM' as const, label: s.name, sub: s.id, apply: { onSystem: [...f.onSystem, s.id] } }))
   const segments = refs.segments.filter(s => (has(s.name, text) || has(s.id, text)) && !f.onSegment.includes(s.id)).slice(0, PER_GROUP)
-    .map(s => ({ key: `seg:${s.id}`, group: 'Cable segment', label: s.name, sub: s.system_id, apply: { onSegment: [...f.onSegment, s.id] } }))
+    .map(s => ({ key: `seg:${s.id}`, badge: 'SEGMENT' as const, label: s.name, sub: refs.systems.find(x => x.id === s.system_id)?.name ?? s.system_id, apply: { onSegment: [...f.onSegment, s.id] } }))
   for (const s of [...systems, ...segments]) cableLabels.set(s.key.slice(4), s.label)
   return [...systems, ...segments]
 }
@@ -60,10 +81,15 @@ function fromCables(refs: SearchRefs, text: string, f: DealFilters): Suggestion[
 function fromPlaces(refs: SearchRefs, text: string, picked: string[]): Suggestion[] {
   const cities = [...new Map(refs.cities.map(c => [c.city.toLowerCase(), c])).values()]
     .filter(c => has(c.city, text) && !picked.includes(c.city)).slice(0, PER_GROUP)
-    .map(c => ({ key: `city:${c.city}`, group: 'Place', label: c.city, sub: `${countryName(c.country) ?? c.country} · city`, apply: { place: [...picked, c.city] } }))
+    .map(c => ({ key: `city:${c.city}`, badge: 'CITY' as const, label: c.city, sub: countryName(c.country) ?? c.country, apply: { place: [...picked, c.city] } }))
   const countries = [...new Set(refs.cities.map(c => c.country))].map(code => ({ code, name: countryName(code) })).filter(c => c.name && has(c.name, text) && !picked.includes(c.name))
-    .slice(0, 2).map(c => ({ key: `country:${c.code}`, group: 'Place', label: c.name!, sub: 'country', apply: { place: [...picked, c.name!] } }))
+    .slice(0, 2).map(c => ({ key: `country:${c.code}`, badge: 'COUNTRY' as const, label: c.name!, sub: undefined, apply: { place: [...picked, c.name!] } }))
   return [...cities, ...countries]
+}
+
+function fromPops(refs: SearchRefs, text: string, picked: string[]): Suggestion[] {
+  return (refs.pops ?? []).filter(p => has(p.name, text) && !picked.includes(p.name)).slice(0, PER_GROUP)
+    .map(p => ({ key: `pop:${p.name}`, badge: p.kind, label: p.name, sub: [...new Set([p.city, countryName(p.country) ?? p.country].filter(Boolean))].join(', '), apply: { place: [...picked, p.name] } }))
 }
 
 /** `owner:priya`, `-stage:lost` — a field term of the query language, typed on purpose. */
@@ -76,14 +102,15 @@ export function suggestionsFor(text: string, f: DealFilters, facets: Facets, ref
   const q = text.trim().toLowerCase()
   if (q.length < 1 || isQueryTerm(q)) return []                // empty, or a query-language term (owner:priya) typed on purpose
   return [
-    ...fromFacet('Customer', 'customer', facets?.customer, q, f.customer),
+    ...fromFacet('CUSTOMER', 'customer', facets?.customer, q, f.customer),
     ...fromCables(refs, q, f),
     ...fromPlaces(refs, q, f.place),
-    ...fromFacet('Seller', 'owner', facets?.owner, q, f.owner, titleCase),
-    ...fromFacet('Architect', 'architect', facets?.architect, q, f.architect, titleCase),
-    ...fromFacet('Segment', 'segment', facets?.segment, q, f.segment),
-    ...fromFacet('Vertical', 'vertical', facets?.vertical, q, f.vertical),
-    ...fromFacet('Stage', 'stage', facets?.stage, q, f.stage),
+    ...fromPops(refs, q, f.place),
+    ...fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase),
+    ...fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase),
+    ...fromFacet('MARKET', 'segment', facets?.segment, q, f.segment),
+    ...fromFacet('VERTICAL', 'vertical', facets?.vertical, q, f.vertical),
+    ...fromFacet('STAGE', 'stage', facets?.stage, q, f.stage),
   ]
 }
 
@@ -118,21 +145,18 @@ export function SmartSearch({ filters, onChange, facets }: {
       {show && (
         <div role="listbox" aria-label="What did you mean?" style={{ position: 'absolute', top: 'calc(100% + 3px)', left: 0, right: 0, zIndex: 40, maxHeight: 340, overflowY: 'auto', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 10px 28px rgba(0,0,0,0.4)', padding: '4px 0' }}>
           <div style={{ padding: '6px 12px', fontSize: 11.5, color: t.textMuted, borderBottom: `1px solid ${t.border}` }}>
-            Searching everything for <b style={{ color: t.text }}>“{filters.q.trim()}”</b> — or pick what it is:
+            Searching everything for <b style={{ color: t.text }}>“{filters.q.trim()}”</b> — or pick one:
           </div>
-          {items.map((s, i) => {
-            const head = i === 0 || items[i - 1].group !== s.group
-            return (
-              <div key={s.key}>
-                {head && <div style={{ padding: '6px 12px 2px', fontSize: 11, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: t.textFaint }}>{s.group}</div>}
-                <div role="option" aria-selected={i === active} tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(s) }} onMouseEnter={() => setActive(i)}
-                  style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '5px 12px', cursor: 'pointer', background: i === active ? t.blue + '22' : 'transparent', fontSize: 12.5, color: t.text }}>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</span>
-                  {s.sub && <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{s.sub}</span>}
-                </div>
+          {items.map((s, i) => (
+            <div key={s.key} role="option" aria-selected={i === active} tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(s) }} onMouseEnter={() => setActive(i)}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', cursor: 'pointer', background: i === active ? t.blue + '22' : 'transparent', borderBottom: i < items.length - 1 ? `1px solid ${t.border}` : 'none' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
+                {s.sub && <div style={{ fontSize: 11, color: t.textFaint, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.sub}</div>}
               </div>
-            )
-          })}
+              <TypeBadge badge={s.badge} />
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -28,7 +28,7 @@ import { useLeadCatalogue } from './leadCatalogue'
 import { ProbabilitySlider } from './ProbabilitySlider'
 import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import { SaveStatus, useAutosave } from './useAutosave'
-import { ENRICHMENT, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase } from './forecastUi'
+import { ENRICHMENT, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase, weightedWorking } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
@@ -231,15 +231,16 @@ function VerifyAll({ t, count, onVerify }: { t: T; count: number; onVerify: () =
 }
 
 function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; onShowOnMap?: () => void }) {
-  const stat = (label: string, value: string) => (
+  const stat = (label: string, value: string, hint?: string) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
       <span style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
+      {hint && <span style={{ fontSize: 11, color: t.textFaint }}>{hint}</span>}
     </div>
   )
   return (
     <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, background: t.blue + '14', border: `1px solid ${t.blue}44` }}>
-      {stat('Weighted demand', fmtDemand(opp.summary.weighted_gbps, opp.summary.weighted_fp ?? 0))}
+      {stat('Weighted demand', fmtDemand(opp.summary.weighted_gbps, opp.summary.weighted_fp ?? 0), opp.solutions.length === 1 ? weightedWorking(opp.solutions[0], opp.summary.probability) : `${opp.solutions.length} solutions, added up`)}
       {stat('Probability used', pct(opp.summary.probability))}
       {stat('Close', opp.close_quarter ?? '—')}
       {opp.crm_commit_status && stat('Commit status', opp.crm_commit_status)}
