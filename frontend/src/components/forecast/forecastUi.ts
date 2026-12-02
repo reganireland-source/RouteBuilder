@@ -222,3 +222,51 @@ export function enrichmentColor(t: { red: string; orange: string; blue: string; 
 export function plural(n: number, word: string): string {
   return n + ' ' + word + (n === 1 ? '' : 's')
 }
+
+// ── Deal search and filters (shared by the Deals list and Analytics slices) ──
+
+import type { DealFilters } from '../../types'
+
+export const EMPTY_FILTERS: DealFilters = {
+  q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
+  vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
+}
+
+const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service'] as const
+
+const TRI = [['nda', 'nda'], ['linked', 'linked'], ['inForecast', 'in_forecast'], ['protectedOnly', 'protected']] as const
+
+function appendTriState(p: URLSearchParams, f: DealFilters): void {
+  for (const [key, param] of TRI) {
+    if (f[key]) p.set(param, f[key] === 'yes' ? 'true' : 'false')
+  }
+}
+
+/** Filters → query string. `quarter` travels as `close` (the close quarter). */
+export function dealQuery(f: DealFilters, extra: Record<string, string | number | boolean | undefined> = {}): string {
+  const p = new URLSearchParams()
+  if (f.q.trim()) p.set('q', f.q.trim())
+  if (f.scope === 'mine') p.set('scope', 'mine')
+  for (const k of MULTI) for (const v of f[k]) p.append(k, v)
+  for (const v of f.quarter) p.append('close', v)
+  if (f.probMin.trim() !== '') p.set('prob_min', f.probMin.trim())
+  if (f.probMax.trim() !== '') p.set('prob_max', f.probMax.trim())
+  appendTriState(p, f)
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== '') p.set(k, String(v))
+  return p.toString()
+}
+
+/** How many filters (not counting the search box) are active. */
+export function activeFilterCount(f: DealFilters): number {
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length
+  return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
+}
+
+export function filtersActive(f: DealFilters): boolean {
+  return !!f.q.trim() || activeFilterCount(f) > 0
+}
+
+/** "priya nair" → "Priya Nair" (sellers and architects are stored lower-case). */
+export function titleCase(v: string): string {
+  return v.replace(/\b\w/g, c => c.toUpperCase())
+}

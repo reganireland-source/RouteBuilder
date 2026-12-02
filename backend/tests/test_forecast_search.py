@@ -1,0 +1,258 @@
+"""
+Demand Forecasting at scale: server-side deal search / filters / facets /
+paging, Segment and Vertical from the CRM, slicing analytics, bulk writes
+(spec §24).
+"""
+import io
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest
+
+from tests.test_forecast_phase1 import FORECASTING, INFRADEV, SALES_A, SALES_B, client  # noqa: F401
+
+COLS = ["Opportunity ID", "Opportunity Name", "Account Name", "Segment", "Industry", "Opportunity Owner", "Solution Architect",
+        "Stage", "Probability (%)", "Forecast Category", "Close Date", "Description", "NDA"]
+
+
+def _row(i, name, account, segment, vertical, owner, sa, stage="Proposal/Price Quote", prob=50, desc="", nda="No", close="2027-04-10"):
+    return dict(zip(COLS, [f"006T{i:04d}", name, account, segment, vertical, owner, sa, stage, str(prob),
+                           "Best Case" if prob >= 50 else "Pipeline", close, desc, nda]))
+
+
+ROWS = [
+    _row(1, "Meridian Bank APAC", "Meridian Global Bank", "Global Accounts", "BFSI", "priya nair", "olivia grant", 60,
+         desc="Singapore to Tokyo 2 x 100G protected"),
+    _row(2, "Atlas Reinsurance DR", "Atlas Reinsurance", "Enterprise", "BFSI", "tom walker", "rahul mehta", prob=30,
+         desc="Sydney to Melbourne 10G"),
+    _row(3, "Takumi ERP backbone", "Takumi Motors", "Enterprise", "Manufacturing", "kenji sato", "hiro tanaka", "Negotiation/Review", 80,
+         desc="Tokyo to Singapore 10G x2"),
+    _row(4, "Cirrus transpacific", "Cirrus Cloud", "Hyperscale & Cloud", "Hyperscaler", "mei lin chen", "hiro tanaka", "Negotiation/Review", 75,
+         desc="Hong Kong to Los Angeles 12 x 400G"),
+    _row(5, "Old lost deal", "Aurora Semiconductors", "Enterprise", "Manufacturing", "kenji sato", "hiro tanaka", "Closed Lost", 0,
+         desc="Seoul to Singapore 100G"),
+    _row(6, "Stealth build", "Secret Hyperscaler", "Hyperscale & Cloud", "Hyperscaler", "mei lin chen", "hiro tanaka", prob=40,
+         desc="Singapore to Perth 4 x 400G", nda="Yes"),
+]
+
+
+def _import(client, rows=ROWS):
+    out = io.StringIO()
+    out.write(",".join(COLS) + "\n")
+    for r in rows:
+        out.write(",".join('"%s"' % r[c] for c in COLS) + "\n")
+    r = client.post("/api/forecast/import/apply", headers=INFRADEV, files={"file": ("s.csv", out.getvalue().encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _deals(client, headers=INFRADEV, **params):
+    r = client.get("/api/forecast/deals", headers=headers, params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _names(res):
+    return sorted(i["name"] for i in res["items"])
+
+
+# ── Segment and Vertical from the CRM ───────────────────────────────────────
+
+def test_segment_and_vertical_come_from_the_crm_columns(client):
+    _import(client)
+    res = _deals(client)
+    row = next(i for i in res["items"] if i["name"] == "Meridian Bank APAC")
+    assert row["segment"] == "Global Accounts" and row["vertical"] == "BFSI"
+    assert row["owner"] == "priya nair" and row["architect"] == "olivia grant"
+    # an import carries them as CRM-owned fields: a later change updates them
+    changed = [dict(r) for r in ROWS]
+    changed[0]["Segment"] = "Enterprise"
+    _import(client, changed)
+    assert next(i for i in _deals(client)["items"] if i["name"] == "Meridian Bank APAC")["segment"] == "Enterprise"
+
+
+# ── Query language ──────────────────────────────────────────────────────────
+
+def test_words_are_anded_and_phrases_and_fields_work(client):
+    _import(client)
+    assert _names(_deals(client, q="bank")) == ["Meridian Bank APAC"]
+    assert _names(_deals(client, q="tokyo singapore")) == ["Meridian Bank APAC", "Takumi ERP backbone"]  # words found in solution names
+    assert _names(_deals(client, q='"transpacific"')) == ["Cirrus transpacific"]
+    assert _names(_deals(client, q="owner:kenji")) == ["Old lost deal", "Takumi ERP backbone"]
+    assert _names(_deals(client, q="vertical:bfsi -owner:tom")) == ["Meridian Bank APAC"]
+    assert _names(_deals(client, q="segment:enterprise stage:negotiation")) == ["Takumi ERP backbone"]
+    assert _deals(client, q="nosuchthing")["total"] == 0
+
+
+def test_numeric_comparisons_in_the_query(client):
+    _import(client)
+    assert _names(_deals(client, q="prob>=75")) == ["Cirrus transpacific", "Takumi ERP backbone"]
+    assert _names(_deals(client, q="prob<35 -stage:closed")) == ["Atlas Reinsurance DR"]
+    assert "Cirrus transpacific" in _names(_deals(client, q="gbps>=1000"))
+
+
+# ── Filters, facets, sorting, paging ────────────────────────────────────────
+
+def test_filters_and_facet_counts_exclude_their_own_dimension(client):
+    _import(client)
+    res = _deals(client, vertical="BFSI")
+    assert _names(res) == ["Atlas Reinsurance DR", "Meridian Bank APAC"]
+    seg = {f["value"]: f["count"] for f in res["facets"]["segment"]}
+    assert seg == {"Enterprise": 1, "Global Accounts": 1}                    # counted with the vertical filter applied
+    vert = {f["value"]: f["count"] for f in res["facets"]["vertical"]}
+    assert vert["BFSI"] == 2 and vert["Manufacturing"] == 2                  # but a dimension ignores its OWN filter
+    both = _deals(client, vertical="BFSI", segment="Enterprise")
+    assert _names(both) == ["Atlas Reinsurance DR"]
+    assert _deals(client, owner="kenji sato", status="lost")["total"] == 1
+
+
+def test_sorting_paging_and_totals(client):
+    _import(client)
+    res = _deals(client, sort="probability", dir="desc", limit=2)
+    assert [i["name"] for i in res["items"]] == ["Takumi ERP backbone", "Cirrus transpacific"] and res["total"] == 6
+    page2 = _deals(client, sort="probability", dir="desc", limit=2, offset=2)
+    assert len(page2["items"]) == 2 and page2["offset"] == 2
+    assert _deals(client, sort="name", dir="asc", limit=1)["items"][0]["name"] == "Atlas Reinsurance DR"
+    totals = _deals(client)["totals"]
+    assert totals["deals"] == 6 and sum(totals["by_level"].values()) == 6
+
+
+# ── Personas and NDA ────────────────────────────────────────────────────────
+
+def test_sellers_see_only_their_deals_and_cannot_search_nda(client):
+    _import(client)
+    mine = _deals(client, headers={"x-forecast-user": "kenji sato"})
+    assert _names(mine) == ["Old lost deal", "Takumi ERP backbone"]
+    assert _deals(client, headers=SALES_A)["total"] == 0
+    # a seller cannot widen scope or reach other people's deals through search
+    assert _deals(client, headers=SALES_A, q="meridian")["total"] == 0
+
+
+def test_nda_deals_are_quantities_only_and_unsearchable_without_infradev(client):
+    _import(client)
+    full = _deals(client, q="secret")
+    assert [i["name"] for i in full["items"]] == ["Stealth build"] and full["items"][0]["customer"] == "Secret Hyperscaler"
+    red = _deals(client, headers=FORECASTING, q="secret")
+    assert red["total"] == 0                                                 # hidden words never match
+    assert _deals(client, headers=FORECASTING, q="stealth")["total"] == 0
+    all_rows = _deals(client, headers=FORECASTING, limit=200)
+    nda = [i for i in all_rows["items"] if i["redacted"]]
+    assert len(nda) == 1 and nda[0]["name"] == "NDA deal"
+    assert not any(k in nda[0] for k in ("customer", "owner", "architect", "segment", "vertical", "stage", "code"))
+    # restricted filters never match them; open ones (level, status) do, so totals stay honest
+    assert _deals(client, headers=FORECASTING, vertical="Hyperscaler")["total"] == 1       # only Cirrus
+    assert _deals(client, headers=FORECASTING, status="open")["total"] == 5
+    assert "Secret Hyperscaler" not in json.dumps(all_rows)
+    assert _deals(client, headers=FORECASTING, q="-stage:closed")["total"] >= 5
+
+
+# ── Analytics: segment / vertical / people groupings and slicing ────────────
+
+def _demand(client, headers=INFRADEV, **params):
+    r = client.get("/api/forecast/demand", headers=headers, params={"from": "2027-Q1", "to": "2027-Q4", **params})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_group_by_customer_segment_and_vertical_and_slicing(client):
+    _import(client)
+    seg = {g["label"]: g["total"]["gbps"] for g in _demand(client, group_by="customer_segment")["groups"]}
+    assert set(seg) == {"Global Accounts", "Enterprise", "Hyperscale & Cloud"}
+    vert = {g["label"] for g in _demand(client, group_by="vertical")["groups"]}
+    assert vert == {"BFSI", "Manufacturing", "Hyperscaler"}
+    sliced = _demand(client, group_by="city_pair", vertical="BFSI")
+    assert sliced["deals"] == 2
+    # the same slice as the Deals list
+    assert _deals(client, vertical="BFSI")["total"] == 2
+    owners = {g["label"] for g in _demand(client, group_by="owner")["groups"]}
+    assert "Priya Nair" in owners
+
+
+def test_nda_falls_in_its_own_bucket_unless_infradev(client):
+    _import(client)
+    infra = {g["label"] for g in _demand(client, group_by="vertical")["groups"]}
+    forecasting = {g["label"] for g in _demand(client, headers=FORECASTING, group_by="vertical")["groups"]}
+    assert "NDA deals" in forecasting and "NDA deals" not in infra
+    assert _demand(client, headers=FORECASTING)["overall"]["gbps"] == pytest.approx(_demand(client)["overall"]["gbps"])  # totals unchanged
+
+
+def test_sellers_cannot_slice_by_people_or_search_text(client):
+    _import(client)
+    assert client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "owner"}).status_code == 403
+    assert client.get("/api/forecast/demand", headers=SALES_A, params={"owner": "priya nair"}).status_code == 403
+    assert client.get("/api/forecast/demand", headers=SALES_A, params={"q": "meridian"}).status_code == 403
+    assert client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "vertical"}).status_code == 200
+
+
+# ── Bulk writes and scale ───────────────────────────────────────────────────
+
+def test_bulk_upsert_and_delete(client):
+    from app import data_loader
+    from app.models import Project
+    projects = [Project(id=f"bulk-{i}", name=f"Deal {i}") for i in range(300)]
+    data_loader.upsert_projects(projects)
+    assert len([p for p in data_loader.load_projects() if p.id.startswith("bulk-")]) == 300
+    data_loader.upsert_projects([Project(id="bulk-7", name="Renamed")])           # update, not duplicate
+    got = [p for p in data_loader.load_projects() if p.id == "bulk-7"]
+    assert len(got) == 1 and got[0].name == "Renamed"
+    assert data_loader.delete_projects([f"bulk-{i}" for i in range(0, 300, 2)]) == 150
+    assert len([p for p in data_loader.load_projects() if p.id.startswith("bulk-")]) == 150
+
+
+def test_search_stays_fast_with_thousands_of_deals(client):
+    from app import data_loader
+    from app.models import ForecastSolution, Project
+    import random
+    rng = random.Random(1)
+    owners = [f"seller {i}" for i in range(100)]
+    projects = []
+    for i in range(3000):
+        projects.append(Project(
+            id=f"scale-{i}", name=f"Opportunity {i} Tokyo" if i % 7 == 0 else f"Opportunity {i}", customer=f"Customer {i % 600}",
+            owner=rng.choice(owners), solution_architect=f"architect {i % 50}", segment=rng.choice(["Enterprise", "Mid-Market", "Global Accounts"]),
+            vertical=rng.choice(["BFSI", "Technology", "Manufacturing", "Carrier"]), crm_stage="Proposal", crm_probability=rng.choice([0.2, 0.5, 0.8]),
+            close_quarter="2027-Q2", in_forecast=True, source="crm", opportunity_id=f"006S{i:05d}",
+            solutions=[ForecastSolution(solution_id=f"s{i}", name=f"Singapore-Tokyo 100G {i}", bandwidth_gbps=100, enrichment="verified")]))
+    data_loader.upsert_projects(projects)
+    t = time.time()
+    res = _deals(client, q="tokyo -xyz", vertical="BFSI", sort="demand", limit=50)
+    first = time.time() - t
+    t = time.time()
+    again = _deals(client, q="owner:seller customer:12", sort="name", limit=50, offset=50)
+    second = time.time() - t
+    assert res["total"] > 0 and len(res["items"]) <= 50 and again["total"] > 0
+    assert first < 5.0 and second < 3.0, (first, second)                      # generous: CI machines vary
+    assert _deals(client, segment="Enterprise", facets=False, limit=1)["total"] > 800
+
+
+# ── CRM-owned fields are read-only; enrichment is kept (spec §24) ───────────
+
+def test_crm_fields_are_read_only_but_enrichment_persists_across_imports(client):
+    _import(client)
+    deal = next(i for i in _deals(client)["items"] if i["name"] == "Takumi ERP backbone")
+    url = f"/api/forecast/opportunities/{deal['id']}"
+    for field, value in (("name", "Renamed"), ("customer", "Someone Else"), ("segment", "Mid-Market"), ("vertical", "Retail"),
+                         ("close_quarter", "2028-Q1"), ("crm_probability", 0.1), ("status", "lost"), ("owner", "somebody")):
+        r = client.put(url, headers=INFRADEV, json={field: value})
+        assert r.status_code == 422 and "CRM" in r.json()["detail"], (field, r.text)
+    # re-sending the CRM's own value is not an edit; enrichment fields save
+    r = client.put(url, headers=INFRADEV, json={"name": "Takumi ERP backbone", "notes": "Architect intel",
+                                                "probability_override": 0.4, "probability_override_reason": "Budget not approved"})
+    assert r.status_code == 200, r.text
+    # the next weekly import replaces CRM fields and keeps everything the architect added
+    changed = [dict(r) for r in ROWS]
+    changed[2]["Probability (%)"] = "90"
+    changed[2]["Segment"] = "Global Accounts"
+    _import(client, changed)
+    after = client.get(url, headers=INFRADEV).json()
+    assert after["crm_probability"] == pytest.approx(0.9) and after["segment"] == "Global Accounts"
+    assert after["notes"] == "Architect intel" and after["probability_override"] == pytest.approx(0.4)
+    assert after["probability_override_reason"] == "Budget not approved"
+    # pre-opportunities are entered in RouteBuilder, so every field is editable
+    pre = client.post("/api/forecast/opportunities", headers=INFRADEV, json={"name": "Mine", "segment": "Enterprise", "vertical": "BFSI"}).json()
+    r = client.put(f"/api/forecast/opportunities/{pre['id']}", headers=INFRADEV, json={"segment": "Mid-Market", "name": "Mine v2"})
+    assert r.status_code == 200 and r.json()["segment"] == "Mid-Market"

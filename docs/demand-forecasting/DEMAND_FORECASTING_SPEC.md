@@ -14,8 +14,8 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.3 |
-| Status | **Phases 1–4 built** in the POC; money and direct Salesforce integration remain |
+| Version | 0.4 |
+| Status | **Phases 1–4 built** in the POC, now scaled to ~3,000 opportunities (§24); money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
 | POC codebase | `reganireland-source/RouteBuilder` (FastAPI backend, React + TypeScript frontend) |
@@ -41,6 +41,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.4 | 2026-12-02 | Scale: server-side search, filters, facets and paging for thousands of opportunities; Customer Segment and Vertical from the CRM; slicing analytics; people groupings; bulk writes; explicit CRM-owned vs RouteBuilder-owned fields enforced by the server; 3,000-deal simulation. New §24; BR-26–BR-29. |
 | 0.3 | 2026-12-02 | Phases 2–4 built, plus lit / dark fibre / spectrum units, design capacity per FP, customer target / win price and price curves, enrichment levels (unenriched, auto low, auto high, verified), the commit-status CRM field, simulated demand data. New §18–§23; BR-18–BR-25. Supersedes the provisional CRM file (§11) and the 'unenriched deals count at city-pair level' rule BR-16. |
 | 0.2 | 2026-12-02 | Phase 1 built. §3, §8–§10, §12, §14 updated to as-built; ALG-06 and ALG-08 refined during the build; new §17 (as-built notes, code map, POC limitations). |
 
@@ -809,3 +810,72 @@ sample data load, week-2 import, clean removal.
 4. Price curves use each deal's target price as stated; there is no currency conversion, discounting or term normalisation beyond monthly vs one-off.
 5. The demand map draws segments straight or via ocean waypoints, not the KML cable geometry.
 6. Open: the real CRM export's column names (the sample file is a stand-in — send an anonymised export and the aliases in §18.2 / Settings → CRM columns will be aligned).
+
+---
+
+## 24. Scale (~3,000 opportunities, ~100 sellers, ~50 architects) [Built]
+
+### 24.1 Who owns which data (BR-26, BR-27) — the rule behind the whole feature
+| | **From the CRM** | **RouteBuilder (enrichment)** |
+|---|---|---|
+| Nature | Read-only in RouteBuilder | Entered and edited by people |
+| Lifetime | **Replaced by every weekly import** | **Kept permanently**; an import never changes, replaces or removes it |
+| Fields | Opportunity name, customer, seller (owner), solution architect (when the CRM supplies one), **customer segment, vertical (industry)**, stage, commit status, probability, close date, open / won / lost, CRM opportunity ID, description, line items, every other column | Solutions and circuit options, enrichment level and verification, probability override and reason, notes and intel, NDA flag, in-forecast flag, prices, Target Sites, linked groups, merged pre-opportunities, alias rules |
+| Pre-opportunities | n/a — entered in RouteBuilder, so every field is editable | all of it; carries over to the CRM opportunity on merge (BR-17) |
+
+| ID | Rule |
+|---|---|
+| BR-26 | On a CRM opportunity the server **refuses** (422) any change to a CRM-owned field (`name, customer, close_quarter, crm_probability, status, opportunity_id, segment, vertical, owner, account_manager`); re-sending the current value is not an edit. The solution architect is the CRM's value when supplied; it can be set in RouteBuilder only while blank. |
+| BR-27 | The UI states ownership everywhere: a "🔒 From the CRM · read-only — replaced by every weekly import" panel and a "✎ RouteBuilder · kept permanently" panel in the deal editor; `CRM` / `RB` tags on list columns and filters; an explanation on the CRM import screen. A re-import is shown to change CRM fields only. |
+
+### 24.2 Customer Segment and Vertical (BR-28)
+`Project.segment` and `Project.vertical` are CRM-owned (import columns `Segment` / `Customer Segment` / `Account Segment` …, `Industry` / `Vertical` / `Sector` …;
+more names in Settings → CRM columns). They are free text as the CRM states them. They are **filters** (Deals list and Analytics), **search fields**
+(`segment:enterprise`, `vertical:bfsi`) and **groupings** of demand (`group_by=customer_segment`, `group_by=vertical`). "Segment" in the old
+`group_by=segment` means a *cable* segment; the UI labels them "Cable segment" and "Customer segment". An NDA deal's segment and vertical are
+deal detail: they are removed from redacted rows, and its quantities fall in an "NDA deals" bucket unless the viewer is InfraDev NDA.
+
+### 24.3 Searching and filtering (BR-29)
+`GET /api/forecast/deals` (code: `backend/app/forecast/search.py`, `backend/app/api/forecast_search.py`) returns one **page** of slim rows (no circuits or route
+snapshots), the **totals** over the whole match, and **facet counts**; the browser never loads the book. Parameters: `q`, `scope=mine|all`, multi-value
+`owner, architect, stage, commit, status, level, source, segment, vertical, close, service`, `prob_min, prob_max, nda, linked, in_forecast, protected`,
+`sort` (name, customer, owner, architect, stage, segment, vertical, probability, close, demand, level, updated), `dir`, `offset`, `limit` (≤ 200), `facets`.
+
+**Query language** (one box): `tokyo bank` (all words), `"global rfp"` (phrase), `owner:priya` (a field: id, name, customer, owner/seller, sa/architect, stage, commit,
+status, level, source, segment, vertical/industry, quarter/close, solution, service, notes, description), `-lost` / `-stage:closed` (exclude), `prob>=50`,
+`gbps>=400`, `fp>=1`. Plain words search name, customer, IDs, seller, architect, stage, commit status, segment, vertical, **solution names (so a city finds deals)**,
+description and notes.
+
+**Facets** are counted with every *other* filter applied (a picker shows what choosing a value would return); selected values stay listed so they can be removed.
+**Persona and NDA are server-side:** sellers see only their own deals; Forecasting sees all, NDA deals as quantities only; a redacted NDA deal never matches a word or a
+field term and fails any filter on a restricted dimension (seller, architect, stage, commit, segment, vertical, linked), but matches open ones (status, level, source,
+close quarter, probability, service) so totals stay honest. Blank and hidden values always sort last.
+
+### 24.4 Slicing analytics
+Every analytics endpoint (`/demand`, `/demand/drilldown`, `/unmet`, `/price-curve`) accepts the **same deal filters** as `/deals`, so a slice is exactly a list you can open
+("Show these deals"). Aggregate charts cover every deal regardless of the viewer's own deals (§3); slicing by seller, architect, stage, commit status or search text, and the
+groupings `customer`, `owner` and `architect`, are for Forecasting / InfraDev only (403 otherwise), so a seller cannot read others' pipeline out of totals.
+New groupings: `customer_segment`, `vertical`, `owner` (seller), `architect` (solution architect workload).
+
+### 24.5 Performance and writes
+- Bulk writes: `upsert_projects`, `delete_projects`, bulk audit append; a CRM import writes once, not per deal. Saving one deal updates the in-memory list in place instead of reloading every project.
+- Measured on 3,200 deals (58 MB of data), POC file mode: deal page + facets 0.03–0.3 s; one deal 0.02 s; demand views 0.1–0.4 s warm (≈1 s cold); a 3,000-row import is a background-quality job (route search per distinct corridor).
+- Demand services are cached against the identity of the loaded data and the settings, so dragging a slider or switching a tab does not recompute them.
+- Import preview shows the first 150 rows of each list and says how many more.
+- The import no longer writes one audit event per new deal (the batch record lists them); changes to status, probability, NDA and close quarter are still audited.
+
+### 24.6 Simulated data at scale
+Settings → "Load at scale (3,000 deals)": ~3,000 CRM opportunities through the real import (100 sellers, 50 architects, ~670 customers, 11 verticals, 6 segments,
+every enrichment state, RFPs of 2–8 lines, dark fibre and spectrum for hyperscale accounts, won / lost, ~1.5% NDA), ~213 pre-opportunities, the demo extras, and about 40% of
+high-confidence deals verified. About six minutes (a route search per distinct corridor; cached for repeat loads). The week-2 snapshot download changes ~20% of probabilities,
+drops 48 deals and adds 43, at scale.
+
+### 24.7 Code map and tests
+Search `backend/app/forecast/search.py`, `backend/app/api/forecast_search.py`; analytics filters `backend/app/api/forecast_analytics.py`; bulk writes `backend/app/data_loader.py`;
+UI `frontend/src/components/forecast/` — `DealsTab`, `FilterBar`, `FacetPicker`, `DealPicker`, `OwnershipNote`, `OpportunityEditor` (CRM / RouteBuilder panels), `AnalyticsTab` (slice).
+Tests: `backend/tests/test_forecast_search.py` (query language, filters and facets, sorting and paging, personas and NDA, segment / vertical groupings and slicing, CRM read-only and
+enrichment persistence across imports, bulk writes, 3,000-deal responsiveness).
+
+### 24.8 Limitations
+Facet counts are recomputed per request (≈11 passes over the book): fine at thousands, index or materialise for tens of thousands. The deal list holds one page at a time, so
+Previous / Next in a deal moves within the current page. Segment and Vertical are free text (no controlled vocabulary or hierarchy between them).

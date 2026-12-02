@@ -26,7 +26,7 @@ type T = ReturnType<typeof useTheme>
 const IMPORT_FIELDS: [string, string][] = [
   ['opportunity_id', 'Opportunity ID'], ['opportunity_name', 'Opportunity name'], ['customer', 'Customer'],
   ['owner', 'Owner'], ['solution_architect', 'Solution architect'], ['stage', 'Stage'],
-  ['commit_status', 'Commit status'], ['description', 'Description'], ['probability', 'Probability'],
+  ['commit_status', 'Commit status'], ['description', 'Description'], ['segment', 'Customer segment'], ['vertical', 'Vertical / industry'], ['probability', 'Probability'],
   ['close_date', 'Close date'], ['nda', 'NDA flag'], ['pre_opportunity_id', 'RouteBuilder ID'],
   ['product', 'Product'], ['bandwidth', 'Bandwidth'], ['quantity', 'Quantity'], ['a_end', 'A-end'], ['z_end', 'Z-end'],
   ['path', 'Path / route'], ['term', 'Term'], ['rfs', 'RFS date'], ['target_price', 'Target price'],
@@ -285,9 +285,9 @@ function SampleData({ t }: { t: T }) {
     return () => clearInterval(timer)
   }, [running])
 
-  async function load(reset: boolean) {
+  async function load(reset: boolean, scale = false) {
     setError(null)
-    try { const job = await api.loadSampleData(reset); setSt(prev => ({ loaded: prev?.loaded ?? false, job })) }
+    try { const job = await api.loadSampleData(reset, scale); setSt(prev => ({ loaded: prev?.loaded ?? false, job })) }
     catch (e) { setError(errText(e)) }
   }
   async function remove() {
@@ -297,7 +297,7 @@ function SampleData({ t }: { t: T }) {
 
   const levels = st?.by_enrichment ?? {}
   return (
-    <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature: about 45 CRM opportunities (imported through the real import), a dozen manual pre-opportunities, Target Sites, a planned Target Cable, an RFP bid three ways, lit / dark fibre / spectrum, prices. Everything is tagged and removed in one click.">
+    <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature. The CRM opportunities arrive through the real weekly import (read-only, replaced each week); the manual pre-opportunities, verification and notes are RouteBuilder enrichment (kept). Demo set: ~65 deals. At scale: 3,000 deals, 100 sellers, 50 architects, 11 verticals, 6 segments. Everything is tagged and removed in one click.">
       {st?.loaded && !running && (
         <div style={{ fontSize: 12, color: t.text }}>
           Loaded: {st.crm_deals} CRM deals · {st.pre_opportunities} pre-opportunities ·
@@ -306,14 +306,16 @@ function SampleData({ t }: { t: T }) {
       )}
       {running && (
         <div role="status" style={{ fontSize: 12, color: t.textMuted }}>
-          ⏳ {st?.job.stage} · {st?.job.route_searches ?? 0} route searches · {st?.job.seconds ?? 0}s (about 90 seconds in all)
+          ⏳ {st?.job.stage} · {st?.job.route_searches ?? 0} route searches · {st?.job.seconds ?? 0}s (about 90 seconds for the demo set, about 6 minutes at scale)
         </div>
       )}
       {st?.job.state === 'done' && st.job.result?.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: t.orange }}>{n}</div>)}
       {(st?.job.error || error) && <div style={{ fontSize: 12, color: t.red }}>⚠ {st?.job.error ?? error}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {!st?.loaded && !running && <button type="button" disabled={running} onClick={() => void load(false)} style={iconBtn(t, t.green)}>Load simulated demand</button>}
-        {st?.loaded && <button type="button" disabled={running} onClick={() => void load(true)} style={iconBtn(t, t.blue)}>Reload</button>}
+        {!st?.loaded && !running && <button type="button" onClick={() => void load(false)} style={iconBtn(t, t.green)}>Load simulated demand (demo: ~65 deals)</button>}
+        {!st?.loaded && !running && <button type="button" onClick={() => void load(false, true)} style={iconBtn(t, t.green)} title="3,000 CRM opportunities, 100 sellers, 50 architects, ~700 customers across 11 verticals and 6 segments, plus ~200 pre-opportunities">Load at scale (3,000 deals)</button>}
+        {st?.loaded && <button type="button" disabled={running} onClick={() => void load(true)} style={iconBtn(t, t.blue)}>Reload demo set</button>}
+        {st?.loaded && <button type="button" disabled={running} onClick={() => void load(true, true)} style={iconBtn(t, t.blue)}>Reload at scale</button>}
         {st?.loaded && <button type="button" disabled={running} onClick={() => void remove()} style={iconBtn(t, t.red)}>Remove it all</button>}
         {st?.loaded && <>
           <button type="button" onClick={() => void api.downloadSampleSnapshot(1)} style={iconBtn(t)}>Download CRM snapshot (week 1)</button>

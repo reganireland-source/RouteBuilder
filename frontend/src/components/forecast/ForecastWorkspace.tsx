@@ -26,16 +26,14 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { api, setForecastIdentity } from '../../api/client'
-import type {
-  CableNode, CableSegment, CableSystem, EnrichmentLevel, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, TargetSite,
-} from '../../types'
+import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastRole, ForecastSettings, ForecastViewer, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import {
   PHONE_PX, backdropStyle, closeBtnStyle, dialogStyle, headerShell, iconBtn, inputStyle, scrollerStyle, useEscapeKey, useMaxWidth,
 } from '../fullViewChrome'
-import { OpportunityEditor } from './OpportunityEditor'
+import { DealsTab } from './DealsTab'
 import { TargetSiteForm } from './TargetSiteForm'
-import { ENRICHMENT, ROLE_LABEL, enrichmentColor, errText, fmtDemand, pct, quarterOptions } from './forecastUi'
+import { ROLE_LABEL, errText } from './forecastUi'
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })))
 const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
@@ -68,6 +66,8 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [focusDeal, setFocusDeal] = useState<string | null>(null)
+  // "Show these deals" from Analytics opens the Deals tab with the same slice.
+  const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
 
   // Identity headers go on every request; "view as" never outlives the workspace.
   useEffect(() => {
@@ -131,12 +131,13 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
         {/* Keyed on identity + personas: switching "view as" reloads from the
             server, so nothing a fuller persona loaded lingers on screen. */}
         <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>
-          {viewer && tab === 'deals' && <DealsTab key={identityKey} t={t} phone={phone} viewer={viewer} ctx={ctx} focus={focusDeal} />}
+          {viewer && tab === 'deals' && <DealsTab key={identityKey} viewer={viewer} ctx={ctx} focus={focusDeal} initialFilters={dealFilters} />}
           {viewer && tab === 'analytics' && (
             <AnalyticsTab key={identityKey} viewer={viewer} nodes={nodes} segments={segments} systems={systems} sites={sites}
-              currency={settings?.currency ?? 'USD'} onOpenDeal={id => { setFocusDeal(id); setTab('deals') }} />
+              currency={settings?.currency ?? 'USD'} onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }}
+              onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }} />
           )}
-          {viewer && tab === 'linked' && <LinkedTab key={identityKey} viewer={viewer} />}
+          {viewer && tab === 'linked' && <LinkedTab key={identityKey} />}
           {viewer && tab === 'sites' && <SitesTab t={t} phone={phone} sites={sites} viewer={viewer} nodes={nodes} onChanged={setSites} />}
           {viewer && tab === 'import' && <ImportTab key={identityKey} viewer={viewer} />}
           {viewer && tab === 'settings' && (
@@ -182,229 +183,6 @@ function IdentityBar({ t, viewer, name, onName, viewAs, onViewAs }: {
           </select>
         </label>
       )}
-    </div>
-  )
-}
-
-// ── Deals ────────────────────────────────────────────────────────────────────
-
-type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
-type LevelFilter = 'all' | 'todo' | EnrichmentLevel
-
-const LEVEL_ORDER: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high', 'verified']
-
-/** Open deals in the forecast — the ones enrichment coverage is measured on. */
-function inPlay(d: ForecastOpportunity): boolean {
-  return d.in_forecast && d.status === 'open'
-}
-
-function DealsTab({ t, phone, viewer, ctx, focus }: { t: T; phone: boolean; viewer: ForecastViewer; ctx: Ctx; focus: string | null }) {
-  const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
-  const [scope, setScope] = useState<'mine' | 'all'>(seesAll ? 'all' : 'mine')
-  const [deals, setDeals] = useState<ForecastOpportunity[] | null>(null)
-  const [selected, setSelected] = useState<string | null>(focus)
-  const [creating, setCreating] = useState(false)
-  const [filter, setFilter] = useState('')
-  const [level, setLevel] = useState<LevelFilter>('all')
-  const [error, setError] = useState<string | null>(null)
-  const [enriching, setEnriching] = useState<string | null>(null)
-
-  const load = useCallback(() => {
-    api.getForecastOpportunities(seesAll ? scope : 'mine').then(setDeals).catch(e => setError(errText(e)))
-  }, [scope, seesAll])
-  useEffect(() => { load() }, [load])
-
-  const matchesText = (d: ForecastOpportunity) => !filter || [d.name, d.customer, d.pre_opportunity_id, d.opportunity_id]
-    .some(v => (v ?? '').toLowerCase().includes(filter.toLowerCase()))
-  const matchesLevel = (d: ForecastOpportunity) => level === 'all' || (level === 'todo' ? d.enrichment_status !== 'verified' : d.enrichment_status === level)
-  const shown = (deals ?? []).filter(d => matchesText(d) && matchesLevel(d))
-  if (level !== 'all') {
-    shown.sort((a, b) => LEVEL_ORDER.indexOf(a.enrichment_status) - LEVEL_ORDER.indexOf(b.enrichment_status)
-      || (a.close_quarter ?? '9999').localeCompare(b.close_quarter ?? '9999'))
-  }
-  const current = deals?.find(d => d.id === selected) ?? null
-  const replace = (o: ForecastOpportunity) => setDeals(prev => (prev ?? []).map(d => (d.id === o.id ? o : d)))
-  const crmDeals = (deals ?? []).filter(d => d.source === 'crm' && !d.redacted && d.status !== 'merged')
-  const showList = !phone || (!current && !creating)
-
-  async function autoEnrichAll() {
-    setEnriching('Reading CRM text…'); setError(null)
-    try {
-      const r = await api.autoEnrichAll()
-      setEnriching(`Auto-enriched: ${r.auto_high ?? 0} high, ${r.auto_low ?? 0} low, ${r.unenriched ?? 0} nothing found · ${r.kept_verified ?? 0} verified left alone`)
-      load()
-    } catch (e) { setError(errText(e)); setEnriching(null) }
-  }
-
-  return (
-    <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-      {showList && (
-        <div style={{ width: phone ? '100%' : 360, flexShrink: 0, borderRight: phone ? 'none' : `1px solid ${t.border}`, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, borderBottom: `1px solid ${t.border}` }}>
-            <Coverage t={t} deals={(deals ?? []).filter(inPlay)} onPick={setLevel} />
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => { setCreating(true); setSelected(null) }} style={{ ...iconBtn(t, t.green), flex: 1 }}>+ New pre-opportunity</button>
-              {seesAll && (
-                <button type="button" onClick={() => void autoEnrichAll()} title="Read every unverified deal's CRM text again (verified deals are never changed)"
-                  style={iconBtn(t, t.blue)}>Auto-enrich</button>
-              )}
-            </div>
-            {enriching && <div style={{ fontSize: 11, color: t.textMuted }}>{enriching}</div>}
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter deals…" style={{ ...inputStyle(t), flex: 1 }} />
-              {seesAll && (
-                <select value={scope} onChange={e => setScope(e.target.value as 'mine' | 'all')} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-                  <option value="all">All deals</option><option value="mine">Mine</option>
-                </select>
-              )}
-            </div>
-            <select aria-label="Enrichment level" value={level} onChange={e => setLevel(e.target.value as LevelFilter)} style={inputStyle(t)}>
-              <option value="all">Every enrichment level</option>
-              <option value="todo">Needs an architect (not verified)</option>
-              {LEVEL_ORDER.map(l => <option key={l} value={l}>{ENRICHMENT[l].icon} {ENRICHMENT[l].label}</option>)}
-            </select>
-          </div>
-          <div style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
-            {error && <div style={{ padding: 10, fontSize: 12, color: t.red }}>⚠ {error}</div>}
-            {deals && shown.length === 0 && <div style={{ padding: 14, fontSize: 12, color: t.textFaint }}>No deals match.</div>}
-            {shown.map(d => <DealRow key={d.id} t={t} d={d} active={d.id === selected} onClick={() => { setSelected(d.id); setCreating(false) }} />)}
-          </div>
-        </div>
-      )}
-      {(!phone || current || creating) && (
-        <div style={{ ...scrollerStyle(phone), flex: 1 }}>
-          {phone && (current || creating) && (
-            <button type="button" onClick={() => { setSelected(null); setCreating(false) }} style={{ ...iconBtn(t), marginBottom: 10 }}>← Deals</button>
-          )}
-          {creating && (
-            <NewDeal t={t} viewer={viewer} onCancel={() => setCreating(false)}
-              onCreated={o => { setDeals(prev => [o, ...(prev ?? [])]); setSelected(o.id); setCreating(false) }} />
-          )}
-          {current && !creating && (
-            <OpportunityEditor key={current.id} opp={current} viewer={viewer} ctx={ctx} onChanged={replace}
-              onDeleted={() => { setSelected(null); load() }} crmDeals={crmDeals}
-              onMerged={crm => { setDeals(prev => (prev ?? []).filter(d => d.id !== current.id).map(d => (d.id === crm.id ? crm : d))); setSelected(crm.id) }} />
-          )}
-          {!current && !creating && !phone && (
-            <div style={{ fontSize: 13, color: t.textFaint, padding: 20 }}>Select a deal, or start a new pre-opportunity.</div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** Enrichment coverage of open deals in the forecast: a segmented bar plus
- *  counts per level. Clicking a level filters the list to it. */
-function Coverage({ t, deals, onPick }: { t: T; deals: ForecastOpportunity[]; onPick: (l: LevelFilter) => void }) {
-  if (!deals.length) return null
-  const counts = Object.fromEntries(LEVEL_ORDER.map(l => [l, deals.filter(d => d.enrichment_status === l).length])) as Record<EnrichmentLevel, number>
-  const verifiedShare = counts.verified / deals.length
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: t.textMuted }}>
-        <span><b style={{ color: t.text }}>{pct(verifiedShare)}</b> verified</span>
-        <span>{deals.length} open deals · goal 100%</span>
-      </div>
-      <div role="img" aria-label={LEVEL_ORDER.map(l => `${ENRICHMENT[l].label} ${counts[l]}`).join(', ')}
-        style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', background: t.bgDeep }}>
-        {LEVEL_ORDER.filter(l => counts[l] > 0).map(l => (
-          <div key={l} title={`${ENRICHMENT[l].label}: ${counts[l]}`} style={{ flex: counts[l], background: enrichmentColor(t, l) }} />
-        ))}
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {LEVEL_ORDER.map(l => (
-          <button key={l} type="button" onClick={() => onPick(l)} title={ENRICHMENT[l].hint}
-            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 10.5, color: t.textMuted, fontFamily: 'inherit' }}>
-            <span style={{ color: enrichmentColor(t, l) }}>{ENRICHMENT[l].icon}</span> {ENRICHMENT[l].label} <b style={{ color: t.text }}>{counts[l]}</b>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function DealRow({ t, d, active, onClick }: { t: T; d: ForecastOpportunity; active: boolean; onClick: () => void }) {
-  const badge = (text: string, color: string, title?: string) => (
-    <span title={title} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px' }}>{text}</span>
-  )
-  const lvl = ENRICHMENT[d.enrichment_status]
-  return (
-    <button type="button" onClick={onClick}
-      style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', border: 'none', borderBottom: `1px solid ${t.border}`, background: active ? t.bgCardSelected : 'transparent', cursor: 'pointer', fontFamily: 'inherit' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: t.text, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {d.nda ? '🔒 ' : ''}{d.name}
-        </span>
-        <span style={{ fontSize: 12, fontWeight: 700, color: lvl.counts ? t.text : t.textFaint, fontVariantNumeric: 'tabular-nums', textDecoration: lvl.counts ? 'none' : 'line-through' }}
-          title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}>
-          {fmtDemand(d.summary.weighted_gbps, d.summary.weighted_fp ?? 0)}
-        </span>
-      </div>
-      <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>
-        {[d.customer, d.close_quarter, pct(d.summary.probability), d.crm_commit_status].filter(Boolean).join(' · ')}
-      </div>
-      <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-        {badge(`${lvl.icon} ${lvl.label}`, enrichmentColor(t, d.enrichment_status), lvl.hint)}
-        {!d.in_forecast && badge('Not in forecast', t.orange)}
-        {d.status !== 'open' && badge(d.status === 'absent' ? 'Absent from CRM' : d.status, t.textMuted)}
-        {d.source === 'pre_opportunity' && badge('Pre-opp', t.blue)}
-        {d.linked_group_id && badge('Linked', t.textMuted)}
-      </div>
-    </button>
-  )
-}
-
-function NewDeal({ t, viewer, onCreated, onCancel }: {
-  t: T; viewer: ForecastViewer; onCreated: (o: ForecastOpportunity) => void; onCancel: () => void
-}) {
-  const [name, setName] = useState('')
-  const [customer, setCustomer] = useState('')
-  const [quarter, setQuarter] = useState('')
-  const [prob, setProb] = useState('')
-  const [nda, setNda] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function create() {
-    setSaving(true); setError(null)
-    try {
-      onCreated(await api.createForecastOpportunity({
-        name: name.trim(), customer: customer.trim() || null, close_quarter: quarter || null,
-        crm_probability: prob.trim() === '' ? null : Math.max(0, Math.min(100, Number(prob) || 0)) / 100, nda,
-      }))
-    } catch (e) { setError(errText(e)) }
-    finally { setSaving(false) }
-  }
-
-  const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 640 }}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: t.text }}>New pre-opportunity</div>
-      <div style={{ fontSize: 12, color: t.textMuted }}>Demand you know about before it is in the CRM: an expected RFP, customer intel, a deal with another supplier. It gets a RouteBuilder ID now and is merged when it reaches the CRM.</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-        <label style={label}>Name *<input value={name} onChange={e => setName(e.target.value)} placeholder="Bank X APAC refresh" style={inputStyle(t)} /></label>
-        <label style={label}>Customer<input value={customer} onChange={e => setCustomer(e.target.value)} style={inputStyle(t)} /></label>
-        <label style={label}>Expected close
-          <select value={quarter} onChange={e => setQuarter(e.target.value)} style={inputStyle(t)}>
-            <option value="">Not set</option>{quarterOptions().map(q => <option key={q} value={q}>{q}</option>)}
-          </select>
-        </label>
-        <label style={label}>Probability %<input value={prob} onChange={e => setProb(e.target.value)} inputMode="numeric" placeholder="e.g. 30" style={inputStyle(t)} /></label>
-      </div>
-      {viewer.roles.includes('infradev_nda') && (
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
-          <input type="checkbox" checked={nda} onChange={e => setNda(e.target.checked)} /> 🔒 Deal under NDA
-        </label>
-      )}
-      {viewer.needs_name && <div style={{ fontSize: 12, color: t.orange }}>Enter your name at the top first — it owns this deal.</div>}
-      {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" onClick={() => void create()} disabled={!name.trim() || saving} style={{ ...iconBtn(t, t.green), opacity: name.trim() ? 1 : 0.5 }}>
-          {saving ? 'Creating…' : 'Create'}
-        </button>
-        <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
-      </div>
     </div>
   )
 }

@@ -23,14 +23,14 @@
 # ─────────────────────────────────────────────────────────────────────────────
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import demand, logic
+from ..forecast import demand, logic, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -38,7 +38,11 @@ from .forecast_crm import get_settings
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
-Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "reason", "customer"]
+# "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
+Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "reason", "customer",
+                   "customer_segment", "vertical", "owner", "architect"]
+# Groupings that name people or accounts: Forecasting / InfraDev only.
+_PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
 
 
 def _network() -> demand.Network:
@@ -56,50 +60,113 @@ def _split(v: Optional[str]) -> list[str]:
 
 
 class Filters:
-    """Query filters shared by every view."""
+    """Query filters shared by every view: the demand-line filters (service
+    type, lease/IRU, confidence bands, what-if) plus the SAME deal filters as
+    the Deals tab (search text, segment, vertical, seller, architect, stage …),
+    so a slice in Analytics is exactly a set of deals you can list."""
 
     def __init__(self, request: Request, include_won: bool, service_type: Optional[str], commercial: Optional[str],
-                 source: Optional[str], bands: Optional[str], assume_sites: Optional[str], assume_cables: Optional[str]):
+                 bands: Optional[str], assume_sites: Optional[str], assume_cables: Optional[str], deal: search.Filters):
         self.viewer = viewer_from_request(request)
         require_role(self.viewer, "sales", FORECASTING, INFRADEV)
         self.include_won = include_won
         self.service_types = set(_split(service_type))
         self.commercial = set(_split(commercial))
-        self.sources = set(_split(source))
         self.bands = set(_split(bands)) or set(demand.BANDS)
         self.assume_sites = _split(assume_sites)
         self.assume_cables = _split(assume_cables)
+        self.deal = deal
+        # Slicing by people, stage or free text would let a seller read other
+        # people's pipeline out of the totals.
+        if not self.viewer.sees_all and (deal.q or deal.owner or deal.architect or deal.stage or deal.commit):
+            raise HTTPException(status_code=403, detail="Slicing by seller, architect, stage or search text is for Forecasting Management.")
+
+    @property
+    def sliced(self) -> bool:
+        d = self.deal
+        return bool(d.q or d.owner or d.architect or d.stage or d.commit or d.status or d.level or d.source or d.segment
+                    or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
+                    or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None)
+
+    def allowed_ids(self) -> Optional[set]:
+        """Opportunity ids the deal filters keep, or None when not slicing.
+        Visibility is NOT applied (aggregate charts cover every deal, spec §3);
+        NDA detail is: an NDA deal never matches a restricted filter."""
+        if not self.sliced:
+            return None
+        res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=True)
+        return {p.id for p, _, _ in res["matched"]}
 
     def services(self, net: demand.Network, *, assume: bool = True) -> list[demand.Service]:
-        svcs = demand.services(load_projects(), net, get_settings(), include_won=self.include_won,
-                               assume_sites=self.assume_sites if assume else (),
-                               assume_cables=self.assume_cables if assume else ())
+        svcs = _services_cached(net, self, assume)
+        ids = self.allowed_ids()
         return [s for s in svcs
-                if (not self.service_types or s.sol.service_type in self.service_types)
+                if (ids is None or s.opp.id in ids)
+                and (not self.service_types or s.sol.service_type in self.service_types)
                 and (not self.commercial or s.sol.commercial in self.commercial)
-                and (not self.sources or s.opp.source in self.sources)
                 and s.band in self.bands]
 
 
-def _filters(request: Request, include_won: bool = False, service_type: Optional[str] = None,
-             commercial: Optional[str] = None, source: Optional[str] = None, bands: Optional[str] = None,
-             assume_sites: Optional[str] = None, assume_cables: Optional[str] = None) -> Filters:
-    return Filters(request, include_won, service_type, commercial, source, bands, assume_sites, assume_cables)
+_svc_cache: dict = {}
 
 
-def _customer_of(viewer: Viewer):
-    def label(p):
+def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[demand.Service]:
+    """Demand services depend on the deals, the network, the settings and the
+    what-if — not on the view — so the same inputs are computed once (a slider
+    drag or a tab switch re-asks with identical inputs). Keyed on the identity
+    of the cached data lists, so any write that replaces one invalidates it."""
+    projects = load_projects()
+    settings = get_settings()
+    key = (id(projects), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
+           settings.model_dump_json(), f.include_won, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
+    hit = _svc_cache.get(key)
+    if hit is not None and hit[0] is projects:
+        return hit[1]
+    svcs = demand.services(projects, net, settings, include_won=f.include_won,
+                           assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else ())
+    if len(_svc_cache) > 6:
+        _svc_cache.clear()
+    _svc_cache[key] = (projects, svcs)
+    return svcs
+
+
+def _filters(
+    request: Request, include_won: bool = False, service_type: Optional[str] = None, commercial: Optional[str] = None,
+    bands: Optional[str] = None, assume_sites: Optional[str] = None, assume_cables: Optional[str] = None,
+    q: str = Query("", max_length=300), owner: list[str] = Query([]), architect: list[str] = Query([]),
+    stage: list[str] = Query([]), commit: list[str] = Query([]), status: list[str] = Query([]),
+    level: list[str] = Query([]), source: list[str] = Query([]), segment: list[str] = Query([]),
+    vertical: list[str] = Query([]), close: list[str] = Query([]), service: list[str] = Query([]),
+    prob_min: Optional[float] = Query(None, ge=0, le=100), prob_max: Optional[float] = Query(None, ge=0, le=100),
+    nda: Optional[bool] = None, linked: Optional[bool] = None, in_forecast: Optional[bool] = None,
+    protected: Optional[bool] = None,
+) -> Filters:
+    deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
+                          source=source, segment=segment, vertical=vertical, quarter=close, service=service,
+                          prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
+                          protected=protected)
+    return Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
+
+
+def _attr_of(viewer: Viewer):
+    """Group key and label of one opportunity for the CRM-attribute groupings.
+    A deal under NDA falls in "NDA deals" unless the viewer is InfraDev NDA."""
+    def get(kind: str, p):
         if p.nda and not viewer.sees_nda:
             return "nda", "NDA deals"
-        name = (p.customer or "").strip()
-        return (name.lower(), name) if name else ("?", "Customer not set")
-    return label
+        raw = {"customer": p.customer, "customer_segment": p.segment, "vertical": p.vertical,
+               "owner": p.owner, "architect": p.solution_architect}[kind]
+        name = (raw or "").strip()
+        blank = {"customer": "Customer not set", "customer_segment": "Segment not set", "vertical": "Vertical not set",
+                 "owner": "No seller", "architect": "No architect"}[kind]
+        return (name.lower(), name.title() if kind in ("owner", "architect") else name) if name else ("?", blank)
+    return get
 
 
 def _records(f: Filters, group_by: str, net: demand.Network, svcs) -> list:
-    if group_by == "customer" and not f.viewer.sees_all:
-        raise HTTPException(status_code=403, detail="Demand by customer is for Forecasting Management and InfraDev NDA.")
-    return demand.records(svcs, group_by, net, customer_of=_customer_of(f.viewer))
+    if group_by in _PEOPLE_GROUPINGS and not f.viewer.sees_all:
+        raise HTTPException(status_code=403, detail="Demand by customer, seller or architect is for Forecasting Management and InfraDev NDA.")
+    return demand.records(svcs, group_by, net, attr_of=_attr_of(f.viewer))
 
 
 def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
@@ -122,12 +189,9 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
 # ── Demand ───────────────────────────────────────────────────────────────────
 
 @router.get("/demand")
-def demand_view(request: Request, group_by: Grouping = "system", start: Optional[str] = Query(None, alias="from"),
+def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None, alias="from"),
                 end: Optional[str] = Query(None, alias="to"), limit: int = Query(50, ge=1, le=2000),
-                include_won: bool = False, service_type: Optional[str] = None, commercial: Optional[str] = None,
-                source: Optional[str] = None, bands: Optional[str] = None,
-                assume_sites: Optional[str] = None, assume_cables: Optional[str] = None):
-    f = _filters(request, include_won, service_type, commercial, source, bands, assume_sites, assume_cables)
+                f: Filters = Depends(_filters)):
     settings = get_settings()
     try:
         quarters = demand.window(start, end, settings.horizon_quarters)
@@ -162,13 +226,9 @@ def _deal_label(p, viewer: Viewer, lines: list[str]) -> dict:
 
 
 @router.get("/demand/drilldown")
-def demand_drilldown(request: Request, group_by: Grouping, key: str, quarter: str,
+def demand_drilldown(group_by: Grouping, key: str, quarter: str,
                      mode: Literal["cumulative", "new"] = "cumulative", metric: str = "eq_gbps",
-                     limit: int = Query(10, ge=1, le=100), include_won: bool = False,
-                     service_type: Optional[str] = None, commercial: Optional[str] = None,
-                     source: Optional[str] = None, bands: Optional[str] = None,
-                     assume_sites: Optional[str] = None, assume_cables: Optional[str] = None):
-    f = _filters(request, include_won, service_type, commercial, source, bands, assume_sites, assume_cables)
+                     limit: int = Query(10, ge=1, le=100), f: Filters = Depends(_filters)):
     if metric not in demand.METRICS:
         raise HTTPException(status_code=422, detail="Unknown metric")
     try:
@@ -208,12 +268,14 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
         vals = demand.Record("", "", s, s.design_t).values()
         for e in (s.a, s.z):
             if e is not None and e.target_site and s.reason == "no_presence":
-                site = net.sites.get(e.target_site)
-                row = sites.setdefault(e.target_site, {
-                    "id": e.target_site, "label": e.label, "deals": set(), "values": {m: 0.0 for m in demand.METRICS},
-                    "lat": site.lat if site else None, "lng": site.lng if site else None,
-                    "city": site.city if site else None, "country": site.country if site else None,
-                    "nearest_on_net": logic.nearest_on_net(nodes, site.lat, site.lng) if site else None})
+                row = sites.get(e.target_site)
+                if row is None:
+                    site = net.sites.get(e.target_site)
+                    row = sites[e.target_site] = {
+                        "id": e.target_site, "label": e.label, "deals": set(), "values": {m: 0.0 for m in demand.METRICS},
+                        "lat": site.lat if site else None, "lng": site.lng if site else None,
+                        "city": site.city if site else None, "country": site.country if site else None,
+                        "nearest_on_net": logic.nearest_on_net(nodes, site.lat, site.lng) if site else None}
                 row["deals"].add(s.opp.id)
                 for m, v in vals.items():
                     row["values"][m] += v
@@ -237,11 +299,8 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
 
 
 @router.get("/unmet")
-def unmet_view(request: Request, start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
-               include_won: bool = False, service_type: Optional[str] = None, commercial: Optional[str] = None,
-               source: Optional[str] = None, bands: Optional[str] = None,
-               assume_sites: Optional[str] = None, assume_cables: Optional[str] = None):
-    f = _filters(request, include_won, service_type, commercial, source, bands, assume_sites, assume_cables)
+def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+               f: Filters = Depends(_filters)):
     settings = get_settings()
     quarters = demand.window(start, end, settings.horizon_quarters)
     net = _network()
@@ -318,16 +377,14 @@ def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str)
 
 
 @router.get("/price-curve")
-def price_curve(request: Request, group_by: Grouping = "city_pair", key: str = Query(...),
+def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
                 quarter: Optional[str] = None, unit: Literal["gbps", "fp", "lit", "fibre"] = "gbps",
-                basis: Literal["monthly", "one_off"] = "monthly", include_won: bool = True,
-                service_type: Optional[str] = None, commercial: Optional[str] = None, source: Optional[str] = None,
-                bands: Optional[str] = None):
+                basis: Literal["monthly", "one_off"] = "monthly", won: bool = True, f: Filters = Depends(_filters)):
     """Each priced service on one route as a point (unit price, weighted
     quantity); sorted by price, highest first, the running total is the
     demand curve: how much demand is willing to pay at least that price.
     unit gbps/fp converts with design capacity; lit/fibre keeps one kind."""
-    f = _filters(request, include_won, service_type, commercial, source, bands)
+    f.include_won = won or f.include_won
     settings = get_settings()
     net = _network()
     recs = [r for r in _records(f, group_by, net, f.services(net)) if r.key == key]

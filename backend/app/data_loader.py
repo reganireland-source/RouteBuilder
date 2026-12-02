@@ -307,6 +307,41 @@ def _db_upsert_one(table: str, pk: str, pk_value: str, item_dict: dict) -> None:
         conn.close()
 
 
+def _db_upsert_many(table: str, pk: str, items: list) -> None:
+    """INSERT ... ON CONFLICT DO UPDATE for many rows in one transaction."""
+    if not items:
+        return
+    import psycopg2.extras
+    table, pk = _safe_ident(table), _safe_ident(pk)
+    conn = _get_conn()
+    try:
+        with conn.cursor() as cur:
+            psycopg2.extras.execute_values(
+                cur,
+                f"INSERT INTO {table} ({pk}, data) VALUES %s "  # nosec B608 — identifiers allowlisted
+                f"ON CONFLICT ({pk}) DO UPDATE SET data = EXCLUDED.data",
+                [(getattr(item, pk), json.dumps(item.model_dump())) for item in items],
+                template="(%s, %s::jsonb)",
+                page_size=500,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _db_delete_many(table: str, pk: str, pk_values: list) -> int:
+    table, pk = _safe_ident(table), _safe_ident(pk)
+    conn = _get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"DELETE FROM {table} WHERE {pk} = ANY(%s)", (pk_values,))  # nosec B608 — identifiers allowlisted
+            n = cur.rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
 def _db_delete_one(table: str, pk: str, pk_value: str) -> bool:
     """Delete ONE row by primary key. Returns True if a row was actually removed
     (so callers can turn a miss into a 404 instead of a silent success)."""
@@ -362,6 +397,22 @@ def _file_upsert_one(path: Path, pk_field: str, item) -> None:
             break
     else:
         docs.append(doc)
+    _write(path, docs)
+
+
+def _file_upsert_many(path: Path, pk_field: str, items: list) -> None:
+    """Replace-or-append MANY documents with ONE read and ONE write (a bulk
+    import of thousands of rows must not rewrite the file once per row)."""
+    docs = _file_read_docs(path)
+    index = {d.get(pk_field): i for i, d in enumerate(docs)}
+    for item in items:
+        doc = item.model_dump()
+        key = getattr(item, pk_field)
+        if key in index:
+            docs[index[key]] = doc
+        else:
+            index[key] = len(docs)
+            docs.append(doc)
     _write(path, docs)
 
 
@@ -730,11 +781,10 @@ def append_forecast_audit(events: list[ForecastAudit]) -> None:
     if not events:
         return
     _bust("forecast_audit")
-    for ev in events:
-        if _use_db():
-            _db_upsert_one("forecast_audit", "id", ev.id, ev.model_dump())
-        else:
-            _file_upsert_one(DATA_DIR / "forecast_audit.json", "id", ev)
+    if _use_db():
+        _db_upsert_many("forecast_audit", "id", events)
+    else:
+        _file_upsert_many(DATA_DIR / "forecast_audit.json", "id", events)
 
 
 # Phase 2–4 forecast documents share one shape: table == cache key ==
@@ -932,24 +982,71 @@ def save_projects(projects: list[Project]) -> None:
         return
     _write(DATA_DIR / "projects.json", [p.model_dump() for p in projects])
 
+def _cache_project(project: Project) -> None:
+    """Keep the cached project list current after a write instead of throwing
+    it away: with thousands of deals, re-reading every project after each
+    single save would make every edit cost seconds."""
+    cached = _get("projects")
+    if cached is None:
+        return
+    _set("projects", [project if p.id == project.id else p for p in cached]
+         if any(p.id == project.id for p in cached) else [*cached, project])
+
+
 def upsert_project(project: Project) -> Project:
     """Finding #1: create-or-update ONE project, row-level. Projects are the
     documents users edit most concurrently (two people saving different
     solutions at the same time), so this is where load-all/save-all lost real
     customer work."""
-    _bust("projects")
     if _use_db():
         _db_upsert_one("projects", "id", project.id, project.model_dump())
     else:
         _file_upsert_one(DATA_DIR / "projects.json", "id", project)
+    _cache_project(project)
     return project
+
+
+def upsert_projects(projects: list[Project]) -> None:
+    """Create-or-update MANY projects in one write (CRM import, sample data)."""
+    if not projects:
+        return
+    if _use_db():
+        _db_upsert_many("projects", "id", projects)
+    else:
+        _file_upsert_many(DATA_DIR / "projects.json", "id", projects)
+    cached = _get("projects")
+    if cached is not None:
+        by_id = {p.id: p for p in projects}
+        merged = [by_id.pop(p.id, p) for p in cached]
+        _set("projects", [*merged, *by_id.values()])
+
 
 def delete_project_row(project_id: str) -> bool:
     """Finding #1: delete ONE project. True if it existed."""
-    _bust("projects")
     if _use_db():
-        return _db_delete_one("projects", "id", project_id)
-    return _file_delete_one(DATA_DIR / "projects.json", "id", project_id)
+        ok = _db_delete_one("projects", "id", project_id)
+    else:
+        ok = _file_delete_one(DATA_DIR / "projects.json", "id", project_id)
+    cached = _get("projects")
+    if cached is not None:
+        _set("projects", [p for p in cached if p.id != project_id])
+    return ok
+
+
+def delete_projects(project_ids: list[str]) -> int:
+    """Delete many projects with one read and one write; returns how many existed."""
+    ids = set(project_ids)
+    if not ids:
+        return 0
+    if _use_db():
+        return sum(1 for i in ids if _db_delete_one("projects", "id", i)) if len(ids) < 50 else _db_delete_many("projects", "id", list(ids))
+    path = DATA_DIR / "projects.json"
+    docs = _file_read_docs(path)
+    kept = [d for d in docs if d.get("id") not in ids]
+    if len(kept) != len(docs):
+        _write(path, kept)
+    _bust("projects")
+    return len(docs) - len(kept)
 
 
 # ── Solution Notes & Note Categories ─────────────────────────────────────────

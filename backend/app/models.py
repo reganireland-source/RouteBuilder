@@ -1052,6 +1052,10 @@ class Project(BaseModel):
     # Salesforce forecast category / commit status ("Commit", "Best Case",
     # "Pipeline", "Omitted") as the CRM states it.
     crm_commit_status: Optional[str] = None
+    # Customer Segment and Vertical (industry) from the CRM — aggregation and
+    # filtering levels (spec §24). Free text as the CRM states it.
+    segment: Optional[str] = None
+    vertical: Optional[str] = None
     crm_last_seen: Optional[str] = None
     merged_into: Optional[str] = None
     # Phase 4: the Linked Group this deal belongs to, if any.

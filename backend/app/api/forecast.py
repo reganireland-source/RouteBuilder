@@ -132,6 +132,8 @@ class OpportunityCreate(BaseModel):
     account_manager: Optional[str] = None
     solution_architect: Optional[str] = None
     opportunity_id: Optional[str] = None
+    segment: Optional[str] = None
+    vertical: Optional[str] = None
 
     _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 
@@ -151,12 +153,33 @@ class OpportunityUpdate(BaseModel):
     solution_architect: Optional[str] = None
     opportunity_id: Optional[str] = None
     owner: Optional[str] = None
+    segment: Optional[str] = None
+    vertical: Optional[str] = None
 
     _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 
 
+# Fields the weekly CRM snapshot owns on a CRM opportunity: read-only in RouteBuilder
+# and replaced at every import (spec §24). Everything else — solutions, paths,
+# enrichment level, probability override, notes, NDA, in-forecast — is
+# RouteBuilder's own and is never changed by an import.
+CRM_OWNED_FIELDS = ("name", "customer", "close_quarter", "crm_probability", "status", "opportunity_id", "segment",
+                    "vertical", "owner", "account_manager")
+
+
+def _reject_crm_edits(p: Project, changes: dict) -> None:
+    for field in CRM_OWNED_FIELDS:
+        if field in changes and (changes[field] or None) != (getattr(p, field) or None):
+            raise HTTPException(status_code=422, detail=(
+                f"'{field.replace('_', ' ')}' comes from the CRM: it is read-only here and replaced by every weekly "
+                "import. Change it in the CRM. (Enrichment — solutions, override, notes — is yours and is kept.)"))
+    # The architect is the CRM's value when it supplies one; set here only while blank.
+    if "solution_architect" in changes and p.solution_architect and (changes["solution_architect"] or None) != p.solution_architect:
+        raise HTTPException(status_code=422, detail="The solution architect comes from the CRM. Change it in the CRM.")
+
+
 _AUDITED = ("probability_override", "probability_override_reason", "crm_probability", "nda",
-            "status", "in_forecast", "owner", "close_quarter")
+            "status", "in_forecast", "owner", "close_quarter", "segment", "vertical")
 
 
 @router.get("/opportunities")
@@ -191,6 +214,7 @@ def create_opportunity(body: OpportunityCreate, request: Request):
         nda=body.nda, account_manager=body.account_manager,
         solution_architect=(body.solution_architect or "").strip().lower() or None,
         opportunity_id=body.opportunity_id, owner=viewer.user, in_forecast=True,
+        segment=(body.segment or "").strip() or None, vertical=(body.vertical or "").strip() or None,
         source="pre_opportunity", pre_opportunity_id=logic.next_pre_opportunity_id(projects),
         visibility="confidential", created_at=now, updated_at=now,
     )
@@ -210,6 +234,8 @@ def update_opportunity(project_id: str, body: OpportunityUpdate, request: Reques
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     changes = body.model_dump(exclude_unset=True)
+    if p.source == "crm":
+        _reject_crm_edits(p, changes)
     if "nda" in changes and changes["nda"] != p.nda and not viewer.sees_nda:
         raise HTTPException(status_code=403, detail="Only InfraDev NDA can change NDA status.")
     if "owner" in changes and not viewer.sees_all:

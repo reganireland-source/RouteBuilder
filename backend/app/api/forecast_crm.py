@@ -27,12 +27,12 @@ from pydantic import BaseModel, Field
 
 from ..data_loader import (
     delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
-    load_target_sites, upsert_forecast_doc, upsert_project,
+    append_forecast_audit, load_target_sites, upsert_forecast_doc, upsert_project, upsert_projects,
 )
 from ..forecast import auto_enrich, crm_import, logic, wizard
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import (
-    AliasRule, CrmImportBatch, ForecastEndpoint, ForecastSettings, ForecastSolution, Project, ProjectCircuit,
+    AliasRule, CrmImportBatch, ForecastAudit, ForecastEndpoint, ForecastSettings, ForecastSolution, Project, ProjectCircuit,
 )
 from .forecast import SolutionIn, _audit, _check_endpoints, _editable, _now, _out, _save, _today
 
@@ -169,6 +169,16 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
 
     batch = CrmImportBatch(id=id_prefix + uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
                            filename=filename, row_count=len(rows), opportunities=len(incoming), errors=errors)
+    # One write for the whole snapshot, not one per deal (a real export has thousands).
+    pending: dict[str, Project] = {}
+    events: list[ForecastAudit] = []
+
+    def save(p: Project) -> None:
+        pending[p.id] = p
+
+    def note(entity_id: str, changes: list) -> None:
+        events.extend(ForecastAudit(id=uuid.uuid4().hex, at=_now(), user=viewer.user or "unknown", entity="opportunity",
+                                    entity_id=entity_id, field=f, before=b, after=a) for f, b, a in changes if b != a)
     for inc in plan.new:
         p = crm_import.new_project(inc, id_prefix + uuid.uuid4().hex[:12], today)
         pre_id = confirmed.get(inc.crm_id)
@@ -183,32 +193,33 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
                 batch.errors.append(f"{inc.crm_id}: matching pre-opportunity is under NDA — ask InfraDev NDA to merge it.")
             else:
                 p, merged_pre = crm_import.merge_pre_into(pre, p, today)
-                upsert_project(merged_pre)
+                save(merged_pre)
                 batch.merged.append(f"{pre.pre_opportunity_id} → {inc.crm_id}")
-                _audit(viewer, "opportunity", pre.id, [("merged_into", None, p.id)])
+                note(pre.id, [("merged_into", None, p.id)])
         p = enrich(p)
-        upsert_project(p)
+        save(p)
         batch.added.append(inc.crm_id)
-        _audit(viewer, "opportunity", p.id, [("imported", None, inc.crm_id)])
     for p, inc, diffs in plan.changed:
         new = crm_import.apply_incoming(p, inc, today)
         if any(d["field"] in ("crm_lines", "name", "description") for d in diffs):
             new = enrich(logic.normalise(new))
-        upsert_project(new)
+        save(new)
         batch.changed.append(inc.crm_id)
-        _audit(viewer, "opportunity", p.id, [(d["field"], d["before"], d["after"]) for d in diffs
-                                             if d["field"] in ("status", "crm_probability", "nda", "close_quarter")])
+        note(p.id, [(d["field"], d["before"], d["after"]) for d in diffs
+                    if d["field"] in ("status", "crm_probability", "nda", "close_quarter")])
     for p, inc in plan.unchanged:
-        upsert_project(p.model_copy(update={"crm_last_seen": today}))
+        save(p.model_copy(update={"crm_last_seen": today}))
     for p, inc in plan.reappeared:
         new = enrich(logic.normalise(crm_import.apply_incoming(p, inc, today)))
-        upsert_project(new)
+        save(new)
         batch.reappeared.append(inc.crm_id)
-        _audit(viewer, "opportunity", p.id, [("status", "absent", new.status)])
+        note(p.id, [("status", "absent", new.status)])
     for p in plan.absent:
-        upsert_project(p.model_copy(update={"status": "absent", "updated_at": today}))
+        save(p.model_copy(update={"status": "absent", "updated_at": today}))
         batch.absent.append(p.opportunity_id or p.id)
-        _audit(viewer, "opportunity", p.id, [("status", p.status, "absent")])
+        note(p.id, [("status", p.status, "absent")])
+    upsert_projects(list(pending.values()))
+    append_forecast_audit(events)
     batch.auto_enriched = tally
     upsert_forecast_doc("forecast_imports", batch)
     return batch.model_dump()
@@ -352,6 +363,7 @@ def auto_enrich_many(body: AutoEnrichIn, request: Request):
     _require_all(viewer)
     enricher = _enricher()
     tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
+    changed: list[Project] = []
     for p in load_projects():
         if body.ids and p.id not in body.ids:
             continue
@@ -362,8 +374,9 @@ def auto_enrich_many(body: AutoEnrichIn, request: Request):
         if out is None:
             tally["kept_verified"] += 1
             continue
-        upsert_project(out)
+        changed.append(out)
         tally[logic.enrichment_status(out)] += 1
+    upsert_projects(changed)
     _audit(viewer, "forecast", "auto_enrich", [("run", None, tally)])
     return tally
 

@@ -39,7 +39,9 @@ from . import logic
 
 BANDS = ("firm", "likely", "speculative", "won")
 METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
-GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer")
+GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer", "customer_segment",
+             "vertical", "owner", "architect")
+ATTRIBUTE_GROUPINGS = ("customer", "customer_segment", "vertical", "owner", "architect")
 REASONS = ("serviceable", "unrouted", "no_presence", "not_on_system")
 
 
@@ -245,9 +247,10 @@ def _pair(x: str, y: str) -> tuple[str, str]:
     return f"{a}|{b}", f"{a} ↔ {b}"
 
 
-def records(svcs: list[Service], group_by: str, net: Network, customer_of=None) -> list[Record]:
-    """customer_of(project) → (key, label) for group_by="customer"; the API
-    passes one that hides NDA customers from viewers without InfraDev NDA."""
+def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> list[Record]:
+    """attr_of(kind, project) → (key, label) for the CRM-attribute groupings
+    (customer, customer_segment, vertical, owner, architect); the API passes
+    one that hides NDA deals' attributes from viewers without InfraDev NDA."""
     out: list[Record] = []
     for s in svcs:
         if group_by == "segment":
@@ -278,8 +281,8 @@ def records(svcs: list[Service], group_by: str, net: Network, customer_of=None) 
                 out.append(Record(e.key, e.label, s, s.design_t))
         elif group_by == "reason":
             out.append(Record(s.reason, s.reason, s, s.design_t))
-        elif group_by == "customer":
-            key, label = customer_of(s.opp) if customer_of else (s.opp.customer or "?", s.opp.customer or "?")
+        elif group_by in ATTRIBUTE_GROUPINGS:
+            key, label = attr_of(group_by, s.opp) if attr_of else ("?", "?")
             out.append(Record(key, label, s, s.design_t))
         else:
             raise ValueError(f"Unknown grouping {group_by!r}")

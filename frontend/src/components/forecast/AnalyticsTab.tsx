@@ -22,7 +22,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  CableNode, CableSegment, CableSystem, DemandBand, DemandGrouping, DemandGroup, DemandMetric, DemandView, Drilldown, ForecastCoverage,
+  DealFilters, CableNode, CableSegment, CableSystem, DemandBand, DemandGrouping, DemandGroup, DemandMetric, DemandView, Drilldown, ForecastCoverage,
   ForecastViewer, PriceCurve, TargetSite, UnmetView,
 } from '../../types'
 import { useTheme } from '../../theme'
@@ -31,7 +31,8 @@ import {
   BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
 } from './charts'
 import type { Series } from './charts'
-import { UNIT_LABEL, errText, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import { EMPTY_FILTERS, UNIT_LABEL, dealQuery, errText, filtersActive, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import { FilterBar } from './FilterBar'
 import type { UnitMode } from './forecastUi'
 
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
@@ -51,11 +52,14 @@ interface Filters {
   commercial: '' | 'lease' | 'iru'
   assumeSites: string[]
   assumeCables: string[]
+  /** The deals these charts cover: the same filters as the Deals list. */
+  slice: DealFilters
+  sliceKey: string
 }
 
 const DEFAULTS: Filters = {
   unit: 'separate', mode: 'cumulative', from: '', to: '', bands: ['firm', 'likely', 'speculative'], includeWon: false,
-  serviceType: '', commercial: '', assumeSites: [], assumeCables: [],
+  serviceType: '', commercial: '', assumeSites: [], assumeCables: [], slice: EMPTY_FILTERS, sliceKey: '',
 }
 
 function query(f: Filters, extra: Record<string, string | number | undefined> = {}, whatIf = false): string {
@@ -69,12 +73,15 @@ function query(f: Filters, extra: Record<string, string | number | undefined> = 
   if (whatIf && f.assumeSites.length) p.set('assume_sites', f.assumeSites.join(','))
   if (whatIf && f.assumeCables.length) p.set('assume_cables', f.assumeCables.join(','))
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== '') p.set(k, String(v))
+  // The slice: same parameters as the Deals list (scope is not a slice).
+  new URLSearchParams(dealQuery({ ...f.slice, scope: 'all' })).forEach((v, k) => p.append(k, v))
   return p.toString()
 }
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
-  system: 'Cable system', segment: 'Segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP',
-  reason: 'Reason', customer: 'Customer',
+  system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP',
+  reason: 'Reason', customer: 'Customer (CRM)', customer_segment: 'Customer segment (CRM)', vertical: 'Vertical (CRM)',
+  owner: 'Seller (CRM)', architect: 'Solution architect',
 }
 
 /** The unit(s) to chart for a mode: one chart per metric. */
@@ -86,7 +93,7 @@ function metricsFor(unit: UnitMode): { metric: DemandMetric; title: string; kind
 
 const fmtKind = (kind: 'gbps' | 'fp') => (kind === 'fp' ? (v: number) => (v === 0 ? '0' : `${Math.round(v * 100) / 100}`) : (v: number) => (v === 0 ? '0' : fmtGbps(v)))
 
-export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal }: {
+export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal, onShowDeals }: {
   viewer: ForecastViewer
   nodes: CableNode[]
   segments: CableSegment[]
@@ -94,6 +101,8 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   sites: TargetSite[]
   currency: string
   onOpenDeal: (id: string) => void
+  /** Open the Deals tab showing exactly the deals in this slice. */
+  onShowDeals: (filters: DealFilters) => void
 }) {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
@@ -102,12 +111,17 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
+  const setSlice = (patch: Partial<DealFilters>) => setF(prev => {
+    const slice = { ...prev.slice, ...patch }
+    return { ...prev, slice, sliceKey: JSON.stringify(slice) }
+  })
   const toggleBand = (b: DemandBand) => set({ bands: f.bands.includes(b) ? f.bands.filter(x => x !== b) : [...f.bands, b] })
 
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <CoverageBanner t={t} c={coverage} />
+        <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).map(([id, label]) => (
@@ -129,6 +143,30 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
 }
 
 // ── Banner and toolbar ───────────────────────────────────────────────────────
+
+/** Which deals the charts cover. The same filters as the Deals list, so a
+ *  slice here is exactly a list you can open. Segment, vertical, seller and
+ *  stage come from the CRM; enrichment level is RouteBuilder's own. */
+function SliceBar({ t, slice, onChange, people, onShow }: {
+  t: T; slice: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean; onShow: () => void
+}) {
+  const key = JSON.stringify(slice)
+  const { data } = useFetch(() => api.searchDeals(dealQuery({ ...slice, scope: 'all' }, { limit: 1, facets: true })), [key])
+  const active = filtersActive(slice)
+  return (
+    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, padding: '8px 10px', background: t.bgCard, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11, fontWeight: 800, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Slice</span>
+        <span style={{ fontSize: 12, color: t.textMuted }}>
+          {active ? <><b style={{ color: t.text }}>{(data?.total ?? 0).toLocaleString()}</b> deals in this slice</> : 'All deals — pick a segment, vertical, seller… to slice the charts'}
+        </span>
+        <span style={{ fontSize: 11, color: t.textFaint }}>Segment, vertical, seller and stage are read-only CRM values; enrichment level is RouteBuilder's own.</span>
+        {active && <button type="button" onClick={onShow} style={{ ...iconBtn(t, t.blue), marginLeft: 'auto', padding: '3px 10px' }}>Show these deals</button>}
+      </div>
+      <FilterBar filters={slice} onChange={onChange} facets={data?.facets ?? null} blank={data?.facet_blank ?? null} people={people} />
+    </div>
+  )
+}
 
 function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
   if (!c || c.deals === 0) return null
@@ -214,14 +252,14 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
-  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
   const groups = data?.groups ?? []
   const current = groups.find(g => g.key === picked) ?? groups[0] ?? null
   const max = Math.max(...groups.map(g => g.total.eq_gbps), 1e-9)
   const maxFp = Math.max(...groups.map(g => g.total.eq_fp), 1e-9)
-  const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (g !== 'customer' || seesAll))
+  const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
   return (
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
@@ -309,7 +347,7 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
   t: T; f: Filters; groupBy: DemandGrouping; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
 }) {
   const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
-  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.serviceType, f.commercial, groupBy, f.unit])
+  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.serviceType, f.commercial, groupBy, f.unit, f.sliceKey])
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -369,7 +407,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
 }) {
   const [showAll, setShowAll] = useState(false)
   const { data, error, loading } = useFetch<UnmetView>(() => api.getUnmet(query(f, {}, true)),
-    [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join()])
+    [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join(), f.sliceKey])
   const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
   const kind: 'gbps' | 'fp' = f.unit === 'fp' ? 'fp' : 'gbps'
   const fmtAmt = (v: Partial<Record<DemandMetric, number>>) => fmtTotal(v, f.unit === 'separate' ? 'separate' : f.unit)
@@ -477,7 +515,7 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
     api.getDemand(query(f, { group_by: 'segment', limit: 2000 })),
     api.getDemand(query(f, { group_by: 'site', limit: 500 })),
   ]), [f])
-  const { data, error } = useFetch(base, [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  const { data, error } = useFetch(base, [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
   if (!data) return <Message t={t}>Loading…</Message>
   if (data[0].groups.length === 0) return <Message t={t}>No routed demand to draw yet.</Message>
@@ -492,11 +530,11 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
   const [unit, setUnit] = useState<'gbps' | 'fp' | 'lit' | 'fibre'>('gbps')
   const [basis, setBasis] = useState<'monthly' | 'one_off'>('monthly')
   const [quarter, setQuarter] = useState('')
-  const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+  const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
   const options = routes.data?.groups ?? []
   const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options, unit)
   const curve = useFetch<PriceCurve>(chosen ? () => api.getPriceCurve(query(f, { group_by: groupBy, key: chosen, unit, basis, quarter })) : null,
-    [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.serviceType, f.commercial])
+    [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
   const unitIsFp = unit === 'fp' || unit === 'fibre'
   const fmtQty = (v: number) => (unitIsFp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
   const per = unit === 'lit' || unit === 'gbps' ? 'per Gbps' : 'per fibre pair'

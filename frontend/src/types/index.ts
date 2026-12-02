@@ -1385,6 +1385,8 @@ export interface ForecastOpportunity {
   probability_override_reason?: string | null
   crm_stage?: string | null
   crm_commit_status?: string | null
+  segment?: string | null
+  vertical?: string | null
   description?: string | null
   status: 'open' | 'won' | 'lost' | 'absent' | 'merged'
   nda: boolean
@@ -1417,6 +1419,8 @@ export interface ForecastOpportunityInput {
   solution_architect?: string | null
   opportunity_id?: string | null
   owner?: string | null
+  segment?: string | null
+  vertical?: string | null
 }
 
 export interface ForecastOptionInput {
@@ -1521,6 +1525,7 @@ export interface AliasRule {
 }
 
 export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'reason' | 'customer'
+  | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won'
 export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp'
 /** series[metric][band][quarter index] */
@@ -1636,4 +1641,73 @@ export interface SampleDataStatus {
   pre_opportunities?: number
   by_enrichment?: Record<string, number>
   job: SampleDataJob
+}
+
+// ── Demand Forecasting at scale: searching and filtering deals ──
+
+export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
+export interface FacetValue { value: string; count: number }
+
+/** One row of the deal list: slim (no circuits or route snapshots). An NDA
+ *  deal seen without InfraDev NDA arrives with only the open fields. */
+export interface DealRow {
+  id: string
+  redacted: boolean
+  nda: boolean
+  name: string
+  headline: string
+  source: 'crm' | 'pre_opportunity'
+  status: ForecastOpportunity['status']
+  in_forecast: boolean
+  close_quarter?: string | null
+  probability: number
+  weighted_gbps: number
+  weighted_fp: number
+  enrichment_status: EnrichmentLevel
+  routing_status: 'none' | 'partial' | 'complete'
+  solution_count: number
+  service_types: ForecastServiceType[]
+  protected: boolean
+  updated_at?: string | null
+  can_edit: boolean
+  customer?: string | null
+  owner?: string | null
+  architect?: string | null
+  stage?: string | null
+  commit_status?: string | null
+  segment?: string | null
+  vertical?: string | null
+  code?: string | null
+  pre_opportunity_id?: string | null
+  opportunity_id?: string | null
+  linked?: boolean
+}
+
+export interface DealTotals {
+  deals: number
+  by_level: Record<EnrichmentLevel, number>
+  weighted_gbps: number
+  weighted_fp: number
+  counted_gbps: number
+  counted_fp: number
+}
+
+export interface DealSearch {
+  total: number
+  offset: number
+  limit: number
+  items: DealRow[]
+  totals: DealTotals
+  facets?: Record<FacetDim, FacetValue[]>
+  facet_blank?: Record<FacetDim, number>
+}
+
+/** The filters shared by the Deals list and the Analytics slice. */
+export interface DealFilters {
+  q: string
+  scope: 'mine' | 'all'
+  owner: string[]; architect: string[]; stage: string[]; commit: string[]; status: string[]; level: string[]
+  source: string[]; segment: string[]; vertical: string[]; quarter: string[]; service: string[]
+  probMin: string; probMax: string
+  nda: '' | 'yes' | 'no'; linked: '' | 'yes' | 'no'; inForecast: '' | 'yes' | 'no'; protectedOnly: '' | 'yes' | 'no'
 }

@@ -31,7 +31,7 @@ _job_lock = threading.Lock()
 _finder_ref: dict = {"finder": None}
 
 
-def _run(viewer: Viewer, reset: bool) -> None:
+def _run(viewer: Viewer, reset: bool, scale: bool) -> None:
     def progress(stage: str, finder=None) -> None:
         _job["stage"] = stage
         _finder_ref["finder"] = finder
@@ -39,7 +39,7 @@ def _run(viewer: Viewer, reset: bool) -> None:
         if reset and sample_data.is_loaded():
             _job["stage"] = "Removing the earlier simulation"
             sample_data.clear()
-        _job["result"] = sample_data.load(viewer, run_import, progress=progress)
+        _job["result"] = sample_data.load(viewer, run_import, progress=progress, scale=scale)
         _audit(viewer, "sample_data", "load", [("loaded", False, True)])
         _job["state"] = "done"
     except Exception as exc:  # noqa: BLE001 — surfaced to the page, never lost in the thread
@@ -75,7 +75,7 @@ def status(request: Request):
 
 
 @router.post("", status_code=202)
-def create(request: Request, reset: bool = Query(False)):
+def create(request: Request, reset: bool = Query(False), scale: bool = Query(False)):
     """Start loading the simulation; poll GET for progress."""
     viewer = viewer_from_request(request)
     _require_nda_persona(viewer)
@@ -86,7 +86,7 @@ def create(request: Request, reset: bool = Query(False)):
             raise HTTPException(status_code=409, detail="Sample data is already loaded. Remove it first, or load again with reset.")
         _job.update(state="running", stage="Starting", searches=0, started=time.time(), result=None, error=None)
         _finder_ref["finder"] = None
-        threading.Thread(target=_run, args=(viewer, reset), daemon=True).start()
+        threading.Thread(target=_run, args=(viewer, reset, scale), daemon=True).start()
     return _job_view()
 
 
@@ -113,6 +113,7 @@ def crm_snapshot(request: Request, week: int = Query(1, ge=1, le=2)):
                       and p.name.startswith("Oriental Link - Seoul-Tokyo peering")), None)
         if merge and merge.pre_opportunity_id:
             codes["merge"] = merge.pre_opportunity_id
-    name, content = sample_data.snapshot(week, pre_codes=codes)
+    scale = sum(1 for p in load_projects() if p.id.startswith(sample_data.PREFIX) and p.source == "crm") > 500
+    name, content = sample_data.snapshot(week, pre_codes=codes, scale=scale)
     return Response(content=content, media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

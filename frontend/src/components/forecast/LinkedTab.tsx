@@ -8,29 +8,27 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import type { ForecastOpportunity, ForecastViewer, LinkedGroupInput, LinkedGroupView } from '../../types'
+import type { DealRow, LinkedGroupInput, LinkedGroupView } from '../../types'
 import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { DealPicker } from './DealPicker'
 import { errText, fmtDemand, pct } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
-export function LinkedTab({ viewer }: { viewer: ForecastViewer }) {
+export function LinkedTab() {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
   const [groups, setGroups] = useState<LinkedGroupView[] | null>(null)
-  const [deals, setDeals] = useState<ForecastOpportunity[]>([])
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(() => {
     api.getLinkedGroups().then(setGroups).catch(e => setError(errText(e)))
-    api.getForecastOpportunities('all').then(setDeals).catch(() => setDeals([]))
   }, [])
   useEffect(() => { load() }, [load])
 
-  const free = deals.filter(d => !d.linked_group_id && !d.redacted && d.status !== 'merged' && (!d.nda || viewer.roles.includes('infradev_nda')))
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
@@ -39,7 +37,7 @@ export function LinkedTab({ viewer }: { viewer: ForecastViewer }) {
         </div>
         {!creating && <button type="button" onClick={() => setCreating(true)} style={{ ...iconBtn(t, t.green), alignSelf: 'flex-start' }}>+ Link deals</button>}
         {creating && (
-          <GroupForm t={t} deals={free} onCancel={() => setCreating(false)}
+          <GroupForm t={t} onCancel={() => setCreating(false)}
             onSave={async body => { await api.createLinkedGroup(body); setCreating(false); load() }} />
         )}
         {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
@@ -50,18 +48,16 @@ export function LinkedTab({ viewer }: { viewer: ForecastViewer }) {
   )
 }
 
-function GroupForm({ t, deals, onSave, onCancel }: {
-  t: T; deals: ForecastOpportunity[]; onSave: (b: LinkedGroupInput) => Promise<void>; onCancel: () => void
+function GroupForm({ t, onSave, onCancel }: {
+  t: T; onSave: (b: LinkedGroupInput) => Promise<void>; onCancel: () => void
 }) {
   const [name, setName] = useState('')
   const [members, setMembers] = useState<LinkedGroupInput['members']>([])
-  const [pick, setPick] = useState('')
+  const [names, setNames] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
-  const byId = Object.fromEntries(deals.map(d => [d.id, d]))
-  const add = () => {
-    if (!pick) return
-    setMembers([...members, { opportunity_id: pick, role: members.some(m => m.role === 'direct') ? 'indirect' : 'direct', partner: null }])
-    setPick('')
+  const add = (d: DealRow) => {
+    setNames(prev => ({ ...prev, [d.id]: d.customer ? d.name + ' (' + d.customer + ')' : d.name }))
+    setMembers(prev => [...prev, { opportunity_id: d.id, role: prev.some(m => m.role === 'direct') ? 'indirect' : 'direct', partner: null }])
   }
   async function save() {
     setError(null)
@@ -73,7 +69,7 @@ function GroupForm({ t, deals, onSave, onCancel }: {
       <input value={name} onChange={e => setName(e.target.value)} placeholder="Name, e.g. Bank X global RFP" style={inputStyle(t)} />
       {members.map((m, i) => (
         <div key={m.opportunity_id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: t.text }}>
-          <span style={{ flex: 1, minWidth: 180 }}>{byId[m.opportunity_id]?.name}</span>
+          <span style={{ flex: 1, minWidth: 180 }}>{names[m.opportunity_id]}</span>
           <select value={m.role} onChange={e => setMembers(members.map((x, j) => (j === i ? { ...x, role: e.target.value as 'direct' | 'indirect' } : x)))} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
             <option value="direct">Direct</option><option value="indirect">Indirect</option>
           </select>
@@ -83,15 +79,8 @@ function GroupForm({ t, deals, onSave, onCancel }: {
           <button type="button" aria-label="Remove" onClick={() => setMembers(members.filter((_, j) => j !== i))} style={iconBtn(t)}>✕</button>
         </div>
       ))}
-      <div style={{ display: 'flex', gap: 6 }}>
-        <select value={pick} onChange={e => setPick(e.target.value)} style={{ ...inputStyle(t), flex: 1 }}>
-          <option value="">Add a deal…</option>
-          {deals.filter(d => !members.some(m => m.opportunity_id === d.id)).map(d => (
-            <option key={d.id} value={d.id}>{d.name}{d.customer ? ` (${d.customer})` : ''} · {d.pre_opportunity_id ?? d.opportunity_id ?? ''}</option>
-          ))}
-        </select>
-        <button type="button" onClick={add} disabled={!pick} style={iconBtn(t, t.blue)}>Add</button>
-      </div>
+      <DealPicker extra={{ linked: false }} exclude={members.map(m => m.opportunity_id)} onPick={add}
+        placeholder="Find a deal to add — by name, customer, ID or seller…" />
       <div style={{ fontSize: 11, color: t.textFaint }}>One deal is direct; indirect deals start at 0% so the need is counted once.</div>
       {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
       <div style={{ display: 'flex', gap: 8 }}>

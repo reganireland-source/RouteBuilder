@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -579,7 +579,9 @@ export const api = {
   setLinkedShares:         (id: string, items: { opportunity_id: string; solution_id: string; channel_share: number; duplicates_solution?: string | null }[]) => put<LinkedGroupView>(`/api/forecast/linked-groups/${enc(id)}/shares`, { items }),
   deleteLinkedGroup:       (id: string) => del(`/api/forecast/linked-groups/${enc(id)}`),
   getSampleData:           () => get<SampleDataStatus>('/api/forecast/sample-data'),
-  loadSampleData:          (reset: boolean) => post<SampleDataStatus['job']>(`/api/forecast/sample-data${reset ? '?reset=true' : ''}`, {}),
+  loadSampleData:          (reset: boolean, scale = false) => post<SampleDataStatus['job']>('/api/forecast/sample-data?' + new URLSearchParams({ reset: String(reset), scale: String(scale) }).toString(), {}),
+  /** One page of deals matching a prepared query string (see forecastUi.dealQuery). */
+  searchDeals:             (query: string) => get<DealSearch>(`/api/forecast/deals?${query}`),
   removeSampleData:        () => delJson<Record<string, number>>('/api/forecast/sample-data'),
   /** The simulated weekly CRM export as a file the browser saves. */
   downloadSampleSnapshot:  async (week: 1 | 2) => {

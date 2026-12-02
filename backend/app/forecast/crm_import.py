@@ -41,6 +41,8 @@ OPP_FIELDS = {
     "commit_status": ["forecast category", "forecast category name", "commit status", "commit",
                       "forecast status", "commit category"],
     "description": ["opportunity description", "description", "deal description", "summary"],
+    "segment": ["segment", "customer segment", "market segment", "account segment", "business segment", "sales segment"],
+    "vertical": ["vertical", "industry", "account industry", "industry vertical", "sector", "customer vertical"],
     "probability": ["probability", "probability %", "probability (%)", "prob", "win probability"],
     "close_date": ["close date", "expected close date", "close", "close quarter", "fiscal period"],
     "nda": ["nda", "under nda", "confidential", "nda deal"],
@@ -66,7 +68,7 @@ ALL_FIELDS = {**OPP_FIELDS, **LINE_FIELDS}
 
 # CRM-owned opportunity fields an import may write (BR-02).
 CRM_OWNED = ("name", "opportunity_name", "customer", "owner", "solution_architect", "crm_stage",
-             "crm_probability", "close_quarter", "status", "crm_commit_status", "description")
+             "crm_probability", "close_quarter", "status", "crm_commit_status", "description", "segment", "vertical")
 
 
 def norm_header(h: object) -> str:
@@ -252,6 +254,8 @@ def read_rows(rows: list[dict], mapping: dict[str, str], settings: ForecastSetti
             "status": status_from_stage(stage, settings),
             "crm_commit_status": _text(get(row, "commit_status")) or None,
             "description": _text(get(row, "description")) or None,
+            "segment": _text(get(row, "segment")) or None,
+            "vertical": _text(get(row, "vertical")) or None,
         }
         opps[crm_id] = IncomingOpp(
             crm_id=crm_id, fields=fields, nda=parse_bool(get(row, "nda")),
@@ -278,6 +282,13 @@ class Plan:
     matches: dict[str, tuple[Project, str]] = field(default_factory=dict)
 
 
+_STOP = {"the", "and", "of", "for", "to", "a", "in", "-", "pre", "opportunity", "global", "network", "group", "limited", "ltd"}
+
+
+def _words(text) -> set:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP and len(w) > 2}
+
+
 def _diff(p: Project, inc: IncomingOpp) -> list[dict]:
     out = []
     for f in CRM_OWNED:
@@ -301,6 +312,7 @@ def plan(incoming: dict[str, IncomingOpp], projects: list[Project]) -> Plan:
     pre = [p for p in projects if p.source == "pre_opportunity" and p.status not in ("merged",)]
     pre_by_code = {p.pre_opportunity_id: p for p in pre if p.pre_opportunity_id}
     linked_crm_ids = {p.opportunity_id for p in pre if p.opportunity_id}
+    pre_words = {x.id: _words(x.name) | _words(x.customer) for x in pre}
     out = Plan()
     for crm_id, inc in incoming.items():
         p = crm.get(crm_id)
@@ -315,9 +327,12 @@ def plan(incoming: dict[str, IncomingOpp], projects: list[Project]) -> Plan:
                 out.matches[crm_id] = (by_ref, "the pre-opportunity records this CRM ID")
                 continue
             best, score = None, 0.0
+            inc_words = _words(inc.fields["name"]) | _words(inc.fields.get("customer"))
             for x in pre:
                 if x.opportunity_id in linked_crm_ids and x.opportunity_id:
                     continue
+                if not inc_words & (pre_words[x.id]):
+                    continue          # no word in common: cannot be the same deal (and skips a slow comparison)
                 sc = similar_names(inc.fields["name"], x.name)
                 if inc.fields.get("customer") and x.customer:
                     sc = (sc + similar_names(inc.fields["customer"], x.customer)) / 2

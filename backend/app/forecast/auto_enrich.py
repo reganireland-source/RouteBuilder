@@ -41,11 +41,13 @@ class RouteFinder:
     """Route options for a proposal (ALG-09 step 6), cached per end-point
     pair so a snapshot with many similar deals searches each route once."""
 
-    def __init__(self, nodes: list[Node], sites: dict, segments: list, systems: list):
+    def __init__(self, nodes: list[Node], sites: dict, segments: list, systems: list, cache: Optional[dict] = None):
         self.nodes, self.sites = nodes, sites
         self.connected = {x for s in segments for x in (s.start_node_id, s.end_node_id)}
         self.system_names = {s.id: s.name for s in systems}
-        self.cache: dict[str, list[dict]] = {}
+        # A caller may pass a longer-lived cache (the simulated-data loader does,
+        # so loading it twice does not repeat ~200 route searches).
+        self.cache: dict[str, list[dict]] = cache if cache is not None else {}
         self.searches = 0          # route searches actually run (cache misses), for progress display
 
     def options(self, prop: dict, limit: int = 3, include_target: bool = False) -> list[dict]:

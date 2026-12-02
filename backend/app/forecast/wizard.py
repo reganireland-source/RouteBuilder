@@ -182,6 +182,9 @@ class Gazetteer:
                     hit = ("system", n, self.system_phrases[key])
                     break
             if hit is None:
+                if toks[i] in STOPWORDS:
+                    i += 1               # "to", "via" … never start a (fuzzy) place name
+                    continue
                 fuzzy = self._fuzzy(toks, i)
                 if fuzzy:
                     n, place = fuzzy
@@ -203,7 +206,7 @@ class Gazetteer:
             if i + n > len(toks):
                 continue
             phrase = " ".join(toks[i:i + n])
-            if len(phrase.replace(" ", "")) < 5 or any(t.isdigit() for t in toks[i:i + n]):
+            if len(phrase.replace(" ", "")) < 5 or any(t.isdigit() or t in STOPWORDS for t in toks[i:i + n]):
                 continue
             best, score = None, 0.0
             for city, place in self.city_words.items():

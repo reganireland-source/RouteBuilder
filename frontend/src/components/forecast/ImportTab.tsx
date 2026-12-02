@@ -17,15 +17,19 @@ import { api } from '../../api/client'
 import type { ForecastViewer, ImportBatch, ImportPreview } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { OwnershipNote } from './OwnershipNote'
 import { errText, pct } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
+
+/** A first import can have thousands of rows: show the first ROW_CAP, say how many more. */
+const ROW_CAP = 150
 
 const FIELD_LABEL: Record<string, string> = {
   opportunity_id: 'Opportunity ID', opportunity_name: 'Opportunity name', customer: 'Customer', owner: 'Owner',
   solution_architect: 'Solution architect', stage: 'Stage', commit_status: 'Commit status / forecast category',
   description: 'Description', probability: 'Probability', close_date: 'Close date', nda: 'NDA flag',
-  pre_opportunity_id: 'RouteBuilder ID', product: 'Product', bandwidth: 'Bandwidth', quantity: 'Quantity',
+  pre_opportunity_id: 'RouteBuilder ID', segment: 'Customer segment', vertical: 'Vertical / industry', product: 'Product', bandwidth: 'Bandwidth', quantity: 'Quantity',
   a_end: 'A-end', z_end: 'Z-end', path: 'Path / route', term: 'Term', rfs: 'RFS date', target_price: 'Target price',
 }
 
@@ -67,11 +71,13 @@ export function ImportTab({ viewer }: { viewer: ForecastViewer }) {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
-        <div style={{ fontSize: 12, color: t.textMuted }}>
-          Upload this week's CRM export — the whole open pipeline, one row per opportunity or per line item. CRM fields update;
-          RouteBuilder's own work (solutions, paths, overrides, notes, verification) never changes. An opportunity missing from
-          the file leaves the forecast as "absent" and returns if it reappears.
+        <div style={{ fontSize: 12.5, color: t.text }}>
+          Upload this week's CRM export — the whole open pipeline, one row per opportunity or per line item. <b>The CRM is the source of truth
+          for everything it supplies: those fields are read-only in RouteBuilder and are replaced by every import.</b> What people add in
+          RouteBuilder is stored separately and kept permanently. An opportunity missing from the file leaves the forecast as "absent"
+          (its enrichment is kept) and returns if it reappears.
         </div>
+        <OwnershipNote />
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
           <span style={{ ...iconBtn(t, t.blue), display: 'inline-block' }}>Choose CSV or XLSX…</span>
           <input type="file" accept=".csv,.xlsx,.xlsm,text/csv" style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }}
@@ -160,7 +166,7 @@ function Preview({ t, p, merges, onMerges, nda }: {
           <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 720, marginTop: 4, color: t.text }}>
             <thead><tr>{['CRM ID', 'Opportunity', 'Customer', 'Stage · commit', 'Prob.', 'Close', 'Lines', 'Same deal as a pre-opportunity?'].map(h => <th key={h} style={head}>{h}</th>)}</tr></thead>
             <tbody>
-              {p.new.map(n => (
+              {p.new.slice(0, ROW_CAP).map(n => (
                 <tr key={n.crm_id}>
                   <td style={cell}><code>{n.crm_id}</code></td>
                   <td style={cell}>{n.nda ? '🔒 ' : ''}{n.name}</td>
@@ -182,25 +188,27 @@ function Preview({ t, p, merges, onMerges, nda }: {
               ))}
             </tbody>
           </table>
+          {p.new.length > ROW_CAP && <div style={{ fontSize: 11.5, color: t.textFaint, padding: '4px 2px' }}>Showing the first {ROW_CAP} of {p.new.length.toLocaleString()} new opportunities. All of them are imported when you apply.</div>}
         </div>
       )}
       {p.changed.length > 0 && (
         <div>
-          <SectionTitle t={t}>Changed</SectionTitle>
+          <SectionTitle t={t}>Changed — CRM fields only; RouteBuilder enrichment is untouched</SectionTitle>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
-            {p.changed.map(c => (
+            {p.changed.slice(0, ROW_CAP).map(c => (
               <div key={c.crm_id} style={{ fontSize: 11.5, color: t.text }}>
                 <code>{c.crm_id}</code> {c.name}: {c.details_hidden ? <i style={{ color: t.textFaint }}>details restricted (NDA)</i>
                   : c.diffs.map(d => `${d.field} ${fmt(d.before)} → ${fmt(d.after)}`).join('; ')}
               </div>
             ))}
           </div>
+          {p.changed.length > ROW_CAP && <div style={{ fontSize: 11.5, color: t.textFaint, padding: '4px 2px' }}>Showing the first {ROW_CAP} of {p.changed.length.toLocaleString()} changed opportunities.</div>}
         </div>
       )}
       {p.absent.length > 0 && (
         <div>
           <SectionTitle t={t}>Missing from this snapshot — will be marked absent</SectionTitle>
-          <div style={{ fontSize: 11.5, color: t.text, marginTop: 4 }}>{p.absent.map(a => `${a.crm_id} ${a.name}`).join(' · ')}</div>
+          <div style={{ fontSize: 11.5, color: t.text, marginTop: 4 }}>{p.absent.slice(0, ROW_CAP).map(a => `${a.crm_id} ${a.name}`).join(' · ')}{p.absent.length > ROW_CAP ? ` … and ${p.absent.length - ROW_CAP} more` : ''}</div>
         </div>
       )}
     </div>

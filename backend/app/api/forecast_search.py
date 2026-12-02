@@ -1,0 +1,57 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# forecast_search.py — searching and filtering opportunities at scale.
+# Route prefix: /api/forecast (spec §24).
+#
+#   GET /forecast/deals     paged, sorted, filtered slim rows + facet counts + totals
+#
+# The browser never loads every deal: it asks for one page at a time (50 by
+# default) with a search query (see forecast/search.py for the language) and
+# filters, and gets back the facet counts needed to fill the filter pickers.
+# Rows are slim (no circuits or route snapshots); open one deal with
+# GET /forecast/opportunities/{id}. Persona and NDA rules are applied on the
+# server: sellers see their own deals, Forecasting everything, NDA deals as
+# quantities only unless the viewer is InfraDev NDA.
+# ─────────────────────────────────────────────────────────────────────────────
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Query, Request
+
+from ..data_loader import load_projects
+from ..forecast import search
+from ..forecast.access import viewer_from_request
+
+router = APIRouter(prefix="/forecast", tags=["forecast"])
+
+
+@router.get("/deals")
+def search_deals(
+    request: Request,
+    q: str = Query("", max_length=300),
+    scope: Literal["mine", "all"] = "all",
+    owner: list[str] = Query([]), architect: list[str] = Query([]), stage: list[str] = Query([]),
+    commit: list[str] = Query([]), status: list[str] = Query([]), level: list[str] = Query([]),
+    source: list[str] = Query([]), segment: list[str] = Query([]), vertical: list[str] = Query([]),
+    close: list[str] = Query([]), service: list[str] = Query([]),
+    prob_min: Optional[float] = Query(None, ge=0, le=100), prob_max: Optional[float] = Query(None, ge=0, le=100),
+    nda: Optional[bool] = None, linked: Optional[bool] = None, in_forecast: Optional[bool] = None,
+    protected: Optional[bool] = None,
+    sort: str = "updated", dir: Literal["asc", "desc"] = "desc",
+    offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), facets: bool = True,
+):
+    viewer = viewer_from_request(request)
+    f = search.Filters(q=q, scope=scope, owner=owner, architect=architect, stage=stage, commit=commit, status=status,
+                       level=level, source=source, segment=segment, vertical=vertical, quarter=close, service=service,
+                       prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
+                       protected=protected)
+    res = search.run(load_projects(), viewer, f, facets=facets)
+    ordered = search.sort_matched(res["matched"], sort, dir == "desc")
+    page = ordered[offset:offset + limit]
+    out = {
+        "total": len(ordered), "offset": offset, "limit": limit,
+        "items": [search.build_row(p, viewer) for p, _, _ in page],
+        "totals": search.totals(ordered),
+    }
+    if facets:
+        out["facets"] = res["facets"]
+        out["facet_blank"] = res["facet_blank"]
+    return out

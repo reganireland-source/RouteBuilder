@@ -23,16 +23,18 @@
 # Dates are relative to today, so the data is always forward-looking.
 # ─────────────────────────────────────────────────────────────────────────────
 import csv
+import hashlib
 import io
 import random
 import uuid
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Optional
 
 from ..data_loader import (
-    delete_capacity_row, delete_forecast_doc, delete_project_row, delete_segment_row, delete_system_row,
+    delete_capacity_row, delete_forecast_doc, delete_projects, delete_segment_row, delete_system_row,
     delete_target_site_row, load_forecast_docs, load_nodes, load_projects, load_segments,
-    load_systems, load_target_sites, upsert_forecast_doc, upsert_project, upsert_segment, upsert_system,
+    load_systems, load_target_sites, upsert_forecast_doc, upsert_projects, upsert_segment, upsert_system,
     upsert_target_site,
 )
 from ..models import (
@@ -44,6 +46,7 @@ from .logic import haversine_km
 from .access import Viewer
 
 PREFIX = "sim-"
+_ROUTE_CACHE: dict = {}      # route searches survive between loads in one process
 SEED_USER = "sample-data"
 
 # ── The cast ─────────────────────────────────────────────────────────────────
@@ -90,6 +93,92 @@ TARGET_SITES = [
 ALIAS_RULES = [("SGDC1", "pop", "SGCL"), ("TYO", None, None), ("PERTH CBD", "city", "Perth")]
 
 
+# ── Segments, verticals and who sells to whom ────────────────────────────────
+# A customer SEGMENT is how the business is organised to sell (Global Accounts,
+# Enterprise …); a VERTICAL is the customer's industry. Both come from the CRM.
+
+SEGMENT_VERTICALS: dict[str, list[str]] = {
+    "Global Accounts": ["BFSI", "Manufacturing", "Technology", "Energy & Resources", "Retail & Consumer", "Healthcare & Pharma"],
+    "Enterprise": ["BFSI", "Manufacturing", "Technology", "Logistics", "Retail & Consumer", "Healthcare & Pharma", "Energy & Resources"],
+    "Mid-Market": ["Technology", "Manufacturing", "Logistics", "Retail & Consumer"],
+    "Wholesale & Carrier": ["Carrier"],
+    "Hyperscale & Cloud": ["Hyperscaler", "Media & OTT", "Technology"],
+    "Public Sector": ["Government", "Healthcare & Pharma"],
+}
+SEGMENT_WEIGHT = {"Global Accounts": 14, "Enterprise": 34, "Mid-Market": 24, "Wholesale & Carrier": 12, "Hyperscale & Cloud": 8, "Public Sector": 8}
+
+SECTOR_CLASS = {  # the small demo set's sectors → (segment, vertical)
+    "BFSI": ("Enterprise", "BFSI"), "Manufacturing": ("Enterprise", "Manufacturing"), "Technology": ("Mid-Market", "Technology"),
+    "Carrier": ("Wholesale & Carrier", "Carrier"), "OTT": ("Hyperscale & Cloud", "Media & OTT"),
+    "Hyperscaler": ("Hyperscale & Cloud", "Hyperscaler"), "Multinational": ("Global Accounts", "Manufacturing"),
+}
+
+
+def classify(account: str) -> tuple[str, str]:
+    """(segment, vertical) of a demo-set account."""
+    if account.startswith("Confidential"):
+        return SECTOR_CLASS["Hyperscaler"]
+    if account == "Meridian Global Bank":
+        return ("Global Accounts", "BFSI")
+    for sector, names in SECTORS.items():
+        if account in names:
+            return SECTOR_CLASS[sector]
+    return ("Enterprise", "Technology")
+
+
+NAME_PREFIX = ["Orion", "Atlas", "Meridian", "Helios", "Nimbus", "Aurora", "Vertex", "Cobalt", "Quantix", "Zenith", "Stratus", "Cirrus",
+               "Northwind", "Harbor", "Kestrel", "Sunrise", "Brightline", "Globex", "Titan", "Pacifica", "Equator", "Oriental",
+               "Atlantic", "Summit", "Pinnacle", "Evergreen", "Silverline", "Bluewater", "Redwood", "Ironbridge", "Lakeshore",
+               "Crestview", "Falcon", "Granite", "Horizon", "Ivory", "Juniper", "Keystone", "Lumina", "Monarch", "Nova",
+               "Onyx", "Paragon", "Quartz", "Riverstone", "Sapphire", "Trident", "Umbra", "Vanguard", "Westfield", "Xenon",
+               "Yellowstone", "Zephyr", "Alder", "Beacon", "Cascade", "Delta", "Ember", "Fjord", "Glacier", "Harvest",
+               "Indigo", "Jade", "Kinetic", "Lotus", "Mosaic", "Nexus", "Opal", "Prism", "Quill", "Radiant", "Solstice", "Tundra"]
+VERTICAL_SUFFIX = {
+    "BFSI": ["Bank", "Insurance", "Capital", "Assurance", "Payments", "Securities", "Reinsurance", "Trust"],
+    "Manufacturing": ["Motors", "Industrial", "Semiconductors", "Steel", "Electronics", "Machinery", "Chemicals"],
+    "Technology": ["Software", "Systems", "Cloud Services", "Analytics", "Networks", "Labs", "Digital"],
+    "Carrier": ["Telecom", "Mobile", "Carrier", "Communications", "Wireless"],
+    "Media & OTT": ["Streaming", "Media", "Games", "Studios", "Broadcast"],
+    "Hyperscaler": ["Cloud", "Compute", "Platforms"],
+    "Energy & Resources": ["Energy", "Resources", "Petroleum", "Mining", "Power"],
+    "Healthcare & Pharma": ["Pharma", "Health", "Biosciences", "Medical"],
+    "Government": ["Government Agency", "Digital Authority", "Revenue Office", "Transport Authority"],
+    "Retail & Consumer": ["Brands", "Retail Group", "Foods", "Fashion", "Stores"],
+    "Logistics": ["Logistics", "Shipping", "Freight", "Airlines", "Ports"],
+}
+FIRST = ["Aiko", "Ben", "Carla", "Dev", "Elena", "Farid", "Grace", "Hana", "Ivan", "Jia", "Kofi", "Lena", "Mateo", "Nadia", "Omar",
+         "Priya", "Quinn", "Rosa", "Sven", "Tara", "Uma", "Victor", "Wen", "Ximena", "Yusuf", "Zoe", "Arjun", "Bianca", "Chen", "Dara",
+         "Emil", "Fatima", "Gus", "Hiro", "Isla", "Jorge", "Kira", "Liam", "Mina", "Noor"]
+LAST = ["Tan", "Walker", "Silva", "Nair", "Sato", "Kwok", "Okafor", "Lindqvist", "Moreau", "Haddad", "Petrov", "Reyes", "Novak", "Banerjee",
+        "Kim", "Fischer", "Costa", "Ahmed", "Larsen", "Mendes", "Ito", "Brooks", "Cheng", "Dubois", "Evans", "Fraser", "Gupta", "Hughes",
+        "Ivanov", "Jensen", "Khan", "Lopez", "Murphy", "Nguyen", "Ortiz", "Patel", "Quinn", "Rossi", "Singh", "Turner"]
+SCALE_CORRIDORS = [
+    ("Singapore", "SG", "Hong Kong", "HK", 12000, 14), ("Singapore", "SG", "Tokyo", "JP", 20000, 9), ("Hong Kong", "HK", "Tokyo", "JP", 15000, 8),
+    ("Singapore", "SG", "Sydney", "AU", 26000, 7), ("Sydney", "AU", "Los Angeles", "US", 42000, 6), ("Tokyo", "JP", "Los Angeles", "US", 38000, 7),
+    ("Hong Kong", "HK", "Los Angeles", "US", 40000, 6), ("Singapore", "SG", "Mumbai", "IN", 22000, 6), ("Seoul", "KR", "Tokyo", "JP", 11000, 5),
+    ("Singapore", "SG", "Jakarta", "ID", 8000, 6), ("Sydney", "AU", "Auckland", "NZ", 14000, 4), ("Singapore", "SG", "Perth", "AU", 18000, 4),
+    ("Hong Kong", "HK", "Taipei", "TW", 9000, 4), ("Singapore", "SG", "Seoul", "KR", 24000, 3), ("Singapore", "SG", "Kuala Lumpur", "MY", 6500, 5),
+    ("Hong Kong", "HK", "Shanghai", "CN", 10000, 4), ("Tokyo", "JP", "Osaka", "JP", 3500, 4), ("Sydney", "AU", "Melbourne", "AU", 4200, 5),
+    ("Los Angeles", "US", "New York", "US", 17000, 4), ("Singapore", "SG", "London", "GB", 36000, 3), ("Tokyo", "JP", "Seattle", "US", 36000, 3),
+    ("Hong Kong", "HK", "Manila", "PH", 8500, 3), ("Singapore", "SG", "Manila", "PH", 9500, 3), ("Singapore", "SG", "Chennai", "IN", 21000, 3),
+    ("Mumbai", "IN", "Dubai", "AE", 13000, 3), ("Brisbane", "AU", "Sydney", "AU", 3800, 3), ("Perth", "AU", "Sydney", "AU", 11000, 3),
+    ("Taipei", "TW", "Tokyo", "JP", 9500, 3), ("Los Angeles", "US", "Seattle", "US", 7000, 3), ("Hong Kong", "HK", "Seoul", "KR", 13500, 3),
+    ("Auckland", "NZ", "Los Angeles", "US", 33000, 2), ("Kuala Lumpur", "MY", "Jakarta", "ID", 7000, 2), ("New York", "US", "London", "GB", 30000, 2),
+    ("Honolulu", "US", "Tokyo", "JP", 31000, 1), ("Singapore", "SG", "Dubai", "AE", 30000, 2), ("Busan", "KR", "Osaka", "JP", 7000, 1),
+]
+
+
+def _people(rng: random.Random, n: int, taken: list[str], avoid: tuple = ()) -> list[str]:
+    out = list(taken)
+    seen = set(out) | set(avoid)
+    while len(out) < n:
+        name = f"{rng.choice(FIRST)} {rng.choice(LAST)}".lower()
+        if name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
 # ── Date helpers ─────────────────────────────────────────────────────────────
 
 def _quarter_start(offset: int, today: date) -> date:
@@ -108,7 +197,7 @@ def _quarter_label(offset: int, today: date) -> str:
 
 # ── CRM snapshot generation ──────────────────────────────────────────────────
 
-COLUMNS = ["Opportunity ID", "Opportunity Name", "Account Name", "Opportunity Owner", "Solution Architect", "Stage",
+COLUMNS = ["Opportunity ID", "Opportunity Name", "Account Name", "Segment", "Industry", "Opportunity Owner", "Solution Architect", "Stage",
            "Probability (%)", "Forecast Category", "Close Date", "Created Date", "Type", "Lead Source", "Amount",
            "Next Step", "Description", "Product", "A-End", "Z-End", "Bandwidth", "Quantity", "Term (months)",
            "Required Date", "Target Price", "NDA", "RouteBuilder ID"]
@@ -284,9 +373,103 @@ def _bulk_deals(today: date, rng: random.Random, count: int) -> list[dict]:
     return out
 
 
-def _all_crm_deals(today: date) -> list[dict]:
+SCALE_DEALS = 3000          # CRM opportunities at scale (the demo set is part of them)
+SCALE_PRE_OPPS = 200        # manual pre-opportunities at scale
+SCALE_SELLERS, SCALE_ARCHITECTS, SCALE_ACCOUNTS = 100, 50, 700
+
+
+@lru_cache(maxsize=1)
+def _roster() -> dict:
+    """Sellers, architects and accounts for the scale data set — fixed, so a
+    week-2 snapshot generated later agrees with week 1."""
+    rng = random.Random(777)
+    sellers = _people(rng, SCALE_SELLERS, OWNERS, avoid=ARCHITECTS)
+    architects = _people(rng, SCALE_ARCHITECTS, ARCHITECTS, avoid=sellers)
+    segs = list(SEGMENT_WEIGHT)
+    seller_focus = {n: [segs[i % len(segs)]] + ([rng.choice(segs)] if rng.random() < 0.3 else []) for i, n in enumerate(sellers)}
+    seller_sa = {n: rng.sample(architects, 2) for n in sellers}
+    by_segment: dict[str, list[str]] = {sg: [n for n in sellers if sg in seller_focus[n]] for sg in segs}
+    accounts: list[dict] = []
+    used: set[str] = set()
+    while len(accounts) < SCALE_ACCOUNTS:
+        seg = rng.choices(segs, weights=list(SEGMENT_WEIGHT.values()))[0]
+        vert = rng.choice(SEGMENT_VERTICALS[seg])
+        name = f"{rng.choice(NAME_PREFIX)} {rng.choice(VERTICAL_SUFFIX[vert])}"
+        if name in used:
+            name += f" {rng.choice(['APAC', 'Global', 'Holdings', 'Group', 'International', 'Asia'])}"
+        if name in used:
+            continue
+        used.add(name)
+        owner = rng.choice(by_segment[seg])
+        accounts.append({"name": name, "segment": seg, "vertical": vert, "owner": owner, "sa": rng.choice(seller_sa[owner])})
+    return {"sellers": sellers, "architects": architects, "accounts": accounts,
+            "weights": [1 / ((i + 1) ** 0.55) for i in range(len(accounts))]}
+
+
+def _scale_deals(today: date, rng: random.Random, count: int, first: int) -> list[dict]:
+    """Generated pipeline: every enrichment state, every service type, RFPs
+    with many lines, won / lost / NDA, spread over sellers and architects."""
+    r = _roster()
+    cors = SCALE_CORRIDORS
+    cw = [c[5] for c in cors]
+    out = []
+    for _ in range(count):
+        acc = rng.choices(r["accounts"], weights=r["weights"])[0]
+        a, ac, z, zc, base, _w = rng.choices(cors, weights=cw)[0]
+        if rng.random() < 0.5:
+            a, z = z, a
+        closed = rng.random()
+        stage = ("Closed Won" if closed < 0.06 else "Closed Lost" if closed < 0.14
+                 else rng.choices(["Prospecting", "Qualification", "Needs Analysis", "Proposal/Price Quote", "Negotiation/Review"],
+                                  weights=[14, 22, 24, 26, 14])[0])
+        offset = rng.randint(-2, -1) if stage.startswith("Closed") else rng.randint(0, 7)
+        hyper = acc["segment"] == "Hyperscale & Cloud"
+        bw = rng.choices([10, 100, 400], weights=[45, 45, 10] if not hyper else [10, 50, 40])[0]
+        qty = rng.choice([1, 1, 2, 2, 3, 4]) if bw < 400 else rng.choice([1, 2, 4, 8])
+        prot = rng.random() < 0.4
+        style = rng.random()
+        lines: list[dict] = []
+        short = acc["name"]
+        if style < 0.58:
+            svc = rng.random()
+            if hyper and svc < 0.08:
+                lines = [_line("Dark fibre pair (IRU)", a, z, "", rng.choice([1, 2]), 180, rng.choice([1.2e6, 2.4e6, 3.8e6]))]
+                name, desc = f"{short} - {a}/{z} dark fibre", f"Dark fibre on {a}-{z}."
+            elif hyper and svc < 0.14:
+                frac = rng.choice(["quarter", "half", "third"])
+                lines = [_line(f"Managed spectrum - {frac} fibre pair (IRU)", a, z, "", 1, 180, rng.choice([1.5e6, 2.6e6, 4.4e6]))]
+                name, desc = f"{short} - {a}/{z} spectrum", f"{frac.title()} fibre pair of spectrum, {a}-{z}."
+            else:
+                lines = [_lit(a, z, bw, qty, prot, _price(rng, base, bw, prot), rng.choice([24, 36, 60]))]
+                name, desc = f"{short} - {a}/{z} {bw}G", f"{acc['vertical']} customer, {bw}G {a} to {z}."
+        elif style < 0.68:       # an RFP with several lines
+            for a2, _, z2, _, b2, _w2 in rng.sample(cors, rng.randint(2, 8)):
+                bw2, p2 = rng.choice([10, 100]), rng.random() < 0.5
+                lines.append(_lit(a2, z2, bw2, rng.choice([1, 2, 2, 4]), p2, _price(rng, b2, bw2, p2), 60))
+            name = f"{short} - Network services RFP {today.year + rng.randint(0, 1)}"
+            desc = f"RFP with {len(lines)} lines in our footprint out of {len(lines) * 3} tendered."
+        elif style < 0.82:       # clear free text, no line items
+            name, desc = f"{short} - {a}/{z}", f"{qty} x {bw}G {'protected' if prot else 'simplex'} between {a} and {z} for {short}."
+        elif style < 0.91:       # places but no size
+            name, desc = f"{short} - {a}/{z} connectivity", f"{short} is looking at connectivity between {a} and {z}. Capacity to be confirmed."
+        else:                    # nothing we can read
+            name, desc = f"{short} - connectivity project", rng.choice(["Network modernisation, scope to be defined.", "Early conversation about the WAN.",
+                                                                       "Requirements workshop booked.", "Regional refresh, no detail yet."])
+        out.append({"name": name, "account": acc["name"], "segment": acc["segment"], "vertical": acc["vertical"], "owner": acc["owner"],
+                    "sa": acc["sa"], "stage": stage, "prob": STAGE_PROB[stage] + (0 if stage.startswith("Closed") else rng.choice([-5, 0, 5])),
+                    "offset": offset, "desc": desc, "lines": lines, "nda": rng.random() < 0.015,
+                    "type": rng.choice(["New Business", "New Business", "Existing Business"]),
+                    "amount": int(rng.uniform(40_000, 4_000_000)), "step": rng.choice(["Customer call", "Price review", "Send proposal", "Technical workshop", ""]),
+                    "source": rng.choice(["Partner", "RFP portal", "Referral", "Inbound", "Event", "Account plan"])})
+    return out
+
+
+def _all_crm_deals(today: date, scale: bool = False) -> list[dict]:
     rng = random.Random(20260)
-    deals = _hand_deals(today, rng) + _bulk_deals(today, rng, 24)
+    deals = _hand_deals(today, rng)
+    deals += _scale_deals(today, rng, SCALE_DEALS - len(deals), 0) if scale else _bulk_deals(today, rng, 24)
+    for d in deals:
+        d.setdefault("segment", None)
     for n, d in enumerate(deals, start=1):
         d["id"] = _sf_id(n)
     return deals
@@ -299,6 +482,7 @@ def _rows(deals: list[dict], today: date, rb_ids: Optional[dict[str, str]] = Non
     for d in deals:
         base = {
             "Opportunity ID": d["id"], "Opportunity Name": d["name"], "Account Name": d["account"],
+            "Segment": d.get("segment") or classify(d["account"])[0], "Industry": d.get("vertical") or classify(d["account"])[1],
             "Opportunity Owner": d["owner"], "Solution Architect": d["sa"], "Stage": d["stage"],
             "Probability (%)": str(max(0, min(100, d["prob"]))), "Forecast Category": STAGE_CATEGORY[d["stage"]],
             "Close Date": _close(d["offset"], today, random.Random(d["id"])),
@@ -319,12 +503,12 @@ def _csv(rows: list[dict]) -> bytes:
     return out.getvalue().encode("utf-8-sig")
 
 
-def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[str, str]] = None) -> tuple[str, bytes]:
+def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[str, str]] = None, scale: bool = False) -> tuple[str, bytes]:
     """(filename, CSV bytes) of the simulated weekly CRM export. Week 2 moves
     a few deals along, drops some, adds new ones, and carries the RouteBuilder
     ID of a pre-opportunity (pre_codes["merge"]) so it merges on import."""
     today = today or date.today()
-    deals = _all_crm_deals(today)
+    deals = _all_crm_deals(today, scale)
     if week >= 2:
         by_name = {d["name"]: d for d in deals}
         w2_rng = random.Random(99)
@@ -341,6 +525,11 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
         dropped = {"Atlas Reinsurance - DR link Sydney-Melbourne", "Brightline Logistics - Network modernisation",
                    "Northwind Industrial - Shanghai plant link"}
         deals = [d for d in deals if d["name"] not in dropped]
+        if scale:                # a realistic week at scale: ~1.5% fall out of the export, ~1.3% are new
+            hand = len(_hand_deals(today, random.Random(20260)))
+            pool = [d for d in deals if int(d["id"][5:12]) > hand and d["stage"] not in ("Closed Won", "Closed Lost")]
+            gone = {d["id"] for d in w2_rng.sample(pool, 45)}
+            deals = [d for d in deals if d["id"] not in gone]
         rng = random.Random(31)
         extra = [
             {"name": "Oriental Link Carrier - Seoul-Tokyo 100G", "account": "Oriental Link Carrier", "owner": "daniel kwok",
@@ -358,6 +547,11 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
         ]
         for n, d in enumerate(extra, start=500):
             d["id"] = _sf_id(n)
+        if scale:
+            more = _scale_deals(today, random.Random(555), 40, 0)
+            for n, d in enumerate(more, start=6000):
+                d["id"] = _sf_id(n)
+            extra += more
         deals += extra
         rb = {}
         if pre_codes and pre_codes.get("merge"):
@@ -502,6 +696,38 @@ def _manual_specs(today: date, sites: dict[str, TargetSite]) -> list[dict]:
     ]
 
 
+def _scale_manual_specs(today: date, count: int) -> list[dict]:
+    """Pre-opportunities sellers shaped before (or without) a CRM record."""
+    rng = random.Random(4242)
+    r = _roster()
+    q = lambda k: _quarter_label(k, today)  # noqa: E731
+    out = []
+    for i in range(count):
+        acc = rng.choices(r["accounts"], weights=r["weights"])[0]
+        sols = []
+        for _ in range(rng.choices([1, 2, 3], weights=[60, 28, 12])[0]):
+            a, ac, z, zc, base, _w = rng.choices(SCALE_CORRIDORS, weights=[c[5] for c in SCALE_CORRIDORS])[0]
+            if rng.random() < 0.5:
+                a, z = z, a
+            hyper = acc["segment"] == "Hyperscale & Cloud"
+            bw = rng.choices([10, 100, 400], weights=[45, 45, 10] if not hyper else [10, 50, 40])[0]
+            prot = rng.random() < 0.4
+            qty = rng.choice([1, 2, 2, 4])
+            price = _price(rng, base, bw, prot)
+            if hyper and rng.random() < 0.1:
+                sols.append(_sol(f"{a}-{z} dark fibre", _city(a, ac), _city(z, zc), st="fibre", qty=rng.choice([1, 2]), comm="iru",
+                                 rfs=q(rng.randint(2, 7)), price=rng.choice([1.2e6, 2.4e6]), basis="one_off", options=1, architect=acc["sa"]))
+            else:
+                sols.append(_sol(f"{a}-{z} {bw}G{' protected' if prot else ''}", _city(a, ac), _city(z, zc), bw=bw, qty=qty, prot=prot,
+                                 rfs=q(rng.randint(1, 7)), prob=rng.choice([1.0, 1.0, 0.7, 0.5]), price=price, options=rng.choice([1, 1, 2]),
+                                 architect=acc["sa"]))
+        out.append(dict(key=f"sc{i}", name=f"{acc['name']} - {sols[0]['name']}{' and more' if len(sols) > 1 else ''} (pre-opportunity)",
+                        customer=acc["name"], owner=acc["owner"], sa=acc["sa"], close=q(rng.randint(0, 6)), prob=rng.choice([0.2, 0.3, 0.5, 0.6]),
+                        notes=rng.choice(["Seller intel: customer has budget this year.", "From an account-plan workshop.", "Competitor is bidding too.", "Verbal interest, nothing in the CRM yet."]),
+                        sols=sols, segment=acc["segment"], vertical=acc["vertical"]))
+    return out
+
+
 def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_so_far: list[Project], note: list[str]) -> list[Project]:
     out: list[Project] = []
     today = date.today().isoformat()
@@ -536,6 +762,7 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
         override = sp.get("override")
         p = Project(
             id=pid, name=sp["name"], customer=sp["customer"], owner=sp["owner"], solution_architect=sp["sa"],
+            segment=sp.get("segment") or classify(sp["customer"])[0], vertical=sp.get("vertical") or classify(sp["customer"])[1],
             close_quarter=sp["close"], crm_probability=sp["prob"], notes=sp["notes"], nda=sp.get("nda", False),
             probability_override=override[0] if override else None,
             probability_override_reason=override[1] if override else None,
@@ -548,10 +775,12 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
 
 # ── Load / clear ─────────────────────────────────────────────────────────────
 
-def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None) -> dict:
+def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None, scale: bool = False) -> dict:
     """Create the simulation. `run_import(viewer, filename, content, confirmed,
     id_prefix, finder)` is the CRM import (passed in to avoid importing the API
-    layer here). `progress(stage, finder)` is told what is happening."""
+    layer here). `progress(stage, finder)` is told what is happening. `scale`
+    loads ~3,000 CRM opportunities, 100 sellers and 50 architects instead of
+    the ~65-deal demo set."""
     today = today or date.today()
     say = progress or (lambda stage, finder=None: None)
     notes: list[str] = []
@@ -560,45 +789,55 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     sites = _add_sites(notes)
     nodes = load_nodes()
     _add_aliases(nodes)
-    finder = auto_enrich.RouteFinder(nodes, {s.id: s for s in load_target_sites()}, load_segments(), load_systems())
+    finder = auto_enrich.RouteFinder(nodes, {s.id: s for s in load_target_sites()}, load_segments(), load_systems(),
+                                     cache=_ROUTE_CACHE)
 
-    say("Importing the week-1 CRM snapshot and auto-enriching it (runs a route search per corridor)", finder)
-    filename, content = snapshot(1, today)
+    deals = SCALE_DEALS if scale else 53
+    say(f"Importing the week-1 CRM snapshot ({deals:,} opportunities) and auto-enriching it (a route search per distinct corridor)", finder)
+    filename, content = snapshot(1, today, scale=scale)
     batch = run_import(viewer, filename, content, {}, PREFIX, finder)
 
     say("Building the manual pre-opportunities", finder)
-    projects = _build_manual(_manual_specs(today, sites), finder, load_projects(), notes)
-    for p in projects:
-        upsert_project(p)
+    specs = _manual_specs(today, sites) + (_scale_manual_specs(today, SCALE_PRE_OPPS) if scale else [])
+    projects = _build_manual(specs, finder, load_projects(), notes)
+    upsert_projects(projects)
 
     say("Verifying some deals, linking the RFP, setting win prices", finder)
-    _verify_some()
+    _verify_some(scale)
     _link_rfp()
     _set_win_prices()
     counts = _counts()
-    return {"batch": batch, "manual": len(projects), "target_sites": len(sites), "notes": notes,
-            "route_searches": finder.searches, **counts}
+    return {"batch": {k: (v if not isinstance(v, list) else len(v)) for k, v in batch.items()}, "manual": len(projects),
+            "target_sites": len(sites), "notes": notes, "route_searches": finder.searches, "scale": scale, **counts}
 
 
 def _crm_by_name() -> dict[str, Project]:
     return {p.name: p for p in _sim_projects() if p.source == "crm"}
 
 
-def _verify_some() -> None:
-    """Simulated architects have already verified part of the pipeline."""
-    verified = {
+def _verify_some(scale: bool = False) -> None:
+    """Simulated architects have already verified part of the pipeline: the
+    named demo deals, and at scale about 40% of the high-confidence readings."""
+    named = {
         "Cirrus Cloud - Trans-Pacific Capacity Hong Kong-LA", "Stratus Compute - Dark fibre pair Singapore-Hong Kong",
         "StreamVista - APAC CDN backbone", "Harbor & Vale - Low-latency market data Hong Kong-Tokyo",
         "Meridian Global Bank - Global Network Services RFP 2027", "Equator Mobile - Auckland backhaul upgrade",
         "Takumi Motors - Global ERP backbone", "Kestrel Insurance - Sydney-Melbourne 10G (won)",
     }
     now = date.today().isoformat() + "T00:00:00Z"
-    for name, p in _crm_by_name().items():
-        if name not in verified:
+    changed = []
+    for p in _sim_projects():
+        if p.source != "crm":
+            continue
+        pick = p.name in named
+        if scale and not pick and logic.enrichment_status(p) == "auto_high":
+            pick = int(hashlib.md5(p.id.encode()).hexdigest(), 16) % 100 < 40
+        if not pick:
             continue
         sols = [s.model_copy(update={"enrichment": "verified", "verified_by": p.solution_architect or "olivia grant", "verified_at": now})
                 for s in p.solutions]
-        upsert_project(p.model_copy(update={"solutions": sols}))
+        changed.append(p.model_copy(update={"solutions": sols}))
+    upsert_projects(changed)
 
 
 def _link_rfp() -> None:
@@ -616,16 +855,17 @@ def _link_rfp() -> None:
                                  LinkedMember(opportunity_id=p1.id, role="indirect", partner="Pacifica Telecom"),
                                  LinkedMember(opportunity_id=p2.id, role="indirect", partner="Oriental Link Carrier")])
     projects = {p.id: p for p in load_projects()}
-    for p in _apply_defaults(group, projects, set()):
-        upsert_project(p)
+    upsert_projects(_apply_defaults(group, projects, set()))
     upsert_forecast_doc("forecast_linked_groups", group)
 
 
 def _set_win_prices() -> None:
-    won = _crm_by_name().get("Kestrel Insurance - Sydney-Melbourne 10G (won)")
-    if won:
-        sols = [s.model_copy(update={"win_price": round((s.target_price or 0) * 0.93, -1)}) for s in won.solutions]
-        upsert_project(won.model_copy(update={"solutions": sols}))
+    changed = []
+    for p in _sim_projects():
+        if p.source == "crm" and p.status == "won":
+            sols = [s.model_copy(update={"win_price": round((s.target_price or 0) * 0.93, -1) or None}) for s in p.solutions]
+            changed.append(p.model_copy(update={"solutions": sols}))
+    upsert_projects(changed)
 
 
 def _counts() -> dict:
@@ -641,11 +881,10 @@ def _counts() -> dict:
 
 def clear() -> dict:
     removed = {"projects": 0, "target_sites": 0, "segments": 0, "systems": 0, "alias_rules": 0, "groups": 0, "imports": 0}
-    for p in load_projects():
-        # Sample ids, plus CRM deals a later sample snapshot (week 2) created.
-        if p.id.startswith(PREFIX) or ((p.opportunity_id or "").startswith("0068s") and (p.opportunity_id or "").endswith("SIM")):
-            delete_project_row(p.id)
-            removed["projects"] += 1
+    # Sample ids, plus CRM deals a later sample snapshot (week 2) created.
+    ids = [p.id for p in load_projects()
+           if p.id.startswith(PREFIX) or ((p.opportunity_id or "").startswith("0068s") and (p.opportunity_id or "").endswith("SIM"))]
+    removed["projects"] = delete_projects(ids)
     for s in load_target_sites():
         if s.created_by == SEED_USER:
             delete_target_site_row(s.id)

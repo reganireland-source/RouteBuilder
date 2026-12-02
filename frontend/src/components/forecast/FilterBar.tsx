@@ -1,0 +1,166 @@
+/**
+ * FilterBar — the one set of controls for narrowing deals, used by the Deals
+ * list and by the Analytics slice so both always mean the same thing.
+ *
+ *   • a search box with a small query language (words, "phrases", field:value,
+ *     -exclude, prob>=50) and a built-in help panel with click-to-insert examples
+ *   • filter pickers per dimension — Segment, Vertical, Seller, Architect,
+ *     Stage, Enrichment, Close quarter … each showing live counts
+ *   • active filters as removable chips, and Clear all
+ *
+ * Counts come from the server (facets), computed with every other filter
+ * applied. People and stage filters are for Forecasting Management only
+ * (`people`), matching what the server allows.
+ */
+import { useState } from 'react'
+import type { DealFilters, FacetDim, FacetValue } from '../../types'
+import { useTheme } from '../../theme'
+import { iconBtn, inputStyle } from '../fullViewChrome'
+import { FacetPicker } from './FacetPicker'
+import { ENRICHMENT, activeFilterCount, filtersActive, titleCase } from './forecastUi'
+
+type T = ReturnType<typeof useTheme>
+type Facets = Record<FacetDim, FacetValue[]> | null
+
+const SOURCE_LABEL: Record<string, string> = { crm: 'CRM', pre_opportunity: 'Pre-opportunity' }
+const SERVICE_LABEL: Record<string, string> = { lit: 'Lit capacity', fibre: 'Dark fibre', spectrum: 'Spectrum' }
+const STATUS_LABEL: Record<string, string> = { open: 'Open', won: 'Won', lost: 'Lost', absent: 'Absent from CRM', merged: 'Merged' }
+const LEVEL_FORMAT = (v: string) => (v in ENRICHMENT ? `${ENRICHMENT[v as keyof typeof ENRICHMENT].icon} ${ENRICHMENT[v as keyof typeof ENRICHMENT].label}` : v)
+
+interface PickerDef {
+  dim: FacetDim
+  key: keyof DealFilters
+  label: string
+  format?: (v: string) => string
+  people?: boolean
+  more?: boolean
+  tag?: 'CRM' | 'RB'
+}
+
+const PICKERS: PickerDef[] = [
+  { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },
+  { dim: 'vertical', key: 'vertical', label: 'Vertical', tag: 'CRM' },
+  { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
+  { dim: 'architect', key: 'architect', label: 'Architect', format: titleCase, people: true },
+  { dim: 'stage', key: 'stage', label: 'Stage', people: true, tag: 'CRM' },
+  { dim: 'level', key: 'level', label: 'Enrichment', format: LEVEL_FORMAT, tag: 'RB' },
+  { dim: 'quarter', key: 'quarter', label: 'Close quarter', tag: 'CRM' },
+  { dim: 'commit', key: 'commit', label: 'Commit', people: true, more: true, tag: 'CRM' },
+  { dim: 'status', key: 'status', label: 'Status', format: v => STATUS_LABEL[v] ?? v, more: true, tag: 'CRM' },
+  { dim: 'source', key: 'source', label: 'Source', format: v => SOURCE_LABEL[v] ?? v, more: true },
+  { dim: 'service', key: 'service', label: 'Service', format: v => SERVICE_LABEL[v] ?? v, more: true, tag: 'RB' },
+]
+
+const EXAMPLES: [string, string][] = [
+  ['tokyo bank', 'every word must match (name, customer, route, seller …)'],
+  ['"global rfp"', 'an exact phrase'],
+  ['owner:priya', 'one field — also customer, sa, stage, segment, vertical, id, solution, notes'],
+  ['-lost', 'leave out deals matching this'],
+  ['vertical:bfsi -stage:closed', 'combine them freely'],
+  ['prob>=50', 'probability (also <, <=, >, =)'],
+  ['gbps>=400', 'weighted lit demand; fp>=1 for fibre pairs'],
+]
+
+export function FilterBar({ filters, onChange, facets, blank, people }: {
+  filters: DealFilters
+  onChange: (patch: Partial<DealFilters>) => void
+  facets: Facets
+  blank?: Record<FacetDim, number> | null
+  /** May the viewer filter by seller, architect, stage, commit status and free text? */
+  people: boolean
+}) {
+  const t = useTheme()
+  const [help, setHelp] = useState(false)
+  const [more, setMore] = useState(false)
+  const shownPickers = PICKERS.filter(p => (people || !p.people) && (!p.more || more))
+  const n = activeFilterCount(filters)
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {people && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
+          <input type="search" value={filters.q} onChange={e => onChange({ q: e.target.value })} aria-label="Search deals"
+            placeholder='Search: name, customer, route, seller…   try  owner:priya  vertical:bfsi  prob>=50'
+            style={{ ...inputStyle(t), flex: 1, minWidth: 0 }} />
+          <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
+          {help && (
+            <div role="dialog" aria-label="Search help" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, width: 'min(460px, 92vw)', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 12, color: t.textMuted }}>Every word must match. Click an example to try it.</div>
+              {EXAMPLES.map(([ex, what]) => (
+                <button key={ex} type="button" onClick={() => { onChange({ q: (filters.q ? filters.q + ' ' : '') + ex }); setHelp(false) }}
+                  style={{ display: 'flex', gap: 10, alignItems: 'baseline', textAlign: 'left', background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', fontFamily: 'inherit' }}>
+                  <code style={{ fontSize: 12, color: t.blue, minWidth: 150 }}>{ex}</code><span style={{ fontSize: 11.5, color: t.textMuted }}>{what}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {shownPickers.map(p => (
+          <FacetPicker key={p.dim} label={p.label} options={facets?.[p.dim] ?? []} selected={filters[p.key] as string[]}
+            onChange={v => onChange({ [p.key]: v } as Partial<DealFilters>)} format={p.format} blankCount={blank?.[p.dim]} tag={p.tag} />
+        ))}
+        <button type="button" onClick={() => setMore(!more)} aria-expanded={more} style={{ ...iconBtn(t), padding: '4px 10px', fontSize: 12 }}>{more ? 'Fewer filters' : 'More filters'}</button>
+        {filtersActive(filters) && (
+          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '' })}
+            style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
+        )}
+      </div>
+      {more && <MoreFilters t={t} filters={filters} onChange={onChange} />}
+      <Chips t={t} filters={filters} onChange={onChange} people={people} />
+    </div>
+  )
+}
+
+function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void }) {
+  const tri = (label: string, key: 'nda' | 'linked' | 'inForecast' | 'protectedOnly', yes: string, no: string) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+      {label}
+      <select value={filters[key]} onChange={e => onChange({ [key]: e.target.value } as Partial<DealFilters>)} style={{ ...inputStyle(t), textTransform: 'none', fontWeight: 400 }}>
+        <option value="">Any</option><option value="yes">{yes}</option><option value="no">{no}</option>
+      </select>
+    </label>
+  )
+  const num = (label: string, key: 'probMin' | 'probMax') => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+      {label}
+      <input value={filters[key]} inputMode="numeric" onChange={e => onChange({ [key]: e.target.value.replace(/[^0-9.]/g, '') } as Partial<DealFilters>)} placeholder="%" style={{ ...inputStyle(t), width: 70 }} />
+    </label>
+  )
+  return (
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', padding: '8px 10px', borderRadius: 8, background: t.bgDeep }}>
+      {num('Probability from', 'probMin')}{num('to', 'probMax')}
+      {tri('NDA', 'nda', 'Under NDA', 'Not NDA')}
+      {tri('Linked deals', 'linked', 'Linked', 'Not linked')}
+      {tri('In forecast', 'inForecast', 'In the forecast', 'Not in the forecast')}
+      {tri('Protection', 'protectedOnly', 'Has protected solutions', 'Unprotected only')}
+    </div>
+  )
+}
+
+function Chips({ t, filters, onChange, people }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean }) {
+  const chips: { key: string; text: string; remove: () => void }[] = []
+  for (const p of PICKERS) {
+    if (!people && p.people) continue
+    for (const v of filters[p.key] as string[]) {
+      chips.push({ key: `${p.dim}:${v}`, text: `${p.label}: ${(p.format ?? ((x: string) => x))(v)}`, remove: () => onChange({ [p.key]: (filters[p.key] as string[]).filter(x => x !== v) } as Partial<DealFilters>) })
+    }
+  }
+  if (filters.probMin || filters.probMax) chips.push({ key: 'prob', text: `Probability ${filters.probMin || 0}–${filters.probMax || 100}%`, remove: () => onChange({ probMin: '', probMax: '' }) })
+  for (const [k, label] of [['nda', 'NDA'], ['linked', 'Linked'], ['inForecast', 'In forecast'], ['protectedOnly', 'Protected']] as const) {
+    if (filters[k]) chips.push({ key: k, text: `${label}: ${filters[k] === 'yes' ? 'yes' : 'no'}`, remove: () => onChange({ [k]: '' } as Partial<DealFilters>) })
+  }
+  if (filters.scope === 'mine') chips.push({ key: 'mine', text: 'My deals', remove: () => onChange({ scope: 'all' }) })
+  if (!chips.length) return null
+  return (
+    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+      {chips.map(c => (
+        <span key={c.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, padding: '2px 4px 2px 9px', borderRadius: 12, background: t.blue + '1f', border: `1px solid ${t.blue}55`, color: t.text }}>
+          {c.text}
+          <button type="button" aria-label={`Remove ${c.text}`} onClick={c.remove} style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: '0 4px' }}>×</button>
+        </span>
+      ))}
+    </div>
+  )
+}

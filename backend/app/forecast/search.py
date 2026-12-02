@@ -1,0 +1,327 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# forecast/search.py — searching, filtering, faceting and sorting thousands of
+# opportunities (spec §24). Pure functions over Project objects; no HTTP.
+#
+# QUERY LANGUAGE (one box, predictable rules)
+#   tokyo bank            every word must match somewhere (AND)
+#   "global rfp"          a phrase
+#   owner:priya           one field (substring, case-insensitive)
+#   customer:"meridian"   field with a quoted value
+#   -lost  -stage:prop    exclude (a word, or a field)
+#   prob>=50  prob<30     probability in percent (>, >=, <, <=, =)
+#   gbps>=400  fp>=1      weighted demand: lit Gbps / fibre pairs
+# Plain words look in: name, customer, ids (CRM / pre-opportunity), seller,
+# architect, stage, commit status, segment, vertical, solution names (so city
+# names find deals), description and notes.
+# Fields: id, name, customer (account), owner (seller), sa (architect),
+# stage, commit, status, level (enrichment), source, segment, vertical
+# (industry), quarter (close), solution, service, notes, description.
+#
+# NDA: a deal under NDA seen without InfraDev NDA has no searchable detail. It
+# never matches a word or a field term, and fails any filter on a restricted
+# dimension; it still matches filters on open ones (status, level, source,
+# quarter, probability, service type) so totals stay honest. The server never
+# reveals that a hidden deal matched a hidden word.
+# ─────────────────────────────────────────────────────────────────────────────
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+from ..models import Project
+from . import logic
+from .access import Viewer
+
+FIELD_ALIASES = {
+    "id": "code", "code": "code", "name": "name", "customer": "customer", "account": "customer",
+    "owner": "owner", "seller": "owner", "sa": "architect", "architect": "architect", "stage": "stage",
+    "commit": "commit", "status": "status", "level": "level", "enrichment": "level", "source": "source",
+    "segment": "segment", "vertical": "vertical", "industry": "vertical", "quarter": "quarter", "close": "quarter",
+    "solution": "solution", "service": "service", "notes": "notes", "description": "description", "desc": "description",
+}
+PLAIN_FIELDS = ("name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
+                "solution", "description", "notes")
+# Dimensions an NDA deal hides from viewers without InfraDev NDA.
+RESTRICTED = {"name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
+              "solution", "description", "notes", "linked"}
+
+LEVEL_RANK = {"unenriched": 0, "auto_low": 1, "auto_high": 2, "verified": 3}
+
+_COMPARE = re.compile(r"^(prob|probability|gbps|fp)(>=|<=|>|<|=)(\d+(?:\.\d+)?)%?$", re.IGNORECASE)
+_TOKEN = re.compile(r'(-?)(?:([a-zA-Z]+):)?(?:"([^"]*)"?|(\S+))')
+
+
+@dataclass
+class Term:
+    field: Optional[str]
+    value: str
+    negate: bool = False
+
+
+@dataclass
+class Query:
+    terms: list[Term] = field(default_factory=list)
+    compares: list[tuple[str, str, float]] = field(default_factory=list)
+
+
+def parse_query(text: str) -> Query:
+    q = Query()
+    for m in _TOKEN.finditer((text or "").strip()):
+        neg, fld, quoted, bare = m.group(1) == "-", m.group(2), m.group(3), m.group(4)
+        raw = (quoted if quoted is not None else bare) or ""
+        if fld is None and quoted is None:
+            cm = _COMPARE.match(("-" if neg else "") + raw)
+            if cm and not neg:
+                q.compares.append((cm.group(1).lower().replace("probability", "prob"), cm.group(2), float(cm.group(3))))
+                continue
+        if fld is not None and fld.lower() not in FIELD_ALIASES:
+            # "foo:bar" with an unknown field is just text.
+            raw, fld = f"{fld}:{raw}", None
+        value = raw.strip().lower()
+        if not value:
+            continue
+        q.terms.append(Term(FIELD_ALIASES[fld.lower()] if fld else None, value, neg))
+    return q
+
+
+def _cmp(a: float, op: str, b: float) -> bool:
+    return {">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b, "=": abs(a - b) < 1e-9}[op]
+
+
+# ── Rows ─────────────────────────────────────────────────────────────────────
+
+_derived: dict[str, tuple[Project, dict]] = {}
+
+
+def _derive(p: Project) -> dict:
+    """Per-deal figures that do not depend on who is looking. Cached against
+    the Project object itself, so an edit (a new object) recomputes."""
+    hit = _derived.get(p.id)
+    if hit is not None and hit[0] is p:
+        return hit[1]
+    n = logic.normalise(p)
+    summ = logic.summary(n)
+    d = {
+        "n": n, "prob": summ["probability"], "gbps": summ["weighted_gbps"], "fp": summ["weighted_fp"],
+        "level": logic.enrichment_status(n), "routing": logic.routing_status(n),
+        "solutions": [s.name for s in n.solutions],
+        "services": sorted({s.service_type for s in n.solutions}),
+        "protected": any(s.protected for s in n.solutions),
+        "options": len(n.circuits),
+    }
+    _derived[p.id] = (p, d)
+    return d
+
+
+def _hidden(p: Project, viewer: Viewer) -> bool:
+    return p.nda and not viewer.sees_nda
+
+
+def build_row(p: Project, viewer: Viewer) -> dict:
+    """A slim list row (no circuits, no route snapshots) as this viewer may see it."""
+    d = _derive(p)
+    hidden = _hidden(p, viewer)
+    base = {
+        "id": logic._opaque(p.id) if hidden else p.id, "redacted": hidden, "nda": p.nda,
+        "source": p.source, "status": p.status, "in_forecast": p.in_forecast, "close_quarter": p.close_quarter,
+        "probability": d["prob"], "weighted_gbps": d["gbps"], "weighted_fp": d["fp"],
+        "enrichment_status": d["level"], "routing_status": d["routing"], "solution_count": len(d["solutions"]),
+        "service_types": d["services"], "protected": d["protected"], "updated_at": p.updated_at,
+        "can_edit": logic.can_edit(p, viewer) and not hidden,
+    }
+    if hidden:
+        return {**base, "name": "NDA deal", "headline": f"{len(d['solutions'])} solution(s) · quantities only"}
+    first = d["solutions"][0] if d["solutions"] else ""
+    more = len(d["solutions"]) - 1
+    return {
+        **base, "name": p.name, "customer": p.customer, "owner": p.owner, "architect": p.solution_architect,
+        "stage": p.crm_stage, "commit_status": p.crm_commit_status, "segment": p.segment, "vertical": p.vertical,
+        "code": p.opportunity_id or p.pre_opportunity_id, "pre_opportunity_id": p.pre_opportunity_id,
+        "opportunity_id": p.opportunity_id, "linked": bool(p.linked_group_id),
+        "headline": first + (f" +{more} more" if more > 0 else ""),
+    }
+
+
+def _haystack(p: Project, d: dict) -> dict[str, str]:
+    return {
+        "name": (p.name or "").lower(), "customer": (p.customer or "").lower(),
+        "code": " ".join(x for x in (p.opportunity_id, p.pre_opportunity_id, p.id) if x).lower(),
+        "owner": (p.owner or "").lower(), "architect": (p.solution_architect or "").lower(),
+        "stage": (p.crm_stage or "").lower(), "commit": (p.crm_commit_status or "").lower(),
+        "status": p.status, "level": d["level"], "source": p.source,
+        "segment": (p.segment or "").lower(), "vertical": (p.vertical or "").lower(),
+        "quarter": (p.close_quarter or "").lower(), "solution": " ".join(d["solutions"]).lower(),
+        "service": " ".join(d["services"]), "notes": (p.notes or "").lower(),
+        "description": (p.description or "").lower(),
+    }
+
+
+# ── Filters ──────────────────────────────────────────────────────────────────
+
+@dataclass
+class Filters:
+    q: str = ""
+    scope: str = "all"                      # mine | all
+    owner: list[str] = field(default_factory=list)
+    architect: list[str] = field(default_factory=list)
+    stage: list[str] = field(default_factory=list)
+    commit: list[str] = field(default_factory=list)
+    status: list[str] = field(default_factory=list)
+    level: list[str] = field(default_factory=list)
+    source: list[str] = field(default_factory=list)
+    segment: list[str] = field(default_factory=list)
+    vertical: list[str] = field(default_factory=list)
+    quarter: list[str] = field(default_factory=list)       # close quarter
+    service: list[str] = field(default_factory=list)       # lit | fibre | spectrum
+    prob_min: Optional[float] = None                       # percent
+    prob_max: Optional[float] = None
+    nda: Optional[bool] = None
+    linked: Optional[bool] = None
+    in_forecast: Optional[bool] = None
+    protected: Optional[bool] = None
+
+
+# facet dimension → (the Filters attribute, value of a Project)
+def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
+    return {
+        "owner": [p.owner or ""], "architect": [p.solution_architect or ""], "stage": [p.crm_stage or ""],
+        "commit": [p.crm_commit_status or ""], "status": [p.status], "level": [d["level"]], "source": [p.source],
+        "segment": [p.segment or ""], "vertical": [p.vertical or ""], "quarter": [p.close_quarter or ""],
+        "service": d["services"] or [""],
+    }
+
+
+FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service")
+_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical"}
+
+
+def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
+    wanted = getattr(f, dim)
+    if not wanted:
+        return True
+    if hidden and dim in _DIM_RESTRICTED:
+        return False
+    vals = {v.lower() for v in _dim_values(p, d)[dim]}
+    return any(w.lower() in vals for w in wanted)
+
+
+def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool:
+    if f.prob_min is not None and d["prob"] * 100 < f.prob_min - 1e-9:
+        return False
+    if f.prob_max is not None and d["prob"] * 100 > f.prob_max + 1e-9:
+        return False
+    if f.nda is not None and p.nda != f.nda:
+        return False
+    if f.in_forecast is not None and p.in_forecast != f.in_forecast:
+        return False
+    if f.protected is not None and d["protected"] != f.protected:
+        return False
+    if f.linked is not None:
+        if hidden:
+            return False
+        if bool(p.linked_group_id) != f.linked:
+            return False
+    for fld, op, val in q.compares:
+        have = {"prob": d["prob"] * 100, "gbps": d["gbps"], "fp": d["fp"]}[fld]
+        if not _cmp(have, op, val):
+            return False
+    if q.terms:
+        hs = _haystack(p, d)
+        for t in q.terms:
+            if t.field is not None and t.field in RESTRICTED and hidden:
+                hit = False
+            elif t.field is None:
+                hit = (not hidden) and any(t.value in hs[k] for k in PLAIN_FIELDS)
+            else:
+                hit = t.value in hs[t.field]
+            if hit == t.negate:
+                # A positive term that did not match, or a negated one that did.
+                # (A hidden deal never matches restricted words, so excluding
+                # one keeps it: nothing is revealed either way.)
+                return False
+    return True
+
+
+def run(projects: list[Project], viewer: Viewer, f: Filters, *, facets: bool = True, ignore_visibility: bool = False) -> dict:
+    """Visible deals matching the filters, plus facet counts (each dimension
+    counted with every OTHER filter applied, so a picker shows what choosing a
+    value would give) and totals over the match."""
+    q = parse_query(f.q)
+    rows: list[tuple[Project, dict, bool]] = []
+    for p in projects:
+        if p.status == "merged" and "merged" not in f.status:
+            continue
+        if not ignore_visibility and not logic.can_view(p, viewer):
+            continue
+        if f.scope == "mine" and not logic.owns(p, viewer):
+            continue
+        rows.append((p, _derive(p), _hidden(p, viewer)))
+
+    def other_ok(p, d, h):
+        return _pred_other(f, q, p, d, h)
+
+    matched = [(p, d, h) for p, d, h in rows
+               if other_ok(p, d, h) and all(_pred_dim(f, dim, p, d, h) for dim in FACET_DIMS)]
+    out: dict = {"matched": matched}
+    if facets:
+        counts: dict[str, dict[str, int]] = {}
+        for dim in FACET_DIMS:
+            c: dict[str, int] = {}
+            for p, d, h in rows:
+                if not other_ok(p, d, h):
+                    continue
+                if not all(_pred_dim(f, x, p, d, h) for x in FACET_DIMS if x != dim):
+                    continue
+                if h and dim in _DIM_RESTRICTED:
+                    continue
+                for v in _dim_values(p, d)[dim]:
+                    c[v] = c.get(v, 0) + 1
+            counts[dim] = c
+        out["facets"] = {dim: sorted(({"value": v, "count": n} for v, n in c.items() if v != ""),
+                                     key=lambda x: (-x["count"], x["value"]))
+                         for dim, c in counts.items()}
+        out["facet_blank"] = {dim: counts[dim].get("", 0) for dim in FACET_DIMS}
+    return out
+
+
+SORTS = {
+    "name": lambda p, d: (p.name or "").lower(),
+    "customer": lambda p, d: (p.customer or "").lower(),
+    "owner": lambda p, d: (p.owner or "").lower(),
+    "architect": lambda p, d: (p.solution_architect or "").lower(),
+    "stage": lambda p, d: (p.crm_stage or "").lower(),
+    "segment": lambda p, d: (p.segment or "").lower(),
+    "vertical": lambda p, d: (p.vertical or "").lower(),
+    "probability": lambda p, d: d["prob"],
+    "close": lambda p, d: p.close_quarter or "",
+    "demand": lambda p, d: d["gbps"] + d["fp"] * 1000,
+    "level": lambda p, d: LEVEL_RANK[d["level"]],
+    "updated": lambda p, d: p.updated_at or "",
+}
+_RESTRICTED_SORT = {"name", "customer", "owner", "architect", "stage", "segment", "vertical"}
+
+
+def sort_matched(matched: list, key: str, descending: bool) -> list:
+    """Sort by `key`. Blank values, and values a viewer may not see (an NDA
+    deal's seller, say), always sort last whichever direction is chosen."""
+    fn = SORTS.get(key, SORTS["updated"])
+    restricted = key in _RESTRICTED_SORT
+    shown = [x for x in matched if not (x[2] and restricted)]
+    hidden = [x for x in matched if x[2] and restricted]
+    full = [x for x in shown if fn(x[0], x[1]) not in ("", None)]
+    blank = [x for x in shown if fn(x[0], x[1]) in ("", None)]
+    full.sort(key=lambda x: fn(x[0], x[1]), reverse=descending)
+    return full + blank + hidden
+
+
+def totals(matched: list) -> dict:
+    by_level = {lvl: 0 for lvl in logic.ENRICHMENT_LEVELS}
+    gbps = fp = counted_gbps = counted_fp = 0.0
+    for p, d, _ in matched:
+        by_level[d["level"]] += 1
+        gbps += d["gbps"]
+        fp += d["fp"]
+        if d["level"] in logic.COUNTED_ENRICHMENT:
+            counted_gbps += d["gbps"]
+            counted_fp += d["fp"]
+    return {"deals": len(matched), "by_level": by_level, "weighted_gbps": gbps, "weighted_fp": fp,
+            "counted_gbps": counted_gbps, "counted_fp": counted_fp}
