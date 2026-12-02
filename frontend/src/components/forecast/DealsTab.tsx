@@ -20,6 +20,7 @@ import { api } from '../../api/client'
 import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, FacetValue, ForecastOpportunity, ForecastViewer, Route } from '../../types'
 import { useTheme } from '../../theme'
 import { DealList, useBoxWidth } from './DealList'
+import { ProbabilitySlider } from './ProbabilitySlider'
 import type { Patch } from './DealList'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { FilterBar } from './FilterBar'
@@ -28,7 +29,7 @@ import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
 import {
-  EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, pct, quarterOf, quarterOptions,
+  EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, parsePercent, pct, quarterOf, quarterOptions,
 } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -54,7 +55,7 @@ function samePatch(f: DealFilters, patch: Partial<DealFilters>): boolean {
   return keys.every(k => JSON.stringify(f[k]) === JSON.stringify(patch[k]))
 }
 
-export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute }: {
+export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute, onFiltersChange }: {
   viewer: ForecastViewer
   ctx: Ctx
   initialFilters: DealFilters | null
@@ -65,6 +66,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   onShowOnMap?: () => void
   /** RouteDemand: look at a circuit in RouteBuilder. */
   onViewRoute?: (route: Route, label: string) => void
+  /** Told whenever the list's filters change (so the shell can bring you back to this view). */
+  onFiltersChange?: (f: DealFilters) => void
 }) {
   const t = useTheme()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
@@ -92,6 +95,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
 
   // One page from the server: debounced; facets only when the FILTERS changed.
   const facetKey = JSON.stringify(filters)
+  useEffect(() => { onFiltersChange?.(filters) }, [filters, onFiltersChange])
   useEffect(() => {
     let alive = true
     const wantFacets = facetKey !== lastFacetKey.current
@@ -170,6 +174,11 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   const [boxRef, boxW] = useBoxWidth()
   const split = boxW >= 1000
   const closeDetail = () => { setSelected(null); setDetail(null); setCreating(false) }
+  // A save that finishes after you have moved on to another deal must not put the old deal back on screen.
+  const selectedRef = useRef(selected)
+  useEffect(() => { selectedRef.current = selected }, [selected])
+  const chooseDeal = (id: string | null) => { selectedRef.current = id; setSelected(id) }
+  const acceptDetail = useCallback((o: ForecastOpportunity | null) => { if (!o || o.id === selectedRef.current) setDetail(o) }, [])
 
   const listView = (
     <ListPane t={t} seesAll={seesAll} filters={filters} change={change} facets={facets} blank={blank} message={message} error={inDetail ? null : error}
@@ -179,7 +188,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   )
   const detailView = (
     <DetailPane t={t} viewer={viewer} ctx={ctx} split={split} index={index} items={items} total={result?.total} selected={selected} detail={detail} creating={creating} error={error}
-      open={open} back={back} closeDetail={closeDetail} setDetail={setDetail} setSelected={setSelected} setCreating={setCreating} bump={() => setReload(n => n + 1)}
+      open={open} back={back} closeDetail={closeDetail} setDetail={acceptDetail} setSelected={chooseDeal} setCreating={setCreating} bump={() => setReload(n => n + 1)}
       onShowOnMap={onShowOnMap} onViewRoute={onViewRoute} />
   )
 
@@ -374,7 +383,7 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
     try {
       onCreated(await api.createForecastOpportunity({
         name: name.trim(), customer: customer.trim() || null, close_quarter: quarter || null,
-        crm_probability: prob.trim() === '' ? null : Math.max(0, Math.min(100, Number(prob) || 0)) / 100, nda,
+        crm_probability: parsePercent(prob), nda,
         segment: segment.trim() || null, vertical: vertical.trim() || null,
         ...leadInput(lead), in_forecast: include ?? undefined,
       }))
@@ -387,7 +396,7 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
       <div style={{ fontSize: 15, fontWeight: 700, color: t.text }}>New pre-opportunity</div>
       <div style={{ fontSize: 12, color: t.textMuted }}>Demand you know about before it is in the CRM: an expected RFP, customer intel, a deal with another supplier. It gets a RouteBuilder ID now and is merged when it reaches the CRM.</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, alignItems: 'start' }}>
         <label style={label}>Name *<input value={name} onChange={e => setName(e.target.value)} placeholder="Bank X APAC refresh" style={inputStyle(t)} /></label>
         <label style={label}>Customer<input value={customer} onChange={e => setCustomer(e.target.value)} style={inputStyle(t)} /></label>
         <label style={label}>Expected close
@@ -395,7 +404,7 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
             <option value="">Not set</option>{quarterOptions().map(q => <option key={q} value={q}>{q}</option>)}
           </select>
         </label>
-        <label style={label}>Probability %<input value={prob} onChange={e => setProb(e.target.value)} inputMode="numeric" placeholder="e.g. 30" style={inputStyle(t)} /></label>
+        <label style={{ ...label, gridColumn: 'span 2' }}>Probability<ProbabilitySlider value={parsePercent(prob)} allowUnset onChange={v => setProb(v == null ? '' : String(Math.round(v * 100)))} /></label>
       </div>
       <MoreFields t={t}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>

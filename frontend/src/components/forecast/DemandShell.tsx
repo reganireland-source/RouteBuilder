@@ -20,7 +20,7 @@
  * deployments there is no per-user sign-in, so you type your name once; "View as" lets
  * someone with several personas check what a lesser one sees.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, setForecastIdentity } from '../../api/client'
 import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, Route, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
@@ -48,6 +48,18 @@ type T = ReturnType<typeof useTheme>
 export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'import' | 'settings'
 const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'import', 'settings']
 const NAME_KEY = 'rb.forecastUser'
+/** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
+const SAVED_KEY = 'rb.demandState'
+
+interface Saved { page: Page; focusDeal: string | null; dealFilters: DealFilters | null; dv: DemandViewFilters; openDealId: string | null }
+
+/** Where you were before jumping to RouteBuilder — read once on arrival, cleared after the first paint. */
+function loadSaved(): Saved | null {
+  try {
+    const raw = sessionStorage.getItem(SAVED_KEY)
+    return raw ? (JSON.parse(raw) as Saved) : null
+  } catch { return null }
+}
 
 interface NavItem { id: Page; label: string; icon: string; show: boolean; badge?: number | null }
 interface NavGroup { title: string; items: NavItem[] }
@@ -120,12 +132,23 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const phone = useMaxWidth(PHONE_PX)
   const [name, setName] = useState(loadName)
   const [viewAs, setViewAs] = useState('')
+  const [saved] = useState(loadSaved)
   const [page, setPageState] = useState<Page>(pageFromHash)
   const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs)
-  const [focusDeal, setFocusDeal] = useState<string | null>(null)
-  const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
-  const [dv, setDv] = useState<DemandViewFilters>(DEFAULT_DEMAND_VIEW)
+  const [focusDeal, setFocusDeal] = useState<string | null>(saved?.focusDeal ?? null)
+  const [dealFilters, setDealFilters] = useState<DealFilters | null>(saved?.dealFilters ?? null)
+  const [dv, setDv] = useState<DemandViewFilters>(saved?.dv ?? DEFAULT_DEMAND_VIEW)
   const [openDeal, setOpenDeal] = useState<ForecastOpportunity | null>(null)
+  const liveFilters = useRef<DealFilters | null>(null)       // the Deals list's filters right now
+
+  // Arrived back from RouteBuilder: forget the saved note (it has been used), and bring back the deal
+  // that was being drawn on the map.
+  useEffect(() => {
+    if (!saved) return
+    try { sessionStorage.removeItem(SAVED_KEY) } catch { /* private mode */ }
+    if (saved.openDealId) api.getForecastOpportunity(saved.openDealId).then(setOpenDeal).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const go = useCallback((p: Page) => {
     setPageState(p)
@@ -153,6 +176,13 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const seesAll = canSeeAll(viewer)
   const nav = navFor(seesAll, queueCount, sites.filter(s => !s.promoted_to_node_id).length)
   const identityKey = identityKeyOf(viewer)
+  // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
+  // "Back to RouteDemand" there lands exactly here.
+  const viewRoute = (route: Route, label: string) => {
+    const state: Saved = { page, focusDeal: openDeal?.id ?? focusDeal, dealFilters: liveFilters.current ?? dealFilters, dv, openDealId: openDeal?.id ?? null }
+    try { sessionStorage.setItem(SAVED_KEY, JSON.stringify(state)) } catch { /* private mode */ }
+    onViewRoute(route, label)
+  }
   const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); go('deals') }
   const showDeals = (f: DealFilters) => { setDealFilters(f); setFocusDeal(null); go('deals') }
   // A cable picked on the map, carried across: onto the Deals list (open deals that run over it),
@@ -167,7 +197,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
       focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
-      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={onViewRoute} onCarry={carry} />
+      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={viewRoute} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
   )
 
   return (
@@ -302,6 +332,7 @@ function PageBody(p: {
   renderMap: (layer: DemandLayerData | null) => React.ReactNode
   onViewRoute: (route: Route, label: string) => void
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
+  onFiltersChange: (f: DealFilters) => void
 }) {
   const t = useTheme()
   const { page, viewer, identityKey: key } = p
@@ -314,7 +345,7 @@ function PageBody(p: {
     )
     case 'deals': return (
       <DealsTab key={key} viewer={viewer} ctx={p.ctx} focus={p.focusDeal} initialFilters={p.dealFilters} onDealChange={p.setOpenDeal}
-        onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} />
+        onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} onFiltersChange={p.onFiltersChange} />
     )
     case 'queue': return <QueueTab key={key} viewer={viewer} ctx={p.ctx} onCount={p.setQueueCount} onOpenDeal={p.goDeal} />
     case 'pipeline': return <PipelineTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />

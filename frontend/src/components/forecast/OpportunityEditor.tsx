@@ -24,7 +24,9 @@ import { EnrichmentWizard } from './EnrichmentWizard'
 import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
 import { CloseOutBox, OptionalLead, ProbabilityGuidance, RelatedIntel, leadDraftOf, leadInput, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
-import { ENRICHMENT, errText, fmtDemand, pct, quarterOptions, titleCase } from './forecastUi'
+import { ProbabilitySlider } from './ProbabilitySlider'
+import { SaveStatus, useAutosave } from './useAutosave'
+import { ENRICHMENT, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
@@ -49,7 +51,7 @@ function draftOf(o: ForecastOpportunity): Draft {
 }
 
 function toInput(d: Draft, keepStatus = false): ForecastOpportunityInput {
-  const prob = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.min(100, Number(v) || 0)) / 100)
+  const prob = parsePercent
   return {
     name: d.name.trim(), customer: d.customer.trim() || null, close_quarter: d.close_quarter || null,
     crm_probability: prob(d.crm_probability), probability_override: prob(d.override),
@@ -63,7 +65,7 @@ function toInput(d: Draft, keepStatus = false): ForecastOpportunityInput {
 /** What may be saved on a CRM deal: only RouteBuilder's own fields. The CRM's
  *  fields are read-only here (the server refuses changes to them). */
 function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportunityInput {
-  const prob = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.min(100, Number(v) || 0)) / 100)
+  const prob = parsePercent
   return {
     probability_override: prob(d.override), probability_override_reason: d.reason.trim() || null,
     notes: d.notes.trim() || null, nda: d.nda, in_forecast: d.in_forecast,
@@ -121,7 +123,7 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
       <SummaryBar t={t} opp={opp} onShowOnMap={opp.redacted ? undefined : onShowOnMap} />
       {opp.redacted
         ? <RedactedNote t={t} />
-        : <HeaderForm key={opp.id + (opp.updated_at ?? '')} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
+        : <HeaderForm key={opp.id} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
       {editable && opp.source === 'pre_opportunity' && opp.status !== 'retired' && <MergeBox t={t} opp={opp} onMerged={onMerged} />}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -163,7 +165,7 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
         </div>
       )}
       {!opp.redacted && opp.source === 'pre_opportunity' && (
-        <LeadDetail key={'lead:' + opp.id + (opp.updated_at ?? '')} t={t} cat={cat} opp={opp} editable={editable} onChanged={onChanged} cityNames={cityNames} />
+        <LeadDetail key={'lead:' + opp.id} t={t} cat={cat} opp={opp} editable={editable} onChanged={onChanged} cityNames={cityNames} />
       )}
       {(viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')) && !opp.redacted && <History t={t} id={opp.id} stamp={opp.updated_at ?? ''} />}
       {confirmDelete && (
@@ -182,24 +184,13 @@ function LeadDetail({ t, cat, opp, editable, onChanged, cityNames }: {
   onChanged: (o: ForecastOpportunity) => void; cityNames: string[]
 }) {
   const [lead, setLeadDraft] = useState<LeadDraft>(() => leadDraftOf(opp))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const dirty = JSON.stringify(lead) !== JSON.stringify(leadDraftOf(opp))
   const set = <K extends keyof LeadDraft>(k: K) => (v: LeadDraft[K]) => setLeadDraft(prev => ({ ...prev, [k]: v }))
-  async function save() {
-    setSaving(true); setError(null)
-    try { onChanged(await api.updateForecastOpportunity(opp.id, leadInput(lead))) } catch (e) { setError(errText(e)) } finally { setSaving(false) }
-  }
+  const ro = !editable || opp.status === 'retired'
+  const auto = useAutosave({ value: lead, canSave: !ro, save: async v => { onChanged(await api.updateForecastOpportunity(opp.id, leadInput(v))) } })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <OptionalLead t={t} cat={cat} d={lead} set={set} ro={!editable || opp.status === 'retired'} />
-      {editable && dirty && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : 'Save'}</button>
-          <button type="button" onClick={() => setLeadDraft(leadDraftOf(opp))} style={iconBtn(t)}>Discard</button>
-          {error && <span style={{ fontSize: 11.5, color: t.red }}>⚠ {error}</span>}
-        </div>
-      )}
+      {editable && auto.state !== 'idle' && <SaveStatus auto={auto} />}
       <RelatedIntel t={t} opp={opp} cityNames={cityNames} />
       {editable && opp.status !== 'merged' && <CloseOutBox t={t} cat={cat} opp={opp} onChanged={onChanged} />}
     </div>
@@ -281,19 +272,31 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   onSaved: (o: ForecastOpportunity) => void; onDelete: () => void
 }) {
   const [d, setD] = useState<Draft>(() => draftOf(opp))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(opp))
-  const set = <K extends keyof Draft>(k: K) => (v: Draft[K]) => setD({ ...d, [k]: v })
+  const set = <K extends keyof Draft>(k: K) => (v: Draft[K]) => setD(prev => ({ ...prev, [k]: v }))
   const isCrm = opp.source === 'crm'
   const ro = !editable || opp.status === 'retired'
 
-  async function save() {
-    setSaving(true); setError(null)
-    try { onSaved(await api.updateForecastOpportunity(opp.id, isCrm ? toEnrichmentInput(d, !opp.solution_architect) : toInput(d, opp.status === 'lost'))) }
-    catch (e) { setError(errText(e)) }
-    finally { setSaving(false) }
-  }
+  // Constant saving: a change is stored a moment after you make it (no Save button), and the
+  // weighted demand, the summary and the deal list follow. Held back only while it is incomplete.
+  const needsReason = d.override.trim() !== '' && d.reason.trim() === ''
+  const badNumber = !percentOk(d.crm_probability) || !percentOk(d.override)
+  const complete = !needsReason && !badNumber && (isCrm || d.name.trim() !== '')
+  let holdBack: string | null = null
+  if (badNumber) holdBack = 'Enter the probability as a number from 0 to 100 and it will save'
+  else if (needsReason) holdBack = 'Add a reason for the override and it will save'
+  else if (!complete) holdBack = 'Give the opportunity a name and it will save'
+  const auto = useAutosave({
+    value: d, canSave: !ro && complete,
+    save: async v => { onSaved(await api.updateForecastOpportunity(opp.id, isCrm ? toEnrichmentInput(v, !opp.solution_architect) : toInput(v, opp.status === 'lost'))) },
+  })
+  // If the record changes elsewhere (a solution edit, a verify), show it — unless you have unsaved typing.
+  const oppDraftJson = JSON.stringify(draftOf(opp))
+  useEffect(() => {
+    // Synchronising the local draft with the record when it changes elsewhere is exactly what an effect is for.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!auto.dirty) { const fresh = draftOf(opp); setD(fresh); auto.accept(fresh) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oppDraftJson])
 
   // Notes are always there; the rest of the enrichment sits behind "More fields" so the
   // form opens as a handful of boxes, not a CRM record. (A CRM deal still shows the
@@ -307,7 +310,7 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
       </Labelled>
       <Expand t={t} label="More fields" hint={isCrm ? 'probability override, include in forecast, NDA' : 'segment, vertical, status, architect, CRM ID, override, include in forecast, NDA'}
         startOpen={d.override.trim() !== ''}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, alignItems: 'start' }}>
           {!isCrm && <Text t={t} label="Segment" value={d.segment} onChange={set('segment')} ro={ro} />}
           {!isCrm && <Text t={t} label="Vertical" value={d.vertical} onChange={set('vertical')} ro={ro} />}
           {!isCrm && (
@@ -319,7 +322,10 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
           )}
           {!isCrm && <Text t={t} label="Solution architect" value={d.solution_architect} onChange={set('solution_architect')} ro={ro} placeholder="name or email" />}
           {!isCrm && <Text t={t} label="CRM opportunity ID" value={d.opportunity_id} onChange={set('opportunity_id')} ro={ro} />}
-          <Text t={t} label="Probability override %" value={d.override} onChange={set('override')} ro={ro} numeric placeholder="none — probability above used" />
+          <div style={{ gridColumn: 'span 2', minWidth: 0 }}><Labelled t={t} label="Probability override">
+            <ProbabilitySlider value={parsePercent(d.override)} allowUnset disabled={ro} unsetText="None" label="Probability override"
+              onChange={v => set('override')(v == null ? '' : String(Math.round(v * 100)))} />
+          </Labelled></div>
           {d.override.trim() !== '' && <Text t={t} label="Override reason *" value={d.reason} onChange={set('reason')} ro={ro} />}
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
@@ -350,7 +356,7 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
         <div style={panelStyle(t, t.green)}>
           <PanelHead t={t} kind="rb" note={<>Entered here, so you can edit it. When it reaches the CRM, merge it below — your solutions and notes carry over.</>} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, alignItems: 'start' }}>
               <Text t={t} label="Opportunity" value={d.name} onChange={set('name')} ro={ro} />
               <Text t={t} label="Customer" value={d.customer} onChange={set('customer')} ro={ro} />
               <Labelled t={t} label="Close quarter">
@@ -359,7 +365,10 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
                   {[...new Set([d.close_quarter, ...quarterOptions()].filter(Boolean))].map(q => <option key={q} value={q}>{q}</option>)}
                 </select>
               </Labelled>
-              <Text t={t} label="Probability %" value={d.crm_probability} onChange={set('crm_probability')} ro={ro} numeric />
+              <div style={{ gridColumn: 'span 2', minWidth: 0 }}><Labelled t={t} label="Probability">
+                <ProbabilitySlider value={parsePercent(d.crm_probability)} allowUnset disabled={ro}
+                  onChange={v => set('crm_probability')(v == null ? '' : String(Math.round(v * 100)))} />
+              </Labelled></div>
             </div>
             <ProbabilityGuidance t={t} cat={cat} leadType={d.lead.lead_type} />
             {enrichment}
@@ -367,12 +376,9 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
         </div>
       )}
       <div style={{ fontSize: 11.5, color: t.textFaint }}>{opp.pre_opportunity_id ?? opp.opportunity_id ?? ''}{opp.owner ? ` · seller ${opp.owner}` : ''}</div>
-      {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
       {editable && (
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => void save()} disabled={!dirty || saving}
-            style={{ ...iconBtn(t, dirty ? t.green : undefined), opacity: dirty ? 1 : 0.5 }}>{saving ? 'Saving…' : 'Save enrichment'}</button>
-          {dirty && <button type="button" onClick={() => setD(draftOf(opp))} style={iconBtn(t)}>Discard</button>}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <SaveStatus auto={auto} hint={holdBack} />
           {!isCrm && <button type="button" onClick={onDelete} style={{ ...iconBtn(t, t.red), marginLeft: 'auto' }}>Delete opportunity</button>}
         </div>
       )}

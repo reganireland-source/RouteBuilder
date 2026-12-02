@@ -145,7 +145,10 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
   const num = (label: string, key: 'probMin' | 'probMax') => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
-      <input value={filters[key]} inputMode="numeric" onChange={e => onChange({ [key]: e.target.value.replace(/[^0-9.]/g, '') } as Partial<DealFilters>)} placeholder="%" style={{ ...inputStyle(t), width: 70 }} />
+      <select value={filters[key]} onChange={e => onChange({ [key]: e.target.value } as Partial<DealFilters>)} style={{ ...inputStyle(t), width: 84, textTransform: 'none', fontWeight: 400 }}>
+        <option value="">Any</option>
+        {[0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map(n => <option key={n} value={String(n)}>{n}%</option>)}
+      </select>
     </label>
   )
   return (

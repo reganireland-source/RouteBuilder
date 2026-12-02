@@ -172,3 +172,26 @@ html {
     transform: none !important;
   }
 }
+
+/* ── Probability slider (RouteDemand: components/forecast/ProbabilitySlider.tsx) ─────────────
+   A native range input (so it is keyboard- and touch-accessible for free) dressed with a filled
+   track and a round thumb. The fill colour, track colour and thumb colour arrive as custom
+   properties from the component so the three themes stay in charge of the palette. */
+.rb-range {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 4px; outline: none; cursor: pointer; margin: 0;
+  background: linear-gradient(to right, var(--rb-fill, #5b9cf6) 0, var(--rb-fill, #5b9cf6) var(--rb-pct, 0%), var(--rb-track, #3a3f5c) var(--rb-pct, 0%), var(--rb-track, #3a3f5c) 100%);
+}
+.rb-range:disabled { cursor: default; opacity: 0.55; }
+.rb-range::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: transparent; }
+.rb-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
+  background: var(--rb-thumb, #fff); border: 3px solid var(--rb-fill, #5b9cf6); box-shadow: 0 1px 5px rgba(0,0,0,0.45); transition: transform 0.12s ease;
+}
+.rb-range:not(:disabled)::-webkit-slider-thumb:hover { transform: scale(1.15); }
+.rb-range:not(:disabled):active::-webkit-slider-thumb { transform: scale(1.25); }
+.rb-range::-moz-range-track { height: 8px; border-radius: 4px; background: var(--rb-track, #3a3f5c); }
+.rb-range::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--rb-fill, #5b9cf6); }
+.rb-range::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%; background: var(--rb-thumb, #fff); border: 3px solid var(--rb-fill, #5b9cf6); box-shadow: 0 1px 5px rgba(0,0,0,0.45);
+}
+@media (prefers-reduced-motion: reduce) { .rb-range::-webkit-slider-thumb { transition: none !important; } }

@@ -73,7 +73,8 @@ export function DemandApp() {
   )
 
   const onViewRoute = useCallback((route: Route, label: string) => {
-    try { sessionStorage.setItem(SHOW_ROUTE_KEY, JSON.stringify({ route, label })) } catch { /* private mode */ }
+    // `back` is where RouteBuilder's "Back to RouteDemand" returns to; the shell has already saved the page, deal and filters.
+    try { sessionStorage.setItem(SHOW_ROUTE_KEY, JSON.stringify({ route, label, back: '/demand.html' + window.location.hash })) } catch { /* private mode */ }
     window.location.href = '/'
   }, [])
 

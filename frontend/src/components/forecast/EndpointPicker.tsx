@@ -7,7 +7,7 @@
  *   City         just a city, when the customer hasn't chosen a site yet;
  *                its routes terminate at that city's cable landing station
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { CableNode, ForecastEndpoint, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
@@ -28,9 +28,13 @@ function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[
   const query = q.trim().toLowerCase()
   const has = (...parts: (string | null | undefined)[]) => !query || parts.some(p => (p ?? '').toLowerCase().includes(query))
   if (level === 'pop') {
-    return nodes.filter(n => has(n.id, n.name, n.city)).slice(0, MAX_HITS)
+    const pops: Hit[] = nodes.filter(n => has(n.id, n.name, n.city)).slice(0, MAX_HITS)
       .map(n => ({ key: n.id, label: `${n.id} · ${n.name}`, sub: [n.city, n.country].filter(Boolean).join(', '),
         value: { level: 'pop', node_id: n.id, city: n.city ?? null, country: n.country } }))
+    // A search that names a city with several PoPs also offers the city as a whole ("any of them").
+    const cities = query ? cityList(nodes).filter(c => c.city.toLowerCase().includes(query) && popCount(nodes, c) > 1).slice(0, 2) : []
+    return [...cities.map(c => ({ key: `city:${c.city}|${c.country}`, label: `${c.city} (city) — any of its ${popCount(nodes, c)} PoPs`, sub: c.country,
+      value: { level: 'city' as const, city: c.city, country: c.country } })), ...pops]
   }
   if (level === 'target_site') {
     return sites.filter(s => has(s.id, s.name, s.facility, s.city, s.operator)).slice(0, MAX_HITS)
@@ -38,8 +42,12 @@ function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[
         value: { level: 'target_site', target_site_id: s.id, city: s.city, country: s.country } }))
   }
   return cityList(nodes).filter(c => has(c.city, c.country)).slice(0, MAX_HITS)
-    .map(c => ({ key: `${c.city}|${c.country}`, label: c.city, sub: c.country,
+    .map(c => ({ key: `${c.city}|${c.country}`, label: c.city, sub: `${c.country} · ${popCount(nodes, c)} PoP${popCount(nodes, c) === 1 ? '' : 's'}`,
       value: { level: 'city', city: c.city, country: c.country } }))
+}
+
+function popCount(nodes: CableNode[], c: { city: string; country: string }): number {
+  return nodes.filter(n => n.city?.toLowerCase() === c.city.toLowerCase() && n.country === c.country).length
 }
 
 export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCreated }: {
@@ -55,6 +63,7 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
   const hits = open ? hitsFor(level, q, nodes, sites) : []
@@ -65,14 +74,14 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
     <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
-        <LevelSwitch t={t} level={level} onChange={l => { setLevel(l); setOpen(true); setCreating(false) }} />
+        <LevelSwitch t={t} level={level} onChange={l => { setLevel(l); setOpen(true); setCreating(false); inputRef.current?.focus() }} />
       </div>
       <div style={{ fontSize: 12, color: value ? t.text : t.textFaint }}>
         {endpointLabel(value, nodesById, sitesById)}
         {value && <button type="button" onClick={() => onChange(null)} style={{ marginLeft: 8, background: 'none', border: 'none', color: t.textFaint, cursor: 'pointer', fontSize: 11 }}>clear</button>}
       </div>
       <div style={{ position: 'relative' }}>
-        <input value={q} placeholder={`Search ${LEVELS.find(l => l.id === level)!.label.toLowerCase()}s…`}
+        <input ref={inputRef} value={q} placeholder={`Search ${LEVELS.find(l => l.id === level)!.label.toLowerCase()}s…`}
           onChange={e => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)} style={{ ...inputStyle(t), width: '100%' }} />
         {open && (hits.length > 0 || level === 'target_site') && (

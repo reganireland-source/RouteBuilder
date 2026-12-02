@@ -17,11 +17,14 @@ import type {
 import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { inputStyle, iconBtn } from '../fullViewChrome'
+import { ProbabilitySlider } from './ProbabilitySlider'
+import { SaveStatus, useAutosave } from './useAutosave'
 import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
 import {
   ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
   routeUsesTargetCable, solutionSize, spectrumLabel,
+  parsePercent,
 } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -115,8 +118,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
       )}
       {editing && (
         <div style={{ padding: 12, borderBottom: `1px solid ${t.border}` }}>
-          <SolutionForm ctx={ctx} initial={solution} onCancel={() => setEditing(false)}
-            onSave={async body => { await onSave(body); setEditing(false) }} />
+          <SolutionForm ctx={ctx} initial={solution} autosave onCancel={() => setEditing(false)} onSave={onSave} />
         </div>
       )}
       <div style={{ padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -199,7 +201,7 @@ function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, o
         {editable ? (
           <input aria-label="Option share %" value={draft ?? String(Math.round(share * 100))} inputMode="numeric"
             onChange={e => setDraft(e.target.value)}
-            onBlur={() => { if (draft !== null && draft !== String(Math.round(share * 100))) void setShare(Math.max(0, Math.min(100, Number(draft) || 0)) / 100) }}
+            onBlur={() => { if (draft !== null && draft !== String(Math.round(share * 100))) void setShare(parsePercent(draft) ?? 0) }}
             style={{ ...inputStyle(t), width: 52, flex: '0 0 auto', textAlign: 'right' }} />
         ) : <span style={{ fontSize: 12, color: t.text }}>{Math.round(share * 100)}</span>}
         <span style={{ fontSize: 11, color: t.textFaint }}>%{c.share_overridden ? '' : ' (even)'}</span>
@@ -217,11 +219,13 @@ function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, o
 }
 
 /** Create or edit a solution's definition. */
-export function SolutionForm({ ctx, initial, onSave, onCancel }: {
+export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false }: {
   ctx: Ctx
   initial: ForecastSolutionInput
   onSave: (body: ForecastSolutionInput) => Promise<void>
   onCancel: () => void
+  /** Editing an existing solution: every change is stored a moment after you make it (no Save button). */
+  autosave?: boolean
 }) {
   const t = useTheme()
   const [d, setD] = useState<ForecastSolutionInput>(initial)
@@ -235,6 +239,12 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
     catch (e) { setError(errText(e)) }
     finally { setSaving(false) }
   }
+  // Editing an existing solution saves itself (constant saving); adding a new one still waits for "Add".
+  const auto = useAutosave({ value: d, canSave: autosave, save: v => onSave({ ...v, name: v.name.trim() || autoName(v, ctx) }) })
+  async function done() {
+    if (autosave) await auto.saveNow()
+    onCancel()
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -242,7 +252,7 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
         <EndpointPicker label="A-end" value={d.a_end} onChange={a_end => setD({ ...d, a_end })} nodes={ctx.nodes} sites={ctx.sites} onSiteCreated={ctx.onSiteCreated} />
         <EndpointPicker label="Z-end" value={d.z_end} onChange={z_end => setD({ ...d, z_end })} nodes={ctx.nodes} sites={ctx.sites} onSiteCreated={ctx.onSiteCreated} />
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8, alignItems: 'start' }}>
         <Labelled t={t} label="Name"><input value={d.name} placeholder={autoName(d, ctx)} onChange={e => setD({ ...d, name: e.target.value })} style={inputStyle(t)} /></Labelled>
         <Labelled t={t} label="What is sold">
           <select value={d.service_type} onChange={e => setD(withServiceType(d, e.target.value as ForecastSolutionInput['service_type']))} style={inputStyle(t)}>
@@ -276,8 +286,8 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
             <option value="unknown">Not known</option><option value="lease">Lease</option><option value="iru">IRU</option>
           </select>
         </Labelled>
-        <Labelled t={t} label="Solution probability %">
-          <input type="number" min={0} max={100} value={Math.round(d.probability * 100)} onChange={e => setD({ ...d, probability: Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100 })} style={inputStyle(t)} />
+        <Labelled t={t} label="Solution probability">
+          <ProbabilitySlider value={d.probability} label="Solution probability" chips={false} onChange={v => setD({ ...d, probability: v ?? 1 })} />
         </Labelled>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
@@ -298,10 +308,17 @@ export function SolutionForm({ ctx, initial, onSave, onCancel }: {
         Protected — each option has a primary and a protect path
       </label>
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : 'Save solution'}</button>
-        <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
-      </div>
+      {autosave ? (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void done()} style={iconBtn(t, t.green)}>Done</button>
+          <SaveStatus auto={auto} />
+        </div>
+      ) : (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : 'Save solution'}</button>
+          <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
+        </div>
+      )}
     </div>
   )
 }

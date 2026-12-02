@@ -20,7 +20,7 @@ import { useTheme } from '../../theme'
 import { useNarrow } from './narrow'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
-import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
+import { ROLE_LABEL, endpointLabel, errText, parsePercent } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
@@ -95,7 +95,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     setError(null); setMsg(null)
     try {
       const saved = await api.saveForecastSettings({
-        ...s, band_firm: Number(firm) / 100, band_likely: Number(likely) / 100, horizon_quarters: Math.round(Number(horizon)) || 8,
+        ...s, band_firm: parsePercent(firm) ?? s.band_firm, band_likely: parsePercent(likely) ?? s.band_likely, horizon_quarters: Math.round(Number(horizon)) || 8,
         currency: currency.trim().toUpperCase(), stale_days: Math.max(7, Math.min(365, Math.round(Number(stale)) || 45)), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })

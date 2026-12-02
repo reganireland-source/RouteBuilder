@@ -15,8 +15,9 @@ import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { LeadBadges } from './LeadFields'
+import { ProbabilitySlider } from './ProbabilitySlider'
 import { leadLabel, typeOf } from './leadCatalogue'
-import { errText, plural } from './forecastUi'
+import { errText, parsePercent, plural } from './forecastUi'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -150,7 +151,7 @@ function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
     try {
       const o = await api.spawnFromIntel(intel.id, {
         name: name.trim(), lead_type: leadType, customer: customer.trim() || null, decision_date: date || null, date_basis: basis || null,
-        crm_probability: prob.trim() === '' ? null : Math.max(0, Math.min(100, Number(prob) || 0)) / 100,
+        crm_probability: parsePercent(prob),
       })
       onSpawned(o.id)
     } catch (e) { setError(errText(e)) } finally { setBusy(false) }
@@ -173,7 +174,7 @@ function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
             <option value="">Not stated</option>{cat?.date_basis.map(b => <option key={b.code} value={b.code}>{b.label}</option>)}
           </select>
         </Labelled>
-        <Labelled t={t} label="Probability % (yours to set)"><input value={prob} inputMode="numeric" onChange={e => setProb(e.target.value)} placeholder={ty && ty.typical_prob[1] ? `typically ${ty.typical_prob[0]}–${ty.typical_prob[1]}` : 'optional'} style={sel} /></Labelled>
+        <Labelled t={t} label="Probability (yours to set)"><ProbabilitySlider value={parsePercent(prob)} allowUnset onChange={v => setProb(v == null ? '' : String(Math.round(v * 100)))} />{ty && ty.typical_prob[1] > 0 && <span style={{ fontSize: 11, fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: t.textFaint }}>Usually {ty.typical_prob[0]}–{ty.typical_prob[1]}% for this kind of lead</span>}</Labelled>
       </div>
       {error && <div style={{ fontSize: 11.5, color: t.red }}>⚠ {error}</div>}
       <div style={{ display: 'flex', gap: 8 }}>

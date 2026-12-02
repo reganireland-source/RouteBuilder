@@ -14,7 +14,7 @@ import { useNarrow } from './narrow'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { DealPicker } from './DealPicker'
-import { errText, fmtDemand, pct } from './forecastUi'
+import { errText, fmtDemand, parsePercent, pct } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
@@ -114,7 +114,7 @@ function GroupCard({ t, g, onChanged }: { t: T; g: LinkedGroupView; onChanged: (
       const id = `${m.opportunity_id}/${s.solution_id}`
       return {
         opportunity_id: m.opportunity_id, solution_id: s.solution_id,
-        channel_share: id in draft ? Math.max(0, Math.min(100, Number(draft[id]) || 0)) / 100 : s.channel_share,
+        channel_share: id in draft ? (parsePercent(draft[id]) ?? 0) : s.channel_share,
         duplicates_solution: id in dups ? (dups[id] || null) : s.duplicates_solution,
       }
     }))

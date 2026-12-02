@@ -29,6 +29,8 @@ import { NodeFinder } from './components/NodeFinder'
 import { CityPairPanel } from './components/CityPairPanel'
 import { HealthBar } from './components/HealthBar'
 import { MobileLayout } from './components/MobileLayout'
+import { DEMAND_RETURN_KEY, ReturnToDemand, readDemandReturn } from './components/ReturnToDemand'
+import type { DemandReturn } from './components/ReturnToDemand'
 import { AssetSearch } from './components/AssetSearch'
 import { AssetFilterBar } from './components/AssetFilterBar'
 import { Tooltip } from './components/Tooltip'
@@ -1039,6 +1041,10 @@ export default function App() {
     api.getKmlPaths().then(r => setKmlPaths(r.paths)).catch(() => {})
   }, [])
 
+  // Where RouteDemand sent us from, while a circuit it handed over is being looked at.
+  const [demandReturn, setDemandReturn] = useState<DemandReturn | null>(readDemandReturn)
+  const dismissDemandReturn = () => { try { sessionStorage.removeItem(DEMAND_RETURN_KEY) } catch { /* private mode */ } setDemandReturn(null) }
+
   // RouteDemand hands over a circuit to look at (a sessionStorage note, then a jump to "/").
   // Show it exactly as if it had just been found by a search, once, then forget it.
   useEffect(() => {
@@ -1047,9 +1053,13 @@ export default function App() {
       const raw = sessionStorage.getItem('rb.showRoute')
       if (!raw) return
       sessionStorage.removeItem('rb.showRoute')
-      const { route } = JSON.parse(raw) as { route: Route; label?: string }
+      const { route, label, back } = JSON.parse(raw) as { route: Route; label?: string; back?: string }
       setResponse({ routes: [route], primary_routes: [route], diverse_routes: [], total_found: 1 })
       setSelectedRouteIds([route.id])
+      // Remember the way back (it survives a reload, and goes when you return or dismiss it).
+      const from: DemandReturn = { label: label ?? '', back: back ?? '/demand.html' }
+      sessionStorage.setItem(DEMAND_RETURN_KEY, JSON.stringify(from))
+      setDemandReturn(from)
     } catch { /* a malformed note is simply ignored */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes.length])
@@ -1594,6 +1604,7 @@ export default function App() {
   if (isMobile) {
     return (
       <ThemeContext.Provider value={theme}>
+      {demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
        <HazardProvider hazards={hazardList}>
         <MobileLayout
           nodes={nodes} segments={segments} systems={systems}
@@ -1855,6 +1866,7 @@ export default function App() {
 
   return (
     <ThemeContext.Provider value={theme}>
+      {demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
      <HazardProvider hazards={hazardList}>
       <div style={{ display: 'flex', height: '100vh', background: theme.bgBase, color: theme.text, fontFamily: "'Inter', system-ui, sans-serif", overflow: 'hidden' }}>
 

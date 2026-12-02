@@ -20,6 +20,7 @@ import type { DealRow, ForecastOpportunityInput } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { LeadBadges } from './LeadFields'
+import { ProbabilitySlider } from './ProbabilitySlider'
 import { ENRICHMENT, enrichmentColor, fmtDemand, pct, quarterOptions, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -207,17 +208,16 @@ function LevelCell({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
 
 /** The CRM deal's probability can only be overridden — with a reason. */
 function OverrideEditor({ t, d, a, onClose }: { t: T; d: DealRow; a: ListActions; onClose: () => void }) {
-  const [v, setV] = useState(String(Math.round(d.probability * 100)))
+  const [v, setV] = useState(Math.round(d.probability * 100))
   const [reason, setReason] = useState('')
-  const num = Number(v)
-  const valid = v.trim() !== '' && num >= 0 && num <= 100 && reason.trim() !== ''
+  const valid = reason.trim() !== ''
   const box: React.CSSProperties = { ...inputStyle(t), flex: '0 0 auto' }
   return (
-    <div {...still} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '6px 10px', margin: '2px 0 4px', borderRadius: 6, background: t.bgDeep, fontSize: 12, color: t.textMuted }}>
+    <div {...still} style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', margin: '2px 0 4px', borderRadius: 6, background: t.bgDeep, fontSize: 12, color: t.textMuted }}>
       <span>The CRM says <b style={{ color: t.text }}>{pct(d.crm_probability)}</b>. Override with</span>
-      <input aria-label="Override probability %" value={v} onChange={e => setV(e.target.value.replace(/\D/g, ''))} inputMode="numeric" style={{ ...box, width: 56 }} />%
+      <span style={{ flex: '1 1 240px', minWidth: 200 }}><ProbabilitySlider value={v / 100} chips={false} label="Override probability" onChange={p => setV(Math.round((p ?? 0) * 100))} /></span>
       <input aria-label="Reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="because… (required)" style={{ ...box, flex: '1 1 160px' }} />
-      <button type="button" disabled={!valid} onClick={() => { a.onEdit(d.id, { probability_override: num / 100, probability_override_reason: reason.trim() }, { probability: num / 100, probability_override: num / 100 }); onClose() }}
+      <button type="button" disabled={!valid} onClick={() => { a.onEdit(d.id, { probability_override: v / 100, probability_override_reason: reason.trim() }, { probability: v / 100, probability_override: v / 100 }); onClose() }}
         style={{ ...iconBtn(t, valid ? t.green : undefined), opacity: valid ? 1 : 0.5 }}>Save</button>
       {d.probability_override != null && (
         <button type="button" onClick={() => { a.onEdit(d.id, { probability_override: null, probability_override_reason: null }, { probability: d.crm_probability ?? d.probability, probability_override: null }); onClose() }} style={iconBtn(t)}>Use the CRM figure</button>

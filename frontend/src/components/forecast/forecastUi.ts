@@ -17,6 +17,18 @@ export function fmtGbps(gbps: number): string {
   return `${Math.round(gbps * 10) / 10} G`
 }
 
+/** A percentage as a person types it — "50", "50%", " 7.5 % ", "12,5" — as a fraction 0–1 (clamped), or null
+ *  when it is empty or not a number. (Reading "50%" as not-a-number and storing 0 silently was a real bug.) */
+export function parsePercent(v: string): number | null {
+  const s = v.replace(/[%\s]/g, '').replace(',', '.')
+  if (s === '') return null
+  const n = Number(s)
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) / 100 : null
+}
+
+/** Is what was typed an acceptable percentage — or left empty? */
+export const percentOk = (v: string): boolean => v.trim() === '' || parsePercent(v) !== null
+
 export function pct(p: number | null | undefined): string {
   return p == null ? '—' : `${Math.round(p * 100)}%`
 }
