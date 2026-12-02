@@ -14,7 +14,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.5 |
+| Version | 0.6 |
 | Status | **Phases 1–4 built** in the POC, now scaled to ~3,000 opportunities (§24); money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
@@ -41,6 +41,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.6 | 2026-12-02 | Global enrichment pipeline view (new §26, BR-33): how many deals are complete and how many are not, by level, by demand, and broken down by segment / vertical / close quarter / stage / source / seller / architect. |
 | 0.5 | 2026-12-02 | Architect enrichment work queue (new §25, BR-30–BR-32); wizard no longer proposes the same corridor twice when it is named in both the deal name and description. |
 | 0.4 | 2026-12-02 | Scale: server-side search, filters, facets and paging for thousands of opportunities; Customer Segment and Vertical from the CRM; slicing analytics; people groupings; bulk writes; explicit CRM-owned vs RouteBuilder-owned fields enforced by the server; 3,000-deal simulation. New §24; BR-26–BR-29. |
 | 0.3 | 2026-12-02 | Phases 2–4 built, plus lit / dark fibre / spectrum units, design capacity per FP, customer target / win price and price curves, enrichment levels (unenriched, auto low, auto high, verified), the commit-status CRM field, simulated demand data. New §18–§23; BR-18–BR-25. Supersedes the provisional CRM file (§11) and the 'unenriched deals count at city-pair level' rule BR-16. |
@@ -925,3 +926,28 @@ bulk verify skipping what cannot be confirmed, assigning an architect, workload 
 
 ### 25.7 Limitations
 Priority is a transparent heuristic, not a forecast of effort; a deal's reasons come from the stored automatic reading, so a deal never read (unenriched) can only say so. A verified deal is not re-queued when a later CRM import changes its text (a "re-check" signal is a possible next step).
+
+---
+
+## 26. Global enrichment pipeline view [Built]
+
+"How far through enrichment are we, and where is the gap?" — for every **open deal in the forecast**. Code: `backend/app/api/forecast_pipeline.py`; UI `frontend/src/components/forecast/PipelineTab.tsx` (tab **Enrichment pipeline**), with the shared `SliceBar` and `useFetch`.
+
+### 26.1 What it shows (BR-33)
+**Complete = verified** (§18.1); **not complete** = everything else, split into *ready to verify* (`auto_high`), *needs completing* (`auto_low`) and *not started* (`unenriched`). The view has:
+1. **Headline cards** — open deals, complete (count and %), not complete (with the three-way split and a "Show these deals" link), and **demand waiting on verification** against demand counted now, plus how many incomplete deals close this quarter or next.
+2. **The pipeline bar** — the four levels side by side (verified first), each a button that opens exactly those deals in the Deals tab.
+3. **Breakdown** — the same bar per group, with deals, % verified, **not complete**, waiting demand and closing-soon, for any of: customer segment, vertical, close quarter, CRM stage, source (CRM / pre-opportunity), seller, solution architect. Sortable; **click a row to see that group's incomplete deals** in the Deals tab.
+4. **Deals verified each week** (last 12 weeks, from each deal's latest verification date) and the **biggest incomplete deals** with their reasons (same ordering as the architect queue, §25.2).
+
+### 26.2 Slicing and who sees what
+Takes the same deal filters as `/deals` and the analytics (§24.4), so any view can be limited to, say, "Enterprise · BFSI · closing this quarter". Counts cover every deal regardless of whose it is (aggregates, §3);
+**breakdown by seller or architect, and slicing by seller / architect / stage / text, are Forecasting / InfraDev only (403 otherwise)**. A deal under NDA is counted, falls in an "NDA deals" bucket for any restricted breakdown unless the viewer is InfraDev NDA, and shows only as "NDA deal" with no reasons in the biggest-deals list.
+Ownership is stated on the screen: enrichment level is RouteBuilder's (kept permanently); segment, vertical, stage and seller are read-only CRM values replaced weekly (§24.1).
+
+### 26.3 API
+`GET /forecast/pipeline?group_by=segment|vertical|close|stage|source|owner|architect&weeks=12` + deal filters → `{totals{deals, by_level, verified_share, not_complete, waiting_gbps/fp, counted_gbps/fp, urgent_incomplete}, groups[{key, label, value, deals, by_level, verified_share, not_complete, waiting_*, urgent_incomplete, earliest_close}], weekly[{week, verified}], top_incomplete[…], as_of}`. `value` is the filter value for click-through (`null` for blank or NDA buckets, which cannot be clicked through).
+
+### 26.4 Tests and limits
+`backend/tests/test_forecast_pipeline.py`: totals by level, verifying moves deals to complete and into the weekly trend, breakdowns and biggest-incomplete ordering, slicing equals the deal list, people breakdowns / NDA / permissions, 3,000 deals across 50 architects in well under 4 s.
+Limits: the weekly trend counts deals *currently* verified by their latest verification date (it does not reconstruct history of deals since closed or removed); the pipeline is a current snapshot, not a stored history of past weeks' completeness (snapshotting it each import is a possible next step).

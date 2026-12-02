@@ -100,7 +100,7 @@ export function Legend({ t, items }: { t: T; items: { key: string; label: string
 
 // ── Stacked bars over quarters ───────────────────────────────────────────────
 
-export function StackedBars({ title, quarters, series, format, line, selected, onSelect, height = 220, unitLabel }: {
+export function StackedBars({ title, quarters, series, format, line, selected, onSelect, height = 220, unitLabel, xLabel }: {
   title: string
   quarters: string[]
   series: Series[]
@@ -111,6 +111,8 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
   onSelect?: (index: number) => void
   height?: number
   unitLabel?: string
+  /** How an x value is written on the axis; default is a quarter ("Q3 '27"). */
+  xLabel?: (x: string) => string
 }) {
   const t = useTheme()
   const [ref, width] = useWidth()
@@ -175,7 +177,7 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
                   acc += v
                   return <rect key={s.key} x={cx - barW / 2} y={y1} width={barW} height={Math.max(0, y0 - y1)} fill={s.color} stroke={surface} strokeWidth={1} />
                 })}
-                {i % stride === 0 && <text x={cx} y={height - 8} fontSize={10} textAnchor="middle" fill={selected === i ? t.text : t.textFaint} fontWeight={selected === i ? 700 : 400}>{shortQuarter(q)}</text>}
+                {i % stride === 0 && <text x={cx} y={height - 8} fontSize={10} textAnchor="middle" fill={selected === i ? t.text : t.textFaint} fontWeight={selected === i ? 700 : 400}>{(xLabel ?? shortQuarter)(q)}</text>}
                 {selected === i && <rect x={cx - barW / 2 - 2} y={m.t} width={barW + 4} height={ih} fill="none" stroke={t.text} strokeWidth={1.5} strokeDasharray="3 3" rx={2} />}
                 <rect x={cx - band / 2} y={m.t} width={band} height={ih + m.b} fill="transparent" style={{ cursor: onSelect ? 'pointer' : 'default' }}
                   onMouseEnter={() => setHover(i)} onClick={() => onSelect?.(i)} />

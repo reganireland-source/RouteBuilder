@@ -31,8 +31,9 @@ import {
   BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
 } from './charts'
 import type { Series } from './charts'
-import { EMPTY_FILTERS, UNIT_LABEL, dealQuery, errText, filtersActive, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
-import { FilterBar } from './FilterBar'
+import { EMPTY_FILTERS, UNIT_LABEL, dealQuery, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import { SliceBar } from './SliceBar'
+import { useFetch } from './useFetch'
 import type { UnitMode } from './forecastUi'
 
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
@@ -144,30 +145,6 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
 
 // ── Banner and toolbar ───────────────────────────────────────────────────────
 
-/** Which deals the charts cover. The same filters as the Deals list, so a
- *  slice here is exactly a list you can open. Segment, vertical, seller and
- *  stage come from the CRM; enrichment level is RouteBuilder's own. */
-function SliceBar({ t, slice, onChange, people, onShow }: {
-  t: T; slice: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean; onShow: () => void
-}) {
-  const key = JSON.stringify(slice)
-  const { data } = useFetch(() => api.searchDeals(dealQuery({ ...slice, scope: 'all' }, { limit: 1, facets: true })), [key])
-  const active = filtersActive(slice)
-  return (
-    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, padding: '8px 10px', background: t.bgCard, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 11, fontWeight: 800, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Slice</span>
-        <span style={{ fontSize: 12, color: t.textMuted }}>
-          {active ? <><b style={{ color: t.text }}>{(data?.total ?? 0).toLocaleString()}</b> deals in this slice</> : 'All deals — pick a segment, vertical, seller… to slice the charts'}
-        </span>
-        <span style={{ fontSize: 11, color: t.textFaint }}>Segment, vertical, seller and stage are read-only CRM values; enrichment level is RouteBuilder's own.</span>
-        {active && <button type="button" onClick={onShow} style={{ ...iconBtn(t, t.blue), marginLeft: 'auto', padding: '3px 10px' }}>Show these deals</button>}
-      </div>
-      <FilterBar filters={slice} onChange={onChange} facets={data?.facets ?? null} blank={data?.facet_blank ?? null} people={people} />
-    </div>
-  )
-}
-
 function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
   if (!c || c.deals === 0) return null
   const notCounted = c.levels.unenriched.deals + c.levels.auto_low.deals
@@ -218,23 +195,6 @@ function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
 
 function Message({ t, children, tone }: { t: T; children: React.ReactNode; tone?: string }) {
   return <div style={{ fontSize: 12.5, color: tone ?? t.textFaint, padding: '14px 4px' }}>{children}</div>
-}
-
-/** Fetch whenever `deps` change. Results are tagged with the deps they were
- *  fetched for, so a slow earlier response never shows under newer filters;
- *  `loading` is simply "the latest result is for other deps". */
-function useFetch<V>(load: (() => Promise<V>) | null, deps: unknown[]): { data: V | null; error: string | null; loading: boolean } {
-  const key = JSON.stringify(deps)
-  const [res, setRes] = useState<{ key: string; data: V | null; error: string | null }>({ key: '', data: null, error: null })
-  useEffect(() => {
-    if (!load) return
-    let alive = true
-    load().then(data => { if (alive) setRes({ key, data, error: null }) })
-      .catch(e => { if (alive) setRes({ key, data: null, error: errText(e) }) })
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
-  return { data: res.data, error: res.key === key ? res.error : null, loading: !!load && res.key !== key }
 }
 
 // ── Demand ───────────────────────────────────────────────────────────────────

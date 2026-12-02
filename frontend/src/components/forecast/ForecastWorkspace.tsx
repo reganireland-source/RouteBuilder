@@ -37,12 +37,13 @@ import { ROLE_LABEL, errText } from './forecastUi'
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })))
 const QueueTab = lazy(() => import('./QueueTab').then(m => ({ default: m.QueueTab })))
+const PipelineTab = lazy(() => import('./PipelineTab').then(m => ({ default: m.PipelineTab })))
 const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-type Tab = 'deals' | 'queue' | 'analytics' | 'linked' | 'sites' | 'import' | 'settings'
+type Tab = 'deals' | 'queue' | 'pipeline' | 'analytics' | 'linked' | 'sites' | 'import' | 'settings'
 const NAME_KEY = 'rb.forecastUser'
 const Z = 10500
 
@@ -102,6 +103,7 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
   const tabs: { id: Tab; label: string; show: boolean }[] = [
     { id: 'deals', label: 'Deals', show: true },
     { id: 'queue', label: queueCount ? `Enrichment queue (${queueCount})` : 'Enrichment queue', show: true },
+    { id: 'pipeline', label: 'Enrichment pipeline', show: true },
     { id: 'analytics', label: 'Analytics', show: true },
     { id: 'linked', label: 'Linked deals', show: seesAll },
     { id: 'sites', label: `Target Sites (${sites.filter(s => !s.promoted_to_node_id).length})`, show: true },
@@ -139,6 +141,10 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
           {viewer && tab === 'deals' && <DealsTab key={identityKey} viewer={viewer} ctx={ctx} focus={focusDeal} initialFilters={dealFilters} />}
           {viewer && tab === 'queue' && (
             <QueueTab key={identityKey} viewer={viewer} ctx={ctx} onCount={setQueueCount}
+              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
+          )}
+          {viewer && tab === 'pipeline' && (
+            <PipelineTab key={identityKey} viewer={viewer} onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }}
               onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
           )}
           {viewer && tab === 'analytics' && (

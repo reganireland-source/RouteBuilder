@@ -1763,3 +1763,35 @@ export interface WorkloadResult {
 }
 
 export interface BulkVerifyResult { verified: string[]; skipped: { id: string; reason: string }[] }
+
+// ── Global enrichment pipeline view (spec §26) ──
+
+export type PipelineGroupBy = 'segment' | 'vertical' | 'close' | 'stage' | 'source' | 'owner' | 'architect'
+export type LevelCounts = Record<EnrichmentLevel, number>
+
+export interface PipelineGroup {
+  key: string
+  label: string
+  /** The value to filter the Deals list by; null when it cannot be (blank, NDA bucket). */
+  value: string | null
+  deals: number
+  by_level: LevelCounts
+  verified_share: number | null
+  not_complete: number
+  waiting_gbps: number
+  waiting_fp: number
+  urgent_incomplete: number
+  earliest_close: string | null
+}
+
+export interface PipelineResult {
+  group_by: PipelineGroupBy
+  totals: {
+    deals: number; by_level: LevelCounts; verified_share: number | null; not_complete: number
+    waiting_gbps: number; waiting_fp: number; counted_gbps: number; counted_fp: number; urgent_incomplete: number
+  }
+  groups: PipelineGroup[]
+  weekly: { week: string; verified: number }[]
+  top_incomplete: (DealRow & { priority: number; state: QueueState; reasons: string[] })[]
+  as_of: string
+}
