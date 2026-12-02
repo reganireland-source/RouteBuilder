@@ -36,7 +36,8 @@ _NDA_OPPORTUNITY_FIELDS = (
     "crm_fields", "crm_lines", "merged_into", "linked_group_id",
 )
 # Commercial detail stripped from each solution of a redacted NDA deal.
-_NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price")
+_NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price",
+                        "auto_source", "verified_by")
 
 
 # ── Migration (ALG-10) ───────────────────────────────────────────────────────
@@ -148,7 +149,24 @@ def summary(project: Project) -> dict:
     return out
 
 
+ENRICHMENT_LEVELS = ("unenriched", "auto_low", "auto_high", "verified")
+COUNTED_ENRICHMENT = ("verified", "auto_high")
+
+
 def enrichment_status(project: Project) -> str:
+    """The opportunity's weakest enrichment level (spec §4a):
+    unenriched (no solutions) < auto_low < auto_high < verified."""
+    if not project.solutions:
+        return "unenriched"
+    levels = {s.enrichment for s in project.solutions}
+    for level in ("auto_low", "auto_high"):
+        if level in levels:
+            return level
+    return "verified"
+
+
+def routing_status(project: Project) -> str:
+    """How many solutions have circuit options: none / partial / complete."""
     if not project.solutions:
         return "none"
     with_options = sum(1 for s in project.solutions if options_of(project, s.solution_id))
@@ -233,6 +251,7 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
         } for sid, v in full["solutions"].items()},
     }
     doc["enrichment_status"] = enrichment_status(project)
+    doc["routing_status"] = routing_status(project)
     doc["can_edit"] = False
     return doc
 
@@ -246,6 +265,7 @@ def present(project: Project, viewer: Viewer, nodes: dict, sites: dict) -> Optio
     doc = project.model_dump()
     doc["summary"] = summary(project)
     doc["enrichment_status"] = enrichment_status(project)
+    doc["routing_status"] = routing_status(project)
     doc["can_edit"] = can_edit(project, viewer)
     doc["redacted"] = False
     return doc

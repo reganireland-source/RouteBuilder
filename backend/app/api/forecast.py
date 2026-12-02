@@ -281,7 +281,9 @@ def add_solution(project_id: str, body: SolutionIn, request: Request):
     p = _editable(project_id, viewer)
     _check_endpoints(body)
     try:
-        sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", **body.model_dump())
+        # A person entered it, so it is verified (spec §4a).
+        sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", enrichment="verified",
+                               verified_by=viewer.user, verified_at=_now(), **body.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     saved = _save(p.model_copy(update={"solutions": [*p.solutions, sol]}))
@@ -308,6 +310,35 @@ def update_solution(project_id: str, sid: str, body: SolutionIn, request: Reques
                                                  for f in ("probability", "channel_share", "protected", "quantity",
                                                            "bandwidth_gbps", "service_type", "spectrum_fraction",
                                                            "target_price", "win_price")])
+    return _out(saved, viewer)
+
+
+class VerifyIn(BaseModel):
+    solution_ids: list[str] = []      # empty = every solution of the deal
+
+
+@router.post("/opportunities/{project_id}/verify")
+def verify_solutions(project_id: str, body: VerifyIn, request: Request):
+    """The architect confirms automatic readings (auto_high / auto_low) as
+    right: they become verified and count from now on (spec §4a)."""
+    viewer = viewer_from_request(request)
+    p = _editable(project_id, viewer)
+    wanted = set(body.solution_ids) or {s.solution_id for s in p.solutions}
+    unknown = wanted - {s.solution_id for s in p.solutions}
+    if unknown:
+        raise HTTPException(status_code=404, detail="Solution not found")
+    changes, sols = [], []
+    for s in p.solutions:
+        if s.solution_id in wanted and s.enrichment != "verified":
+            if s.service_type == "lit" and not s.bandwidth_gbps:
+                raise HTTPException(status_code=422, detail=f"Set the bandwidth of '{s.name}' before verifying it.")
+            if s.a_end is None or s.z_end is None:
+                raise HTTPException(status_code=422, detail=f"Set both end points of '{s.name}' before verifying it.")
+            changes.append((s.solution_id, s.enrichment))
+            s = s.model_copy(update={"enrichment": "verified", "verified_by": viewer.user, "verified_at": _now()})
+        sols.append(s)
+    saved = _save(p.model_copy(update={"solutions": sols}))
+    _audit(viewer, "solution", p.id, [(f"{sid}.enrichment", before, "verified") for sid, before in changes])
     return _out(saved, viewer)
 
 

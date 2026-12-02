@@ -27,12 +27,12 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..data_loader import (
-    load_forecast_docs, load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
+    load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import crm_import, demand, logic, wizard
+from ..forecast import demand, logic
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
-from ..models import AliasRule, ForecastSolution, Ownership
+from ..models import Ownership
 from .forecast import _audit
 from .forecast_crm import get_settings
 
@@ -73,37 +73,12 @@ class Filters:
     def services(self, net: demand.Network, *, assume: bool = True) -> list[demand.Service]:
         svcs = demand.services(load_projects(), net, get_settings(), include_won=self.include_won,
                                assume_sites=self.assume_sites if assume else (),
-                               assume_cables=self.assume_cables if assume else (),
-                               provisional=_provisional(net))
+                               assume_cables=self.assume_cables if assume else ())
         return [s for s in svcs
                 if (not self.service_types or s.sol.service_type in self.service_types)
                 and (not self.commercial or s.sol.commercial in self.commercial)
                 and (not self.sources or s.opp.source in self.sources)
                 and s.band in self.bands]
-
-
-def _provisional(net: demand.Network):
-    """Solutions the Enrichment Wizard reads from an unenriched deal's CRM
-    text, used only where both end points are recognised (BR-16)."""
-    gaz = wizard.Gazetteer(list(net.nodes.values()), list(net.sites.values()), list(net.systems.values()),
-                           load_forecast_docs("forecast_alias_rules", AliasRule))
-
-    def guess(p) -> list[ForecastSolution]:
-        out = []
-        for i, prop in enumerate(wizard.propose(p, gaz, crm_import.parse_quarter)):
-            if not (prop["a_end"]["endpoint"] and prop["z_end"]["endpoint"]):
-                continue
-            try:
-                out.append(ForecastSolution(
-                    solution_id=f"prov-{i}", name=prop["name"], a_end=prop["a_end"]["endpoint"],
-                    z_end=prop["z_end"]["endpoint"], service_type=prop["service_type"],
-                    bandwidth_gbps=prop["bandwidth_gbps"], spectrum_fraction=prop["spectrum_fraction"],
-                    quantity=prop["quantity"], protected=prop["protected"], commercial=prop["commercial"],
-                    rfs_quarter=prop["rfs_quarter"]))
-            except ValueError:
-                continue
-        return out
-    return guess
 
 
 def _filters(request: Request, include_won: bool = False, service_type: Optional[str] = None,
@@ -170,6 +145,7 @@ def demand_view(request: Request, group_by: Grouping = "system", start: Optional
         "groups": [_public_group(g, net, group_by) for g in ranked[:limit]],
         "group_count": len(ranked), "overall": overall,
         "deals": len({s.opp.id for s in svcs}),
+        "coverage": demand.coverage(load_projects(), include_won=f.include_won),
     }
 
 

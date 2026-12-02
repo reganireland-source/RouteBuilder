@@ -864,6 +864,14 @@ class ForecastSolution(BaseModel):
     # Phase 4: an indirect solution that is the same need as a direct
     # solution elsewhere — "<opportunity id>/<solution id>" (ALG-04).
     duplicates_solution: Optional[str] = None
+    # Enrichment level (spec §4a, BR-18/19): entered or confirmed by a person
+    # = verified; read automatically from CRM text = auto_high / auto_low by
+    # how sure the reading was. Only verified and auto_high count.
+    enrichment: Literal["verified", "auto_high", "auto_low"] = "verified"
+    auto_confidence: dict[str, str] = {}
+    auto_source: Optional[str] = None
+    verified_by: Optional[str] = None
+    verified_at: Optional[str] = None
 
     _q = field_validator("rfs_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 
@@ -930,6 +938,9 @@ class ForecastSettings(BaseModel):
     band_likely: float = Field(default=0.40, ge=0, lt=1)
     horizon_quarters: int = Field(default=8, ge=1, le=40)
     currency: str = Field(default="USD", min_length=3, max_length=3)
+    # Auto-enrichment also runs route search for high-confidence readings, so
+    # they count on segments and systems, not just city pairs.
+    auto_enrich_routes: bool = True
     crm_columns: dict[str, list[str]] = {}
     won_stages: list[str] = ["closed won", "won"]
     lost_stages: list[str] = ["closed lost", "lost", "closed - lost", "dead", "no bid"]
@@ -974,6 +985,7 @@ class CrmImportBatch(BaseModel):
     absent: list[str] = []
     reappeared: list[str] = []
     merged: list[str] = []
+    auto_enriched: dict[str, int] = {}
     errors: list[str] = []
 
 

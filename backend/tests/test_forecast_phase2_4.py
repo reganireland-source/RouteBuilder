@@ -121,18 +121,22 @@ def test_t2_1_reimport_never_changes_enrichment(client):
     _import(client, ROWS)
     deal = _crm_deal(client, "006A")
     assert deal["crm_commit_status"] == "Best Case" and deal["owner"] == "sam sales"
-    sid, _ = _solution(client, INFRADEV, deal["id"])
+    assert deal["enrichment_status"] == "auto_high"                  # read automatically on import
+    sid, enriched = _solution(client, INFRADEV, deal["id"])           # a person adds one → verified exists
+    before = [s["solution_id"] for s in enriched["solutions"]]
     r = client.put(f"/api/forecast/opportunities/{deal['id']}", headers=INFRADEV,
                    json={"probability_override": 0.3, "probability_override_reason": "RFP is wide", "notes": "intel"})
     assert r.status_code == 200, r.text
     changed = [dict(r) for r in ROWS]
     changed[0]["Probability (%)"] = "70"
+    changed[0]["Description"] = "Singapore to Tokyo 400G"            # new text must not re-read a verified deal
     out = _import(client, changed)
     assert out["changed"] == ["006A"]
     after = _crm_deal(client, "006A")
     assert after["crm_probability"] == pytest.approx(0.7)
     assert after["probability_override"] == pytest.approx(0.3) and after["notes"] == "intel"
-    assert [s["solution_id"] for s in after["solutions"]] == [sid]
+    assert [s["solution_id"] for s in after["solutions"]] == before and sid in before
+    assert out["auto_enriched"]["kept_verified"] == 1
 
 
 def test_t2_2_missing_opportunity_goes_absent_and_returns(client):
@@ -186,7 +190,8 @@ def test_wizard_apply_creates_solutions_with_route_options(client):
     r = client.post(f"/api/forecast/wizard/{a['id']}/apply", headers=INFRADEV, json=body)
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["enrichment_status"] == "complete"
+    assert out["enrichment_status"] == "verified" and out["routing_status"] == "complete"
+    assert len(out["solutions"]) == 1                                 # replaced the automatic reading
     assert all(c["protect_route_snapshot"] for c in out["circuits"])
 
 
@@ -436,3 +441,60 @@ def test_linked_groups_need_forecasting(client):
         "name": "x", "members": [{"opportunity_id": a["id"], "role": "direct"},
                                  {"opportunity_id": b["id"], "role": "indirect"}]})
     assert r.status_code == 403
+
+
+# ── Enrichment levels (spec §4a) ────────────────────────────────────────────
+
+LOW_ROW = {"Opportunity ID": "006C", "Opportunity Name": "Vague RFP", "Account Name": "Corp C",
+           "Opportunity Owner": "sam sales", "Stage": "Prospecting", "Probability (%)": "20",
+           "Close Date": "2027-03-01", "Forecast Category": "Pipeline",
+           "Description": "Singapore to Hong Kong capacity", "Bandwidth": "", "A-End": "", "Z-End": ""}
+
+
+def test_only_verified_and_high_confidence_demand_counts(client):
+    out = _import(client, [ROWS[0], LOW_ROW])
+    assert out["auto_enriched"]["auto_high"] == 1 and out["auto_enriched"]["auto_low"] == 1
+    low = _crm_deal(client, "006C")
+    assert low["enrichment_status"] == "auto_low"                     # no size stated → low confidence
+    q = "from=2027-Q1&to=2027-Q2"
+    view = client.get(f"/api/forecast/demand?group_by=city_pair&{q}", headers=INFRADEV).json()
+    assert view["deals"] == 1                                         # only the high-confidence deal
+    cov = view["coverage"]
+    assert cov["levels"]["auto_low"]["deals"] == 1 and cov["levels"]["auto_high"]["deals"] == 1
+    assert cov["verified_share"] == 0
+
+    # the architect completes and verifies the low reading
+    sol = low["solutions"][0]
+    body = {k: sol[k] for k in ("name", "a_end", "z_end", "service_type", "quantity", "protected", "commercial",
+                                "rfs_quarter", "probability")}
+    r = client.put(f"/api/forecast/opportunities/{low['id']}/solutions/{sol['solution_id']}", headers=INFRADEV,
+                   json={**body, "bandwidth_gbps": 10})
+    assert r.status_code == 200 and r.json()["enrichment_status"] == "auto_low"   # editing alone is not verifying
+    r = client.post(f"/api/forecast/opportunities/{low['id']}/verify", headers=INFRADEV, json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["enrichment_status"] == "verified"
+    view = client.get(f"/api/forecast/demand?group_by=city_pair&{q}", headers=INFRADEV).json()
+    assert view["deals"] == 2 and view["coverage"]["levels"]["verified"]["deals"] == 1
+
+
+def test_unenriched_deals_do_not_count(client):
+    _import(client, [dict(LOW_ROW, **{"Opportunity ID": "006D", "Description": "network refresh"})])
+    d = _crm_deal(client, "006D")
+    assert d["enrichment_status"] == "unenriched"
+    view = client.get("/api/forecast/demand?group_by=city_pair&from=2027-Q1&to=2027-Q2", headers=INFRADEV).json()
+    assert view["deals"] == 0 and view["coverage"]["levels"]["unenriched"]["deals"] == 1
+
+
+def test_auto_enrich_on_request_respects_verified(client):
+    _import(client, [LOW_ROW])
+    low = _crm_deal(client, "006C")
+    r = client.post(f"/api/forecast/opportunities/{low['id']}/verify", headers=INFRADEV, json={})
+    assert r.status_code == 422 and "bandwidth" in r.json()["detail"]     # incomplete readings cannot be verified
+    tally = client.post("/api/forecast/auto-enrich", headers=INFRADEV, json={}).json()
+    assert tally == {"auto_high": 0, "auto_low": 1, "unenriched": 0, "kept_verified": 0}
+    low = _crm_deal(client, "006C")
+    sid, _ = _solution(client, INFRADEV, low["id"], a_end=SG, z_end=HK)  # a person adds a verified solution
+    r = client.post(f"/api/forecast/opportunities/{low['id']}/auto-enrich", headers=INFRADEV)
+    assert r.status_code == 409                                         # never overwrite a verified deal
+    tally = client.post("/api/forecast/auto-enrich", headers=INFRADEV, json={}).json()
+    assert tally["kept_verified"] == 1

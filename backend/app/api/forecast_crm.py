@@ -11,7 +11,9 @@
 #   GET  /forecast/import/history
 #   POST /forecast/opportunities/{id}/merge    pre-opportunity → its CRM opportunity (BR-17)
 #   POST /forecast/wizard/{id}                 proposals (ALG-09) with route options
-#   POST /forecast/wizard/{id}/apply           create the confirmed proposals
+#   POST /forecast/wizard/{id}/apply           create the confirmed proposals (verified)
+#   POST /forecast/opportunities/{id}/auto-enrich   re-read one deal automatically
+#   POST /forecast/auto-enrich                 re-read every deal nobody has verified
 #   GET/POST /forecast/alias-rules · DELETE /forecast/alias-rules/{rid}
 #
 # Import and merge rules: spec BR-01, BR-02, BR-03, BR-17 and §11.
@@ -27,11 +29,10 @@ from ..data_loader import (
     delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_forecast_doc, upsert_project,
 )
-from ..forecast import crm_import, logic, wizard
+from ..forecast import auto_enrich, crm_import, logic, wizard
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import (
-    AliasRule, CrmImportBatch, DiversityType, ForecastEndpoint, ForecastSettings, ForecastSolution,
-    Project, ProjectCircuit, RouteRequest,
+    AliasRule, CrmImportBatch, ForecastEndpoint, ForecastSettings, ForecastSolution, Project, ProjectCircuit,
 )
 from .forecast import SolutionIn, _audit, _check_endpoints, _editable, _now, _out, _save, _today
 
@@ -148,6 +149,18 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
     rows, _, _, incoming, errors, plan, projects = _plan_for(filename, content)
     today = _today()
     by_id = {p.id: p for p in projects}
+    enricher = _enricher()
+    tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
+
+    def enrich(p: Project) -> Project:
+        """BR-19: auto-enrich new and changed CRM deals nobody has verified."""
+        out = enricher(p)
+        if out is None:
+            tally["kept_verified"] += 1
+            return p
+        tally[logic.enrichment_status(out)] += 1
+        return out
+
     batch = CrmImportBatch(id=uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
                            filename=filename, row_count=len(rows), opportunities=len(incoming), errors=errors)
     for inc in plan.new:
@@ -167,11 +180,14 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
                 upsert_project(merged_pre)
                 batch.merged.append(f"{pre.pre_opportunity_id} → {inc.crm_id}")
                 _audit(viewer, "opportunity", pre.id, [("merged_into", None, p.id)])
+        p = enrich(p)
         upsert_project(p)
         batch.added.append(inc.crm_id)
         _audit(viewer, "opportunity", p.id, [("imported", None, inc.crm_id)])
     for p, inc, diffs in plan.changed:
         new = crm_import.apply_incoming(p, inc, today)
+        if any(d["field"] in ("crm_lines", "name", "description") for d in diffs):
+            new = enrich(logic.normalise(new))
         upsert_project(new)
         batch.changed.append(inc.crm_id)
         _audit(viewer, "opportunity", p.id, [(d["field"], d["before"], d["after"]) for d in diffs
@@ -179,7 +195,7 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
     for p, inc in plan.unchanged:
         upsert_project(p.model_copy(update={"crm_last_seen": today}))
     for p, inc in plan.reappeared:
-        new = crm_import.apply_incoming(p, inc, today)
+        new = enrich(logic.normalise(crm_import.apply_incoming(p, inc, today)))
         upsert_project(new)
         batch.reappeared.append(inc.crm_id)
         _audit(viewer, "opportunity", p.id, [("status", "absent", new.status)])
@@ -187,6 +203,7 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
         upsert_project(p.model_copy(update={"status": "absent", "updated_at": today}))
         batch.absent.append(p.opportunity_id or p.id)
         _audit(viewer, "opportunity", p.id, [("status", p.status, "absent")])
+    batch.auto_enriched = tally
     upsert_forecast_doc("forecast_imports", batch)
     return batch.model_dump()
 
@@ -229,42 +246,16 @@ def _gazetteer() -> wizard.Gazetteer:
                             load_forecast_docs("forecast_alias_rules", AliasRule))
 
 
-def _route_options(prop: dict, nodes: list, sites: dict, connected: set, limit: int = 3) -> list[dict]:
-    from .routes import search_routes
-    a = prop["a_end"]["endpoint"]
-    z = prop["z_end"]["endpoint"]
-    if not a or not z:
-        return []
-    starts = wizard.candidate_nodes(ForecastEndpoint(**a), nodes, sites, connected)
-    ends = wizard.candidate_nodes(ForecastEndpoint(**z), nodes, sites, connected)
-    if not starts or not ends or starts[0].id == ends[0].id:
-        return []
-    systems = {s.id: s.name for s in load_systems()}
-    protected = prop["protected"]
+def _finder() -> auto_enrich.RouteFinder:
+    return auto_enrich.RouteFinder(load_nodes(), {s.id: s for s in load_target_sites()}, load_segments(), load_systems())
 
-    def run(hint: list[str]) -> list[dict]:
-        req = RouteRequest(start_node_id=starts[0].id, end_node_id=ends[0].id, must_include_systems=hint,
-                           diversity=DiversityType.full if protected else DiversityType.none)
-        try:
-            res = search_routes(req)
-        except HTTPException:
-            return []
-        pairs = (list(zip(res.primary_routes, res.diverse_routes)) if protected
-                 else [(r, None) for r in res.routes])
-        out = []
-        for prim, prot in pairs[:limit]:
-            names = list(dict.fromkeys(systems.get(s.system_id, s.system_id) for s in prim.segments))
-            label = " → ".join(names)
-            if prot is not None:
-                label += " / protect " + " → ".join(dict.fromkeys(systems.get(s.system_id, s.system_id) for s in prot.segments))
-            out.append({"label": label, "search_label": f"{starts[0].id} → {ends[0].id}",
-                        "route_snapshot": prim.model_dump(mode="json"),
-                        "protect_route_snapshot": prot.model_dump(mode="json") if prot is not None else None,
-                        "length_km": round(prim.total_length_km)})
-        return out
 
-    found = run(prop.get("systems_hint") or []) if prop.get("systems_hint") else []
-    return found or run([])
+def _enricher():
+    """project → auto-enriched project, or None if an architect owns it."""
+    gaz = _gazetteer()
+    finder = _finder() if get_settings().auto_enrich_routes else None
+    today = _today()
+    return lambda p: auto_enrich.auto_enrich(p, gaz, finder, today)
 
 
 @router.post("/wizard/{project_id}")
@@ -272,12 +263,12 @@ def wizard_proposals(project_id: str, request: Request, with_routes: bool = True
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     props = wizard.propose(p, _gazetteer(), crm_import.parse_quarter)
+    for prop in props:
+        prop["level"] = auto_enrich.classify(prop)
     if with_routes:
-        nodes = load_nodes()
-        sites = {s.id: s for s in load_target_sites()}
-        connected = {x for s in load_segments() for x in (s.start_node_id, s.end_node_id)}
+        finder = _finder()
         for prop in props:
-            prop["options"] = _route_options(prop, nodes, sites, connected)
+            prop["options"] = finder.options(prop)
     texts = {"crm_lines": len(p.crm_lines or []), "has_crm_fields": bool(p.crm_fields)}
     return {"proposals": props, "inputs": texts}
 
@@ -295,6 +286,8 @@ class WizardAccepted(SolutionIn):
 
 class WizardApplyIn(BaseModel):
     proposals: list[WizardAccepted] = Field(min_length=1)
+    # The architect's confirmed reading replaces the earlier automatic one.
+    replace_auto: bool = True
 
 
 @router.post("/wizard/{project_id}/apply")
@@ -302,10 +295,19 @@ def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     sols, circuits = list(p.solutions), list(p.circuits)
+    if body.replace_auto:
+        auto_ids = {s.solution_id for s in sols if s.enrichment != "verified"}
+        sols = [s for s in sols if s.solution_id not in auto_ids]
+        circuits = [c for c in circuits if c.solution_id not in auto_ids]
+    added_from = len(sols)
     for prop in body.proposals:
         _check_endpoints(prop)
         data = prop.model_dump(exclude={"options"})
-        sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", **data)
+        try:
+            sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", enrichment="verified",
+                                   verified_by=viewer.user, verified_at=_now(), **data)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         sols.append(sol)
         for opt in prop.options:
             if sol.protected and opt.protect_route_snapshot is None:
@@ -315,8 +317,49 @@ def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
                                            route_snapshot=opt.route_snapshot,
                                            protect_route_snapshot=opt.protect_route_snapshot if sol.protected else None))
     saved = _save(p.model_copy(update={"solutions": sols, "circuits": circuits, "in_forecast": True}))
-    _audit(viewer, "opportunity", p.id, [("wizard", None, [s.name for s in sols[len(p.solutions):]])])
+    _audit(viewer, "opportunity", p.id, [("wizard", None, [s.name for s in sols[added_from:]])])
     return _out(saved, viewer)
+
+
+# ── Automatic enrichment (spec §4a) ──────────────────────────────────────────
+
+@router.post("/opportunities/{project_id}/auto-enrich")
+def auto_enrich_one(project_id: str, request: Request):
+    viewer = viewer_from_request(request)
+    p = _editable(project_id, viewer)
+    out = _enricher()(p)
+    if out is None:
+        raise HTTPException(status_code=409, detail="An architect has verified this deal — use the Enrichment Wizard instead.")
+    saved = _save(out)
+    _audit(viewer, "opportunity", p.id, [("auto_enrich", logic.enrichment_status(p), logic.enrichment_status(saved))])
+    return _out(saved, viewer)
+
+
+class AutoEnrichIn(BaseModel):
+    ids: list[str] = []     # empty = every open deal in the forecast nobody has verified
+
+
+@router.post("/auto-enrich")
+def auto_enrich_many(body: AutoEnrichIn, request: Request):
+    viewer = viewer_from_request(request)
+    require_identity(viewer)
+    _require_all(viewer)
+    enricher = _enricher()
+    tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
+    for p in load_projects():
+        if body.ids and p.id not in body.ids:
+            continue
+        if p.status != "open" or p.status == "merged" or (p.nda and not viewer.sees_nda):
+            continue
+        p = logic.normalise(p)
+        out = enricher(p)
+        if out is None:
+            tally["kept_verified"] += 1
+            continue
+        upsert_project(out)
+        tally[logic.enrichment_status(out)] += 1
+    _audit(viewer, "forecast", "auto_enrich", [("run", None, tally)])
+    return tally
 
 
 # ── Alias rules ──────────────────────────────────────────────────────────────

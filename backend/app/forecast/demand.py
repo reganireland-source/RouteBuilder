@@ -138,7 +138,7 @@ class Service:
     design_t: Optional[float] = None
     target_cables: list = field(default_factory=list)  # segment ids
     summary_text: str = ""
-    provisional: bool = False     # read from CRM text, not yet enriched (BR-16)
+    provisional: bool = False     # auto-enriched (high confidence), not yet verified
 
 
 def band_of(p: float, settings: ForecastSettings) -> str:
@@ -169,10 +169,9 @@ def _quantity_text(sol) -> str:
 
 def services(projects: Iterable[Project], net: Network, settings: ForecastSettings, *,
              include_won: bool = False, assume_sites: Iterable[str] = (), assume_cables: Iterable[str] = (),
-             today: Optional[date] = None, provisional=None) -> list[Service]:
-    """provisional(project) → solutions read from an unenriched deal's text
-    (the Enrichment Wizard, without route search), so a deal with no
-    solutions yet still counts at city-pair level (BR-16)."""
+             today: Optional[date] = None) -> list[Service]:
+    """Counted demand only: solutions that are verified or auto-enriched
+    with high confidence (spec §4a, BR-18). See coverage() for the rest."""
     assume_sites, assume_cables = set(assume_sites), set(assume_cables)
     now_q = current_quarter(today)
     out: list[Service] = []
@@ -180,15 +179,11 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
         p = logic.normalise(raw)
         if not p.in_forecast or p.status not in ("open", "won") or (p.status == "won" and not include_won):
             continue
-        is_provisional = False
-        if not p.solutions and provisional is not None:
-            guessed = provisional(p)
-            if guessed:
-                p = p.model_copy(update={"solutions": guessed})
-                is_provisional = True
         summ = logic.summary(p)
         p_opp = logic.opportunity_probability(p)
         for sol in p.solutions:
+            if sol.enrichment not in logic.COUNTED_ENRICHMENT:
+                continue
             s_sum = summ["solutions"][sol.solution_id]
             band = "won" if p.status == "won" else band_of(p_opp * sol.probability, settings)
             quarter = sol.rfs_quarter or p.close_quarter or now_q
@@ -219,8 +214,8 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                     gbps=fig["weighted_gbps"], fp=fig["weighted_fp"], quarter=quarter, band=band,
                     reason=reason, a=a, z=z, paths=paths, design_t=min(designs) if designs else None,
                     target_cables=sorted(set(target)),
-                    summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · read from CRM text" if is_provisional else ""),
-                    provisional=is_provisional,
+                    summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · auto" if sol.enrichment == "auto_high" else ""),
+                    provisional=sol.enrichment == "auto_high",
                 ))
     return out
 
@@ -371,3 +366,31 @@ def contributors(recs: list[Record], key: str, quarter: str, mode: str, bands: s
         if r.svc.summary_text not in entry["lines"]:
             entry["lines"].append(r.svc.summary_text)
     return per
+
+
+def coverage(projects: Iterable[Project], include_won: bool = False) -> dict:
+    """How much of the pipeline the forecast actually counts (spec §4a):
+    deals per enrichment level, and the demand left out because it is
+    unenriched or only a low-confidence reading. The goal is 100% verified."""
+    levels = {lvl: {"deals": 0, "gbps": 0.0, "fp": 0.0} for lvl in logic.ENRICHMENT_LEVELS}
+    counted = {"gbps": 0.0, "fp": 0.0}
+    excluded = {"gbps": 0.0, "fp": 0.0, "solutions": 0}
+    for raw in projects:
+        p = logic.normalise(raw)
+        if not p.in_forecast or p.status not in ("open", "won") or (p.status == "won" and not include_won):
+            continue
+        lvl = logic.enrichment_status(p)
+        summ = logic.summary(p)
+        levels[lvl]["deals"] += 1
+        levels[lvl]["gbps"] += summ["weighted_gbps"]
+        levels[lvl]["fp"] += summ["weighted_fp"]
+        for s in p.solutions:
+            fig = summ["solutions"][s.solution_id]
+            bucket = counted if s.enrichment in logic.COUNTED_ENRICHMENT else excluded
+            bucket["gbps"] += fig["weighted_gbps"]
+            bucket["fp"] += fig["weighted_fp"]
+            if bucket is excluded:
+                excluded["solutions"] += 1
+    total = sum(v["deals"] for v in levels.values())
+    return {"levels": levels, "deals": total, "counted": counted, "excluded_low": excluded,
+            "verified_share": (levels["verified"]["deals"] / total) if total else None}
