@@ -19,6 +19,7 @@ import type {
 import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { inputStyle, iconBtn } from '../fullViewChrome'
+import { useBoxWidth } from './DealList'
 import { DealPicker } from './DealPicker'
 import { EnrichmentWizard } from './EnrichmentWizard'
 import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
@@ -120,15 +121,21 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
     verify: (sids: string[]) => run(api.verifyForecastSolutions(opp.id, sids)),
   }
   const unverified = opp.solutions.filter(s => s.enrichment !== 'verified')
+  const [boxRef, boxW] = useBoxWidth()
+  const wide = boxW >= 1000
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <SummaryBar t={t} opp={opp} onShowOnMap={opp.redacted ? undefined : onShowOnMap} />
-      {opp.redacted
-        ? <RedactedNote t={t} />
-        : <HeaderForm key={opp.id} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
-      {editable && opp.source === 'pre_opportunity' && opp.status !== 'retired' && <MergeBox t={t} opp={opp} onMerged={onMerged} />}
+  // With the whole screen (a full edit) the form and the solutions sit side by side; on a narrow screen they stack.
+  const headerBlock = opp.redacted
+    ? <RedactedNote t={t} />
+    : <HeaderForm key={opp.id} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />
+  const mergeBlock = editable && opp.source === 'pre_opportunity' && opp.status !== 'retired' ? <MergeBox t={t} opp={opp} onMerged={onMerged} /> : null
+  const leadBlock = !opp.redacted && opp.source === 'pre_opportunity'
+    ? <LeadDetail key={'lead:' + opp.id} t={t} cat={cat} opp={opp} editable={editable} onChanged={onChanged} cityNames={cityNames} /> : null
+  const historyBlock = (viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')) && !opp.redacted ? <History t={t} id={opp.id} stamp={opp.updated_at ?? ''} /> : null
+  const column: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }
 
+  const solutionsBlock = (
+    <div style={column}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
@@ -168,10 +175,20 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
             onSave={async b => { await sol.add(b); setAdding(false) }} />
         </div>
       )}
-      {!opp.redacted && opp.source === 'pre_opportunity' && (
-        <LeadDetail key={'lead:' + opp.id} t={t} cat={cat} opp={opp} editable={editable} onChanged={onChanged} cityNames={cityNames} />
+    </div>
+  )
+
+  return (
+    <div ref={boxRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <SummaryBar t={t} opp={opp} onShowOnMap={opp.redacted ? undefined : onShowOnMap} />
+      {wide ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(380px, 480px) minmax(0, 1fr)', gap: 28, alignItems: 'start' }}>
+          <div style={column}>{headerBlock}{mergeBlock}{leadBlock}{historyBlock}</div>
+          {solutionsBlock}
+        </div>
+      ) : (
+        <>{headerBlock}{mergeBlock}{solutionsBlock}{leadBlock}{historyBlock}</>
       )}
-      {(viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')) && !opp.redacted && <History t={t} id={opp.id} stamp={opp.updated_at ?? ''} />}
       {confirmDelete && (
         <ConfirmDialog title="Delete this opportunity?" body={`"${opp.name}" and all its solutions will be removed from the forecast.`}
           confirmLabel="Delete" danger onCancel={() => setConfirmDelete(false)}

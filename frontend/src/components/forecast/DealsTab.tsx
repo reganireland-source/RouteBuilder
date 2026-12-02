@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, FacetValue, ForecastOpportunity, ForecastViewer, Route } from '../../types'
 import { useTheme } from '../../theme'
-import { DealList, useBoxWidth } from './DealList'
+import { DealList } from './DealList'
 import { ProbabilitySlider } from './ProbabilitySlider'
 import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import type { Patch } from './DealList'
@@ -172,11 +172,6 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   const items = result?.items ?? []
   const index = selected ? items.findIndex(d => d.id === selected) : -1
   const inDetail = !!selected || creating
-  // With room to spare (RouteDemand has the whole screen) the open deal sits BESIDE the list
-  // (master–detail) instead of replacing it, so you keep your place, your filters and your scroll.
-  const [boxRef, boxW] = useBoxWidth()
-  const split = boxW >= 1000
-  const closeDetail = () => { setSelected(null); setDetail(null); setCreating(false) }
   // A save that finishes after you have moved on to another deal must not put the old deal back on screen.
   const selectedRef = useRef(selected)
   useEffect(() => { selectedRef.current = selected }, [selected])
@@ -190,22 +185,15 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
       actions={{ onOpen: open, onEdit: (id, p, o) => void editDeal(id, p, o), onVerify: id => void verifyDeal(id), architects, busyId, selectedId: selected }} />
   )
   const detailView = (
-    <DetailPane t={t} viewer={viewer} ctx={ctx} split={split} index={index} items={items} total={result?.total} selected={selected} detail={detail} creating={creating} error={error}
-      open={open} back={back} closeDetail={closeDetail} setDetail={acceptDetail} setSelected={chooseDeal} setCreating={setCreating} bump={() => setReload(n => n + 1)}
+    <DetailPane t={t} viewer={viewer} ctx={ctx} index={index} items={items} total={result?.total} selected={selected} detail={detail} creating={creating} error={error}
+      open={open} back={back} setDetail={acceptDetail} setSelected={chooseDeal} setCreating={setCreating} bump={() => setReload(n => n + 1)}
       onShowOnMap={onShowOnMap} onViewRoute={onViewRoute} onFullSelect={onFullSelect} />
   )
 
-  if (split) {
-    const pane: React.CSSProperties = { overflowY: 'auto', minHeight: 0, padding: 16 }
-    return (
-      <div ref={boxRef} style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        <div ref={scroller} style={{ ...pane, width: inDetail ? 'clamp(440px, 40%, 580px)' : '100%', flexShrink: 0, borderRight: inDetail ? `1px solid ${t.border}` : 'none' }}>{listView}</div>
-        {inDetail && <div style={{ ...pane, flex: 1, minWidth: 0, background: t.bgBase }}>{detailView}</div>}
-      </div>
-    )
-  }
+  // One or the other, never both squeezed: the list (full width, edit in place on its rows) OR a deal open
+  // for a full edit (the whole screen, with a way back). Opening a deal does not shrink the list beside it.
   return (
-    <div ref={boxRef} style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div ref={scroller} style={{ ...scrollerStyle(false), flex: 1, minHeight: 0 }}>{inDetail ? detailView : listView}</div>
     </div>
   )
@@ -244,20 +232,20 @@ function ListPane(p: {
 }
 
 function DetailPane(p: {
-  t: T; viewer: ForecastViewer; ctx: Ctx; split: boolean; index: number; items: DealRow[]; total: number | undefined
+  t: T; viewer: ForecastViewer; ctx: Ctx; index: number; items: DealRow[]; total: number | undefined
   selected: string | null; detail: ForecastOpportunity | null; creating: boolean; error: string | null
-  open: (id: string) => void; back: () => void; closeDetail: () => void
+  open: (id: string) => void; back: () => void
   setDetail: (o: ForecastOpportunity | null) => void; setSelected: (id: string | null) => void; setCreating: (b: boolean) => void; bump: () => void
   onShowOnMap?: () => void; onViewRoute?: (route: Route, label: string) => void; onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const { t, items, index } = p
   const count = p.total == null ? '' : ' (' + p.total.toLocaleString() + ')'
-  const backLabel = p.split ? '✕ Close' : '← Back to results' + count
+  const backLabel = '← Back to deals' + count
   return (
 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" onClick={p.split ? p.closeDetail : p.back} style={iconBtn(t)}>{backLabel}</button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', top: 0, zIndex: 5, background: t.bgBase, padding: '2px 0 8px', borderBottom: `1px solid ${t.border}` }}>
+        <button type="button" onClick={p.back} style={iconBtn(t, t.blue)}>{backLabel}</button>
         {index >= 0 && (
           <>
             <button type="button" disabled={index <= 0} onClick={() => p.open(items[index - 1].id)} style={{ ...iconBtn(t), opacity: index <= 0 ? 0.4 : 1 }}>‹ Previous</button>
@@ -267,13 +255,13 @@ function DetailPane(p: {
         )}
       </div>
       {p.creating && (
-        <NewDeal t={t} viewer={p.viewer} onCancel={p.split ? p.closeDetail : p.back} onCreated={o => { p.setCreating(false); p.setSelected(o.id); p.setDetail(o); p.bump() }} />
+        <NewDeal t={t} viewer={p.viewer} onCancel={p.back} onCreated={o => { p.setCreating(false); p.setSelected(o.id); p.setDetail(o); p.bump() }} />
       )}
       {p.selected && !p.detail && !p.error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading deal…</div>}
       {p.error && <div style={{ fontSize: 12, color: t.red }}>⚠ {p.error}</div>}
       {p.selected && p.detail && (
         <OpportunityEditor key={p.detail.id} opp={p.detail} viewer={p.viewer} ctx={p.ctx} onChanged={o => { p.setDetail(o); p.bump() }}
-          onDeleted={p.split ? () => { p.closeDetail(); p.bump() } : p.back} onMerged={crmId => { p.setDetail(null); p.setSelected(crmId) }} onShowOnMap={p.onShowOnMap} onViewRoute={p.onViewRoute} onFullSelect={p.onFullSelect} />
+          onDeleted={p.back} onMerged={crmId => { p.setDetail(null); p.setSelected(crmId) }} onShowOnMap={p.onShowOnMap} onViewRoute={p.onViewRoute} onFullSelect={p.onFullSelect} />
       )}
     </div>
   )
