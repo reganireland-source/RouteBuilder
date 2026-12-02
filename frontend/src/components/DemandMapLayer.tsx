@@ -46,25 +46,34 @@ export interface DealLeg {
 
 export interface DealPoint { id: string; lat: number; lng: number; label: string }
 
+/** With a deal drawn: what to do with all the other demand — leave it, fade it back, or hide it. */
+export type DemandFocus = 'show' | 'fade' | 'hide'
+
 export interface DemandLayerData {
   lines: DemandLine[]
   circles: DemandCircle[]
+  focus?: DemandFocus
   deal: { name: string; color: string; legs: DealLeg[]; points: DealPoint[] } | null
 }
 
 export function DemandMapLayer({ data }: { data: DemandLayerData }) {
+  // The focus only applies while a deal is drawn: the other demand fades back or goes, so the deal stands out.
+  const focus: DemandFocus = data.deal ? (data.focus ?? 'show') : 'show'
+  const lines = focus === 'hide' ? [] : data.lines
+  const circles = focus === 'hide' ? [] : data.circles
+  const faded = focus === 'fade'
   return (
     <>
-      {[...data.lines].sort((a, b) => a.weight - b.weight).map(l => (
+      {[...lines].sort((a, b) => a.weight - b.weight).map(l => (
         <Polyline key={l.id} positions={l.paths}
-          pathOptions={{ color: l.color, weight: l.weight, opacity: 0.85, lineCap: 'round', dashArray: l.dashed ? '2 6' : undefined }}
+          pathOptions={{ color: l.color, weight: faded ? Math.max(2, l.weight * 0.55) : l.weight, opacity: faded ? 0.2 : 0.85, lineCap: 'round', dashArray: l.dashed ? '2 6' : undefined }}
           eventHandlers={l.onClick ? { click: l.onClick } : undefined}>
           <Tooltip sticky><b>{l.label}</b><br />{l.detail}</Tooltip>
         </Polyline>
       ))}
-      {data.circles.map(c => (
+      {circles.map(c => (
         <CircleMarker key={c.id} center={[c.lat, c.lng]} radius={c.radius}
-          pathOptions={{ color: c.color, fillColor: c.color, fillOpacity: 0.35, weight: 2 }}>
+          pathOptions={{ color: c.color, fillColor: c.color, fillOpacity: faded ? 0.08 : 0.35, opacity: faded ? 0.25 : 1, weight: 2 }}>
           <Tooltip><b>{c.label}</b><br />{c.detail}</Tooltip>
         </CircleMarker>
       ))}
@@ -73,15 +82,15 @@ export function DemandMapLayer({ data }: { data: DemandLayerData }) {
           {data.deal.legs.map(leg => (
             <Fragment key={leg.id}>
               {/* a pale halo so the deal reads over the demand lines */}
-              <Polyline positions={leg.paths} pathOptions={{ color: '#ffffff', weight: leg.endToEnd ? 6 : 8, opacity: 0.55 }} interactive={false} />
-              <Polyline positions={leg.paths} pathOptions={{ color: data.deal!.color, weight: leg.endToEnd ? 3 : 5, opacity: 1, dashArray: leg.endToEnd ? '8 6' : undefined }}>
+              <Polyline positions={leg.paths} pathOptions={{ color: '#ffffff', weight: leg.endToEnd ? 9 : 13, opacity: 0.85 }} interactive={false} />
+              <Polyline positions={leg.paths} pathOptions={{ color: data.deal!.color, weight: leg.endToEnd ? 4 : 7, opacity: 1, dashArray: leg.endToEnd ? '10 7' : undefined }}>
                 <Tooltip sticky><b>{data.deal!.name}</b><br />{leg.label}</Tooltip>
               </Polyline>
             </Fragment>
           ))}
           {data.deal.points.map(p => (
-            <CircleMarker key={p.id} center={[p.lat, p.lng]} radius={7}
-              pathOptions={{ color: '#ffffff', fillColor: data.deal!.color, fillOpacity: 1, weight: 2 }}>
+            <CircleMarker key={p.id} center={[p.lat, p.lng]} radius={10}
+              pathOptions={{ color: '#ffffff', fillColor: data.deal!.color, fillOpacity: 1, weight: 3 }}>
               <Tooltip permanent direction="top" offset={[0, -6]}>{p.label}</Tooltip>
             </CircleMarker>
           ))}

@@ -29,6 +29,7 @@ import type { DemandLayerData } from '../DemandMapLayer'
 import { DealsTab } from './DealsTab'
 import { DEFAULT_DEMAND_VIEW } from './demandView'
 import type { CarryKind } from './DemandMapControls'
+import type { MapView } from './MapPage'
 import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import type { DemandViewFilters } from './demandView'
 import { NarrowContext } from './narrow'
@@ -125,7 +126,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   segments: CableSegment[]
   systems: CableSystem[]
   /** The shared map component, drawing the given demand layer (supplied by the page that mounts the shell). */
-  renderMap: (layer: DemandLayerData | null) => React.ReactNode
+  renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
   /** The theme toggle, supplied by the page that owns the theme. */
   themeButton: React.ReactNode
   /** Hand a circuit's route to RouteBuilder to look at it there. */
@@ -344,7 +345,7 @@ function PageBody(p: {
   openDeal: ForecastOpportunity | null; setOpenDeal: (o: ForecastOpportunity | null) => void
   setQueueCount: (n: number | null) => void
   goDeal: (id: string) => void; showDeals: (f: DealFilters) => void; go: (p: Page) => void
-  renderMap: (layer: DemandLayerData | null) => React.ReactNode
+  renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
   onViewRoute: (route: Route, label: string) => void
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
   onFiltersChange: (f: DealFilters) => void

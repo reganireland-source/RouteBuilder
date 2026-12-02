@@ -131,6 +131,15 @@ function siteCircles(t: T, view: DemandView, qi: number, f: Fmt): DemandCircle[]
   }))
 }
 
+/** The box that holds a drawn deal (its end points and routes), for "zoom to the deal"; null if there is nothing to frame. */
+export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number, number], [number, number]] | null {
+  const pts: [number, number][] = [...deal.points.map(p => [p.lat, p.lng] as [number, number]), ...deal.legs.flatMap(l => l.paths.flat())]
+  if (pts.length === 0) return null
+  const lats = pts.map(p => p[0])
+  const lngs = pts.map(p => p[1])
+  return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
+}
+
 export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment }: {
   enabled: boolean
   dv: DemandViewFilters

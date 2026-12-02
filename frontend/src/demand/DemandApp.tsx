@@ -13,6 +13,7 @@ import { NetworkMap } from '../components/Map'
 import type { MapStyle } from '../components/Map'
 import type { DemandLayerData } from '../components/DemandMapLayer'
 import { DemandShell } from '../components/forecast/DemandShell'
+import type { MapView } from '../components/forecast/MapPage'
 import { ADD_TO_SOLUTION_KEY } from '../utils/demandHandoff'
 import type { AddToSolutionNote } from '../utils/demandHandoff'
 import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeMode } from '../theme'
@@ -86,9 +87,10 @@ export function DemandApp() {
     window.location.href = '/'
   }, [])
 
-  const renderMap = useCallback((layer: DemandLayerData | null) => (
+  const renderMap = useCallback((layer: DemandLayerData | null, view: MapView) => (
     <NetworkMap nodes={nodes} segments={segments} selectedRoutes={[]} capacity={capacity} pinnedRoutes={[]} selectedSystems={[]}
-      livingWorld={false} mapsProvider={config?.maps_provider} mapStyle={mapStyle} onMapStyleChange={setMapStyle} demandLayer={layer} />
+      livingWorld={false} mapsProvider={config?.maps_provider} mapStyle={mapStyle} onMapStyleChange={setMapStyle} demandLayer={layer}
+      hideNonActive={view.hideNetwork} fitBounds={view.fitBounds} />
   ), [nodes, segments, capacity, config?.maps_provider, mapStyle])
 
   const ready = useMemo(() => nodes.length > 0 && segments.length > 0, [nodes, segments])
