@@ -347,3 +347,21 @@ def test_filter_to_deals_on_a_cable_segment_or_system(client):
     assert r.status_code == 200 and r.json()["deals"] == 0
     r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", "on_segment": seg["segment_id"]})
     assert r.status_code == 200 and r.json()["deals"] == 1
+
+
+def test_customer_and_place_are_real_filters_with_a_customer_facet(client):
+    """The smart search resolves what you type into a customer or a place filter (not just free text)."""
+    from tests.test_forecast_phase1 import _deal
+    deal = _routed_deal(client)                                    # customer "Plain customer", runs Sydney–Auckland
+    other = _deal(client, INFRADEV, name="Elsewhere", customer="Other Co", crm_probability=0.5)
+    ids = lambda **p: sorted(i["id"] for i in _deals(client, **p)["items"])  # noqa: E731
+    assert ids(customer="Plain customer") == [deal["id"]] and ids(customer="plain CUSTOMER") == [deal["id"]]
+    assert ids(customer=["Plain customer", "Other Co"]) == sorted([deal["id"], other["id"]])
+    assert ids(place="Sydney") == [deal["id"]] and ids(place="new zealand") == [deal["id"]] and ids(place="Wellington") == [deal["id"]]
+    assert ids(place="Nowhere") == []
+    assert ids(place=["Nowhere", "Auckland"]) == [deal["id"]]                      # any of them
+    facet = {f["value"]: f["count"] for f in _deals(client)["facets"]["customer"]}
+    assert facet == {"Plain customer": 1, "Other Co": 1}
+    # a seller cannot slice the aggregates by customer (it would expose other people's pipeline per customer)
+    r = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "reason", "customer": "Plain customer"})
+    assert r.status_code == 403

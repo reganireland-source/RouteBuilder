@@ -333,6 +333,8 @@ class Filters:
     stale_days: int = 45
     on_segment: list[str] = field(default_factory=list)   # deals with a circuit option over any of these cable segments
     on_system: list[str] = field(default_factory=list)    # ... or over any of these cable systems
+    customer: list[str] = field(default_factory=list)     # the deal's customer is one of these
+    place: list[str] = field(default_factory=list)        # a deal end point or route node in any of these cities / countries
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -343,12 +345,13 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "segment": [p.segment or ""], "vertical": [p.vertical or ""], "quarter": [p.close_quarter or ""],
         "service": d["services"] or [""],
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
+        "customer": [p.customer or ""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence")
-_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence"}
+              "lead_family", "lead_type", "evidence", "customer")
+_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
@@ -380,6 +383,13 @@ def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool
         if hidden:
             return False
         if bool(p.linked_group_id) != f.linked:
+            return False
+    if f.place:
+        # Where a deal goes or passes (end points and every node on its routes): a restricted dimension.
+        if hidden:
+            return False
+        where = d["elements"]["place"]
+        if not any(w.lower() in where for w in f.place):
             return False
     if f.on_segment or f.on_system:
         # Routes are a restricted dimension for an NDA deal the viewer cannot see (it never matches).

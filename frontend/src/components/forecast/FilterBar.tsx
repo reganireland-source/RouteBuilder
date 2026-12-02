@@ -17,6 +17,7 @@ import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
+import { SmartSearch } from './SmartSearch'
 import { ENRICHMENT, activeFilterCount, cableLabels, filtersActive, titleCase } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 
@@ -39,6 +40,7 @@ interface PickerDef {
 }
 
 const PICKERS: PickerDef[] = [
+  { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
   { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },
   { dim: 'vertical', key: 'vertical', label: 'Vertical', tag: 'CRM' },
   { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
@@ -56,7 +58,7 @@ const PICKERS: PickerDef[] = [
 ]
 
 const EXAMPLES: [string, string][] = [
-  ['tokyo bank', 'every word must match — deal details, solutions, cities, countries, cables, routes'],
+  ['tokyo bank', 'every word must match — then pick what it is (customer, cable, place…)'],
   ['"global rfp"', 'an exact phrase'],
   ['owner:priya', 'one field — also customer, sa, stage, segment, vertical, id, solution, notes'],
   ['country:australia', 'where a deal goes or passes — also city:, node:, place:'],
@@ -94,9 +96,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {people && (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
-          <input type="search" value={filters.q} onChange={e => onChange({ q: e.target.value })} aria-label="Search deals"
-            placeholder='Search deals, customers, cities, countries, cables, routes…   try  cable:eac  country:japan  owner:priya'
-            style={{ ...inputStyle(t), flex: 1, minWidth: 0 }} />
+          <SmartSearch filters={filters} onChange={onChange} facets={facets} />
           <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
           {compact && (
             <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...iconBtn(t, n ? t.blue : undefined), padding: '4px 10px', whiteSpace: 'nowrap' }}>
@@ -123,7 +123,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
         ))}
         <button type="button" onClick={() => setMore(!more)} aria-expanded={more} style={{ ...iconBtn(t), padding: '4px 10px', fontSize: 12 }}>{more ? 'Fewer filters' : 'More filters'}</button>
         {filtersActive(filters) && (
-          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [] })}
+          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [] })}
             style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
         )}
       </div>}
@@ -164,10 +164,11 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
   )
 }
 
-/** Chips for the cable a map pick carried across (a segment or a whole cable system). */
+/** Chips for places picked in the smart search, and for the cable a map pick carried across (a segment or a whole cable system). */
 function cableChips(filters: DealFilters, onChange: (p: Partial<DealFilters>) => void): { key: string; text: string; remove: () => void }[] {
   const name = (v: string) => cableLabels.get(v) ?? v
   return [
+    ...filters.place.map(v => ({ key: `place:${v}`, text: `Place: ${v}`, remove: () => onChange({ place: filters.place.filter(x => x !== v) }) })),
     ...filters.onSegment.map(v => ({ key: `seg:${v}`, text: `On cable segment: ${name(v)}`, remove: () => onChange({ onSegment: filters.onSegment.filter(x => x !== v) }) })),
     ...filters.onSystem.map(v => ({ key: `sys:${v}`, text: `On cable: ${name(v)}`, remove: () => onChange({ onSystem: filters.onSystem.filter(x => x !== v) }) })),
   ]

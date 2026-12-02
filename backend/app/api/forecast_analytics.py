@@ -79,7 +79,7 @@ class Filters:
         self.include_watchlist = False
         # Slicing by people, stage or free text would let a seller read other
         # people's pipeline out of the totals.
-        if not self.viewer.sees_all and (deal.q or deal.owner or deal.architect or deal.stage or deal.commit):
+        if not self.viewer.sees_all and (deal.q or deal.owner or deal.architect or deal.stage or deal.commit or deal.customer):
             raise HTTPException(status_code=403, detail="Slicing by seller, architect, stage or search text is for Forecasting Management.")
 
     @property
@@ -89,7 +89,7 @@ class Filters:
                     or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
                     or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None
                     or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None
-                    or d.on_segment or d.on_system)
+                    or d.on_segment or d.on_system or d.customer or d.place)
 
     def allowed_ids(self) -> Optional[set]:
         """Opportunity ids the deal filters keep, or None when not slicing.
@@ -146,13 +146,14 @@ def _filters(
     lead_family: list[str] = Query([]), lead_type: list[str] = Query([]), evidence: list[str] = Query([]),
     watchlist: Optional[bool] = None, stale: Optional[bool] = None, include_watchlist: bool = False,
     on_segment: list[str] = Query([]), on_system: list[str] = Query([]),
+    customer: list[str] = Query([]), place: list[str] = Query([]),
 ) -> Filters:
     deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
                           source=source, segment=segment, vertical=vertical, quarter=close, service=service,
                           prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
                           protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                           watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days,
-                          on_segment=on_segment, on_system=on_system)
+                          on_segment=on_segment, on_system=on_system, customer=customer, place=place)
     f = Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
     f.include_watchlist = include_watchlist
     return f

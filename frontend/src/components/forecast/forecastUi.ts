@@ -242,13 +242,13 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
-  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [],
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [],
 }
 
 /** Readable names for cable segments / systems picked on the map (ids alone mean nothing on a filter chip). */
 export const cableLabels = new Map<string, string>()
 
-const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence'] as const
+const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence', 'customer'] as const
 
 const TRI = [['nda', 'nda'], ['linked', 'linked'], ['inForecast', 'in_forecast'], ['protectedOnly', 'protected'], ['watchlist', 'watchlist'], ['stale', 'stale']] as const
 
@@ -260,6 +260,7 @@ function appendTriState(p: URLSearchParams, f: DealFilters): void {
 
 /** Filters → query string. `quarter` travels as `close` (the close quarter). */
 function appendCables(p: URLSearchParams, f: DealFilters) {
+  for (const v of f.place) p.append('place', v)
   for (const v of f.onSegment) p.append('on_segment', v)
   for (const v of f.onSystem) p.append('on_system', v)
 }
@@ -282,7 +283,7 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
 
 /** How many filters (not counting the search box) are active. */
 export function activeFilterCount(f: DealFilters): number {
-  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length + f.place.length
   return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly, f.watchlist, f.stale].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
 }
 

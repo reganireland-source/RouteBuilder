@@ -31,6 +31,8 @@ import { DEFAULT_DEMAND_VIEW } from './demandView'
 import type { CarryKind } from './DemandMapControls'
 import type { DemandViewFilters } from './demandView'
 import { NarrowContext } from './narrow'
+import { SearchRefsContext } from './searchRefs'
+import type { SearchRefs } from './searchRefs'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 
@@ -169,6 +171,13 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     systemsById: Object.fromEntries(systems.map(s => [s.id, s])),
   }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency])
 
+  // What the smart search can suggest besides the deals' own values: cables and places from the network.
+  const searchRefs = useMemo<SearchRefs>(() => ({
+    systems: systems.map(s => ({ id: s.id, name: s.name })),
+    segments: segments.map(s => ({ id: s.id, name: s.name, system_id: s.system_id })),
+    cities: nodes.filter(n => n.city && n.country).map(n => ({ city: n.city!, country: n.country })),
+  }), [nodes, segments, systems])
+
   const saveName = (v: string) => {
     setName(v)
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
@@ -202,6 +211,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 
   return (
     <NarrowContext.Provider value={phone}>
+      <SearchRefsContext.Provider value={searchRefs}>
       <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit' }}>
         <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} />
         {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
@@ -213,6 +223,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
           </main>
         </div>
       </div>
+      </SearchRefsContext.Provider>
     </NarrowContext.Provider>
   )
 }

@@ -1667,7 +1667,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence'
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer'
 export interface FacetValue { value: string; count: number }
 
 /** One row of the deal list: slim (no circuits or route snapshots). An NDA
@@ -1751,6 +1751,8 @@ export interface DealFilters {
   watchlist: YesNoAny; stale: YesNoAny
   /** Deals with a circuit option over these cable segments / cable systems (carried over from the map). */
   onSegment: string[]; onSystem: string[]
+  /** Picked from the smart search: customers, and cities / countries a deal goes to or passes. */
+  customer: string[]; place: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──
