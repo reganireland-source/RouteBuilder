@@ -22,6 +22,7 @@ import { inputStyle, iconBtn } from '../fullViewChrome'
 import { useBoxWidth } from './DealList'
 import { DealPicker } from './DealPicker'
 import { EnrichmentWizard } from './EnrichmentWizard'
+import { SolutionsMap } from './SolutionsMap'
 import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
 import { CloseOutBox, OptionalLead, ProbabilityGuidance, RelatedIntel, leadDraftOf, leadInput, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
@@ -157,8 +158,9 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
       {opp.solutions.length === 0 && !adding && (
         <div style={{ fontSize: 12, color: t.textFaint }}>No solutions yet. A solution is the end product the customer buys, e.g. "Singapore–Tokyo Protected 100G".</div>
       )}
-      {opp.solutions.map(s => (
-        <SolutionCard key={s.solution_id} opp={opp} solution={s} ctx={ctx} editable={editable}
+      {opp.solutions.length > 0 && <SolutionsMap opp={opp} ctx={ctx} />}
+      {opp.solutions.map((s, i) => (
+        <SolutionCard key={s.solution_id} opp={opp} solution={s} index={i} ctx={ctx} editable={editable}
           onSave={b => sol.save(s.solution_id, b)} onDelete={() => sol.del(s.solution_id)}
           onAddOption={b => sol.addOpt(s.solution_id, b)}
           onUpdateOption={(cid, b) => sol.saveOpt(s.solution_id, cid, b)}

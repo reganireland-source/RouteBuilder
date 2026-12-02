@@ -11,10 +11,12 @@
  */
 import { useState } from 'react'
 import type {
-  CableNode, CableSystem, ForecastOpportunity, ForecastOptionInput, ForecastSolution, ForecastSolutionInput,
+  CableNode, CableSegment, CableSystem, ForecastOpportunity, ForecastOptionInput, ForecastSolution, ForecastSolutionInput,
   ProjectCircuit, Route, TargetSite,
 } from '../../types'
 import { useTheme } from '../../theme'
+import { LineSample, patternFor, solutionColor, SolutionSwatch } from './SolutionStyle'
+import type { CircuitPattern } from './SolutionStyle'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { ProbabilitySlider } from './ProbabilitySlider'
@@ -42,6 +44,8 @@ export function blankSolution(): ForecastSolutionInput {
 
 interface Ctx {
   nodes: CableNode[]
+  /** The network's segments, so the deal's map can draw a circuit along its cables. */
+  segments?: CableSegment[]
   connected: Set<string>
   sites: TargetSite[]
   nodesById: Record<string, CableNode>
@@ -51,9 +55,11 @@ interface Ctx {
   currency: string
 }
 
-export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
+export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
+  /** Its position among the deal's solutions — picks its colour (as on the deal's map). */
+  index?: number
   ctx: Ctx
   editable: boolean
   onSave: (body: ForecastSolutionInput) => Promise<void>
@@ -82,6 +88,7 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
       <div style={{ padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap', borderBottom: `1px solid ${t.border}` }}>
         <div style={{ flex: 1, minWidth: 200 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <SolutionSwatch color={solutionColor(t, index)} />
             <span style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{solution.name}</span>
             <span title={level.hint} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.04em', color: levelColor, border: `1px solid ${levelColor}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
               {level.icon} {level.label}{level.counts ? '' : ' · not counted'}
@@ -132,8 +139,8 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         {options.length === 0 && !finding && (
           <div style={{ fontSize: 12, color: t.textFaint }}>No options yet — this solution counts at city-pair level until one is added.</div>
         )}
-        {options.map(c => (
-          <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} ctx={ctx} editable={editable} onViewRoute={onViewRoute}
+        {options.map((c, j) => (
+          <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} color={solutionColor(t, index)} pattern={patternFor(j)} ctx={ctx} editable={editable} onViewRoute={onViewRoute}
             share={sum?.options?.[c.circuit_id]?.share ?? 0}
             weighted={fmtDemand(sum?.options?.[c.circuit_id]?.weighted_gbps ?? 0, sum?.options?.[c.circuit_id]?.weighted_fp ?? 0)}
             onUpdate={body => onUpdateOption(c.circuit_id, body)} onDelete={() => onDeleteOption(c.circuit_id)} />
@@ -172,8 +179,8 @@ function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
 }
 
-function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {
-  t: T; c: ProjectCircuit; solution: ForecastSolution; ctx: Ctx; editable: boolean
+function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {
+  t: T; c: ProjectCircuit; solution: ForecastSolution; color: string; pattern: CircuitPattern; ctx: Ctx; editable: boolean
   onViewRoute?: (route: Route, label: string) => void
   share: number; weighted: string
   onUpdate: (body: ForecastOptionInput) => Promise<void>; onDelete: () => Promise<void>
@@ -194,6 +201,7 @@ function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, o
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: t.bgDeep, flexWrap: 'wrap' }}>
+      <LineSample color={color} pattern={pattern} />
       <div style={{ flex: 1, minWidth: 180, fontSize: 12 }}>
         <div style={{ color: t.text }}>{c.label || routeSystems(route, ctx.systemsById)}</div>
         <div style={{ color: t.textFaint, fontSize: 11 }}>

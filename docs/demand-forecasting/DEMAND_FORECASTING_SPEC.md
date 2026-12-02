@@ -43,6 +43,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 1.5 | 2026-12-02 | **Deal map of solutions** (§28.18): a still map with a colour per solution, a colour-plus-pattern per circuit, and a two-level legend that matches the cards. |
 | 1.4 | 2026-12-02 | Slicer suggestions use RouteBuilder's type badges (PoPs added); weighted demand shows its working (§28.15). |
 | 1.3 | 2026-12-02 | **Usability review** of RouteDemand (§28.17): page headings and skip link, an 11 px / 4.5:1 / 24 px floor, shared KPI tile and tabular figures, chart totals, drawn nav icons, labelled analytics controls, names no longer squeezed out of the deal list, compact phone header. |
 | 1.2 | 2026-12-02 | **Focus on one deal on the map** (§28.16): fade or hide the other demand and the network, bolder deal drawing, zoom to the deal. Deals page documented as list **or** full edit (§28.5). |
@@ -1124,6 +1125,11 @@ A review against Nielsen's ten heuristics, WCAG 2.2 AA (contrast 4.5:1, target s
 - **Names first**: a deal's name is never squeezed out by badges — lead-type badges sit on the second line (their own line on a phone), the CRM/RB provenance markers stay in the column headers.
 - **Analytics controls carry visible labels** (Measure, Mode, From quarter, To quarter, Service, Commercial); the Slice bar is one short line with the CRM-values explanation as a tooltip; an empty Enrichment queue offers the next step ("See everyone's workload").
 - **Phone**: the header is two compact rows (the app and its way out; who you are).
+
+### 28.18 The deal's map of solutions (BR-57)
+The deal page (right column, above the solutions) shows a small **still map** of the deal — it does not pan, zoom or click; "View in RouteBuilder" on a circuit is the way in. Each **solution has a colour** (a fixed set of eight that stay apart on the map tiles); each **circuit option takes its solution's colour plus a line pattern** — solid, dashed, dotted, dash-dot — and is drawn in its own side-by-side lane, so options that follow the same cables do not hide each other; a protect path is the same pattern, lighter. A solution with no routed option yet shows a thin dotted end-to-end line. End points are dots in the solution colour, labelled by place.
+
+The **legend has two levels**: the solution (colour square, name, size) and, beneath it, each of its circuits (a sample of its line in the solution colour and pattern, the route, the pattern name — so the pattern is never colour-only). The same colour square sits beside each solution's name in the cards below, and the same line sample beside each circuit row, so a card and the map can be matched at a glance. With more than eight solutions the colours repeat; the pattern and the labelled end points still tell them apart.
 
 ### 28.10 Tests and limits
 Verified in a browser (demo data): the application page and its rail, the dashboard, the master–detail Deals page, the wide table, in-place edits persisting on the server, the Map page with the open deal drawn, the phone layout (no horizontal overflow), the portal card linking to `/demand.html`; and the production build emits both `index.html` and `demand.html`. Backend: `test_forecast_search.py` (search reach, NDA, the row fields in-place editing needs), `test_forecast_leads.py` (a lead saves with missing "needed" fields).

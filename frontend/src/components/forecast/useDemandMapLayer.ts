@@ -49,7 +49,7 @@ function headroom(t: T, g: DemandGroup, v: number, fp: boolean): { color: string
 }
 
 /** Where an end point is: a PoP, a Target Site, or the middle of a city's nodes. */
-function endpointPlace(ep: ForecastEndpoint | null, nodes: CableNode[], nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>):
+export function endpointPlace(ep: ForecastEndpoint | null, nodes: CableNode[], nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>):
   { lat: number; lng: number; label: string; key: string } | null {
   if (!ep) return null
   if (ep.level === 'pop' && ep.node_id && nodesById[ep.node_id]) {
