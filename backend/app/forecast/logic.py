@@ -203,9 +203,10 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
         s["name"] = f"{_endpoint_label(orig.a_end, nodes, sites)} – {_endpoint_label(orig.z_end, nodes, sites)}"
         s.pop("channel_partner", None)
     circuits = []
+    circ_ids = {c.circuit_id: _opaque(f"{project.id}/{c.circuit_id}") for c in project.circuits}
     for c in project.circuits:
         circuits.append({
-            "circuit_id": _opaque(f"{project.id}/{c.circuit_id}"),
+            "circuit_id": circ_ids[c.circuit_id],
             "solution_id": sol_ids.get(c.solution_id),
             "share": c.share, "share_overridden": c.share_overridden,
             "route_snapshot": c.route_snapshot, "protect_route_snapshot": c.protect_route_snapshot,
@@ -214,8 +215,10 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
     full = summary(project)
     doc["summary"] = {
         "probability": full["probability"], "weighted_gbps": full["weighted_gbps"],
-        "solutions": {sol_ids[sid]: {"weighted_gbps": v["weighted_gbps"], "has_options": v["has_options"]}
-                      for sid, v in full["solutions"].items()},
+        "solutions": {sol_ids[sid]: {
+            "weighted_gbps": v["weighted_gbps"], "has_options": v["has_options"],
+            "options": {circ_ids[cid]: o for cid, o in v["options"].items()},
+        } for sid, v in full["solutions"].items()},
     }
     doc["enrichment_status"] = enrichment_status(project)
     doc["can_edit"] = False
@@ -294,8 +297,10 @@ def duplicate_candidates(sites: list[TargetSite], *, name: str, facility: Option
 
 
 def nearest_on_net(nodes: list[Node], lat: float, lng: float) -> Optional[dict]:
-    """Closest on-net PoP — how far this site is from being served."""
-    on_net = [n for n in nodes if n.on_net == "on_net"] or [n for n in nodes if n.on_net != "off_net"]
+    """Closest on-net PoP — how far this site is from being served. A node is
+    ours unless marked off-net (its on_net field or its node type); most PoPs
+    leave on_net empty, so requiring an explicit "on_net" would skip them."""
+    on_net = [n for n in nodes if n.on_net != "off_net" and str(getattr(n.type, "value", n.type)) != "off_net"]
     if not on_net:
         return None
     best = min(on_net, key=lambda n: haversine_km(lat, lng, n.lat, n.lng))

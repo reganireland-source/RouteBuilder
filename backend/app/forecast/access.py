@@ -30,6 +30,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import os
 import secrets
+from urllib.parse import unquote
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request
@@ -104,7 +105,8 @@ def _sso_viewer(request: Request) -> Viewer:
 
 
 def _admin_key_viewer(request: Request) -> Viewer:
-    name = request.headers.get("x-forecast-user", "").strip()[:_MAX_NAME]
+    # The browser URL-encodes the name (header values must be Latin-1).
+    name = unquote(request.headers.get("x-forecast-user", "")).strip()[:_MAX_NAME]
     if _admin_key_holder(request):
         return Viewer(user=(name or "admin").lower(), display=name or "Admin",
                       roles=ALL_ROLES, mode="admin_key", app_admin=True)

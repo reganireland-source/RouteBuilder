@@ -93,6 +93,7 @@ const OWNERSHIP_OPTS: [string, string][] = [
   ['iru',                  'IRU'],
   ['integrated_lit_lease', 'Integrated Lit Lease'],
   ['offnet_resell',        'Offnet Resell'],
+  ['target',               'Target Cable (no rights)'],
 ]
 const RFS_OPTS: [string, string][] = [
   ['in_service', 'In Service'],

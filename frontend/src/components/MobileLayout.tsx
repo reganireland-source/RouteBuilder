@@ -170,6 +170,7 @@ export interface MobileLayoutProps {
   shipsOnMap?:          boolean
   onToggleShipsOnMap?:  () => void
   onOpenShipTracker?:   () => void
+  onOpenForecast?:      () => void
   onShipClick?:         (mmsi: string) => void
   /** Effective ISO service date, for the route cards' lifecycle badges. */
   serviceDate?:      string | null
@@ -268,6 +269,12 @@ function nextThemeLabel(themeMode: ThemeMode): string {
  * a callback owned by App.tsx; the only state it touches is the caller's
  * open/close flag.
  */
+/** A drawer row that exists only when its handler was passed (e.g. Ship
+ *  Tracker, Demand Forecast) — [] otherwise, for spreading into the list. */
+function optionalItem(handler: (() => void) | undefined, label: string, icon: string, close: () => void) {
+  return handler ? [{ label, icon, onClick: () => { handler(); close() } }] : []
+}
+
 function MobileControlsDrawer({
   open, setOpen, t, themeMode,
   showAllOutages, showPlannedEvents, showSegmentLabels, showNodeLabels,
@@ -278,7 +285,7 @@ function MobileControlsDrawer({
   onToggleShowNodeLabels, onToggleHideNonActive, onToggleSubseaOnly, onToggleBackhaulOnly,
   onToggleLivingWorld, onToggleHazards, onToggleKmlMode,
   onOpenProjects, onOpenCapacity, onOpenRefData, cycleTheme,
-  shipsOnMap = false, onToggleShipsOnMap, onOpenShipTracker,
+  shipsOnMap = false, onToggleShipsOnMap, onOpenShipTracker, onOpenForecast,
 }: {
   open: boolean
   setOpen: Dispatch<SetStateAction<boolean>>
@@ -315,6 +322,7 @@ function MobileControlsDrawer({
   shipsOnMap?: boolean
   onToggleShipsOnMap?: () => void
   onOpenShipTracker?: () => void
+  onOpenForecast?: () => void
 }) {
   const { tooltipsEnabled, setTooltipsEnabled } = useTooltipSettings()
   return (
@@ -510,11 +518,8 @@ function MobileControlsDrawer({
                 icon: '⚙',
                 onClick: () => { onOpenRefData(); setOpen(false) },
               },
-              ...(onOpenShipTracker ? [{
-                label: 'Ship Tracker',
-                icon: '⚓',
-                onClick: () => { onOpenShipTracker(); setOpen(false) },
-              }] : []),
+              ...optionalItem(onOpenShipTracker, 'Ship Tracker', '⚓', () => setOpen(false)),
+              ...optionalItem(onOpenForecast, 'Demand Forecast', '📈', () => setOpen(false)),
             ].map(item => (
               <button
                 key={item.label}
@@ -760,7 +765,7 @@ export function MobileLayout({
   onSearch, onToggleRoute, onPin, onUnpin, onPinPair, onToggleSystem,
   onSetOrigin, onSetDest, onSetPair, onGoToNode, flyToNode, onAssetSelect, fitBounds, spotlightNodeId, serviceDate,
   pickedAssets = [], pickedSegmentIds, pickedNodeIds, onFocusPickedAsset, onRemovePickedAsset, onClearPickedAssets,
-  ships, shipsOnMap = false, onToggleShipsOnMap, onOpenShipTracker, onShipClick,
+  ships, shipsOnMap = false, onToggleShipsOnMap, onOpenShipTracker, onOpenForecast, onShipClick,
   serviceChoice, onServiceChoiceChange, visibleSegments,
   onNodeClick, onSegmentClick, onCloseSegment, onPinChange,
   onCloseNode, onOpenRefData, onCloseRefData, onDataChange,
@@ -1020,6 +1025,7 @@ export function MobileLayout({
           shipsOnMap={shipsOnMap}
           onToggleShipsOnMap={onToggleShipsOnMap}
           onOpenShipTracker={onOpenShipTracker}
+          onOpenForecast={onOpenForecast}
         />
       </div>
 

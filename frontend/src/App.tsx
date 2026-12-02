@@ -24,6 +24,7 @@ const KmlLibrary = lazy(() => import('./components/KmlLibrary').then(m => ({ def
 // Same reasoning: only an admin modeling a cable we don't own ever opens this.
 const CableImportWizard = lazy(() => import('./components/CableImportWizard').then(m => ({ default: m.CableImportWizard })))
 const ShipTrackerDialog = lazy(() => import('./components/ShipTrackerDialog').then(m => ({ default: m.ShipTrackerDialog })))
+const ForecastWorkspace = lazy(() => import('./components/forecast/ForecastWorkspace').then(m => ({ default: m.ForecastWorkspace })))
 const ShipFullView = lazy(() => import('./components/ShipFullView').then(m => ({ default: m.ShipFullView })))
 import { NodeFinder } from './components/NodeFinder'
 import { CityPairPanel } from './components/CityPairPanel'
@@ -754,6 +755,7 @@ export default function App() {
   const [kmlLibraryOpen, setKmlLibraryOpen] = useState(false)
   const [cableImportOpen, setCableImportOpen] = useState(false)
   const [shipTrackerOpen, setShipTrackerOpen] = useState(false)
+  const [forecastOpen, setForecastOpen] = useState(false)
   // Geometry being examined during an import — drawn over the network so the
   // cuts can be checked against it, and never stored. `key` is bumped per
   // request so re-previewing the same path still re-fits the map.
@@ -1573,6 +1575,11 @@ export default function App() {
           <ShipFullView ship={mapShip} onClose={() => setMapShipMmsi(null)} />
         </Suspense>
       )}
+      {forecastOpen && (
+        <Suspense fallback={null}>
+          <ForecastWorkspace onClose={() => setForecastOpen(false)} nodes={nodes} segments={segments} systems={systems} />
+        </Suspense>
+      )}
     </>
   )
 
@@ -1620,6 +1627,7 @@ export default function App() {
           shipsOnMap={shipsOnMap}
           onToggleShipsOnMap={toggleShipsOnMap}
           onOpenShipTracker={() => setShipTrackerOpen(true)}
+          onOpenForecast={() => setForecastOpen(true)}
           onShipClick={setMapShipMmsi}
           serviceChoice={serviceChoice}
           onServiceChoiceChange={setServiceChoice}
@@ -1950,6 +1958,10 @@ export default function App() {
                       // the repair ships are is useful read-only. Add/remove
                       // inside it are admin-only (ShipTrackerDialog + backend).
                       { label: 'Ship Tracker', icon: '⚓', onClick: () => { setShipTrackerOpen(true); setCtrlMenuOpen(false) } },
+                      // Everyone: what each person can see and change inside
+                      // it is decided per persona on the server (Sales, Forecasting,
+                      // InfraDev NDA) — see components/forecast/ForecastWorkspace.tsx.
+                      { label: 'Demand Forecast', icon: '📈', onClick: () => { setForecastOpen(true); setCtrlMenuOpen(false) } },
                     ].map((item, i) => <ControlsRow key={item.label} theme={theme} index={i + 10} item={item} />)}
 
                     {/* Appearance */}

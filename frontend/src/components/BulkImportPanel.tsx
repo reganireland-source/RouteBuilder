@@ -104,7 +104,7 @@ const TABLE_META: Record<BulkTable, { label: string; icon: string; pk: string; c
   segments: {
     label: 'Segments', icon: '🔗', pk: 'id',
     cols: ['id', 'name', 'system_id', 'start_node_id', 'end_node_id', 'type', 'length_km', 'latency', 'reliability', 'cost_weight', 'ownership', 'verification_status', 'last_verified_date'],
-    notes: 'type: wet | terrestrial  ·  ownership: owned | iru | consortium | integrated_lit_lease | offnet_resell  ·  reliability: 0–1  ·  latency: ms, optional  ·  verification_status: draft | under_verification | verified  ·  Note: waypoints (cable routing) are preserved as-is and not exposed in bulk CSV',
+    notes: 'type: wet | terrestrial  ·  ownership: owned | iru | consortium | integrated_lit_lease | offnet_resell | target  ·  reliability: 0–1  ·  latency: ms, optional  ·  verification_status: draft | under_verification | verified  ·  Note: waypoints (cable routing) are preserved as-is and not exposed in bulk CSV',
   },
   systems: {
     label: 'Systems', icon: '🌊', pk: 'id',

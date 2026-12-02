@@ -14,9 +14,9 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.1 |
-| Status | Design agreed — **no code built yet** |
-| Last updated | 2026-12-01 |
+| Version | 0.2 |
+| Status | **Phase 1 built** (foundations); Phases 2–4 designed |
+| Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
 | POC codebase | `reganireland-source/RouteBuilder` (FastAPI backend, React + TypeScript frontend) |
 
@@ -24,7 +24,7 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 — Foundations | Data model, manual and pre-opportunity entry, Target Sites, Target Cables, personas, NDA redaction | Not started |
+| 1 — Foundations | Data model, manual and pre-opportunity entry, Target Sites, Target Cables, personas, NDA redaction | **Built** (v0.2) — see §17 |
 | 2 — Import and wizard | Weekly CRM snapshot import, enrichment queue, Enrichment Wizard, alias rules, pre-opp ↔ CRM linking | Not started |
 | 3 — Analytics | Demand lines, time-series views, unmet demand, Top 5 Target Sites, demand map, drill-down | Not started |
 | 4 — Linked deals | Linked Groups with channel shares, pop-out and buy-capacity what-if views | Not started |
@@ -39,6 +39,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.2 | 2026-12-02 | Phase 1 built. §3, §8–§10, §12, §14 updated to as-built; ALG-06 and ALG-08 refined during the build; new §17 (as-built notes, code map, POC limitations). |
 
 ### 0.3 How to use this document with GitHub Copilot
 
@@ -94,7 +95,7 @@ revenue forecasting (money comes later), replacing the CRM.
 | **NDA deal** | A deal whose customer and deal detail is restricted to InfraDev NDA users; its quantities still count everywhere. |
 | **Free / Reserved / Used** | Segment capacity split (existing RouteBuilder feature): Total = Free + Reserved + Used. Forecasts compare demand with **Free**. |
 
-## 3. Personas and permissions [Designed]
+## 3. Personas and permissions [Built]
 
 Roles come from Okta / Entra ID groups; an admin-maintained in-app role list is the
 fallback until the groups exist. A person may hold several roles.
@@ -119,6 +120,14 @@ fallback until the groups exist. A person may hold several roles.
 
 "Own" = the user is the opportunity owner (CRM owner or pre-opportunity creator) or
 its assigned solution architect.
+
+**As built:** a user can hold several personas; "view as" can only remove personas
+(for checking what a lesser persona sees). Only InfraDev NDA can create a deal under
+NDA or change NDA status. Target Sites can be edited or deleted by their creator or by
+Forecasting; a Target Site used as an end point cannot be deleted (409). Deleted
+Target Sites are kept as tombstones so codes are never reused. In-app role records
+(fallback) can be managed by Forecasting or an app admin via `/api/forecast/roles`
+(no screen yet). See §17 for the admin-key (POC) identity model.
 
 ## 4. Business rules [Designed]
 
@@ -210,7 +219,7 @@ applied to the combined probability P(opportunity) × P(solution).
 - Redaction (BR-09) must live in the API/service layer, not the UI.
 - Demand lines (ALG-02) can be a materialised table rebuilt on change, or a view; the POC recalculates on write.
 
-## 8. Data model [Designed]
+## 8. Data model [Built]
 
 Types: `str`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-DD`), `quarter` (`YYYY-Qn`),
 `datetime` (ISO UTC), `enum`. Gbps is the stored bandwidth unit; UI shows T where
@@ -238,8 +247,21 @@ Existing Project fields kept: `id`, `name`, `account_manager`, `solution_archite
 | `crm_fields` | object | CRM only | Last imported raw values, for diffing |
 | `linked_group_id` | str | | §8.6 |
 
-The existing `circuits` list is superseded by `solutions` (§8.2). Migration: each
-existing Project circuit becomes one Solution with one Circuit option (ALG-10).
+**[Changed in build]** The existing `circuits` list is *kept*: each Project circuit **is**
+a circuit option, linked to its solution by three new circuit fields — `solution_id`,
+`share` (null = even split) and `share_overridden`. Its `route_snapshot` is the primary
+path and `protect_route_snapshot` the protect path. This keeps the existing Projects
+screen, SLD and customer documents working unchanged. Other as-built differences:
+- `opportunity_id` (existing field) is the CRM opportunity id; no separate `crm_opportunity_id`.
+- `crm_probability` also holds the creator's own estimate for a pre-opportunity (labelled
+  "Probability %" in the UI); BR-04 is unchanged.
+- New field `in_forecast` (bool): Projects saved before forecasting load as `false`
+  ("Not yet in the forecast") until someone includes them.
+- `linked_group_id`, `crm_fields` and `enrichment_status` storage are deferred to
+  Phases 2/4; `enrichment_status` is derived on read.
+
+Code: `backend/app/models.py` (`Project`, `ProjectCircuit`, `ForecastSolution`,
+`ForecastEndpoint`, `TargetSite`, `ForecastRole`, `ForecastAudit`).
 
 ### 8.2 Solution
 | Field | Type | Req | Notes |
@@ -314,7 +336,7 @@ Existing `Ownership` = `owned`, `iru`, `consortium`, `integrated_lit_lease`, `of
 | UserRole | user, roles[] | In-app fallback for personas |
 | ForecastSettings | band_firm, band_likely | Confidence band thresholds |
 
-## 9. Algorithms [Designed]
+## 9. Algorithms [Built: ALG-01, 03, 06, 07, 08, 10, 11 — others designed]
 
 ### ALG-01 Weighted demand of a circuit option
 ```
@@ -354,14 +376,26 @@ For each direct solution D: Σ channel_share over D and all solutions with `dupl
 3. Cumulative demand on the segment in the quarter > segment Free capacity → `unmet: owned_but_full` (only the excess portion).
 4. Else `serviceable`.
 
-### ALG-06 City end point resolution
-Candidate landing nodes = cable landing stations in that city. Per option, the landing node is the one its path starts/ends at; the wizard proposes the CLS on the chosen system. No metro segment is added (BR-13).
+### ALG-06 City end point resolution [Changed in build]
+Candidate start/end nodes for route search, best first (code:
+`frontend/src/components/forecast/forecastUi.ts` → `candidateNodes`):
+1. Nodes in that city that are on at least one cable — landing stations first.
+2. If none in the city is on a cable (e.g. Tokyo: its landing stations are in other
+   towns), the nearest connected landing stations in the same country, then other
+   connected nodes, by distance from the city's nodes.
+3. A Target Site end: its nearest on-net PoP first, then nearby connected nodes.
+The architect chooses among the candidates. No metro segment is added (BR-13).
 
 ### ALG-07 Target Site code
 `TGT-` + country (ISO alpha-2) + `-` + first three letters of city (uppercase, ASCII) + `-` + next 3-digit sequence for that prefix. Codes are never reused.
 
 ### ALG-08 Target Site duplicate check
 Warn when an existing Target Site is within 2 km, **or** its name/facility similarity (normalised, token-sorted) ≥ 0.8 in the same city. Also show the nearest on-net PoP (great-circle distance).
+
+**[Changed in build]** "On-net" for the nearest-PoP check = any node not marked off-net
+(by its `on_net` field or its node type `off_net`): most PoPs leave `on_net` empty, so
+requiring an explicit `on_net` value picked PoPs thousands of km away.
+Code: `backend/app/forecast/logic.py` (`duplicate_candidates`, `nearest_on_net`).
 
 ### ALG-09 Enrichment Wizard (rule-based, no LLM)
 Pipeline over the CRM free-text fields (path, product, notes):
@@ -377,10 +411,41 @@ Each existing Project → Opportunity (`source = pre_opportunity` unless `opport
 
 ### ALG-11 NDA redaction (server side)
 For any response to a user without InfraDev NDA, every NDA opportunity is replaced by:
-`{id: <opaque per-response token>, nda: true, label: "NDA deal", solutions: [quantities only]}` —
+`{id: <opaque token>, nda: true, name: "NDA deal", redacted: true, solutions: [quantities only]}` —
 removing `customer`, `name`, `opportunity_name`, `crm_opportunity_id`, `notes`, `crm_fields`, `account_manager`, partner names. Aggregates include NDA quantities unchanged.
 
-## 10. API (planned) [Designed]
+**As built** (`backend/app/forecast/logic.py` → `redact`, `present`): the opaque id is a
+salted SHA-256 of the real id (stable per deployment, `FORECAST_REDACTION_SALT`, default
+ADMIN_KEY), so Forecasting can open the redacted deal; solution and option ids are
+opaque too, and the per-option shares and weighted figures are kept under the opaque
+ids. Solution names are replaced with "<A city> – <Z city>". Also removed: owner,
+solution architect, pre-opportunity id, CRM stage, override reason, SLD config, circuit
+labels/descriptions and A/Z access configuration. Redaction also applies to the
+existing `GET /api/projects` (NDA projects are left out) and every `/api/projects/{id}`
+write (404) for users without InfraDev NDA.
+
+## 10. API [Phase 1 built; rest planned]
+
+**Built in Phase 1** (`backend/app/api/forecast.py`; all under `/api`):
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/forecast/me` | Identity, personas, `needs_name` |
+| GET | `/forecast/opportunities?scope=mine\|all` | Redacted per viewer |
+| POST | `/forecast/opportunities` | Create pre-opportunity (`PRE-YYYY-NNNN`) |
+| GET / PUT / DELETE | `/forecast/opportunities/{id}` | `{id}` may be the opaque NDA id (read only) |
+| POST | `/forecast/opportunities/{id}/solutions` | |
+| PUT / DELETE | `/forecast/opportunities/{id}/solutions/{sid}` | Delete removes its options |
+| POST | `/forecast/opportunities/{id}/solutions/{sid}/options` | Body: route snapshot(s), share |
+| PUT / DELETE | `/forecast/opportunities/{id}/solutions/{sid}/options/{cid}` | |
+| GET | `/forecast/target-sites` | With nearest on-net PoP |
+| POST | `/forecast/target-sites/check` | Duplicates + nearest PoP (ALG-08) |
+| POST | `/forecast/target-sites` | Code generated (ALG-07) |
+| PUT / DELETE | `/forecast/target-sites/{id}` | Delete = tombstone; 409 if in use |
+| GET · PUT / DELETE | `/forecast/roles` · `/forecast/roles/{user}` | In-app persona fallback |
+| POST | `/routes` (existing) | New body field `include_target_cables` (default false) |
+
+All writes return the whole updated opportunity. **Planned** for later phases:
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
@@ -420,8 +485,28 @@ Pending a sample export. Provisional required columns:
 
 Format: CSV (UTF-8, BOM tolerated) or XLSX; one row per opportunity (or per line item — to confirm from the sample).
 
-## 12. UI (planned) [Designed]
+## 12. UI [Phase 1 built]
 
+**As built (Phase 1):** Controls → **Demand Forecast** (desktop and mobile) opens a
+full-screen workspace (`frontend/src/components/forecast/`):
+- Identity bar: your name (admin-key mode), persona chips, "View as".
+- **Deals** tab: list (mine/all, filter; badges for not in forecast, enrichment,
+  status, pre-opp; 🔒 for NDA) and the opportunity editor — summary bar (weighted
+  demand, probability used, close, enrichment), header fields with override + reason,
+  NDA (InfraDev only), solutions with end-point picker (PoP / Target Site / City,
+  inline Target Site creation), bandwidth, quantity, protected, lease/IRU, RFS,
+  solution probability; circuit options found with route search (protected =
+  diverse primary + protect pair; "Include Target Cables" toggle), editable shares
+  with reset to even, weighted demand per option. NDA deals seen without InfraDev
+  show read-only quantities.
+- **Target Sites** tab: list with nearest on-net PoP, create with live duplicate
+  warning, delete.
+- Target Cables are drawn dotted and faint on the map; "Target Cable (no rights)" is
+  an ownership option everywhere ownership is edited.
+- Not yet built: Target Site markers on the map and promotion (Phase 3/4), roles
+  screen, Enrichment queue, Linked Groups, Import.
+
+**Planned overall:**
 - **Forecast workspace** (new top-level tab): My deals, Enrichment queue, All deals (Forecasting/InfraDev), Target Sites, Linked Groups, Import.
 - **Opportunity editor**: header (CRM vs override probability, NDA toggle, status), solutions list, per solution the options with share sliders that enforce ≤ 100%, path picker reusing route search with "include Target Cables" toggle.
 - **End-point picker**: PoP / Target Site / City search; inline "Create Target Site" with duplicate warning and nearest-PoP distance.
@@ -437,7 +522,7 @@ Format: CSV (UTF-8, BOM tolerated) or XLSX; one row per opportunity (or per line
 
 ## 14. Acceptance criteria and tests [Designed]
 
-### Phase 1
+### Phase 1 — passing (`backend/tests/test_forecast_phase1.py`, 13 tests)
 - T1.1 Creating a pre-opportunity assigns a unique `PRE-YYYY-NNNN` ID.
 - T1.2 Option shares default to even and reject Σ > 100% (ALG-03).
 - T1.3 A protected option requires two paths; demand lines are emitted on both (BR-07).
@@ -480,3 +565,36 @@ Format: CSV (UTF-8, BOM tolerated) or XLSX; one row per opportunity (or per line
 | R2 | Network changes break saved paths | Recalculate on change; mark `path.valid = false`; queue for re-enrichment |
 | R3 | Unstable CRM IDs cause duplicates | Import preview flags likely duplicates for merge |
 | R4 | Weighted totals over-trusted | Confidence bands on every chart; drill-down to deals |
+
+## 17. Phase 1 as built — code map and POC notes [Built]
+
+### 17.1 Code map
+| Concern | POC location |
+|---|---|
+| Personas, identity, "view as" | `backend/app/forecast/access.py` |
+| Admin-gate bypass for forecast writes | `backend/app/main.py` → `_persona_gated`, SSO claims kept on `request.state` |
+| Rules: migration, shares, weighting, visibility, redaction, codes, duplicates | `backend/app/forecast/logic.py` |
+| API | `backend/app/api/forecast.py` |
+| NDA protection of the existing Projects API | `backend/app/api/projects.py` → `_nda_hidden`, `_guard`; forecast fields preserved on circuit save |
+| Storage (JSONB tables `target_sites`, `forecast_roles` (key `username`), `forecast_audit`) | `backend/app/db.py`, `backend/app/data_loader.py` |
+| Target Cables excluded from search | `backend/app/graph.py` → `build_graph(include_target_cables=False)` |
+| Frontend workspace | `frontend/src/components/forecast/*` |
+| Identity headers on every request | `frontend/src/api/client.ts` → `setForecastIdentity` (`X-Forecast-User` URL-encoded, `X-Forecast-View-As`) |
+| Tests | `backend/tests/test_forecast_phase1.py` |
+
+### 17.2 Configuration
+`FORECAST_GROUP_SALES`, `FORECAST_GROUP_FORECASTING`, `FORECAST_GROUP_INFRADEV`
+(comma-separated IdP groups/app roles), `FORECAST_DEFAULT_SALES` (default true),
+`FORECAST_REDACTION_SALT`. See `backend/.env.example`.
+
+### 17.3 POC limitations (address in the enterprise rebuild)
+1. **Admin-key mode has no per-user identity.** The admin-key holder gets all three
+   personas; everyone else is Sales identified by a self-declared name, so ownership is
+   advisory. NDA detail still only reaches admin-key holders. Use SSO (Okta/Entra) for
+   real per-user control; the rebuild should require SSO.
+2. **Existing Projects screen visibility is unchanged** for non-NDA projects (anyone can
+   list them, as before forecasting). NDA projects are hidden. The rebuild should apply
+   the §3 Sales scope to the Projects list as well.
+3. **Audit log** is append-only in a JSONB table without a viewing screen.
+4. Saving an opportunity rewrites the whole Project document (as the Projects API
+   always has); the rebuild should use row-level child tables for solutions/options.

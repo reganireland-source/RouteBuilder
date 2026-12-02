@@ -208,6 +208,7 @@ const OWNERSHIP_LABEL: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
+  target:               'Target Cable (no rights)',
 }
 
 interface Props {
@@ -1319,6 +1320,13 @@ export function NetworkMap({ nodes, segments, selectedRoutes, capacity, pinnedRo
         // wins (a live hazard is a higher-priority fact than which basemap
         // is showing).
         pathOptions = applyMapStyleContrast(pathOptions, mapStyle, seg.type, showAsDown, countryActive, color, t.mapInactiveSegment)
+
+        // ── Target Cable ── a cable we hold no rights on (Demand Forecasting).
+        // Dotted and fainter so it never reads as something we can sell;
+        // route search leaves it out unless demand modelling asks for it.
+        if (seg.ownership === 'target' && !showAsDown) {
+          pathOptions = { ...pathOptions, dashArray: '2 6', opacity: Math.min(pathOptions.opacity, 0.5) }
+        }
 
         // ── Hazard lens ──
         // Applied AFTER the ladder above rather than as another branch inside

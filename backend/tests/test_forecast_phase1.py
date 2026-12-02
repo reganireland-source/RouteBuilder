@@ -34,7 +34,10 @@ SALES_B = {"x-forecast-user": "Bea Other"}
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     data = tmp_path / "data"
-    shutil.copytree(DATA, data, ignore=shutil.ignore_patterns("migrations", "*.sql"))
+    # Reference data only: never inherit deals, sites or roles left in the
+    # working data folder by a local run.
+    shutil.copytree(DATA, data, ignore=shutil.ignore_patterns(
+        "migrations", "*.sql", "projects.json", "target_sites.json", "forecast_*.json"))
     monkeypatch.setattr(data_loader, "DATA_DIR", data)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("AUTH_MODE", raising=False)
@@ -144,6 +147,9 @@ def test_nda_detail_never_reaches_anyone_without_infradev(client):
     nda = [r for r in rows.json() if r.get("redacted")]
     assert len(nda) == 1 and nda[0]["name"] == "NDA deal" and nda[0]["nda"] is True
     assert nda[0]["summary"]["weighted_gbps"] == pytest.approx(50.0)     # quantities still count
+    opt_summary = next(iter(nda[0]["summary"]["solutions"].values()))["options"]
+    assert list(opt_summary) == [nda[0]["circuits"][0]["circuit_id"]]      # option figures follow opaque ids
+    assert next(iter(opt_summary.values()))["weighted_gbps"] == pytest.approx(50.0)
     assert nda[0]["id"] != deal["id"]                                        # real id hidden
     one = client.get(f"/api/forecast/opportunities/{nda[0]['id']}", headers=FORECASTING)
     assert one.status_code == 200 and "Secretive" not in one.text

@@ -1,0 +1,121 @@
+/**
+ * EndpointPicker — choose one end of a forecast solution at its precision
+ * level (spec §8.4 / BR-13), all of them valid, complete end points:
+ *
+ *   PoP          one of our nodes (on-net or off-net)
+ *   Target Site  a place we are not present yet — pick one, or create it here
+ *   City         just a city, when the customer hasn't chosen a site yet;
+ *                its routes terminate at that city's cable landing station
+ */
+import { useMemo, useState } from 'react'
+import type { CableNode, ForecastEndpoint, TargetSite } from '../../types'
+import { useTheme } from '../../theme'
+import { inputStyle, iconBtn } from '../fullViewChrome'
+import { cityList, endpointLabel } from './forecastUi'
+import { TargetSiteForm } from './TargetSiteForm'
+
+type T = ReturnType<typeof useTheme>
+type Level = ForecastEndpoint['level']
+
+const LEVELS: { id: Level; label: string }[] = [
+  { id: 'pop', label: 'PoP' }, { id: 'target_site', label: 'Target Site' }, { id: 'city', label: 'City' },
+]
+const MAX_HITS = 8
+
+interface Hit { key: string; label: string; sub: string; value: ForecastEndpoint }
+
+function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[]): Hit[] {
+  const query = q.trim().toLowerCase()
+  const has = (...parts: (string | null | undefined)[]) => !query || parts.some(p => (p ?? '').toLowerCase().includes(query))
+  if (level === 'pop') {
+    return nodes.filter(n => has(n.id, n.name, n.city)).slice(0, MAX_HITS)
+      .map(n => ({ key: n.id, label: `${n.id} · ${n.name}`, sub: [n.city, n.country].filter(Boolean).join(', '),
+        value: { level: 'pop', node_id: n.id, city: n.city ?? null, country: n.country } }))
+  }
+  if (level === 'target_site') {
+    return sites.filter(s => has(s.id, s.name, s.facility, s.city, s.operator)).slice(0, MAX_HITS)
+      .map(s => ({ key: s.id, label: `${s.id} · ${s.name}`, sub: [s.operator, s.city, s.country].filter(Boolean).join(', '),
+        value: { level: 'target_site', target_site_id: s.id, city: s.city, country: s.country } }))
+  }
+  return cityList(nodes).filter(c => has(c.city, c.country)).slice(0, MAX_HITS)
+    .map(c => ({ key: `${c.city}|${c.country}`, label: c.city, sub: c.country,
+      value: { level: 'city', city: c.city, country: c.country } }))
+}
+
+export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCreated }: {
+  label: string
+  value: ForecastEndpoint | null
+  onChange: (ep: ForecastEndpoint | null) => void
+  nodes: CableNode[]
+  sites: TargetSite[]
+  onSiteCreated: (site: TargetSite) => void
+}) {
+  const t = useTheme()
+  const [level, setLevel] = useState<Level>(value?.level ?? 'pop')
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
+  const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
+  const hits = open ? hitsFor(level, q, nodes, sites) : []
+
+  const pick = (ep: ForecastEndpoint) => { onChange(ep); setOpen(false); setQ(''); setCreating(false) }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+        <LevelSwitch t={t} level={level} onChange={l => { setLevel(l); setOpen(true); setCreating(false) }} />
+      </div>
+      <div style={{ fontSize: 12, color: value ? t.text : t.textFaint }}>
+        {endpointLabel(value, nodesById, sitesById)}
+        {value && <button type="button" onClick={() => onChange(null)} style={{ marginLeft: 8, background: 'none', border: 'none', color: t.textFaint, cursor: 'pointer', fontSize: 11 }}>clear</button>}
+      </div>
+      <div style={{ position: 'relative' }}>
+        <input value={q} placeholder={`Search ${LEVELS.find(l => l.id === level)!.label.toLowerCase()}s…`}
+          onChange={e => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 150)} style={{ ...inputStyle(t), width: '100%' }} />
+        {open && (hits.length > 0 || level === 'target_site') && (
+          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 20, marginTop: 2, background: t.bgDeep, border: `1px solid ${t.border}`, borderRadius: 6, maxHeight: 240, overflowY: 'auto', boxShadow: '0 8px 20px rgba(0,0,0,0.4)' }}>
+            {hits.map(h => (
+              <button key={h.key} type="button" onMouseDown={() => pick(h.value)}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '7px 10px', background: 'none', border: 'none', borderBottom: `1px solid ${t.border}`, cursor: 'pointer', fontFamily: 'inherit' }}>
+                <div style={{ fontSize: 12, color: t.text }}>{h.label}</div>
+                <div style={{ fontSize: 10.5, color: t.textFaint }}>{h.sub}</div>
+              </button>
+            ))}
+            {level === 'target_site' && (
+              <button type="button" onMouseDown={() => { setCreating(true); setOpen(false) }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', background: 'none', border: 'none', cursor: 'pointer', color: t.blue, fontSize: 12, fontWeight: 700, fontFamily: 'inherit' }}>
+                + Create Target Site{q.trim() ? ` "${q.trim()}"` : ''}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {creating && (
+        <TargetSiteForm
+          onCreated={site => { onSiteCreated(site); pick({ level: 'target_site', target_site_id: site.id, city: site.city, country: site.country }) }}
+          onPickExisting={site => pick({ level: 'target_site', target_site_id: site.id, city: site.city, country: site.country })}
+          onCancel={() => setCreating(false)}
+        />
+      )}
+    </div>
+  )
+}
+
+function LevelSwitch({ t, level, onChange }: { t: T; level: Level; onChange: (l: Level) => void }) {
+  return (
+    <div role="group" aria-label="End point level" style={{ display: 'inline-flex', border: `1px solid ${t.border}`, borderRadius: 6, overflow: 'hidden' }}>
+      {LEVELS.map(l => {
+        const on = l.id === level
+        return (
+          <button key={l.id} type="button" aria-pressed={on} onClick={() => onChange(l.id)}
+            style={{ ...iconBtn(t), border: 'none', borderRadius: 0, padding: '3px 9px', fontSize: 11, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted }}>
+            {l.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}

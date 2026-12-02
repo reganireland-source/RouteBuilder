@@ -58,13 +58,14 @@ const NODE_TYPE_OPTS: NodeType[] = [
   'landing_station', 'primary_pop', 'secondary_pop', 'extension_pop', 'branching_unit', 'off_net',
 ]
 
-const OWNERSHIP_OPTS: Ownership[] = ['owned', 'consortium', 'iru', 'integrated_lit_lease', 'offnet_resell']
+const OWNERSHIP_OPTS: Ownership[] = ['owned', 'consortium', 'iru', 'integrated_lit_lease', 'offnet_resell', 'target']
 const OWNERSHIP_LABEL: Record<Ownership, string> = {
   owned: 'Owned',
   consortium: 'Consortium',
   iru: 'IRU',
   integrated_lit_lease: 'Integrated Lit Lease',
   offnet_resell: 'Offnet Resell',
+  target: 'Target Cable',
 }
 
 /** Preset thresholds for the "available capacity below X%" filter — a slider

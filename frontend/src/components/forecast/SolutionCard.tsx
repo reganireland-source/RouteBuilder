@@ -1,0 +1,255 @@
+/**
+ * SolutionCard — one solution of an opportunity (the end product, e.g.
+ * "Singapore–Tokyo Protected 100G") with its circuit options.
+ *
+ * Options are alternatives the customer will choose ONE of, so their shares
+ * split 100% between them: evenly by default, or overridden where an option
+ * is clearly more attractive (spec ALG-03, never more than 100% in total).
+ * Each option shows its weighted demand:
+ *   bandwidth × quantity × P(opportunity) × P(solution) × share   (ALG-01)
+ * A protected solution's options carry a primary and a protect path.
+ */
+import { useState } from 'react'
+import type {
+  CableNode, CableSystem, ForecastOpportunity, ForecastOptionInput, ForecastSolution, ForecastSolutionInput,
+  ProjectCircuit, Route, TargetSite,
+} from '../../types'
+import { useTheme } from '../../theme'
+import { ConfirmDialog } from '../ConfirmDialog'
+import { inputStyle, iconBtn } from '../fullViewChrome'
+import { EndpointPicker } from './EndpointPicker'
+import { OptionFinder } from './OptionFinder'
+import { endpointLabel, errText, fmtGbps, pct, quarterOptions, routeSystems, routeUsesTargetCable } from './forecastUi'
+
+type T = ReturnType<typeof useTheme>
+
+const BANDWIDTHS = [1, 10, 100, 400, 800, 1000]
+
+export function blankSolution(): ForecastSolutionInput {
+  return {
+    name: '', a_end: null, z_end: null, bandwidth_gbps: 100, quantity: 1, protected: false,
+    commercial: 'unknown', rfs_quarter: null, probability: 1, channel: 'direct', channel_partner: null, channel_share: 1,
+  }
+}
+
+interface Ctx {
+  nodes: CableNode[]
+  connected: Set<string>
+  sites: TargetSite[]
+  nodesById: Record<string, CableNode>
+  sitesById: Record<string, TargetSite>
+  systemsById: Record<string, CableSystem>
+  onSiteCreated: (s: TargetSite) => void
+}
+
+export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption }: {
+  opp: ForecastOpportunity
+  solution: ForecastSolution
+  ctx: Ctx
+  editable: boolean
+  onSave: (body: ForecastSolutionInput) => Promise<void>
+  onDelete: () => Promise<void>
+  onAddOption: (body: ForecastOptionInput) => Promise<void>
+  onUpdateOption: (cid: string, body: ForecastOptionInput) => Promise<void>
+  onDeleteOption: (cid: string) => Promise<void>
+}) {
+  const t = useTheme()
+  const [editing, setEditing] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const sum = opp.summary.solutions[solution.solution_id]
+  const options = opp.circuits.filter(c => c.solution_id === solution.solution_id)
+
+  return (
+    <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
+      <div style={{ padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap', borderBottom: `1px solid ${t.border}` }}>
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{solution.name}</div>
+          <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 2 }}>
+            {endpointLabel(solution.a_end, ctx.nodesById, ctx.sitesById)} → {endpointLabel(solution.z_end, ctx.nodesById, ctx.sitesById)}
+          </div>
+          <SolutionFacts t={t} s={solution} />
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtGbps(sum?.weighted_gbps ?? 0)}</div>
+          <div style={{ fontSize: 10, color: t.textFaint }}>weighted demand</div>
+        </div>
+        {editable && !editing && (
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" onClick={() => setEditing(true)} style={iconBtn(t, t.blue)}>Edit</button>
+            <button type="button" onClick={() => setConfirmDelete(true)} style={iconBtn(t, t.red)}>Delete</button>
+          </div>
+        )}
+      </div>
+      {confirmDelete && (
+        <ConfirmDialog title="Delete this solution?" body={`"${solution.name}" and its circuit options will be removed from the forecast.`}
+          confirmLabel="Delete" danger onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => { setConfirmDelete(false); void onDelete() }} />
+      )}
+      {editing && (
+        <div style={{ padding: 12, borderBottom: `1px solid ${t.border}` }}>
+          <SolutionForm ctx={ctx} initial={solution} onCancel={() => setEditing(false)}
+            onSave={async body => { await onSave(body); setEditing(false) }} />
+        </div>
+      )}
+      <div style={{ padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          Circuit options {options.length > 1 && <span style={{ textTransform: 'none', fontWeight: 500 }}>· the customer picks one</span>}
+        </div>
+        {options.length === 0 && !finding && (
+          <div style={{ fontSize: 12, color: t.textFaint }}>No options yet — this solution counts at city-pair level until one is added.</div>
+        )}
+        {options.map(c => (
+          <OptionRow key={c.circuit_id} t={t} c={c} solution={solution} ctx={ctx} editable={editable}
+            share={sum?.options?.[c.circuit_id]?.share ?? 0} weighted={sum?.options?.[c.circuit_id]?.weighted_gbps ?? 0}
+            onUpdate={body => onUpdateOption(c.circuit_id, body)} onDelete={() => onDeleteOption(c.circuit_id)} />
+        ))}
+        {editable && !finding && (
+          <button type="button" onClick={() => setFinding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add circuit option</button>
+        )}
+        {finding && (
+          <OptionFinder solution={solution} nodes={ctx.nodes} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById}
+            onCancel={() => setFinding(false)} onAdd={async body => { await onAddOption(body); setFinding(false) }} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SolutionFacts({ t, s }: { t: T; s: ForecastSolution }) {
+  const facts = [
+    s.bandwidth_gbps ? `${s.quantity} × ${fmtGbps(s.bandwidth_gbps)}` : 'bandwidth not set',
+    s.protected ? 'protected' : 'unprotected',
+    s.commercial === 'unknown' ? null : s.commercial.toUpperCase(),
+    s.rfs_quarter ? `RFS ${s.rfs_quarter}` : 'RFS not set',
+    `solution ${pct(s.probability)}`,
+  ].filter(Boolean)
+  return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
+}
+
+function OptionRow({ t, c, solution, ctx, editable, share, weighted, onUpdate, onDelete }: {
+  t: T; c: ProjectCircuit; solution: ForecastSolution; ctx: Ctx; editable: boolean
+  share: number; weighted: number
+  onUpdate: (body: ForecastOptionInput) => Promise<void>; onDelete: () => Promise<void>
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const route = c.route_snapshot as Route
+  const protect = (c.protect_route_snapshot ?? null) as Route | null
+
+  async function setShare(value: number | null) {
+    setError(null)
+    try {
+      await onUpdate({ label: c.label, search_label: c.search_label, route_snapshot: route, protect_route_snapshot: protect,
+        share: value, share_overridden: value !== null })
+      setDraft(null)
+    } catch (e) { setError(errText(e)) }
+  }
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: t.bgDeep, flexWrap: 'wrap' }}>
+      <div style={{ flex: 1, minWidth: 180, fontSize: 12 }}>
+        <div style={{ color: t.text }}>{c.label || routeSystems(route, ctx.systemsById)}</div>
+        <div style={{ color: t.textFaint, fontSize: 11 }}>
+          {Math.round(route.total_length_km).toLocaleString()} km{solution.protected && protect ? ' · with protect path' : ''}
+          {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Target Cable</span>}
+        </div>
+        {error && <div style={{ color: t.red, fontSize: 11 }}>⚠ {error}</div>}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {editable ? (
+          <input aria-label="Option share %" value={draft ?? String(Math.round(share * 100))} inputMode="numeric"
+            onChange={e => setDraft(e.target.value)}
+            onBlur={() => { if (draft !== null && draft !== String(Math.round(share * 100))) void setShare(Math.max(0, Math.min(100, Number(draft) || 0)) / 100) }}
+            style={{ ...inputStyle(t), width: 52, flex: '0 0 auto', textAlign: 'right' }} />
+        ) : <span style={{ fontSize: 12, color: t.text }}>{Math.round(share * 100)}</span>}
+        <span style={{ fontSize: 11, color: t.textFaint }}>%{c.share_overridden ? '' : ' (even)'}</span>
+        {editable && c.share_overridden && (
+          <button type="button" onClick={() => void setShare(null)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 11, cursor: 'pointer' }}>reset</button>
+        )}
+      </div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 54, textAlign: 'right' }}>{fmtGbps(weighted)}</div>
+      {editable && <button type="button" aria-label="Remove option" onClick={() => void onDelete()} style={{ ...iconBtn(t), padding: '3px 8px' }}>✕</button>}
+    </div>
+  )
+}
+
+/** Create or edit a solution's definition. */
+export function SolutionForm({ ctx, initial, onSave, onCancel }: {
+  ctx: Ctx
+  initial: ForecastSolutionInput
+  onSave: (body: ForecastSolutionInput) => Promise<void>
+  onCancel: () => void
+}) {
+  const t = useTheme()
+  const [d, setD] = useState<ForecastSolutionInput>(initial)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const quarters = quarterOptions()
+
+  async function save() {
+    setSaving(true); setError(null)
+    try { await onSave({ ...d, name: d.name.trim() || autoName(d, ctx) }) }
+    catch (e) { setError(errText(e)) }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+        <EndpointPicker label="A-end" value={d.a_end} onChange={a_end => setD({ ...d, a_end })} nodes={ctx.nodes} sites={ctx.sites} onSiteCreated={ctx.onSiteCreated} />
+        <EndpointPicker label="Z-end" value={d.z_end} onChange={z_end => setD({ ...d, z_end })} nodes={ctx.nodes} sites={ctx.sites} onSiteCreated={ctx.onSiteCreated} />
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+        <Labelled t={t} label="Name"><input value={d.name} placeholder={autoName(d, ctx)} onChange={e => setD({ ...d, name: e.target.value })} style={inputStyle(t)} /></Labelled>
+        <Labelled t={t} label="Bandwidth per circuit">
+          <select value={d.bandwidth_gbps ?? ''} onChange={e => setD({ ...d, bandwidth_gbps: e.target.value ? Number(e.target.value) : null })} style={inputStyle(t)}>
+            {BANDWIDTHS.map(b => <option key={b} value={b}>{fmtGbps(b)}</option>)}
+          </select>
+        </Labelled>
+        <Labelled t={t} label="Quantity"><input type="number" min={1} value={d.quantity} onChange={e => setD({ ...d, quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })} style={inputStyle(t)} /></Labelled>
+        <Labelled t={t} label="Target RFS">
+          <select value={d.rfs_quarter ?? ''} onChange={e => setD({ ...d, rfs_quarter: e.target.value || null })} style={inputStyle(t)}>
+            <option value="">Not set</option>
+            {quarters.map(q => <option key={q} value={q}>{q}</option>)}
+          </select>
+        </Labelled>
+        <Labelled t={t} label="Commercial">
+          <select value={d.commercial} onChange={e => setD({ ...d, commercial: e.target.value as ForecastSolutionInput['commercial'] })} style={inputStyle(t)}>
+            <option value="unknown">Not known</option><option value="lease">Lease</option><option value="iru">IRU</option>
+          </select>
+        </Labelled>
+        <Labelled t={t} label="Solution probability %">
+          <input type="number" min={0} max={100} value={Math.round(d.probability * 100)} onChange={e => setD({ ...d, probability: Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100 })} style={inputStyle(t)} />
+        </Labelled>
+      </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }}>
+        <input type="checkbox" checked={d.protected} onChange={e => setD({ ...d, protected: e.target.checked })} />
+        Protected — each option has a primary and a protect path
+      </label>
+      {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : 'Save solution'}</button>
+        <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+function autoName(d: ForecastSolutionInput, ctx: Ctx): string {
+  const end = (ep: ForecastSolutionInput['a_end']) => {
+    if (!ep) return '?'
+    if (ep.level === 'pop') return ctx.nodesById[ep.node_id ?? '']?.city ?? ep.node_id ?? '?'
+    return ep.city ?? '?'
+  }
+  const bw = d.bandwidth_gbps ? ' ' + fmtGbps(d.bandwidth_gbps).replace(' ', '') : ''
+  return `${end(d.a_end)}–${end(d.z_end)}${d.protected ? ' Protected' : ''}${bw}`
+}
+
+function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+      {label}{children}
+    </label>
+  )
+}

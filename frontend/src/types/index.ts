@@ -60,7 +60,9 @@ export type SegmentType = 'wet' | 'terrestrial'
  * owned outright, IRU (long-term lease), consortium share, integrated lit
  * lease, or off-net resell.
  */
-export type Ownership = 'owned' | 'iru' | 'consortium' | 'integrated_lit_lease' | 'offnet_resell'
+/** 'target' = Target Cable: no rights held; modelled for demand only and
+ *  excluded from route search unless include_target_cables is set. */
+export type Ownership = 'owned' | 'iru' | 'consortium' | 'integrated_lit_lease' | 'offnet_resell' | 'target'
 /**
  * Diversity requirement passed to the route search (RouteRequest.diversity).
  * Controls how physically separate the backup path must be from the primary:
@@ -280,6 +282,9 @@ export interface RouteRequest {
    * with "YYYY-Qn" resolving to the last day of that quarter.
    */
   service_date?: string
+  /** Demand Forecasting: also route over Target Cables (cables we hold no
+   *  rights on). Off by default. */
+  include_target_cables?: boolean
 }
 
 /**
@@ -741,6 +746,11 @@ export interface ProjectCircuit {
   a_end: EndpointConfig
   z_end: EndpointConfig
   sld_config_override?: Partial<SldConfig>
+  /** Demand Forecasting: this circuit is a circuit option of that solution. */
+  solution_id?: string | null
+  /** Overridden option share (0–1); otherwise an even split. */
+  share?: number | null
+  share_overridden?: boolean
 }
 
 /**
@@ -1259,4 +1269,143 @@ export interface KmlUnusedFiles {
   files: { id: string; filename: string; size_bytes: number; uploaded_at: string | null; uploaded_by: string | null; sha256: string }[]
   count: number
   total_bytes: number
+}
+
+
+// ── Demand Forecasting (docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md) ──
+
+export type ForecastRole = 'sales' | 'forecasting' | 'infradev_nda'
+
+/** GET /api/forecast/me — who the server thinks you are. */
+export interface ForecastViewer {
+  user: string
+  display: string
+  roles: ForecastRole[]
+  mode: 'sso' | 'admin_key'
+  app_admin: boolean
+  /** admin-key mode with no name entered yet: ask for one before saving. */
+  needs_name: boolean
+}
+
+/** One end of a solution: a PoP, a Target Site, or just a city (all valid). */
+export interface ForecastEndpoint {
+  level: 'pop' | 'target_site' | 'city'
+  node_id?: string | null
+  target_site_id?: string | null
+  city?: string | null
+  country?: string | null
+}
+
+export interface ForecastSolution {
+  solution_id: string
+  name: string
+  a_end: ForecastEndpoint | null
+  z_end: ForecastEndpoint | null
+  bandwidth_gbps: number | null
+  quantity: number
+  protected: boolean
+  commercial: 'lease' | 'iru' | 'unknown'
+  rfs_quarter: string | null
+  probability: number
+  channel: 'direct' | 'indirect'
+  channel_partner?: string | null
+  channel_share: number
+}
+
+export type ForecastSolutionInput = Omit<ForecastSolution, 'solution_id'>
+
+/** Probability and weighted demand per solution/option (spec ALG-01). */
+export interface ForecastSummary {
+  probability: number
+  weighted_gbps: number
+  solutions: Record<string, {
+    weighted_gbps: number
+    has_options: boolean
+    options?: Record<string, { share: number; weighted_gbps: number }>
+  }>
+}
+
+/** An opportunity = a Project with forecasting added. `redacted` = an NDA
+ *  deal seen without InfraDev NDA: names, customer, notes and people are
+ *  removed by the server and `id` is an opaque token. */
+export interface ForecastOpportunity {
+  id: string
+  name: string
+  redacted: boolean
+  can_edit: boolean
+  in_forecast: boolean
+  source: 'crm' | 'pre_opportunity'
+  pre_opportunity_id?: string | null
+  opportunity_id?: string | null
+  opportunity_name?: string | null
+  customer?: string | null
+  owner?: string | null
+  account_manager?: string | null
+  solution_architect?: string | null
+  close_quarter?: string | null
+  crm_probability?: number | null
+  probability_override?: number | null
+  probability_override_reason?: string | null
+  crm_stage?: string | null
+  status: 'open' | 'won' | 'lost' | 'absent'
+  nda: boolean
+  notes?: string | null
+  solutions: ForecastSolution[]
+  circuits: ProjectCircuit[]
+  summary: ForecastSummary
+  enrichment_status: 'none' | 'partial' | 'complete'
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ForecastOpportunityInput {
+  name?: string
+  customer?: string | null
+  close_quarter?: string | null
+  crm_probability?: number | null
+  probability_override?: number | null
+  probability_override_reason?: string | null
+  notes?: string | null
+  nda?: boolean
+  status?: ForecastOpportunity['status']
+  in_forecast?: boolean
+  account_manager?: string | null
+  solution_architect?: string | null
+  opportunity_id?: string | null
+  owner?: string | null
+}
+
+export interface ForecastOptionInput {
+  label?: string | null
+  search_label: string
+  route_snapshot: Route
+  protect_route_snapshot?: Route | null
+  share?: number | null
+  share_overridden: boolean
+}
+
+/** A location where we have no presence but see demand. `id` is its
+ *  temporary code, TGT-<CC>-<CITY>-<NNN>. */
+export interface TargetSite {
+  id: string
+  name: string
+  facility?: string | null
+  operator?: string | null
+  city: string
+  country: string
+  lat: number
+  lng: number
+  notes?: string | null
+  created_by?: string | null
+  created_at?: string | null
+  nearest_on_net?: NearestOnNet | null
+}
+
+export type TargetSiteInput = Omit<TargetSite, 'id' | 'created_by' | 'created_at' | 'nearest_on_net'>
+
+export interface NearestOnNet { node_id: string; name: string; city?: string | null; distance_km: number }
+
+export interface TargetSiteCheck {
+  duplicates: { site: TargetSite; distance_km: number; reason: string }[]
+  nearest_on_net: NearestOnNet | null
 }

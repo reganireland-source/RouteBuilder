@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -104,8 +104,30 @@ export function setOidcAccessTokenSource(fn: () => string | null) { _getOidcAcce
  *  state. */
 function authHeaders(): Record<string, string> {
   const oidcToken = _getOidcAccessToken?.()
-  if (oidcToken) return { Authorization: `Bearer ${oidcToken}` }
-  return _adminToken ? { 'X-Admin-Token': _adminToken } : {}
+  let base: Record<string, string> = {}
+  if (oidcToken) base = { Authorization: `Bearer ${oidcToken}` }
+  else if (_adminToken) base = { 'X-Admin-Token': _adminToken }
+  return { ...base, ...forecastHeaders() }
+}
+
+// Demand Forecasting identity (backend app/forecast/access.py). In admin-key
+// mode there is no per-user sign-in, so a salesperson types their name once
+// (kept in localStorage) to own the deals they enter; "view as" lets someone
+// check what a lesser persona sees (the server only ever REMOVES roles).
+// Sent on every request so the Projects API also hides NDA deals correctly.
+let _forecastUser = ''
+let _forecastViewAs = ''
+/** Set who is entering forecast data and which personas to view as. */
+export function setForecastIdentity(user: string, viewAs: string) {
+  _forecastUser = user.trim()
+  _forecastViewAs = viewAs
+}
+function forecastHeaders(): Record<string, string> {
+  const h: Record<string, string> = {}
+  // URL-encoded: header values must be Latin-1, names may not be.
+  if (_forecastUser) h['X-Forecast-User'] = encodeURIComponent(_forecastUser)
+  if (_forecastViewAs) h['X-Forecast-View-As'] = _forecastViewAs
+  return h
 }
 
 /**
@@ -503,6 +525,25 @@ export const api = {
   createNoteCategory:   (data: NoteCategory)                                 => post<NoteCategory>('/api/note-categories', data),
   updateNoteCategory:   (id: string, data: Partial<NoteCategory>)            => put<NoteCategory>(`/api/note-categories/${enc(id)}`, data),
   deleteNoteCategory:   (id: string)                                         => del(`/api/note-categories/${enc(id)}`),
+
+  // Demand Forecasting (backend app/api/forecast.py)
+  forecastMe:              () => get<ForecastViewer>('/api/forecast/me'),
+  getForecastOpportunities: (scope: 'mine' | 'all') => get<ForecastOpportunity[]>(`/api/forecast/opportunities?scope=${scope}`),
+  getForecastOpportunity:  (id: string) => get<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}`),
+  createForecastOpportunity: (body: ForecastOpportunityInput & { name: string }) => post<ForecastOpportunity>('/api/forecast/opportunities', body),
+  updateForecastOpportunity: (id: string, body: ForecastOpportunityInput) => put<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}`, body),
+  deleteForecastOpportunity: (id: string) => del(`/api/forecast/opportunities/${enc(id)}`),
+  addForecastSolution:     (id: string, body: ForecastSolutionInput) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions`, body),
+  updateForecastSolution:  (id: string, sid: string, body: ForecastSolutionInput) => put<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions/${enc(sid)}`, body),
+  deleteForecastSolution:  (id: string, sid: string) => delJson<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions/${enc(sid)}`),
+  addForecastOption:       (id: string, sid: string, body: ForecastOptionInput) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions/${enc(sid)}/options`, body),
+  updateForecastOption:    (id: string, sid: string, cid: string, body: ForecastOptionInput) => put<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions/${enc(sid)}/options/${enc(cid)}`, body),
+  deleteForecastOption:    (id: string, sid: string, cid: string) => delJson<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/solutions/${enc(sid)}/options/${enc(cid)}`),
+  getTargetSites:          () => get<TargetSite[]>('/api/forecast/target-sites'),
+  checkTargetSite:         (body: TargetSiteInput) => post<TargetSiteCheck>('/api/forecast/target-sites/check', body),
+  createTargetSite:        (body: TargetSiteInput) => post<TargetSite & TargetSiteCheck>('/api/forecast/target-sites', body),
+  updateTargetSite:        (id: string, body: TargetSiteInput) => put<TargetSite>(`/api/forecast/target-sites/${enc(id)}`, body),
+  deleteTargetSite:        (id: string) => del(`/api/forecast/target-sites/${enc(id)}`),
 
   // Feature Requests
   getFeatureRequests:    ()                                                         => get<FeatureRequest[]>('/api/feature-requests'),
