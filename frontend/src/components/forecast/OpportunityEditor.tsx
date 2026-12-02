@@ -25,6 +25,7 @@ import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
 import { CloseOutBox, OptionalLead, ProbabilityGuidance, RelatedIntel, leadDraftOf, leadInput, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
 import { ProbabilitySlider } from './ProbabilitySlider'
+import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import { SaveStatus, useAutosave } from './useAutosave'
 import { ENRICHMENT, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase } from './forecastUi'
 
@@ -73,7 +74,7 @@ function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportuni
   }
 }
 
-export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard, onShowOnMap, onViewRoute }: {
+export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard, onShowOnMap, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   viewer: ForecastViewer
   ctx: Ctx
@@ -87,6 +88,8 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   onShowOnMap?: () => void
   /** RouteDemand: look at a circuit in RouteBuilder. */
   onViewRoute?: (route: Route, label: string) => void
+  /** RouteDemand: hand a solution to RouteBuilder to pick its circuit options there ("Full select"). */
+  onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
@@ -153,7 +156,8 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
           onAddOption={b => sol.addOpt(s.solution_id, b)}
           onUpdateOption={(cid, b) => sol.saveOpt(s.solution_id, cid, b)}
           onDeleteOption={cid => sol.delOpt(s.solution_id, cid)}
-          onVerify={() => sol.verify([s.solution_id])} onViewRoute={onViewRoute} />
+          onVerify={() => sol.verify([s.solution_id])} onViewRoute={onViewRoute}
+          onFullSelect={onFullSelect ? (solution, target) => onFullSelect({ oppId: opp.id, dealName: opp.name, solutionId: solution.solution_id, solutionName: solution.name, protected: solution.protected, ...target }) : undefined} />
       ))}
       {editable && !adding && (
         <button type="button" onClick={() => setAdding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add solution</button>

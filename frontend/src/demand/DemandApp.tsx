@@ -13,6 +13,8 @@ import { NetworkMap } from '../components/Map'
 import type { MapStyle } from '../components/Map'
 import type { DemandLayerData } from '../components/DemandMapLayer'
 import { DemandShell } from '../components/forecast/DemandShell'
+import { ADD_TO_SOLUTION_KEY } from '../utils/demandHandoff'
+import type { AddToSolutionNote } from '../utils/demandHandoff'
 import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeMode } from '../theme'
 
 /** localStorage key shared by the suite's applications for the chosen theme. */
@@ -78,6 +80,12 @@ export function DemandApp() {
     window.location.href = '/'
   }, [])
 
+  // "Full select": the shell has saved where you were; RouteBuilder gets the solution and sends you back after.
+  const onAddToSolution = useCallback((note: Omit<AddToSolutionNote, 'back'>) => {
+    try { sessionStorage.setItem(ADD_TO_SOLUTION_KEY, JSON.stringify({ ...note, back: '/demand.html' + window.location.hash })) } catch { /* private mode */ }
+    window.location.href = '/'
+  }, [])
+
   const renderMap = useCallback((layer: DemandLayerData | null) => (
     <NetworkMap nodes={nodes} segments={segments} selectedRoutes={[]} capacity={capacity} pinnedRoutes={[]} selectedSystems={[]}
       livingWorld={false} mapsProvider={config?.maps_provider} mapStyle={mapStyle} onMapStyleChange={setMapStyle} demandLayer={layer} />
@@ -88,7 +96,7 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteDemand…</div>}
     </ThemeContext.Provider>
   )

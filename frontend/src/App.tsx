@@ -31,6 +31,9 @@ import { HealthBar } from './components/HealthBar'
 import { MobileLayout } from './components/MobileLayout'
 import { DEMAND_RETURN_KEY, ReturnToDemand, readDemandReturn } from './components/ReturnToDemand'
 import type { DemandReturn } from './components/ReturnToDemand'
+import { AddToSolutionBar } from './components/AddToSolutionBar'
+import { readAddToSolution } from './utils/demandHandoff'
+import type { AddToSolutionNote } from './utils/demandHandoff'
 import { AssetSearch } from './components/AssetSearch'
 import { AssetFilterBar } from './components/AssetFilterBar'
 import { Tooltip } from './components/Tooltip'
@@ -932,8 +935,8 @@ export default function App() {
   }
   const [searchPin, setSearchPin]       = useState<{ lat: number; lng: number; label: string } | null>(null) // dropped pin in nodefinder mode
   const [nearestNodeIds, setNearestNodeIds] = useState<string[]>([])   // nodes nearest to the dropped search pin
-  const [prefilledOrigin, setPrefilledOrigin] = useState('')           // origin to pre-fill SearchForm (from map click / other panels)
-  const [prefilledDest, setPrefilledDest]     = useState('')           // destination to pre-fill SearchForm
+  const [prefilledOrigin, setPrefilledOrigin] = useState(() => readAddToSolution()?.from ?? '')           // origin to pre-fill SearchForm (from map click / other panels)
+  const [prefilledDest, setPrefilledDest]     = useState(() => readAddToSolution()?.to ?? '')           // destination to pre-fill SearchForm
   const [searchPrefill, setSearchPrefill]     = useState<Partial<RouteRequest> | undefined>(undefined) // full request prefill from the NLP assistant
   const [outages, setOutages]                       = useState<SegmentOutage[]>([]) // current cable faults/outages
 
@@ -1041,6 +1044,9 @@ export default function App() {
     api.getKmlPaths().then(r => setKmlPaths(r.paths)).catch(() => {})
   }, [])
 
+  // "Full select" from RouteDemand: a solution whose circuit options are being picked here (the search form
+  // is prefilled with its two ends; the routes you tick are added to it).
+  const [addTarget, setAddTarget] = useState<AddToSolutionNote | null>(readAddToSolution)
   // Where RouteDemand sent us from, while a circuit it handed over is being looked at.
   const [demandReturn, setDemandReturn] = useState<DemandReturn | null>(readDemandReturn)
   const dismissDemandReturn = () => { try { sessionStorage.removeItem(DEMAND_RETURN_KEY) } catch { /* private mode */ } setDemandReturn(null) }
@@ -1604,7 +1610,8 @@ export default function App() {
   if (isMobile) {
     return (
       <ThemeContext.Provider value={theme}>
-      {demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
+      {addTarget && <AddToSolutionBar theme={theme} target={addTarget} ticked={selectedRoutes} response={response} systems={systems} onCancel={() => setAddTarget(null)} />}
+      {!addTarget && demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
        <HazardProvider hazards={hazardList}>
         <MobileLayout
           nodes={nodes} segments={segments} systems={systems}
@@ -1866,7 +1873,8 @@ export default function App() {
 
   return (
     <ThemeContext.Provider value={theme}>
-      {demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
+      {addTarget && <AddToSolutionBar theme={theme} target={addTarget} ticked={selectedRoutes} response={response} systems={systems} onCancel={() => setAddTarget(null)} />}
+      {!addTarget && demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
      <HazardProvider hazards={hazardList}>
       <div style={{ display: 'flex', height: '100vh', background: theme.bgBase, color: theme.text, fontFamily: "'Inter', system-ui, sans-serif", overflow: 'hidden' }}>
 

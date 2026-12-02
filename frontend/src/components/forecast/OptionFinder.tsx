@@ -1,14 +1,20 @@
 /**
- * OptionFinder — add a circuit option to a forecast solution by running the
- * normal route search between the solution's two end points.
+ * OptionFinder — add circuit options to a forecast solution.
  *
- * End points resolve to graph nodes (forecastUi.candidateNodes): a PoP is
- * itself; a city offers its cable landing stations first; a Target Site
- * offers its nearest on-net PoP first (the gap beyond it is unmet demand).
- * A protected solution searches with diversity, so each result is a matched
- * primary + protect pair and the option gets both paths (spec BR-07).
- * "Include Target Cables" lets the architect path demand over cables we hold
- * no rights on (spec BR-11) — off by default, like every other search.
+ * QUICK SELECT (the default). You are never asked to pick a PoP. The solution's end points say where
+ * it starts and ends: a PoP is itself; a CITY (or a Target Site) stands for ALL the nodes there — its
+ * cable landing stations and PoPs. The finder searches every pairing (nearest few at each end) with
+ * RouteBuilder's own route search, merges the answers, drops duplicates, and ranks them by the same
+ * weighted cost RouteBuilder sorts by (its default weighting), best first. Tick the ones you want and
+ * add them in one go.
+ *
+ * A protected solution searches with diversity, so each result is a matched primary + protect pair and
+ * the option gets both paths (spec BR-07). "Include Target Cables" lets the architect path demand over
+ * cables we hold no rights on (BR-11) — off by default, like every other search.
+ *
+ * FULL SELECT is for a long list or fine control: it hands the solution to RouteBuilder (the full tool),
+ * where you generate routes and tick "add to the solution"; then it brings you back here.
+ * "Choose the PoPs myself" is the old way — one specific pair — kept behind a link.
  */
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
@@ -17,11 +23,20 @@ import type {
 } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
-import { candidateNodes, errText, routeSystems, routeUsesTargetCable } from './forecastUi'
+import { candidateNodes, endpointLabel, plural, routeSystems, routeUsesTargetCable } from './forecastUi'
+import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
-interface Candidate { primary: Route; protect: Route | null }
+interface Candidate { primary: Route; protect: Route | null; pair: string }
+
+/** What "Full select" hands to RouteBuilder: the nodes to prefill the search with, and a name for the banner. */
+export interface FullSelectTarget { from: string; to: string; fromLabel: string; toLabel: string }
+
+/** At each end, the nearest few nodes are searched (landing stations first); the pairings are capped. */
+const PER_END = 3
+const MAX_RESULTS = 8
+const PARALLEL = 2
 
 const DIVERSITY: { id: DiversityType; label: string }[] = [
   { id: 'full', label: 'Fully diverse (no shared segments or nodes)' },
@@ -36,7 +51,55 @@ function request(start: string, end: string, diversity: DiversityType, includeTa
   }
 }
 
-export function OptionFinder({ solution, nodes, connected, sites, systemsById, onAdd, onCancel }: {
+/** The same route reached from the same ends is one option however it was found. */
+const sameRoute = (c: Candidate) => c.primary.nodes.join('>') + '|' + (c.protect?.nodes.join('>') ?? '')
+
+/** Merge candidates: one route reached from the same ends is one option; best weighted cost first. */
+function rank(found: Candidate[]): Candidate[] {
+  const seen = new Set<string>()
+  return [...found].sort((a, b) => a.primary.total_cost - b.primary.total_cost)
+    .filter(c => {
+      const k = sameRoute(c)
+      if (seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+    .slice(0, MAX_RESULTS)
+}
+
+/** Search every pairing (a couple at a time). `onPartial` is told the best-so-far after each pairing, so the
+ *  list appears as soon as the first answer is in rather than after the slowest. */
+async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, includeTarget: boolean,
+  onPartial: (list: Candidate[]) => void): Promise<Candidate[]> {
+  const found: Candidate[] = []
+  const queue = [...pairs]
+  let lastError: unknown = null
+  const worker = async () => {
+    for (let pair = queue.shift(); pair; pair = queue.shift()) {
+      try {
+        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', includeTarget))
+        const label = `${pair[0]} → ${pair[1]}`
+        const got = protectedSolution
+          ? res.primary_routes.map((p, i) => ({ primary: p, protect: res.diverse_routes[i] ?? null, pair: label })).filter(c => c.protect)
+          : res.routes.map(r => ({ primary: r, protect: null, pair: label }))
+        found.push(...got)
+        onPartial(rank(found))
+      } catch (e) { lastError = e }          // a pairing with no route is normal; only an all-fail is an error
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, pairs.length) }, worker))
+  if (found.length === 0 && lastError) throw lastError
+  return rank(found)
+}
+
+/** The pairings to search: nearest few nodes at each end — landing stations first, so the likeliest pairings answer first. */
+function pairsFor(fromNodes: CableNode[], toNodes: CableNode[], only: { from: string; to: string } | null): [string, string][] {
+  const a = only ? fromNodes.filter(n => n.id === only.from) : fromNodes.slice(0, PER_END)
+  const z = only ? toNodes.filter(n => n.id === only.to) : toNodes.slice(0, PER_END)
+  return a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
+}
+
+export function OptionFinder({ solution, nodes, connected, sites, systemsById, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
   /** Node ids with at least one cable — route search can only start there. */
@@ -45,72 +108,129 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, o
   systemsById: Record<string, CableSystem>
   onAdd: (option: ForecastOptionInput) => Promise<void>
   onCancel: () => void
+  /** RouteDemand: hand this solution to RouteBuilder to pick routes there. */
+  onFullSelect?: (target: FullSelectTarget) => void
 }) {
   const t = useTheme()
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
+  const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const fromNodes = useMemo(() => candidateNodes(solution.a_end, nodes, sitesById, connected), [solution.a_end, nodes, sitesById, connected])
   const toNodes = useMemo(() => candidateNodes(solution.z_end, nodes, sitesById, connected), [solution.z_end, nodes, sitesById, connected])
-  const [from, setFrom] = useState(fromNodes[0]?.id ?? '')
-  const [to, setTo] = useState(toNodes[0]?.id ?? '')
   const [diversity, setDiversity] = useState<DiversityType>('full')
   const [includeTarget, setIncludeTarget] = useState(false)
-  const [results, setResults] = useState<Candidate[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [rerun, setRerun] = useState(0)
+  const [choose, setChoose] = useState<{ from: string; to: string } | null>(null)    // "I'll choose the PoPs myself"
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
+  const [partial, setPartial] = useState<{ key: string; list: Candidate[] }>({ key: '', list: [] })
 
-  if (!solution.a_end || !solution.z_end) {
-    return <Note t={t}>Set both end points before adding options.</Note>
-  }
+  const pairs = useMemo(() => pairsFor(fromNodes, toNodes, choose), [fromNodes, toNodes, choose])
+  const ready = !!solution.a_end && !!solution.z_end && pairs.length > 0
+  const key = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, includeTarget, rerun].join('|')
+  const { data: results, error: searchError, loading } = useFetch<Candidate[]>(
+    ready ? () => searchPairs(pairs, solution.protected, diversity, includeTarget, list => setPartial({ key, list })) : null, [key])
+  const shown = results ?? (partial.key === key ? partial.list : [])
+  const chosen = shown.filter(c => ticked.has(sameRoute(c)))
 
-  async function search() {
-    setBusy(true); setError(null); setResults(null)
+  if (!solution.a_end || !solution.z_end) return <Note t={t}>Set both end points before adding options.</Note>
+
+  const toOption = (c: Candidate): ForecastOptionInput => ({
+    label: routeSystems(c.primary, systemsById) + (c.protect ? ` / protect ${routeSystems(c.protect, systemsById)}` : ''),
+    search_label: c.pair, route_snapshot: c.primary, protect_route_snapshot: c.protect, share_overridden: false,
+  })
+  const toggle = (k: string) => setTicked(prev => {
+    const n = new Set(prev)
+    if (n.has(k)) n.delete(k)
+    else n.add(k)
+    return n
+  })
+  async function addAll(list: Candidate[]) {
+    setAdding(true); setAddError(null)
     try {
-      const res = await api.searchRoutes(request(from, to, solution.protected ? diversity : 'none', includeTarget))
-      const found: Candidate[] = solution.protected
-        ? res.primary_routes.map((p, i) => ({ primary: p, protect: res.diverse_routes[i] ?? null })).filter(c => c.protect)
-        : res.routes.map(r => ({ primary: r, protect: null }))
-      setResults(found.slice(0, 6))
-    } catch (e) { setError(errText(e)) }
-    finally { setBusy(false) }
+      for (const c of list) await onAdd(toOption(c))        // one at a time: each answer is the whole updated deal
+      onCancel()                                              // done: close the finder (the new options are on the solution)
+    } catch (e) { setAddError(e instanceof Error ? e.message : String(e)) }
+    finally { setAdding(false) }
   }
-
-  async function add(c: Candidate) {
-    setBusy(true); setError(null)
-    try {
-      const label = routeSystems(c.primary, systemsById) + (c.protect ? ` / protect ${routeSystems(c.protect, systemsById)}` : '')
-      await onAdd({ label, search_label: `${from} → ${to}`, route_snapshot: c.primary, protect_route_snapshot: c.protect, share_overridden: false })
-    } catch (e) { setError(errText(e)) }
-    finally { setBusy(false) }
-  }
+  const fromLabel = endpointLabel(solution.a_end, nodesById, sitesById)
+  const toLabel = endpointLabel(solution.z_end, nodesById, sitesById)
+  const error = searchError ?? addError
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: `1px dashed ${t.border}` }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-        <NodeSelect t={t} label="From" value={from} options={fromNodes} onChange={setFrom} />
-        <NodeSelect t={t} label="To" value={to} options={toNodes} onChange={setTo} />
-        {solution.protected && (
-          <label style={labelStyle(t)}>Protection
-            <select value={diversity} onChange={e => setDiversity(e.target.value as DiversityType)} style={inputStyle(t)}>
-              {DIVERSITY.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
-            </select>
-          </label>
-        )}
-      </div>
+      <Intro t={t} choose={!!choose} a={Math.min(fromNodes.length, PER_END)} z={Math.min(toNodes.length, PER_END)} />
+      <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} includeTarget={includeTarget} onIncludeTarget={setIncludeTarget} />
+      {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
+      {loading && ready && <Note t={t}>Searching {plural(pairs.length, 'pairing')}{shown.length ? ' — best so far below' : ''}…</Note>}
+      {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
+      {results && results.length === 0 && <Note t={t}>No route found between these places{solution.protected ? ' with a diverse protect path' : ''}. Try “Full select”, or include Target Cables.</Note>}
+      {shown.map((c, i) => (
+        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} systemsById={systemsById} busy={adding} showPair={!choose && pairs.length > 1}
+          ticked={ticked.has(sameRoute(c))} onTick={() => toggle(sameRoute(c))} onAdd={() => void addAll([c])} />
+      ))}
+      <Footer t={t} count={chosen.length} hasResults={shown.length > 0} adding={adding} canSearch={ready && !loading}
+        onAddSelected={() => void addAll(chosen)} onSearchAgain={() => setRerun(n => n + 1)} onClose={onCancel}
+        onFullSelect={onFullSelect ? () => onFullSelect({ from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '', fromLabel, toLabel }) : undefined}
+        choosing={!!choose} onToggleChoose={() => setChoose(c => (c ? null : { from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '' }))} />
+      {choose && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+          <NodeSelect t={t} label="From" value={choose.from} options={fromNodes} onChange={v => setChoose({ ...choose, from: v })} />
+          <NodeSelect t={t} label="To" value={choose.to} options={toNodes} onChange={v => setChoose({ ...choose, to: v })} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Intro({ t, choose, a, z }: { t: T; choose: boolean; a: number; z: number }) {
+  if (choose) return <div style={{ fontSize: 12, color: t.textMuted }}>Searching the one pair of nodes you chose.</div>
+  const side = (n: number) => (n === 1 ? '1 node' : `the nearest ${n} nodes`)
+  return (
+    <div style={{ fontSize: 12, color: t.textMuted }}>
+      Searching <b style={{ color: t.text }}>{side(a)}</b> at one end and <b style={{ color: t.text }}>{side(z)}</b> at the other, and ranking the routes by RouteBuilder's default weighting — best first. Tick the ones you want.
+    </div>
+  )
+}
+
+function Options({ t, protectedSolution, diversity, onDiversity, includeTarget, onIncludeTarget }: {
+  t: T; protectedSolution: boolean; diversity: DiversityType; onDiversity: (d: DiversityType) => void; includeTarget: boolean; onIncludeTarget: (b: boolean) => void
+}) {
+  return (
+    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+      {protectedSolution && (
+        <label style={{ ...labelStyle(t), flexDirection: 'row', alignItems: 'center', gap: 6 }}>Protection
+          <select value={diversity} onChange={e => onDiversity(e.target.value as DiversityType)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+            {DIVERSITY.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
+          </select>
+        </label>
+      )}
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.textMuted }}>
-        <input type="checkbox" checked={includeTarget} onChange={e => setIncludeTarget(e.target.checked)} />
+        <input type="checkbox" checked={includeTarget} onChange={e => onIncludeTarget(e.target.checked)} />
         Include Target Cables (cables we hold no rights on)
       </label>
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" onClick={() => void search()} disabled={busy || !from || !to} style={iconBtn(t, t.blue)}>
-          {busy ? 'Searching…' : 'Find routes'}
+    </div>
+  )
+}
+
+function Footer({ t, count, hasResults, adding, canSearch, choosing, onAddSelected, onSearchAgain, onFullSelect, onToggleChoose, onClose }: {
+  t: T; count: number; hasResults: boolean; adding: boolean; canSearch: boolean; choosing: boolean
+  onAddSelected: () => void; onSearchAgain: () => void; onFullSelect?: () => void; onToggleChoose: () => void; onClose: () => void
+}) {
+  const label = count ? `Add ${plural(count, 'selected route')}` : 'Add selected'
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {hasResults && (
+        <button type="button" disabled={adding || count === 0} onClick={onAddSelected} style={{ ...iconBtn(t, count ? t.green : undefined), opacity: count ? 1 : 0.5 }}>
+          {adding ? 'Adding…' : label}
         </button>
-        <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
-      </div>
-      {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
-      {results && results.length === 0 && <Note t={t}>No route found between these nodes.</Note>}
-      {results?.map((c, i) => (
-        <ResultRow key={c.primary.id + (c.protect?.id ?? '')} t={t} n={i + 1} c={c} systemsById={systemsById} busy={busy} onAdd={() => void add(c)} />
-      ))}
+      )}
+      <button type="button" onClick={onSearchAgain} disabled={!canSearch} style={iconBtn(t)}>Search again</button>
+      {onFullSelect && <button type="button" onClick={onFullSelect} title="A long list, or fine control: pick routes in RouteBuilder, then come back" style={iconBtn(t, t.blue)}>Full select in RouteBuilder ↗</button>}
+      <button type="button" onClick={onToggleChoose} style={{ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' }}>
+        {choosing ? 'Search all the nodes instead' : 'Choose the PoPs myself'}
+      </button>
+      <button type="button" onClick={onClose} style={{ ...iconBtn(t), marginLeft: 'auto' }}>Close</button>
     </div>
   )
 }
@@ -132,16 +252,19 @@ function NodeSelect({ t, label, value, options, onChange }: {
   )
 }
 
-function ResultRow({ t, n, c, systemsById, busy, onAdd }: {
-  t: T; n: number; c: Candidate; systemsById: Record<string, CableSystem>; busy: boolean; onAdd: () => void
+function ResultRow({ t, n, c, systemsById, busy, showPair, ticked, onTick, onAdd }: {
+  t: T; n: number; c: Candidate; systemsById: Record<string, CableSystem>; busy: boolean; showPair: boolean
+  ticked: boolean; onTick: () => void; onAdd: () => void
 }) {
   const target = routeUsesTargetCable(c.primary) || routeUsesTargetCable(c.protect)
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: t.bgDeep, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: ticked ? t.blue + '18' : t.bgDeep, flexWrap: 'wrap' }}>
+      <input type="checkbox" checked={ticked} onChange={onTick} aria-label={`Select route ${n}`} />
       <span style={{ fontSize: 11, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
       <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
         <div style={{ color: t.text }}>{routeSystems(c.primary, systemsById)}</div>
         <div style={{ color: t.textFaint, fontSize: 11 }}>
+          {showPair && <>{c.pair} · </>}
           {Math.round(c.primary.total_length_km).toLocaleString()} km · {c.primary.total_latency.toFixed(1)} ms
           {c.protect && <> · protect: {routeSystems(c.protect, systemsById)} ({Math.round(c.protect.total_length_km).toLocaleString()} km)</>}
         </div>

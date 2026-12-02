@@ -21,6 +21,7 @@ import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, Facet
 import { useTheme } from '../../theme'
 import { DealList, useBoxWidth } from './DealList'
 import { ProbabilitySlider } from './ProbabilitySlider'
+import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import type { Patch } from './DealList'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { FilterBar } from './FilterBar'
@@ -55,7 +56,7 @@ function samePatch(f: DealFilters, patch: Partial<DealFilters>): boolean {
   return keys.every(k => JSON.stringify(f[k]) === JSON.stringify(patch[k]))
 }
 
-export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute, onFiltersChange }: {
+export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute, onFiltersChange, onFullSelect }: {
   viewer: ForecastViewer
   ctx: Ctx
   initialFilters: DealFilters | null
@@ -68,6 +69,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   onViewRoute?: (route: Route, label: string) => void
   /** Told whenever the list's filters change (so the shell can bring you back to this view). */
   onFiltersChange?: (f: DealFilters) => void
+  /** RouteDemand: pick a solution's circuit options in RouteBuilder. */
+  onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
@@ -189,7 +192,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   const detailView = (
     <DetailPane t={t} viewer={viewer} ctx={ctx} split={split} index={index} items={items} total={result?.total} selected={selected} detail={detail} creating={creating} error={error}
       open={open} back={back} closeDetail={closeDetail} setDetail={acceptDetail} setSelected={chooseDeal} setCreating={setCreating} bump={() => setReload(n => n + 1)}
-      onShowOnMap={onShowOnMap} onViewRoute={onViewRoute} />
+      onShowOnMap={onShowOnMap} onViewRoute={onViewRoute} onFullSelect={onFullSelect} />
   )
 
   if (split) {
@@ -245,7 +248,7 @@ function DetailPane(p: {
   selected: string | null; detail: ForecastOpportunity | null; creating: boolean; error: string | null
   open: (id: string) => void; back: () => void; closeDetail: () => void
   setDetail: (o: ForecastOpportunity | null) => void; setSelected: (id: string | null) => void; setCreating: (b: boolean) => void; bump: () => void
-  onShowOnMap?: () => void; onViewRoute?: (route: Route, label: string) => void
+  onShowOnMap?: () => void; onViewRoute?: (route: Route, label: string) => void; onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const { t, items, index } = p
   const count = p.total == null ? '' : ' (' + p.total.toLocaleString() + ')'
@@ -270,7 +273,7 @@ function DetailPane(p: {
       {p.error && <div style={{ fontSize: 12, color: t.red }}>⚠ {p.error}</div>}
       {p.selected && p.detail && (
         <OpportunityEditor key={p.detail.id} opp={p.detail} viewer={p.viewer} ctx={p.ctx} onChanged={o => { p.setDetail(o); p.bump() }}
-          onDeleted={p.split ? () => { p.closeDetail(); p.bump() } : p.back} onMerged={crmId => { p.setDetail(null); p.setSelected(crmId) }} onShowOnMap={p.onShowOnMap} onViewRoute={p.onViewRoute} />
+          onDeleted={p.split ? () => { p.closeDetail(); p.bump() } : p.back} onMerged={crmId => { p.setDetail(null); p.setSelected(crmId) }} onShowOnMap={p.onShowOnMap} onViewRoute={p.onViewRoute} onFullSelect={p.onFullSelect} />
       )}
     </div>
   )

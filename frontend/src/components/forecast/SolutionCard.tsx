@@ -21,6 +21,7 @@ import { ProbabilitySlider } from './ProbabilitySlider'
 import { SaveStatus, useAutosave } from './useAutosave'
 import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
+import type { FullSelectTarget } from './OptionFinder'
 import {
   ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
   routeUsesTargetCable, solutionSize, spectrumLabel,
@@ -50,7 +51,7 @@ interface Ctx {
   currency: string
 }
 
-export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute }: {
+export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
   ctx: Ctx
@@ -63,6 +64,8 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
   onVerify: () => Promise<void>
   /** Open this circuit in RouteBuilder (RouteDemand hands routes over rather than drawing them). */
   onViewRoute?: (route: Route, label: string) => void
+  /** RouteDemand: pick this solution's routes in RouteBuilder ("Full select"). */
+  onFullSelect?: (solution: ForecastSolution, target: FullSelectTarget) => void
 }) {
   const t = useTheme()
   const [editing, setEditing] = useState(false)
@@ -139,7 +142,8 @@ export function SolutionCard({ opp, solution, ctx, editable, onSave, onDelete, o
         )}
         {finding && (
           <OptionFinder solution={solution} nodes={ctx.nodes} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById}
-            onCancel={() => setFinding(false)} onAdd={async body => { await onAddOption(body); setFinding(false) }} />
+            onCancel={() => setFinding(false)} onAdd={onAddOption}
+            onFullSelect={onFullSelect ? target => onFullSelect(solution, target) : undefined} />
         )}
       </div>
     </div>

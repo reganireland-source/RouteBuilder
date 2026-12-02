@@ -29,6 +29,7 @@ import type { DemandLayerData } from '../DemandMapLayer'
 import { DealsTab } from './DealsTab'
 import { DEFAULT_DEMAND_VIEW } from './demandView'
 import type { CarryKind } from './DemandMapControls'
+import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import type { DemandViewFilters } from './demandView'
 import { NarrowContext } from './narrow'
 import { SearchRefsContext } from './searchRefs'
@@ -119,7 +120,7 @@ function navFor(seesAll: boolean, queueCount: number | null, siteCount: number):
   ]
 }
 
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute }: {
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
@@ -129,6 +130,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   themeButton: React.ReactNode
   /** Hand a circuit's route to RouteBuilder to look at it there. */
   onViewRoute: (route: Route, label: string) => void
+  /** Hand a solution to RouteBuilder to pick its circuit options ("Full select"); it comes back here after. */
+  onAddToSolution: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
@@ -187,11 +190,12 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const identityKey = identityKeyOf(viewer)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
   // "Back to RouteDemand" there lands exactly here.
-  const viewRoute = (route: Route, label: string) => {
+  const leaveForRouteBuilder = () => {
     const state: Saved = { page, focusDeal: openDeal?.id ?? focusDeal, dealFilters: liveFilters.current ?? dealFilters, dv, openDealId: openDeal?.id ?? null }
     try { sessionStorage.setItem(SAVED_KEY, JSON.stringify(state)) } catch { /* private mode */ }
-    onViewRoute(route, label)
   }
+  const viewRoute = (route: Route, label: string) => { leaveForRouteBuilder(); onViewRoute(route, label) }
+  const fullSelect = (note: Omit<AddToSolutionNote, 'back'>) => { leaveForRouteBuilder(); onAddToSolution(note) }
   const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); go('deals') }
   const showDeals = (f: DealFilters) => { setDealFilters(f); setFocusDeal(null); go('deals') }
   // A cable picked on the map, carried across: onto the Deals list (open deals that run over it),
@@ -206,7 +210,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
       focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
-      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={viewRoute} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
+      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={viewRoute} onFullSelect={fullSelect} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
   )
 
   return (
@@ -344,6 +348,7 @@ function PageBody(p: {
   onViewRoute: (route: Route, label: string) => void
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
   onFiltersChange: (f: DealFilters) => void
+  onFullSelect: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()
   const { page, viewer, identityKey: key } = p
@@ -356,7 +361,7 @@ function PageBody(p: {
     )
     case 'deals': return (
       <DealsTab key={key} viewer={viewer} ctx={p.ctx} focus={p.focusDeal} initialFilters={p.dealFilters} onDealChange={p.setOpenDeal}
-        onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} onFiltersChange={p.onFiltersChange} />
+        onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} onFiltersChange={p.onFiltersChange} onFullSelect={p.onFullSelect} />
     )
     case 'queue': return <QueueTab key={key} viewer={viewer} ctx={p.ctx} onCount={p.setQueueCount} onOpenDeal={p.goDeal} />
     case 'pipeline': return <PipelineTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
