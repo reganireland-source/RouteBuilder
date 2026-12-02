@@ -23,8 +23,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { ArchitectLoad, ForecastOpportunity, ForecastViewer, QueueItem, QueueResult, QueueState, WorkloadResult } from '../../types'
 import { useTheme } from '../../theme'
+import { useNarrow } from './narrow'
 import { ConfirmDialog } from '../ConfirmDialog'
-import { PHONE_PX, iconBtn, inputStyle, scrollerStyle, useMaxWidth } from '../fullViewChrome'
+import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { OpportunityEditor } from './OpportunityEditor'
 import { enrichmentColor, errText, fmtDemand, pct, plural, titleCase } from './forecastUi'
 
@@ -46,7 +47,7 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   onCount: (n: number) => void
 }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [mode, setMode] = useState<Mode>('queue')
   const [architect, setArchitect] = useState('me')

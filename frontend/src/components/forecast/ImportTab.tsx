@@ -16,7 +16,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { ForecastViewer, ImportBatch, ImportPreview } from '../../types'
 import { useTheme } from '../../theme'
-import { iconBtn, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { iconBtn, scrollerStyle } from '../fullViewChrome'
 import { OwnershipNote } from './OwnershipNote'
 import { errText, pct } from './forecastUi'
 
@@ -35,7 +36,7 @@ const FIELD_LABEL: Record<string, string> = {
 
 export function ImportTab({ viewer }: { viewer: ForecastViewer }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [merges, setMerges] = useState<Record<string, string>>({})

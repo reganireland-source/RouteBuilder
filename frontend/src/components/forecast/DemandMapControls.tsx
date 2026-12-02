@@ -1,0 +1,111 @@
+/**
+ * DemandMapControls — the little control card that sits on the core map in
+ * RouteDemand mode: which quarter, which unit, which bands, what the colours mean,
+ * and — when you click a cable on the map — the deals behind it.
+ *
+ * It is rendered into the map area through a portal (the workspace in the left panel
+ * owns the state; the card just has to appear over the map).
+ */
+import { createPortal } from 'react-dom'
+import { api } from '../../api/client'
+import type { DemandBand, Drilldown } from '../../types'
+import { useTheme } from '../../theme'
+import { BAND_LABEL, bandColor, shortQuarter } from './charts'
+import { demandQuery } from './demandView'
+import type { DemandViewFilters } from './demandView'
+import type { MapLayerState } from './useDemandMapLayer'
+import { DEAL_COLOR } from './useDemandMapLayer'
+import { fmtGbps, plural, titleCase } from './forecastUi'
+import { useFetch } from './useFetch'
+
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onClearPick, onOpenDeal, dealName }: {
+  host: HTMLElement | null
+  dv: DemandViewFilters
+  setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
+  state: MapLayerState
+  setQi: (n: number) => void
+  picked: string | null
+  onClearPick: () => void
+  onOpenDeal: (id: string) => void
+  dealName: string | null
+}) {
+  const t = useTheme()
+  if (!host) return null
+  const fp = dv.unit === 'fp'
+  const toggleBand = (b: DemandBand) => setDv(prev => ({ ...prev, bands: prev.bands.includes(b) ? prev.bands.filter(x => x !== b) : [...prev.bands, b] }))
+  const chip = (on: boolean): React.CSSProperties => ({
+    padding: '2px 9px', borderRadius: 12, fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+    border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted,
+  })
+  const q = state.quarters[state.qi]
+  const swatch = (color: string, label: string, round = false) => (
+    <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: t.textMuted }}>
+      <span aria-hidden style={{ width: round ? 9 : 14, height: round ? 9 : 4, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
+    </span>
+  )
+  return createPortal(
+    <div style={{
+      position: 'absolute', right: 12, top: 64, zIndex: 700, pointerEvents: 'auto', width: 'min(330px, calc(100% - 24px))', display: 'flex', flexDirection: 'column', gap: 8,
+      padding: '10px 12px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)', color: t.text,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+        <b style={{ fontSize: 13 }}>Demand on the map</b>
+        <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} cables · ${state.siteCount} sites`}</span>
+      </div>
+      {state.error && <div style={{ fontSize: 11.5, color: t.red }}>⚠ {state.error}</div>}
+      {state.quarters.length > 0 && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
+          <span style={{ whiteSpace: 'nowrap' }}>Cumulative to <b style={{ display: 'inline-block', minWidth: 46 }}>{q ? shortQuarter(q) : ''}</b></span>
+          <input type="range" min={0} max={state.quarters.length - 1} value={state.qi} onChange={e => setQi(Number(e.target.value))} aria-label="Quarter" style={{ flex: 1 }} />
+        </label>
+      )}
+      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" aria-pressed={!fp} onClick={() => setDv(p => ({ ...p, unit: 'gbps' }))} style={chip(!fp)}>Capacity</button>
+        <button type="button" aria-pressed={fp} onClick={() => setDv(p => ({ ...p, unit: 'fp' }))} style={chip(fp)}>Fibre pairs</button>
+        <span style={{ width: 6 }} />
+        {(['firm', 'likely', 'speculative'] as DemandBand[]).map(b => (
+          <button key={b} type="button" aria-pressed={dv.bands.includes(b)} onClick={() => toggleBand(b)} style={chip(dv.bands.includes(b))}>
+            <span aria-hidden style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: bandColor(t, b), marginRight: 4 }} />{BAND_LABEL[b]}
+          </button>
+        ))}
+        <button type="button" aria-pressed={dv.includeWatchlist} onClick={() => setDv(p => ({ ...p, includeWatchlist: !p.includeWatchlist }))} style={chip(dv.includeWatchlist)}
+          title="Guesses and rumours kept off the firm forecast">+ Watchlist</button>
+      </div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {swatch(t.blue, 'within Free')}{swatch(t.orange, 'over half of Free')}{swatch(t.red, 'over Free')}{swatch(t.textFaint, 'unknown / Target Cable')}
+        {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
+      </div>
+      {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} />}
+    </div>,
+    host,
+  )
+}
+
+function Picked({ t, dv, segmentKey, quarter, fp, onClear, onOpenDeal }: {
+  t: ReturnType<typeof useTheme>; dv: DemandViewFilters; segmentKey: string; quarter: string | undefined; fp: boolean; onClear: () => void; onOpenDeal: (id: string) => void
+}) {
+  const metric = fp ? 'eq_fp' : 'eq_gbps'
+  const { data, error } = useFetch<Drilldown>(quarter ? () => api.getDrilldown(demandQuery(dv, { group_by: 'segment', key: segmentKey, quarter, mode: 'cumulative', metric, limit: 6 })) : null,
+    [segmentKey, quarter, metric, dv.bands.join(), dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+  const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
+  return (
+    <div style={{ borderTop: `1px solid ${t.border}`, paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+        <b style={{ fontSize: 12 }}>{data?.label ?? segmentKey}</b>
+        <span style={{ fontSize: 11, color: t.textFaint }}>{data ? `${fmt(data.total[metric])} · ${plural(data.deals, 'deal')}` : ''}</span>
+        <button type="button" onClick={onClear} aria-label="Close" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 14 }}>×</button>
+      </div>
+      {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
+      {data?.contributors.map(c => (
+        <button key={c.id ?? c.name} type="button" disabled={!c.id || c.redacted} onClick={() => c.id && onOpenDeal(c.id)}
+          style={{ display: 'flex', gap: 8, textAlign: 'left', background: 'none', border: 'none', padding: '2px 0', cursor: c.id && !c.redacted ? 'pointer' : 'default', fontFamily: 'inherit', color: t.text }}>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: c.id && !c.redacted ? t.blue : t.textMuted }}>
+            {c.nda ? '🔒 ' : ''}{c.name ?? 'Deal'}{c.customer ? ` · ${c.customer}` : ''}{c.owner ? ` · ${titleCase(c.owner)}` : ''}
+          </span>
+          <span style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>{fmt(c.values[metric])}</span>
+        </button>
+      ))}
+      {data && data.others.count > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>+ {data.others.count} more · {fmt(data.others.values[metric])}</div>}
+    </div>
+  )
+}

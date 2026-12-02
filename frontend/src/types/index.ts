@@ -89,7 +89,7 @@ export type DiversityType = 'none' | 'terrestrial_origin' | 'terrestrial_destina
  *    waypoints and create nodes/segments+capacity directly on the map
  *    (NetworkEditor). Desktop only; hidden from non-admins entirely.
  */
-export type AppMode = 'routebuilder' | 'routemanual' | 'systemviewer' | 'nodefinder' | 'citypair' | 'countryviewer' | 'outageviewer' | 'networkeditor'
+export type AppMode = 'routebuilder' | 'routemanual' | 'routedemand' | 'systemviewer' | 'nodefinder' | 'citypair' | 'countryviewer' | 'outageviewer' | 'networkeditor'
 
 /**
  * Global app configuration served by GET /api/config and editable by admins.

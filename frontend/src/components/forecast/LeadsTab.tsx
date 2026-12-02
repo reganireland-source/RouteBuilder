@@ -16,7 +16,8 @@ import { useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, ForecastViewer, LeadAnalytics } from '../../types'
 import { useTheme } from '../../theme'
-import { PHONE_PX, scrollerStyle, useMaxWidth } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { scrollerStyle } from '../fullViewChrome'
 import { RankBar } from './charts'
 import { IntelPanel } from './IntelPanel'
 import { LeadBadges } from './LeadFields'
@@ -34,7 +35,7 @@ export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
   onOpenDeal: (id: string) => void
 }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const { cat } = useLeadCatalogue()
   const [view, setView] = useState<View>('signals')
   const views: [View, string][] = [['signals', 'Signals'], ['intel', 'Market intel'], ['classes', 'What the classes mean']]

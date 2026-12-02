@@ -13,7 +13,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  DateBasis, ForecastOpportunity, ForecastOpportunityInput, LeadCatalogue, LeadEvidence, MarketIntel,
+  ForecastOpportunity, ForecastOpportunityInput, LeadCatalogue, LeadEvidence, MarketIntel,
 } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
@@ -23,62 +23,33 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+/** The few lead fields a person fills in. (Date basis, need-by date, heard-on and
+ *  competitors still exist on the record and in the API, but the form leaves them out:
+ *  a busy salesperson should never have to think about them.) */
 export interface LeadDraft {
   lead_type: string
   evidence: '' | LeadEvidence
   evidence_source: string
-  heard_on: string
-  date_basis: '' | DateBasis
   decision_date: string
-  need_by_date: string
-  competitors: string
 }
 
-export const BLANK_LEAD: LeadDraft = {
-  lead_type: '', evidence: '', evidence_source: '', heard_on: '', date_basis: '', decision_date: '', need_by_date: '', competitors: '',
-}
+export const BLANK_LEAD: LeadDraft = { lead_type: '', evidence: '', evidence_source: '', decision_date: '' }
 
 export function leadDraftOf(o: ForecastOpportunity): LeadDraft {
-  return {
-    lead_type: o.lead_type ?? '', evidence: o.evidence ?? '', evidence_source: o.evidence_source ?? '', heard_on: o.heard_on ?? '',
-    date_basis: o.date_basis ?? '', decision_date: o.decision_date ?? '', need_by_date: o.need_by_date ?? '',
-    competitors: (o.competitors ?? []).join(', '),
-  }
+  return { lead_type: o.lead_type ?? '', evidence: o.evidence ?? '', evidence_source: o.evidence_source ?? '', decision_date: o.decision_date ?? '' }
 }
 
+/** Only these four are sent, so saving never disturbs the fields the form does not show. */
 export function leadInput(d: LeadDraft): Partial<ForecastOpportunityInput> {
   return {
     lead_type: d.lead_type || null, evidence: d.evidence || null, evidence_source: d.evidence_source.trim() || null,
-    heard_on: d.heard_on || null, date_basis: d.date_basis || null, decision_date: d.decision_date || null,
-    need_by_date: d.need_by_date || null,
-    competitors: d.competitors.split(',').map(s => s.trim()).filter(Boolean),
+    decision_date: d.decision_date || null,
   }
 }
 
 /** Would this class start on the watchlist (kept out of the firm forecast)? */
 export function startsOnWatchlist(cat: LeadCatalogue | null, d: Pick<LeadDraft, 'lead_type' | 'evidence'>): boolean {
   return d.evidence === 'rumour' || !!typeOf(cat, d.lead_type)?.watchlist
-}
-
-const REQ_LABEL: Record<string, string> = {
-  customer: 'a customer', decision_date: 'a decision date', evidence_source: 'where you heard it (source)',
-  competitors: 'the competitor(s)',
-}
-
-/** What the chosen class still needs before it can be saved. `have` says what the form already holds.
- *  (A route or Target Site is advice, not a gate — see `wantsRoute`.) */
-export function missingFor(cat: LeadCatalogue | null, d: LeadDraft, have: { customer: boolean }): string[] {
-  const ty = typeOf(cat, d.lead_type)
-  if (!ty) return []
-  return ty.requires.filter(k => (
-    (k === 'customer' && !have.customer) || (k === 'decision_date' && !d.decision_date) ||
-    (k === 'evidence_source' && !d.evidence_source.trim()) || (k === 'competitors' && !d.competitors.trim())
-  )).map(k => REQ_LABEL[k] ?? k)
-}
-
-/** This kind of signal is about a place: it only counts in demand once a route or Target Site is added. */
-export function wantsRoute(cat: LeadCatalogue | null, d: LeadDraft, have: { route: boolean }): boolean {
-  return !have.route && !!typeOf(cat, d.lead_type)?.requires.includes('route_or_site')
 }
 
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
@@ -89,96 +60,69 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
   )
 }
 
-export function LeadClassFields({ t, cat, d, set, ro, have }: {
+/** Optional extra detail about a lead, tucked away at the bottom of an opportunity.
+ *  Nothing in it is required and nothing in it changes the demand arithmetic. */
+export function OptionalLead({ t, cat, d, set, ro, defaultOpen = false }: {
   t: T; cat: LeadCatalogue | null; d: LeadDraft; set: <K extends keyof LeadDraft>(k: K) => (v: LeadDraft[K]) => void
-  ro: boolean; have: { customer: boolean; route: boolean }
+  ro: boolean; defaultOpen?: boolean
 }) {
+  const [open, setOpen] = useState(defaultOpen || !!d.lead_type || !!d.evidence)
   const ty = typeOf(cat, d.lead_type)
-  const ev = cat?.evidence.find(e => e.code === d.evidence)
-  const basis = cat?.date_basis.find(b => b.code === d.date_basis)
-  const missing = missingFor(cat, d, have)
   const watch = startsOnWatchlist(cat, d)
-  const sel = (extra?: React.CSSProperties) => ({ ...inputStyle(t), textTransform: 'none' as const, fontWeight: 400, ...extra })
-  const hint = { fontSize: 11.5, color: t.textMuted, lineHeight: 1.4 } as const
+  const sel = { ...inputStyle(t), textTransform: 'none' as const, fontWeight: 400 }
+  const summary = [ty?.label, d.evidence ? leadLabel(d.evidence) : '', d.decision_date].filter(Boolean).join(' · ')
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
-        <Labelled t={t} label="What is driving it">
-          <select disabled={ro} value={d.lead_type} onChange={e => set('lead_type')(e.target.value)} style={sel()}>
-            <option value="">Not classified</option>
-            {cat?.families.map(f => (
-              <optgroup key={f.code} label={f.label}>
-                {f.types.map(x => <option key={x.code} value={x.code}>{x.label}</option>)}
-              </optgroup>
-            ))}
-          </select>
-        </Labelled>
-        <Labelled t={t} label="How sure are we it is real">
-          <select disabled={ro} value={d.evidence} onChange={e => set('evidence')(e.target.value as LeadDraft['evidence'])} style={sel()}>
-            <option value="">Not stated</option>
-            {cat?.evidence.map(x => <option key={x.code} value={x.code}>{x.label}</option>)}
-          </select>
-        </Labelled>
-        <Labelled t={t} label="Source (who or what)">
-          <input disabled={ro} value={d.evidence_source} onChange={e => set('evidence_source')(e.target.value)} placeholder="e.g. CIO at the QBR, partner X" style={sel()} />
-        </Labelled>
-        <Labelled t={t} label="Heard on">
-          <input type="date" disabled={ro} value={d.heard_on} onChange={e => set('heard_on')(e.target.value)} style={sel()} />
-        </Labelled>
-      </div>
-      {ty && <div style={hint}><b style={{ color: t.text }}>{ty.label}.</b> {ty.description}</div>}
-      {ev && <div style={hint}><b style={{ color: t.text }}>{ev.label}.</b> {ev.description}</div>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
-        <Labelled t={t} label="Decision date">
-          <input type="date" disabled={ro} value={d.decision_date} onChange={e => set('decision_date')(e.target.value)} style={sel()} />
-        </Labelled>
-        <Labelled t={t} label="Need-by date (service wanted)">
-          <input type="date" disabled={ro} value={d.need_by_date} onChange={e => set('need_by_date')(e.target.value)} style={sel()} />
-        </Labelled>
-        <Labelled t={t} label="How certain is the date">
-          <select disabled={ro} value={d.date_basis} onChange={e => set('date_basis')(e.target.value as LeadDraft['date_basis'])} style={sel()}>
-            <option value="">Not stated</option>
-            {cat?.date_basis.map(x => <option key={x.code} value={x.code}>{x.label}</option>)}
-          </select>
-        </Labelled>
-        <Labelled t={t} label="Competitors (comma separated)">
-          <input disabled={ro} value={d.competitors} onChange={e => set('competitors')(e.target.value)} placeholder="optional" style={sel()} />
-        </Labelled>
-      </div>
-      {basis && <div style={hint}><b style={{ color: t.text }}>{basis.label}.</b> {basis.description}</div>}
-      {!ro && missing.length > 0 && (
-        <div style={{ ...hint, color: t.orange }}>⚠ “{ty?.label}” needs {missing.join(', ')} before it can be saved.</div>
-      )}
-      {!ro && wantsRoute(cat, d, have) && (
-        <div style={hint}>📍 “{ty?.label}” is about a place: add a solution with a route or Target Site so it shows up in demand by route.</div>
-      )}
-      {watch && (
-        <div style={{ ...hint, padding: '6px 10px', borderRadius: 6, border: `1px solid ${t.border}`, background: t.bgDeep }}>
-          👁 <b style={{ color: t.text }}>Starts on the watchlist.</b> {d.evidence === 'rumour' ? 'Rumour-grade evidence' : 'This kind of signal'} is
-          kept visible but left out of the firm forecast. Tick “Include in the forecast” if you want it counted anyway.
+    <div style={{ borderTop: `1px dashed ${t.border}`, paddingTop: 8 }}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: t.textMuted, textAlign: 'left' }}>
+        {open ? '▾' : '▸'} <b style={{ color: t.text }}>More about this lead</b> <span style={{ color: t.textFaint }}>(optional){!open && summary ? ` — ${summary}` : ''}</span>
+      </button>
+      {open && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+            <Labelled t={t} label="What is behind it">
+              <select disabled={ro} value={d.lead_type} onChange={e => set('lead_type')(e.target.value)} style={sel}>
+                <option value="">Not sure / other</option>
+                {cat?.families.map(f => (
+                  <optgroup key={f.code} label={f.label}>{f.types.map(x => <option key={x.code} value={x.code}>{x.label}</option>)}</optgroup>
+                ))}
+              </select>
+            </Labelled>
+            <Labelled t={t} label="How sure are we">
+              <select disabled={ro} value={d.evidence} onChange={e => set('evidence')(e.target.value as LeadDraft['evidence'])} style={sel}>
+                <option value="">Not stated</option>
+                {cat?.evidence.map(x => <option key={x.code} value={x.code}>{x.label}</option>)}
+              </select>
+            </Labelled>
+            <Labelled t={t} label="Decision expected">
+              <input type="date" disabled={ro} value={d.decision_date} onChange={e => set('decision_date')(e.target.value)} style={sel} />
+            </Labelled>
+            <Labelled t={t} label="Who told us">
+              <input disabled={ro} value={d.evidence_source} onChange={e => set('evidence_source')(e.target.value)} placeholder="optional" style={sel} />
+            </Labelled>
+          </div>
+          {ty && <div style={{ fontSize: 11.5, color: t.textMuted }}>{ty.description}</div>}
+          {watch && (
+            <div style={{ fontSize: 11.5, color: t.textMuted }}>
+              👁 Guesses and rumours are kept on a watchlist — visible, but not in the firm forecast. Open “More fields” above and tick “Include in the forecast” to count it anyway.
+            </div>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-/** The typical range and, when there is enough history, what actually happened. */
+/** One quiet line: the usual range for this kind of lead and, once there is enough history, how they turned out.
+ *  A guide only — the probability is always the person's to set. */
 export function ProbabilityGuidance({ t, cat, leadType }: { t: T; cat: LeadCatalogue | null; leadType: string }) {
   const ty = typeOf(cat, leadType)
   const st = statsFor(cat, leadType)
-  if (!ty || ty.kind === 'intel') return null
-  const [lo, hi] = ty.typical_prob
-  const min = cat?.stats.min_sample ?? 5
+  if (!ty || ty.kind === 'intel' || !ty.typical_prob[1]) return null
+  const history = st?.enough_for_guidance && st.win_rate != null ? ` · ${Math.round(st.win_rate * 100)}% of ${st.resolved} decided were won` : ''
   return (
-    <div style={{ fontSize: 11.5, color: t.textMuted, lineHeight: 1.45 }} aria-label="Probability guidance">
-      <b style={{ color: t.text }}>Guide, not a default — you set the probability.</b>{' '}
-      {hi > 0 ? <>Signals of this kind typically sit at <b style={{ color: t.text }}>{lo}–{hi}%</b>. </> : null}
-      {st && st.enough_for_guidance ? (
-        <>Here, of {st.resolved} that have been decided: {st.win_rate != null ? <b style={{ color: t.text }}>{Math.round(st.win_rate * 100)}% won</b> : '—'}
-          {st.conversion_rate != null && <>, <b style={{ color: t.text }}>{Math.round(st.conversion_rate * 100)}%</b> reached the CRM</>}.</>
-      ) : (
-        <span style={{ color: t.textFaint }}>Not enough history yet ({st?.resolved ?? 0} of {min} decided signals) to show how these have turned out.</span>
-      )}
+    <div style={{ fontSize: 11.5, color: t.textMuted }} aria-label="Probability guidance">
+      Usually {ty.typical_prob[0]}–{ty.typical_prob[1]}% for this kind of lead{history}.
     </div>
   )
 }
@@ -278,13 +222,15 @@ export function RelatedIntel({ t, opp, cityNames, onOpenIntel }: {
   const query = relatedQuery(opp, cityNames)
   const { data: items } = useFetch<MarketIntel[]>(query ? () => api.getRelatedIntel(query) : null, [query])
 
+  const [open, setOpen] = useState(false)
   if (!items || items.length === 0) return null
   return (
-    <div style={{ padding: 10, borderRadius: 8, border: `1px solid ${t.border}`, borderLeft: `3px solid ${t.blue}`, background: t.bgCard }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-        Related market intel ({items.length})
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: t.textMuted, textAlign: 'left' }}>
+        {open ? '▾' : '▸'} <span style={{ color: t.blue }}>{items.length} related market note{items.length === 1 ? '' : 's'}</span> <span style={{ color: t.textFaint }}>(optional)</span>
+      </button>
+      {open && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6, paddingLeft: 12, borderLeft: `2px solid ${t.border}` }}>
         {items.map(i => (
           <div key={i.id} style={{ fontSize: 12, color: t.text }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
@@ -297,7 +243,7 @@ export function RelatedIntel({ t, opp, cityNames, onOpenIntel }: {
             {i.summary && <div style={{ fontSize: 11.5, color: t.textMuted }}>{i.summary}</div>}
           </div>
         ))}
-      </div>
+      </div>}
     </div>
   )
 }

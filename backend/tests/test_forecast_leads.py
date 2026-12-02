@@ -51,12 +51,13 @@ def test_a_signal_is_classified_validated_and_dated(client):
     assert s["lead_family"] == "customer_procurement" and s["heard_on"] == TODAY
     assert s["close_quarter"] == "2027-Q2"                       # follows the manual decision date
     assert s["in_forecast"] is True and s["source"] == "pre_opportunity"
-    r = _signal(client, lead_type="rfp_prealert")                # needs customer and a decision date
-    assert r.status_code == 422 and "customer" in r.json()["detail"] and "decision date" in r.json()["detail"]
+    # What a type "needs" is advice shown on the form, never a reason to refuse a save: a busy
+    # salesperson must be able to jot a signal down with only a name.
+    assert _signal(client, lead_type="rfp_prealert").status_code == 201
     assert _signal(client, lead_type="nonsense", customer="x").status_code == 422
     assert _signal(client, lead_type="growth", customer="x", evidence="hunch").status_code == 422
     assert _signal(client, lead_type="growth", customer="x", decision_date="20/05/2027").status_code == 422
-    assert _signal(client, lead_type="comp_contract_expiry", customer="x").status_code == 422     # needs the competitor
+    assert _signal(client, lead_type="comp_contract_expiry", customer="x").status_code == 201     # competitor is advice only
     ok = _ok(client, lead_type="comp_contract_expiry", customer="x", competitors=["Rival Net"])
     assert ok["competitors"] == ["Rival Net"]
 
@@ -64,7 +65,8 @@ def test_a_signal_is_classified_validated_and_dated(client):
 def test_editing_the_class_revalidates(client):
     s = _ok(client, customer="Acme", lead_type="growth")
     r = client.put(f"/api/forecast/opportunities/{s['id']}", headers=SALES_A, json={"lead_type": "contract_expiry"})
-    assert r.status_code == 422 and "decision date" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["lead_family"] == "account_lifecycle"              # missing date is not an error
+    assert client.put(f"/api/forecast/opportunities/{s['id']}", headers=SALES_A, json={"decision_date": "soon"}).status_code == 422   # a wrong value still is
     r = client.put(f"/api/forecast/opportunities/{s['id']}", headers=SALES_A, json={"lead_type": "contract_expiry", "decision_date": "2027-02-01"})
     assert r.status_code == 200 and r.json()["close_quarter"] == "2027-Q1" and r.json()["lead_family"] == "account_lifecycle"
 

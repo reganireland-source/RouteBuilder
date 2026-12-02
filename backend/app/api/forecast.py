@@ -212,25 +212,6 @@ def _clean_classification(fields: dict) -> dict:
     return out
 
 
-def _missing_for_type(p: Project) -> list[str]:
-    """Fields the lead type needs that are still empty (demand records only)."""
-    t = lead.type_of(p.lead_type)
-    if t is None:
-        return []
-    have = {"customer": p.customer, "decision_date": p.decision_date, "evidence_source": p.evidence_source,
-            "competitors": p.competitors}
-    label = {"customer": "customer", "decision_date": "decision date", "evidence_source": "who told us (source)",
-             "competitors": "competitor(s)"}
-    return [label[k] for k in t.requires if k in have and not have[k]]
-
-
-def _check_required(p: Project) -> None:
-    missing = _missing_for_type(p)
-    if missing:
-        t = lead.type_of(p.lead_type)
-        raise HTTPException(status_code=422, detail=f"'{t.label}' needs: " + ", ".join(missing) + ".")
-
-
 # Fields the weekly CRM snapshot owns on a CRM opportunity: read-only in RouteBuilder
 # and replaced at every import (spec §24). Everything else — solutions, paths,
 # enrichment level, probability override, notes, NDA, in-forecast — is
@@ -299,7 +280,6 @@ def create_opportunity(body: OpportunityCreate, request: Request):
         source="pre_opportunity", pre_opportunity_id=logic.next_pre_opportunity_id(projects),
         visibility="confidential", created_at=now, updated_at=now, **cls,
     )
-    _check_required(p)
     upsert_project(p)
     _audit(viewer, "opportunity", p.id, [("created", None, p.pre_opportunity_id), ("nda", None, p.nda)])
     return _out(p, viewer)
@@ -333,8 +313,6 @@ def update_opportunity(project_id: str, body: OpportunityUpdate, request: Reques
             cls.pop("close_quarter", None)                      # a CRM deal's close quarter is the CRM's
         changes.update(cls)
     merged = p.model_copy(update=changes)
-    if touched and merged.source == "pre_opportunity":
-        _check_required(merged)
     if merged.probability_override is not None and not (merged.probability_override_reason or "").strip():
         raise HTTPException(status_code=422, detail="Give a reason for overriding the probability.")
     if merged.probability_override is None:

@@ -10,8 +10,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { DealRow, LinkedGroupInput, LinkedGroupView } from '../../types'
 import { useTheme } from '../../theme'
+import { useNarrow } from './narrow'
 import { ConfirmDialog } from '../ConfirmDialog'
-import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { DealPicker } from './DealPicker'
 import { errText, fmtDemand, pct } from './forecastUi'
 
@@ -19,7 +20,7 @@ type T = ReturnType<typeof useTheme>
 
 export function LinkedTab() {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const [groups, setGroups] = useState<LinkedGroupView[] | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)

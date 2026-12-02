@@ -14,7 +14,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.7 |
+| Version | 0.8 |
 | Status | **Phases 1–4 built** in the POC, now scaled to ~3,000 opportunities (§24); money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
@@ -30,7 +30,8 @@
 | 4 — Linked deals | Linked Groups with channel shares, what-if (pop out / lease a cable) views | **Built** (v0.3) — see §20 |
 | Units | Lit capacity, dark fibre and spectrum as demand; design capacity per fibre pair | **Built** (v0.3) — see §21 |
 | Sample data | Simulated customers and deals, loadable and removable in one click | **Built** (v0.3) — see §22 |
-| Lead classification | Driver, evidence, dates, watchlist, lifecycle, market intel, conversion analytics for manual entries | **Built** (v0.7) — see §27 |
+| Lead classification | Driver, evidence, dates, watchlist, lifecycle, market intel, conversion analytics for manual entries (optional, simplified in v0.8) | **Built** (v0.7, v0.8) — see §27 |
+| RouteDemand mode | Top-level mode: forecast tool as the side panel, demand drawn on the core map | **Built** (v0.8) — see §28 |
 | Later | Revenue and business cases (price × demand, beyond the price curve), direct Salesforce integration | Not planned yet |
 
 Each section below is tagged **[Designed]**, **[Built]** or **[Changed in build]**. A
@@ -42,6 +43,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.8 | 2026-12-02 | **RouteDemand is a top-level mode** beside RouteBuilder (new §28): the forecast tool is the left panel and the core map draws demand instead of routes. Lead detail simplified (§27): optional, at the bottom of an opportunity, four fields; what a lead type "needs" is advice, never a reason to refuse a save; secondary opportunity fields behind "More fields"; related market intel collapsed and optional. |
 | 0.7 | 2026-12-02 | Lead classification for manual entries (new §27, BR-34–BR-42): driver family → type, evidence, date basis, decision and need-by dates, the watchlist, lifecycle (close-out with reasons, reopen), market intel, probability guidance from measured history, conversion analytics. Also: the Enrichment Wizard no longer indexes a node's city when the node has no country (a branching unit named for a strait broke the simulation). |
 | 0.6 | 2026-12-02 | Global enrichment pipeline view (new §26, BR-33): how many deals are complete and how many are not, by level, by demand, and broken down by segment / vertical / close quarter / stage / source / seller / architect. |
 | 0.5 | 2026-12-02 | Architect enrichment work queue (new §25, BR-30–BR-32); wizard no longer proposes the same corridor twice when it is named in both the deal name and description. |
@@ -964,6 +966,14 @@ A B2B infrastructure sale runs 12–36 months, and most demand is visible long b
 - **Demand signal** — a pre-opportunity with a route and quantity (what §8 already models), now classified.
 - **Market intel** — qualitative knowledge with no quantity: a competitor's move, a cable consortium forming, a rule change. It attaches to customers, places (city / Target Site / PoP) and cable systems, appears beside related deals, and can **spawn** demand signals. Intel is never part of the forecast on its own.
 
+### 27.0 Keep it light (v0.8)
+The sales force is busy and the forecast depends first on the core mechanics — probability, solutions and the cables they use — so the classification must never get in the way:
+- **Optional, at the bottom.** On an opportunity it is a single collapsed line, *More about this lead (optional)*, below the solutions, with four fields: what is behind it, how sure we are, decision expected, who told us. Date basis, need-by date, heard-on and competitors stay on the record and in the API but are not on the form (saving the lead section sends only the four, so it never disturbs them).
+- **Nothing blocks a save**, and a lead with no classification at all behaves exactly as before.
+- **One quiet line of guidance** next to the probability once a type is chosen ("Usually 40–70% for this kind of lead", plus how past leads turned out when there is enough history). It never fills the probability in.
+- **Related market intel** is one collapsed, optional line ("2 related market notes") that expands on request. The *Signals & intel* tab is last-but-two in the tab bar and is for people who want the analysis.
+- The rest of the opportunity form follows the same rule (§28.5).
+
 ### 27.2 Taxonomy: family → type (BR-34)
 Seven families, 31 types (the lists are code, in `lead_taxonomy.py`; the API serves them at `GET /forecast/lead-classes`, so a rebuild changes them in one place). Each type has a plain description, a `kind` (`demand`, `intel` or `both`), a **typical probability range** (guidance), the fields it **requires**, and whether it **defaults to the watchlist**.
 
@@ -977,7 +987,7 @@ Seven families, 31 types (the lists are code, in `lead_taxonomy.py`; the API ser
 | Channel and referral | partner/reseller referral · carrier capacity-swap interest · public tender notice |
 | Weak or speculative | rumour · conference/market chatter · press, hiring or job-ad signal · account-team hunch / white-space target |
 
-`requires` keys: `customer`, `decision_date`, `evidence_source`, `competitors`, `route_or_site`. The first four are **enforced** (422 `'<type>' needs: …`); `route_or_site` is **advice only** — the screen says a place-based signal needs a route or Target Site to appear in demand by route, but does not block saving.
+`requires` keys: `customer`, `decision_date`, `evidence_source`, `competitors`, `route_or_site`. **From v0.8 these are advice only** — the catalogue still lists what each type would ideally have, but the server never refuses a save for a missing one (a busy salesperson must be able to jot a lead down with only a name). A wrong *value* (an unknown type or evidence code, a malformed date) is still a 422.
 
 ### 27.3 Evidence — how sure we are it is real (BR-35)
 Five levels, separate from probability: *confirmed in writing*, *confirmed verbally by the customer*, *reliable third party*, *our own inference*, *rumour* — plus a free-text **source** (who or what) and a **heard on** date (defaults to today on create). Evidence does not change probability or demand arithmetic; it drives the watchlist default (§27.4), a badge in lists, and the evidence breakdown in §27.9.
@@ -1020,3 +1030,36 @@ The simulation (§22) now classifies every manual entry (a type mix weighted by 
 ### 27.13 Tests and limits
 `backend/tests/test_forecast_leads.py` (17 tests): taxonomy lists and defaults, validation and required fields, watchlist band and its exclusion from totals, close-out / reopen, merge carry-over, filters and facets, conversion arithmetic (including in-progress exclusion) and the sample-size threshold, lead analytics, intel CRUD / visibility / NDA / related / spawn, the wizard skipping a country-less waypoint. `test_forecast_sample_data.py` covers the seeded classes, history and intel.
 Limits: guidance uses all history, not weighted by recency or segment; there is no review-by date and no RFP milestone tracker (neither was selected); related intel does not yet match by cable system from a deal's routes (it matches customer, city, Target Site); conversion is by signal count, not demand volume.
+
+---
+
+## 28. RouteDemand mode [Built]
+
+RouteDemand is a **top-level mode at the same level as RouteBuilder and NetworkExplorer**, not a popup. The app's whole shell is kept: the same left panel and the same core map. Where RouteBuilder mode draws routes on the map, RouteDemand draws **demand**. Code: `frontend/src/App.tsx` (the tab, the panel width, the map overlay host), `components/DemandMapLayer.tsx` (what the map draws), `components/Map.tsx` (`demandLayer` prop), `components/forecast/ForecastWorkspace.tsx` (the panel, `embedded`), `forecast/useDemandMapLayer.ts`, `forecast/DemandMapControls.tsx`, `forecast/demandView.ts`, `forecast/narrow.ts`.
+
+### 28.1 Layout
+- A fourth top tab, **RouteDemand**, beside RouteBuilder, NetworkExplorer and (admin) Network Editor. Its sub-tab strip is replaced by the forecast tabs (Deals, Queue, Pipeline, Analytics, Linked deals, Target Sites, Signals & intel, CRM import, Settings). The asset search is hidden in this mode to leave room.
+- The left panel is **wider in this mode** (default 600 px, drag the right edge to resize between 440 and 900, remembered) so lists and charts have room; everything inside it uses the narrow layout (cards instead of wide tables) through `NarrowContext`/`useNarrow()`.
+- The workspace **stays mounted** once opened, so the filters, the demand view and the open deal are still there when you switch to another mode and back. The map layer is given to the map only while this mode is showing.
+- **Phones** keep the previous full-screen popup (opened from the mobile menu, labelled RouteDemand): there is no side panel to host it. The desktop Controls menu no longer has a Demand Forecast popup entry.
+
+### 28.2 What the core map draws (BR-43)
+Same network underneath (dimmed as in any mode), with on top:
+1. **Demand lines** — every cable segment that carries weighted demand, **thicker the more demand** (cumulative to the chosen quarter), coloured by **headroom against the segment's Free capacity**: blue within Free, orange over half of Free, red over Free (augmentation needed), grey no capacity record or a Target Cable (dashed). Lines use the same geometry as the network beneath, so each sits exactly on its cable. Hover for the segment, its demand and Free; **click a cable to see the deals behind it** (top contributors, click one to open it in the panel).
+2. **Unmet demand at Target Sites** — a green circle per site, sized by unmet demand.
+3. **The open deal** — when a deal is open in the panel, its end points are labelled and joined by a dashed pink A–Z leg per solution, and its routed circuit options are drawn solid along the cables they use. A deal under NDA the viewer cannot see is not drawn.
+Numbers come from the same server endpoints as Analytics (`/forecast/demand?group_by=segment|site`), so what the map shows is always the same arithmetic as the charts, including the NDA and permission rules (BR-09).
+
+### 28.3 The demand view drives both (BR-44)
+One **demand view** object — unit (capacity or fibre pairs), bands (firm / likely / speculative, plus optional won and watchlist), from/to, service type, lease/IRU, and the deal slice (segment, vertical, seller …) — is owned by the workspace and shared by the Analytics tab and the map. Changing it in either place changes both. A small **control card on the map** (top right) carries the quarter slider, the unit and band toggles, a **+ Watchlist** toggle, and the colour key; the full toolbar and the slice live in Analytics. Because the map is the main map, the old **Map** sub-tab inside Analytics is hidden in this mode.
+
+### 28.4 Behaviour notes
+- Unit: *Capacity* draws capacity-equivalent demand; *Fibre pairs* draws fibre-pair-equivalent demand (cables with no design capacity per fibre pair cannot convert and are drawn grey).
+- Only verified and high-confidence automatic demand counts, as everywhere (§4a); the Analytics banner says how much of the pipeline that is.
+- The map layer is requested only while the mode is showing and the viewer is signed in, and is cleared when the workspace unmounts.
+
+### 28.5 Opportunity form simplified (BR-45)
+The opportunity form opens as a handful of boxes: **name, customer, close quarter, probability, notes**. Everything else is behind **More fields** — segment, vertical, status, solution architect, CRM opportunity ID, probability override (with its mandatory reason), *Include in the forecast* and NDA (for a CRM deal: override, include, NDA; the architect box stays up front only when the CRM has not named one). The New pre-opportunity form is name, customer, expected close, probability, with segment, vertical and NDA under **More fields** and the optional lead section (§27.0) last. A CRM deal's CRM-owned panel is unchanged (read-only, replaced weekly).
+
+### 28.6 Tests and limits
+Verified in a browser (demo data): the tab and panel, demand lines and the control card on the map, the open deal drawn with end points and legs, the state surviving a trip to RouteBuilder and back, Analytics inside the panel without its Map sub-tab, the collapsed forms. Backend: `test_forecast_leads.py` now asserts that a lead with missing "needed" fields saves. Limits: the map is a planning view (straight/waypoint lines, not surveyed routes); clicking a Target Site circle shows only a tooltip (no deal drill-down); the phone layout is the popup, not a mode.

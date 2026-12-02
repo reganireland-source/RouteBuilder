@@ -19,9 +19,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, FacetValue, ForecastOpportunity, ForecastViewer } from '../../types'
 import { useTheme } from '../../theme'
-import { PHONE_PX, iconBtn, inputStyle, scrollerStyle, useMaxWidth } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { FilterBar } from './FilterBar'
-import { BLANK_LEAD, LeadBadges, LeadClassFields, ProbabilityGuidance, leadInput, missingFor, startsOnWatchlist, type LeadDraft } from './LeadFields'
+import { BLANK_LEAD, LeadBadges, OptionalLead, leadInput, startsOnWatchlist, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
@@ -61,11 +62,13 @@ function samePatch(f: DealFilters, patch: Partial<DealFilters>): boolean {
   return keys.every(k => JSON.stringify(f[k]) === JSON.stringify(patch[k]))
 }
 
-export function DealsTab({ viewer, ctx, initialFilters, focus }: {
+export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange }: {
   viewer: ForecastViewer
   ctx: Ctx
   initialFilters: DealFilters | null
   focus: string | null
+  /** Told which deal is open (null when none), so the map can draw it. */
+  onDealChange?: (o: ForecastOpportunity | null) => void
 }) {
   const t = useTheme()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
@@ -117,6 +120,9 @@ export function DealsTab({ viewer, ctx, initialFilters, focus }: {
     api.getForecastOpportunity(selected).then(d => { if (alive) setDetail(d) }).catch(e => { if (alive) setError(errText(e)) })
     return () => { alive = false }
   }, [selected])
+
+  useEffect(() => { onDealChange?.(selected ? detail : null) }, [selected, detail, onDealChange])
+  useEffect(() => () => onDealChange?.(null), [onDealChange])
 
   function open(id: string) {
     listScroll.current = scroller.current?.scrollTop ?? 0
@@ -239,7 +245,7 @@ function LevelBar({ t, counts, total }: { t: T; counts: Record<EnrichmentLevel, 
 function DealTable({ t, items, sort, dir, onSort, onOpen, busy, filtered, loaded }: {
   t: T; items: DealRow[]; sort: string; dir: 'asc' | 'desc'; onSort: (k: string) => void; onOpen: (id: string) => void; busy: boolean; filtered: boolean; loaded: boolean
 }) {
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   if (loaded && items.length === 0) {
     return (
       <div style={{ padding: 24, fontSize: 13, color: t.textFaint, border: `1px dashed ${t.border}`, borderRadius: 8 }}>
@@ -359,6 +365,19 @@ function Pager({ t, r, onOffset }: { t: T; r: DealSearch | null; onOffset: (n: n
 
 // ── New pre-opportunity ──────────────────────────────────────────────────────
 
+function MoreFields({ t, children }: { t: T; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: t.blue }}>
+        {open ? '▾' : '▸'} More fields{!open ? <span style={{ color: t.textFaint }}> — segment, vertical</span> : null}
+      </button>
+      {open && <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>{children}</div>}
+    </div>
+  )
+}
+
 function NewDeal({ t, viewer, onCreated, onCancel }: {
   t: T; viewer: ForecastViewer; onCreated: (o: ForecastOpportunity) => void; onCancel: () => void
 }) {
@@ -375,7 +394,6 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const missing = missingFor(cat, lead, { customer: !!customer.trim() })
   async function create() {
     setSaving(true); setError(null)
     try {
@@ -397,8 +415,6 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
         <label style={label}>Name *<input value={name} onChange={e => setName(e.target.value)} placeholder="Bank X APAC refresh" style={inputStyle(t)} /></label>
         <label style={label}>Customer<input value={customer} onChange={e => setCustomer(e.target.value)} style={inputStyle(t)} /></label>
-        <label style={label}>Segment<input value={segment} onChange={e => setSegment(e.target.value)} placeholder="e.g. Enterprise" style={inputStyle(t)} /></label>
-        <label style={label}>Vertical<input value={vertical} onChange={e => setVertical(e.target.value)} placeholder="e.g. BFSI" style={inputStyle(t)} /></label>
         <label style={label}>Expected close
           <select value={quarter} onChange={e => setQuarter(e.target.value)} style={inputStyle(t)}>
             <option value="">Not set</option>{quarterOptions().map(q => <option key={q} value={q}>{q}</option>)}
@@ -406,23 +422,27 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
         </label>
         <label style={label}>Probability %<input value={prob} onChange={e => setProb(e.target.value)} inputMode="numeric" placeholder="e.g. 30" style={inputStyle(t)} /></label>
       </div>
-      <ProbabilityGuidance t={t} cat={cat} leadType={lead.lead_type} />
-      <LeadClassFields t={t} cat={cat} d={lead} ro={false} have={{ customer: !!customer.trim(), route: false }}
-        set={k => v => { setLead(prev => ({ ...prev, [k]: v })); setInclude(null) }} />
-      <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
-        <input type="checkbox" checked={include ?? !startsOnWatchlist(cat, lead)} onChange={e => setInclude(e.target.checked)} /> Include in the forecast
-        <span style={{ color: t.textFaint }}>— a route and quantity are added next</span>
-      </label>
-      {viewer.roles.includes('infradev_nda') && (
+      <MoreFields t={t}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+          <label style={label}>Segment<input value={segment} onChange={e => setSegment(e.target.value)} placeholder="e.g. Enterprise" style={inputStyle(t)} /></label>
+          <label style={label}>Vertical<input value={vertical} onChange={e => setVertical(e.target.value)} placeholder="e.g. BFSI" style={inputStyle(t)} /></label>
+        </div>
+        {viewer.roles.includes('infradev_nda') && (
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
+            <input type="checkbox" checked={nda} onChange={e => setNda(e.target.checked)} /> 🔒 Deal under NDA
+          </label>
+        )}
+      </MoreFields>
+      <OptionalLead t={t} cat={cat} d={lead} ro={false} set={k => v => { setLead(prev => ({ ...prev, [k]: v })); setInclude(null) }} />
+      {startsOnWatchlist(cat, lead) && (
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
-          <input type="checkbox" checked={nda} onChange={e => setNda(e.target.checked)} /> 🔒 Deal under NDA
+          <input type="checkbox" checked={include ?? false} onChange={e => setInclude(e.target.checked)} /> Include in the forecast anyway
         </label>
       )}
       {viewer.needs_name && <div style={{ fontSize: 12, color: t.orange }}>Enter your name at the top first — it owns this deal.</div>}
       {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" onClick={() => void create()} disabled={!name.trim() || saving || missing.length > 0} style={{ ...iconBtn(t, t.green), opacity: name.trim() && !missing.length ? 1 : 0.5 }}
-          title={missing.length ? `Still needed: ${missing.join(', ')}` : undefined}>
+        <button type="button" onClick={() => void create()} disabled={!name.trim() || saving} style={{ ...iconBtn(t, t.green), opacity: name.trim() ? 1 : 0.5 }}>
           {saving ? 'Creating…' : 'Create'}
         </button>
         <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>

@@ -71,6 +71,7 @@ import { useSegmentHover } from '../context/SegmentHoverContext'
 import { normalizeLng, geoLines, NODE_STYLE, NODE_TYPE_LABEL } from '../mapGeometry'
 import { EditorMapLayer } from './EditorMapLayer'
 import { KmlChopMapLayer, type KmlChopMapLayerProps } from './KmlChopMapLayer'
+import { DemandMapLayer, type DemandLayerData } from './DemandMapLayer'
 import { LivingWorldLayer } from './LivingWorldLayer'
 import { TravelingLightLayer } from './TravelingLightLayer'
 import { capacityParts, formatTbps } from '../utils/capacity'
@@ -338,6 +339,8 @@ interface Props {
    *  has no node/segment CRUD of its own to thread through, only chains and
    *  cuts that one component already owns end to end. */
   kmlChop?: KmlChopMapLayerProps | null
+  /** RouteDemand mode: demand drawn on the network instead of routes — see DemandMapLayer.tsx. */
+  demandLayer?: DemandLayerData | null
 }
 
 
@@ -906,7 +909,7 @@ function computeActiveLightSegments({
  * MobileLayout.tsx) and handed down, and every click/drag is reported back
  * up through callback props rather than mutating anything here.
  */
-export function NetworkMap({ nodes, segments, selectedRoutes, capacity, pinnedRoutes, selectedSystems, onNodeClick, onSegmentClick, selectedSegmentId = null, selectedNodeId = null, flyToNode, fitBounds, spotlightNodeId, pickedSegmentIds = EMPTY_IDS, pickedNodeIds = EMPTY_IDS, livingWorld = true, hazardFeed, hazardsOn = false, ships, shipsOn = false, onShipClick, hazardAssetView = 'inRange', onHazardAssetViewChange, hazardOwnerView = 'onNet', onHazardOwnerViewChange, onNetOwnership = EMPTY_OWNERSHIP, controlsOpen = false, kmlPaths = EMPTY_KML_PATHS, kmlMode = false, kmlPreview = EMPTY_PREVIEW, kmlPreviewKey = 0, hazardsLoading = false, hazardsError = null, onRefreshHazards, bannerOffset = false, searchPin, nearestNodeIds, hideNonActive = false, showSegmentLabels = false, showNodeLabels = false, showAllOutages = false, showPlannedEvents = false, outages = [], countryHighlight, assetFilter, subseaOnly = false, backhaulOnly = false, panelWidth, manualState, manualCandidates = [], onManualNodeClick, manualMobileMode = false, mapsProvider, mapStyle = 'standard', onMapStyleChange, editorMode = false, editorSubMode = 'move', editorSelection = null, editorSegmentDraft, pendingNodeIds, pendingSegmentIds, onEditorNodeDragEnd, onEditorNodeSelect, onEditorSegmentSelect, onEditorWaypointInsert, onEditorWaypointDragEnd, onEditorWaypointDelete, onEditorPickEndpoint, onEditorPickEmptySpace, kmlChop = null }: Props) {
+export function NetworkMap({ nodes, segments, selectedRoutes, capacity, pinnedRoutes, selectedSystems, onNodeClick, onSegmentClick, selectedSegmentId = null, selectedNodeId = null, flyToNode, fitBounds, spotlightNodeId, pickedSegmentIds = EMPTY_IDS, pickedNodeIds = EMPTY_IDS, livingWorld = true, hazardFeed, hazardsOn = false, ships, shipsOn = false, onShipClick, hazardAssetView = 'inRange', onHazardAssetViewChange, hazardOwnerView = 'onNet', onHazardOwnerViewChange, onNetOwnership = EMPTY_OWNERSHIP, controlsOpen = false, kmlPaths = EMPTY_KML_PATHS, kmlMode = false, kmlPreview = EMPTY_PREVIEW, kmlPreviewKey = 0, hazardsLoading = false, hazardsError = null, onRefreshHazards, bannerOffset = false, searchPin, nearestNodeIds, hideNonActive = false, showSegmentLabels = false, showNodeLabels = false, showAllOutages = false, showPlannedEvents = false, outages = [], countryHighlight, assetFilter, subseaOnly = false, backhaulOnly = false, panelWidth, manualState, manualCandidates = [], onManualNodeClick, manualMobileMode = false, mapsProvider, mapStyle = 'standard', onMapStyleChange, editorMode = false, editorSubMode = 'move', editorSelection = null, editorSegmentDraft, pendingNodeIds, pendingSegmentIds, onEditorNodeDragEnd, onEditorNodeSelect, onEditorSegmentSelect, onEditorWaypointInsert, onEditorWaypointDragEnd, onEditorWaypointDelete, onEditorPickEndpoint, onEditorPickEmptySpace, kmlChop = null, demandLayer = null }: Props) {
   const t = useTheme()
   const narrowViewport = useNarrowViewport()
   const { hoveredSegmentId } = useSegmentHover()
@@ -1780,6 +1783,9 @@ export function NetworkMap({ nodes, segments, selectedRoutes, capacity, pinnedRo
 
       {/* ── KML chop session — see KmlChopMapLayer.tsx / KmlChopImport.tsx ── */}
       {kmlChop && <KmlChopMapLayer {...kmlChop} />}
+
+      {/* ── RouteDemand: demand on the cables, unmet demand at sites, the open deal ── */}
+      {demandLayer && <DemandMapLayer data={demandLayer} />}
     </MapContainer>
     </div>
   )

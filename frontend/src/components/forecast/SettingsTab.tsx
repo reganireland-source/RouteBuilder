@@ -17,7 +17,8 @@ import type {
   SampleDataStatus, AliasRule, CableNode, CableSystem, ForecastEndpoint, ForecastRole, ForecastRoleRecord, ForecastSettings, ForecastViewer, TargetSite,
 } from '../../types'
 import { useTheme } from '../../theme'
-import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
 import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
 
@@ -43,7 +44,7 @@ export function SettingsTab({ viewer, settings, onSettings, nodes, sites, system
   systems: CableSystem[]
 }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const canEdit = viewer.roles.includes('forecasting') || viewer.app_admin
   return (
     <div style={scrollerStyle(phone)}>

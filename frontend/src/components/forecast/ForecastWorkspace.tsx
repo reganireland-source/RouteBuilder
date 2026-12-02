@@ -1,13 +1,23 @@
 /**
- * ForecastWorkspace — the Demand Forecast tool (Controls → Demand Forecast).
+ * ForecastWorkspace — the RouteDemand tool.
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md.
+ *
+ * Two ways it is shown:
+ *   embedded   the left panel of RouteDemand mode (a top-level mode beside
+ *              RouteBuilder). The core map to its right draws the demand: the
+ *              workspace owns the demand view and the open deal and publishes
+ *              what to draw through `onMapLayer`; a small control card is
+ *              portalled onto the map (`mapHost`).
+ *   popup      a full-screen dialog — kept for the phone layout, which has no
+ *              side panel.
  *
  * Tabs:
  *   Deals         opportunities and pre-opportunities, filtered by enrichment
  *                 level; the opportunity editor, Enrichment Wizard and Verify
- *   Analytics     demand over time, unmet demand, the demand map, price curves
+ *   Analytics     demand over time, unmet demand, price curves (+ the map, in the popup)
  *   Linked deals  direct + indirect deals that are one need (Forecasting, InfraDev)
  *   Target Sites  places we are not present; promotion to a PoP
+ *   Signals       manual leads by driver, watchlist, intel (optional)
  *   CRM import    weekly snapshot upload with a preview (Forecasting, InfraDev)
  *   Settings      bands, currency, CRM columns, alias rules, roles
  *
@@ -26,12 +36,18 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { api, setForecastIdentity } from '../../api/client'
-import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastRole, ForecastSettings, ForecastViewer, TargetSite } from '../../types'
+import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import {
   PHONE_PX, backdropStyle, closeBtnStyle, dialogStyle, headerShell, iconBtn, inputStyle, scrollerStyle, useEscapeKey, useMaxWidth,
 } from '../fullViewChrome'
+import type { DemandLayerData } from '../DemandMapLayer'
 import { DealsTab } from './DealsTab'
+import { DemandMapControls } from './DemandMapControls'
+import { DEFAULT_DEMAND_VIEW } from './demandView'
+import type { DemandViewFilters } from './demandView'
+import { NarrowContext } from './narrow'
+import { useDemandMapLayer } from './useDemandMapLayer'
 import { TargetSiteForm } from './TargetSiteForm'
 import { ROLE_LABEL, errText } from './forecastUi'
 
@@ -48,33 +64,36 @@ type Tab = 'deals' | 'queue' | 'pipeline' | 'analytics' | 'leads' | 'linked' | '
 const NAME_KEY = 'rb.forecastUser'
 const Z = 10500
 
-function loadName(): string {
-  try { return localStorage.getItem(NAME_KEY) ?? '' } catch { return '' }
+function workspaceTabs(embedded: boolean, queueCount: number | null, seesAll: boolean, siteCount: number): { id: Tab; label: string; show: boolean }[] {
+  const queue = embedded ? 'Queue' : 'Enrichment queue'
+  return [
+    { id: 'deals', label: 'Deals', show: true },
+    { id: 'queue', label: queueCount ? `${queue} (${queueCount})` : queue, show: true },
+    { id: 'pipeline', label: embedded ? 'Pipeline' : 'Enrichment pipeline', show: true },
+    { id: 'analytics', label: 'Analytics', show: true },
+    { id: 'linked', label: 'Linked deals', show: seesAll },
+    { id: 'sites', label: `Target Sites (${siteCount})`, show: true },
+    { id: 'leads', label: 'Signals & intel', show: true },
+    { id: 'import', label: 'CRM import', show: seesAll },
+    { id: 'settings', label: 'Settings', show: true },
+  ]
 }
 
-export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
-  onClose: () => void
-  nodes: CableNode[]
-  segments: CableSegment[]
-  systems: CableSystem[]
-}) {
-  const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
-  useEscapeKey(onClose)
-  const [name, setName] = useState(loadName)
-  const [viewAs, setViewAs] = useState('')
+/** Hand the map layer to the app (and take it back off the map when this unmounts). */
+function usePublishLayer(onMapLayer: ((l: DemandLayerData | null) => void) | undefined, layer: DemandLayerData | null) {
+  useEffect(() => { onMapLayer?.(layer) }, [layer, onMapLayer])
+  useEffect(() => () => onMapLayer?.(null), [onMapLayer])
+}
+
+/** Who is using this, the Target Sites, the settings and the architect's queue size.
+ *  Identity headers go on every request; "view as" never outlives the workspace. */
+function useForecastData(name: string, viewAs: string) {
   const [viewer, setViewer] = useState<ForecastViewer | null>(null)
-  const [tab, setTab] = useState<Tab>('deals')
   const [sites, setSites] = useState<TargetSite[]>([])
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [focusDeal, setFocusDeal] = useState<string | null>(null)
   // How many deals are waiting on this person as architect (the tab's badge).
   const [queueCount, setQueueCount] = useState<number | null>(null)
-  // "Show these deals" from Analytics opens the Deals tab with the same slice.
-  const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
-
-  // Identity headers go on every request; "view as" never outlives the workspace.
   useEffect(() => {
     setForecastIdentity(name, viewAs)
     api.forecastMe().then(setViewer).catch(e => setError(errText(e)))
@@ -83,6 +102,48 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
     api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
   }, [name, viewAs])
   useEffect(() => () => setForecastIdentity(loadName(), ''), [])
+  return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
+}
+
+const canSeeAll = (v: ForecastViewer | null) => !!v && (v.roles.includes('forecasting') || v.roles.includes('infradev_nda'))
+const identityKeyOf = (v: ForecastViewer | null) => (v ? v.user + '|' + v.roles.join() : '')
+const visibleName = (o: ForecastOpportunity | null) => (o && !o.redacted ? o.name : null)
+/** The demand is drawn on the core map only while RouteDemand is embedded, showing, and signed in. */
+const shows = (embedded: boolean, active: boolean, signedIn: unknown) => embedded && active && !!signedIn
+
+function loadName(): string {
+  try { return localStorage.getItem(NAME_KEY) ?? '' } catch { return '' }
+}
+
+export function ForecastWorkspace({ onClose, nodes, segments, systems, embedded = false, active = true, mapHost = null, onMapLayer }: {
+  onClose: () => void
+  nodes: CableNode[]
+  segments: CableSegment[]
+  systems: CableSystem[]
+  /** Shown as RouteDemand's left panel instead of a popup. */
+  embedded?: boolean
+  /** False while another mode is showing (the workspace stays mounted to keep its place). */
+  active?: boolean
+  /** Where the map control card is drawn (the map area in App). */
+  mapHost?: HTMLElement | null
+  /** What the core map should draw for demand (null = nothing). */
+  onMapLayer?: (layer: DemandLayerData | null) => void
+}) {
+  const t = useTheme()
+  const phone = useMaxWidth(PHONE_PX)
+  useEscapeKey(embedded ? () => undefined : onClose)
+  const [name, setName] = useState(loadName)
+  const [viewAs, setViewAs] = useState('')
+  const [tab, setTab] = useState<Tab>('deals')
+  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs)
+  const [focusDeal, setFocusDeal] = useState<string | null>(null)
+  // "Show these deals" from Analytics opens the Deals tab with the same slice.
+  const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
+  // The demand view drives both the Analytics charts and, when embedded, the core map.
+  const [dv, setDv] = useState<DemandViewFilters>(DEFAULT_DEMAND_VIEW)
+  const [qiWanted, setQiWanted] = useState<number | null>(null)
+  const [openDeal, setOpenDeal] = useState<ForecastOpportunity | null>(null)
+  const [pickedSegment, setPickedSegment] = useState<string | null>(null)
 
   const onSiteCreated = useCallback((s: TargetSite) => {
     setSites(prev => [...prev.filter(x => x.id !== s.id), s])
@@ -100,85 +161,132 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
   }
 
-  const seesAll = !!viewer && (viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda'))
-  const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'deals', label: 'Deals', show: true },
-    { id: 'queue', label: queueCount ? `Enrichment queue (${queueCount})` : 'Enrichment queue', show: true },
-    { id: 'pipeline', label: 'Enrichment pipeline', show: true },
-    { id: 'analytics', label: 'Analytics', show: true },
-    { id: 'leads', label: 'Leads & intel', show: true },
-    { id: 'linked', label: 'Linked deals', show: seesAll },
-    { id: 'sites', label: `Target Sites (${sites.filter(s => !s.promoted_to_node_id).length})`, show: true },
-    { id: 'import', label: 'CRM import', show: seesAll },
-    { id: 'settings', label: 'Settings', show: true },
-  ]
-  const identityKey = viewer ? viewer.user + '|' + viewer.roles.join() : ''
+  const mapState = useDemandMapLayer({
+    enabled: shows(embedded, active, viewer), dv, qiWanted, nodes, segments, sites, selected: openDeal, onPickSegment: setPickedSegment,
+  })
+  const layer = mapState.layer
+  usePublishLayer(onMapLayer, shows(embedded, active, true) ? layer : null)
+  const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); setTab('deals') }
 
+  const seesAll = canSeeAll(viewer)
+  const tabs = workspaceTabs(embedded, queueCount, seesAll, sites.filter(x => !x.promoted_to_node_id).length)
+  const identityKey = identityKeyOf(viewer)
+
+  const tabBar = <TabBar t={t} tabs={tabs} tab={tab} onTab={setTab} />
+  const content = (
+    <>
+      {error && <div style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+      {/* Keyed on identity + personas: switching "view as" reloads from the
+          server, so nothing a fuller persona loaded lingers on screen. */}
+      <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>
+        {viewer && (
+          <TabBody tab={tab} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
+            sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv} embedded={embedded}
+            phone={phone} focusDeal={focusDeal} dealFilters={dealFilters} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
+            goDeal={goDeal} showDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }} />
+        )}
+      </Suspense>
+    </>
+  )
+  const identity = <IdentityBar t={t} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} compact={embedded} />
+  if (embedded) {
+    const controls = active && (
+      <DemandMapControls host={mapHost} dv={dv} setDv={setDv} state={mapState} setQi={setQiWanted}
+        picked={pickedSegment} onClearPick={() => setPickedSegment(null)} onOpenDeal={goDeal} dealName={visibleName(openDeal)} />
+    )
+    return (
+      <NarrowContext.Provider value>
+        <div style={{ display: active ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <div style={{ padding: '0 14px 8px', flexShrink: 0 }}>{identity}</div>
+          {tabBar}
+          {content}
+        </div>
+        {controls}
+      </NarrowContext.Provider>
+    )
+  }
+  return <PopupShell t={t} phone={phone} onClose={onClose} identity={identity} tabBar={tabBar} content={content} />
+}
+
+/** The full-screen dialog form (used on phones, which have no side panel). */
+function PopupShell({ t, phone, onClose, identity, tabBar, content }: {
+  t: T; phone: boolean; onClose: () => void; identity: React.ReactNode; tabBar: React.ReactNode; content: React.ReactNode
+}) {
   return (
     <div role="presentation" style={backdropStyle(phone, Z)} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div role="dialog" aria-modal="true" aria-label="Demand Forecast" className="rb-anim-pop" style={{ ...dialogStyle(t, phone, 1440), height: phone ? '100%' : '94vh' }}>
+      <div role="dialog" aria-modal="true" aria-label="RouteDemand" className="rb-anim-pop" style={{ ...dialogStyle(t, phone, 1440), height: phone ? '100%' : '94vh' }}>
         <div style={headerShell(t, phone)}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
             <span style={{ fontSize: 20 }}>📈</span>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: t.text }}>Demand Forecast</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: t.text }}>RouteDemand</div>
               <div style={{ fontSize: 11, color: t.textFaint }}>Opportunities, enrichment, unmet demand and Target Sites</div>
             </div>
             <button type="button" onClick={onClose} aria-label="Close" style={{ ...closeBtnStyle(t, phone), marginLeft: 'auto' }}>×</button>
           </div>
-          <IdentityBar t={t} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} />
+          {identity}
         </div>
-        <div role="tablist" style={{ display: 'flex', gap: 2, padding: '0 12px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, overflowX: 'auto', flexShrink: 0 }}>
-          {tabs.filter(x => x.show).map(x => (
-            <button key={x.id} type="button" role="tab" onClick={() => setTab(x.id)} aria-selected={tab === x.id}
-              style={{ padding: '9px 12px', background: 'none', border: 'none', borderBottom: `2px solid ${tab === x.id ? t.blue : 'transparent'}`, color: tab === x.id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-              {x.label}
-            </button>
-          ))}
-        </div>
-        {error && <div style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
-        {/* Keyed on identity + personas: switching "view as" reloads from the
-            server, so nothing a fuller persona loaded lingers on screen. */}
-        <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>
-          {viewer && tab === 'deals' && <DealsTab key={identityKey} viewer={viewer} ctx={ctx} focus={focusDeal} initialFilters={dealFilters} />}
-          {viewer && tab === 'queue' && (
-            <QueueTab key={identityKey} viewer={viewer} ctx={ctx} onCount={setQueueCount}
-              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
-          )}
-          {viewer && tab === 'pipeline' && (
-            <PipelineTab key={identityKey} viewer={viewer} onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }}
-              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
-          )}
-          {viewer && tab === 'analytics' && (
-            <AnalyticsTab key={identityKey} viewer={viewer} nodes={nodes} segments={segments} systems={systems} sites={sites}
-              currency={settings?.currency ?? 'USD'} onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }}
-              onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }} />
-          )}
-          {viewer && tab === 'leads' && (
-            <LeadsTab key={identityKey} viewer={viewer} onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }}
-              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
-          )}
-          {viewer && tab === 'linked' && <LinkedTab key={identityKey} />}
-          {viewer && tab === 'sites' && <SitesTab t={t} phone={phone} sites={sites} viewer={viewer} nodes={nodes} onChanged={setSites} />}
-          {viewer && tab === 'import' && <ImportTab key={identityKey} viewer={viewer} />}
-          {viewer && tab === 'settings' && (
-            <SettingsTab key={identityKey} viewer={viewer} settings={settings} onSettings={setSettings} nodes={nodes} sites={sites} systems={systems} />
-          )}
-        </Suspense>
+        {tabBar}
+        {content}
       </div>
     </div>
   )
 }
 
-function IdentityBar({ t, viewer, name, onName, viewAs, onViewAs }: {
-  t: T; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void
+function TabBar({ t, tabs, tab, onTab }: { t: T; tabs: { id: Tab; label: string; show: boolean }[]; tab: Tab; onTab: (t: Tab) => void }) {
+  return (
+    <div role="tablist" style={{ display: 'flex', gap: 2, padding: '0 12px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, overflowX: 'auto', flexShrink: 0 }}>
+      {tabs.filter(x => x.show).map(x => (
+        <button key={x.id} type="button" role="tab" onClick={() => onTab(x.id)} aria-selected={tab === x.id}
+          style={{ padding: '9px 12px', background: 'none', border: 'none', borderBottom: `2px solid ${tab === x.id ? t.blue : 'transparent'}`, color: tab === x.id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+          {x.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+type Ctx = Parameters<typeof DealsTab>[0]['ctx']
+
+/** The body of the active tab. Keyed on identity + personas: switching "view as"
+ *  reloads from the server, so nothing a fuller persona loaded lingers on screen. */
+function TabBody(p: {
+  tab: Tab; viewer: ForecastViewer; identityKey: string; ctx: Ctx
+  nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]
+  sites: TargetSite[]; setSites: (s: TargetSite[]) => void
+  settings: ForecastSettings | null; setSettings: (s: ForecastSettings | null) => void
+  dv: DemandViewFilters; setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
+  embedded: boolean; phone: boolean; focusDeal: string | null; dealFilters: DealFilters | null
+  setOpenDeal: (o: ForecastOpportunity | null) => void; setQueueCount: (n: number | null) => void
+  goDeal: (id: string) => void; showDeals: (f: DealFilters) => void
+}) {
+  const t = useTheme()
+  const { tab, viewer, identityKey: key } = p
+  switch (tab) {
+    case 'deals': return <DealsTab key={key} viewer={viewer} ctx={p.ctx} focus={p.focusDeal} initialFilters={p.dealFilters} onDealChange={p.setOpenDeal} />
+    case 'queue': return <QueueTab key={key} viewer={viewer} ctx={p.ctx} onCount={p.setQueueCount} onOpenDeal={p.goDeal} />
+    case 'pipeline': return <PipelineTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
+    case 'analytics': return (
+      <AnalyticsTab key={key} viewer={viewer} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites}
+        currency={p.settings?.currency ?? 'USD'} onOpenDeal={p.goDeal} f={p.dv} setF={p.setDv} embedded={p.embedded} onShowDeals={p.showDeals} />
+    )
+    case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
+    case 'linked': return <LinkedTab key={key} />
+    case 'sites': return <SitesTab t={t} phone={p.phone || p.embedded} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
+    case 'import': return <ImportTab key={key} viewer={viewer} />
+    default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />
+  }
+}
+
+function IdentityBar({ t, viewer, name, onName, viewAs, onViewAs, compact = false }: {
+  t: T; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; compact?: boolean
 }) {
   const [draft, setDraft] = useState(name)
   if (!viewer) return null
   const roles = viewer.roles
   const allRoles: ForecastRole[] = ['sales', 'forecasting', 'infradev_nda']
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 8, width: '100%' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: compact ? 0 : 8, width: '100%' }}>
       {viewer.mode === 'admin_key' && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
           Your name

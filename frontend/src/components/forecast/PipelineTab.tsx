@@ -22,7 +22,8 @@ import { useState } from 'react'
 import { api } from '../../api/client'
 import type { DealFilters, EnrichmentLevel, ForecastViewer, LevelCounts, PipelineGroup, PipelineGroupBy, PipelineResult } from '../../types'
 import { useTheme } from '../../theme'
-import { inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { inputStyle, scrollerStyle } from '../fullViewChrome'
 import { StackedBars } from './charts'
 import { SliceBar } from './SliceBar'
 import { EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, fmtDemand, pct, plural, titleCase } from './forecastUi'
@@ -62,7 +63,7 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
   onOpenDeal: (id: string) => void
 }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [slice, setSlice] = useState<DealFilters>(EMPTY_FILTERS)
   const [by, setBy] = useState<PipelineGroupBy>('segment')

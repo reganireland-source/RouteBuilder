@@ -26,66 +26,23 @@ import type {
   ForecastViewer, PriceCurve, TargetSite, UnmetView,
 } from '../../types'
 import { useTheme } from '../../theme'
-import { iconBtn, inputStyle, scrollerStyle, useMaxWidth, PHONE_PX } from '../fullViewChrome'
+import { useNarrow } from './narrow'
+import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import {
   BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
 } from './charts'
 import type { Series } from './charts'
-import { EMPTY_FILTERS, UNIT_LABEL, dealQuery, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
+import { demandQuery as query } from './demandView'
+import type { DemandViewFilters as Filters, Mode } from './demandView'
 import type { UnitMode } from './forecastUi'
 
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
 type T = ReturnType<typeof useTheme>
 type View = 'demand' | 'unmet' | 'map' | 'price'
-type Mode = 'cumulative' | 'new'
-
-interface Filters {
-  unit: UnitMode
-  mode: Mode
-  from: string
-  to: string
-  bands: DemandBand[]
-  includeWon: boolean
-  /** Manual signals kept off the firm forecast (the watchlist), shown as upside. */
-  includeWatchlist: boolean
-  serviceType: '' | 'lit' | 'fibre' | 'spectrum'
-  commercial: '' | 'lease' | 'iru'
-  assumeSites: string[]
-  assumeCables: string[]
-  /** The deals these charts cover: the same filters as the Deals list. */
-  slice: DealFilters
-  sliceKey: string
-}
-
-const DEFAULTS: Filters = {
-  unit: 'separate', mode: 'cumulative', from: '', to: '', bands: ['firm', 'likely', 'speculative'], includeWon: false, includeWatchlist: false,
-  serviceType: '', commercial: '', assumeSites: [], assumeCables: [], slice: EMPTY_FILTERS, sliceKey: '',
-}
-
-/** The bands to ask for: the ticked ones plus the optional won and watchlist views. */
-function bandList(f: Filters): string {
-  return [...f.bands, ...(f.includeWon ? ['won'] : []), ...(f.includeWatchlist ? ['watchlist'] : [])].join(',')
-}
-
-function query(f: Filters, extra: Record<string, string | number | undefined> = {}, whatIf = false): string {
-  const p = new URLSearchParams()
-  if (f.from) p.set('from', f.from)
-  if (f.to) p.set('to', f.to)
-  p.set('bands', bandList(f))
-  if (f.includeWon) p.set('include_won', 'true')
-  if (f.includeWatchlist) p.set('include_watchlist', 'true')
-  if (f.serviceType) p.set('service_type', f.serviceType)
-  if (f.commercial) p.set('commercial', f.commercial)
-  if (whatIf && f.assumeSites.length) p.set('assume_sites', f.assumeSites.join(','))
-  if (whatIf && f.assumeCables.length) p.set('assume_cables', f.assumeCables.join(','))
-  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== '') p.set(k, String(v))
-  // The slice: same parameters as the Deals list (scope is not a slice).
-  new URLSearchParams(dealQuery({ ...f.slice, scope: 'all' })).forEach((v, k) => p.append(k, v))
-  return p.toString()
-}
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP',
@@ -102,7 +59,7 @@ function metricsFor(unit: UnitMode): { metric: DemandMetric; title: string; kind
 
 const fmtKind = (kind: 'gbps' | 'fp') => (kind === 'fp' ? (v: number) => (v === 0 ? '0' : `${Math.round(v * 100) / 100}`) : (v: number) => (v === 0 ? '0' : fmtGbps(v)))
 
-export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal, onShowDeals }: {
+export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal, onShowDeals, f, setF, embedded = false }: {
   viewer: ForecastViewer
   nodes: CableNode[]
   segments: CableSegment[]
@@ -112,11 +69,15 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   onOpenDeal: (id: string) => void
   /** Open the Deals tab showing exactly the deals in this slice. */
   onShowDeals: (filters: DealFilters) => void
+  /** The demand view. Owned by the workspace so the core map (RouteDemand mode) shows the same thing. */
+  f: Filters
+  setF: React.Dispatch<React.SetStateAction<Filters>>
+  /** In RouteDemand mode the map is the main map, so the Map sub-tab is not needed. */
+  embedded?: boolean
 }) {
   const t = useTheme()
-  const phone = useMaxWidth(PHONE_PX)
+  const phone = useNarrow()
   const [view, setView] = useState<View>('demand')
-  const [f, setF] = useState<Filters>(DEFAULTS)
   const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
@@ -129,11 +90,12 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {embedded && <div style={{ fontSize: 11.5, color: t.textMuted }}>These settings also drive the demand drawn on the map.</div>}
         <CoverageBanner t={t} c={coverage} />
         <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).map(([id, label]) => (
+          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
               style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
               {label}

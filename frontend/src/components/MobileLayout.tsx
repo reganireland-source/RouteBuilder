@@ -519,7 +519,7 @@ function MobileControlsDrawer({
                 onClick: () => { onOpenRefData(); setOpen(false) },
               },
               ...optionalItem(onOpenShipTracker, 'Ship Tracker', '⚓', () => setOpen(false)),
-              ...optionalItem(onOpenForecast, 'Demand Forecast', '📈', () => setOpen(false)),
+              ...optionalItem(onOpenForecast, 'RouteDemand', '📈', () => setOpen(false)),
             ].map(item => (
               <button
                 key={item.label}
