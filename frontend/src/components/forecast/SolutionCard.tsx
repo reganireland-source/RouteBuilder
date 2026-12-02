@@ -15,6 +15,7 @@ import type {
   ProjectCircuit, Route, TargetSite,
 } from '../../types'
 import { useTheme } from '../../theme'
+import { SegmentChain } from './SegmentChain'
 import { LineSample, patternFor, solutionColor, SolutionSwatch } from './SolutionStyle'
 import type { CircuitPattern } from './SolutionStyle'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -41,9 +42,6 @@ export function blankSolution(): ForecastSolutionInput {
     channel_share: 1, target_price: null, win_price: null, price_basis: 'monthly',
   }
 }
-
-/** The code typeface for ids and segment names. */
-const CODE_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 interface Ctx {
   nodes: CableNode[]
@@ -154,7 +152,7 @@ export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, 
           <button type="button" onClick={() => setFinding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add circuit option</button>
         )}
         {finding && (
-          <OptionFinder solution={solution} nodes={ctx.nodes} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById}
+          <OptionFinder solution={solution} nodes={ctx.nodes} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById} segmentNames={ctx.segmentNames}
             onCancel={() => setFinding(false)} onAdd={onAddOption}
             onFullSelect={onFullSelect ? target => onFullSelect(solution, target) : undefined} />
         )}
@@ -182,22 +180,6 @@ function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency
     channelFact(s),
   ].filter(Boolean)
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
-}
-
-/** A route as the segments it runs over — "TGA-SYD-AKL | AJC-SYD-GUM | …" — set as code, since demand is mapped to segments. */
-function SegmentChain({ t, ids, names, protect = false }: { t: T; ids: string[]; names?: Record<string, string>; protect?: boolean }) {
-  if (ids.length === 0) return <div style={{ color: t.textFaint, fontSize: 11 }}>no segments</div>
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6, rowGap: 1, fontFamily: CODE_FONT, fontSize: 11, lineHeight: 1.45, color: protect ? t.textMuted : t.text }}>
-      {protect && <span style={{ color: t.textFaint }}>protect:</span>}
-      {ids.map((id, i) => (
-        <span key={`${id}:${i}`} style={{ whiteSpace: 'nowrap' }}>
-          <span title={names?.[id] ?? id}>{id}</span>
-          {i < ids.length - 1 && <span aria-hidden style={{ color: t.textFaint, marginLeft: 6 }}>|</span>}
-        </span>
-      ))}
-    </div>
-  )
 }
 
 function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {

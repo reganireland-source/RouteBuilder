@@ -23,7 +23,8 @@ import type {
 } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
-import { candidateNodes, endpointLabel, plural, routeSystems, routeUsesTargetCable } from './forecastUi'
+import { SegmentChain } from './SegmentChain'
+import { candidateNodes, endpointLabel, plural, routeSegmentIds, routeSystems, routeUsesTargetCable } from './forecastUi'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -99,13 +100,15 @@ function pairsFor(fromNodes: CableNode[], toNodes: CableNode[], only: { from: st
   return a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
 }
 
-export function OptionFinder({ solution, nodes, connected, sites, systemsById, onAdd, onCancel, onFullSelect }: {
+export function OptionFinder({ solution, nodes, connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
   /** Node ids with at least one cable — route search can only start there. */
   connected: Set<string>
   sites: TargetSite[]
   systemsById: Record<string, CableSystem>
+  /** Segment id → full name, for the tooltip on a segment code. */
+  segmentNames?: Record<string, string>
   onAdd: (option: ForecastOptionInput) => Promise<void>
   onCancel: () => void
   /** RouteDemand: hand this solution to RouteBuilder to pick routes there. */
@@ -166,7 +169,7 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, o
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
       {results && results.length === 0 && <Note t={t}>No route found between these places{solution.protected ? ' with a diverse protect path' : ''}. Try “Full select”, or include Target Cables.</Note>}
       {shown.map((c, i) => (
-        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} systemsById={systemsById} busy={adding} showPair={!choose && pairs.length > 1}
+        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairs.length > 1}
           ticked={ticked.has(sameRoute(c))} onTick={() => toggle(sameRoute(c))} onAdd={() => void addAll([c])} />
       ))}
       <Footer t={t} count={chosen.length} hasResults={shown.length > 0} adding={adding} canSearch={ready && !loading}
@@ -252,8 +255,8 @@ function NodeSelect({ t, label, value, options, onChange }: {
   )
 }
 
-function ResultRow({ t, n, c, systemsById, busy, showPair, ticked, onTick, onAdd }: {
-  t: T; n: number; c: Candidate; systemsById: Record<string, CableSystem>; busy: boolean; showPair: boolean
+function ResultRow({ t, n, c, systemsById, segmentNames, busy, showPair, ticked, onTick, onAdd }: {
+  t: T; n: number; c: Candidate; systemsById: Record<string, CableSystem>; segmentNames?: Record<string, string>; busy: boolean; showPair: boolean
   ticked: boolean; onTick: () => void; onAdd: () => void
 }) {
   const target = routeUsesTargetCable(c.primary) || routeUsesTargetCable(c.protect)
@@ -262,12 +265,13 @@ function ResultRow({ t, n, c, systemsById, busy, showPair, ticked, onTick, onAdd
       <input type="checkbox" checked={ticked} onChange={onTick} aria-label={`Select route ${n}`} />
       <span style={{ fontSize: 11, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
       <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
-        <div style={{ color: t.text }}>{routeSystems(c.primary, systemsById)}</div>
+        <div title={routeSystems(c.primary, systemsById)}><SegmentChain t={t} ids={routeSegmentIds(c.primary)} names={segmentNames} /></div>
         <div style={{ color: t.textFaint, fontSize: 11 }}>
           {showPair && <>{c.pair} · </>}
           {Math.round(c.primary.total_length_km).toLocaleString()} km · {c.primary.total_latency.toFixed(1)} ms
-          {c.protect && <> · protect: {routeSystems(c.protect, systemsById)} ({Math.round(c.protect.total_length_km).toLocaleString()} km)</>}
+          {c.protect && <> · protect path {Math.round(c.protect.total_length_km).toLocaleString()} km</>}
         </div>
+        {c.protect && <SegmentChain t={t} ids={routeSegmentIds(c.protect)} names={segmentNames} protect />}
       </div>
       {target && <span style={{ fontSize: 11, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>TARGET CABLE</span>}
       <button type="button" onClick={onAdd} disabled={busy} style={{ ...iconBtn(t, t.green), padding: '4px 10px' }}>Add option</button>
