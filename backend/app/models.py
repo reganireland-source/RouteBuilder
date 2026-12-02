@@ -256,6 +256,10 @@ class CableSystem(BaseModel):
     # consortium. Both optional: most systems predate this field.
     fiber_pair_count: Optional[int] = Field(default=None, ge=0)
     consortium_owners: Optional[list[str]] = None
+    # Demand Forecasting: lit capacity one fibre pair is designed to carry
+    # (Tbps). Lets fibre-pair / spectrum demand and lit demand be expressed in
+    # one unit (spec §8.9). A segment may override it.
+    design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _rfs_consistent(self):
@@ -301,6 +305,8 @@ class CableSegment(BaseModel):
     # says when this segment starts carrying traffic, EOL when it stops.
     eol_status: EolStatus = EolStatus.active
     eol_quarter: Optional[str] = Field(default=None, pattern=_QUARTER_PATTERN)
+    # Demand Forecasting: overrides the system's design capacity per fibre pair.
+    design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _rfs_consistent(self):
@@ -568,6 +574,7 @@ class CableSegmentUpdate(BaseModel):
     rfs_quarter: Optional[str] = Field(default=None, pattern=_QUARTER_PATTERN)
     eol_status: Optional[EolStatus] = None
     eol_quarter: Optional[str] = Field(default=None, pattern=_QUARTER_PATTERN)
+    design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
 
 class CableSystemUpdate(BaseModel):
     """Partial update for CableSystem — see the module comment above this section."""
@@ -580,6 +587,7 @@ class CableSystemUpdate(BaseModel):
     eol_quarter: Optional[str] = Field(default=None, pattern=_QUARTER_PATTERN)
     fiber_pair_count: Optional[int] = Field(default=None, ge=0)
     consortium_owners: Optional[list[str]] = None
+    design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
 
 class SegmentCapacityUpdate(BaseModel):
     """Partial update for SegmentCapacity. The Free + Reserved <= Total rule
@@ -833,7 +841,12 @@ class ForecastSolution(BaseModel):
     name: str = Field(min_length=1)
     a_end: Optional[ForecastEndpoint] = None
     z_end: Optional[ForecastEndpoint] = None
+    # What is sold (spec §8.2a): lit capacity (bandwidth_gbps per circuit), a
+    # whole dark fibre pair, or a slice of a fibre pair's spectrum
+    # (spectrum_fraction, e.g. 0.25 = quarter). quantity multiplies each.
+    service_type: Literal["lit", "fibre", "spectrum"] = "lit"
     bandwidth_gbps: Optional[float] = Field(default=None, gt=0)
+    spectrum_fraction: Optional[float] = Field(default=None, gt=0, le=1)
     quantity: int = Field(default=1, ge=1)
     protected: bool = False
     commercial: Literal["lease", "iru", "unknown"] = "unknown"
@@ -842,8 +855,31 @@ class ForecastSolution(BaseModel):
     channel: Literal["direct", "indirect"] = "direct"
     channel_partner: Optional[str] = None
     channel_share: float = Field(default=1.0, ge=0, le=1)
+    # Price signals (spec §8.2b): what the customer wants to pay, and what was
+    # actually agreed once won — per circuit, in ForecastSettings.currency,
+    # monthly (lease/MRC) or one-off (IRU/NRC). Feed the price–demand curves.
+    target_price: Optional[float] = Field(default=None, ge=0)
+    win_price: Optional[float] = Field(default=None, ge=0)
+    price_basis: Literal["monthly", "one_off"] = "monthly"
+    # Phase 4: an indirect solution that is the same need as a direct
+    # solution elsewhere — "<opportunity id>/<solution id>" (ALG-04).
+    duplicates_solution: Optional[str] = None
 
     _q = field_validator("rfs_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
+
+    @model_validator(mode="after")
+    def _unit_consistent(self):
+        if self.service_type == "spectrum" and self.spectrum_fraction is None:
+            raise ValueError("Say how much of the fibre pair's spectrum (e.g. 0.25 for a quarter)")
+        return self
+
+    def unit_demand(self) -> tuple[float, float]:
+        """(lit Gbps, fibre pairs) for ONE circuit of this solution."""
+        if self.service_type == "fibre":
+            return 0.0, 1.0
+        if self.service_type == "spectrum":
+            return 0.0, float(self.spectrum_fraction or 0)
+        return float(self.bandwidth_gbps or 0), 0.0
 
 
 class TargetSite(BaseModel):
@@ -885,6 +921,80 @@ class ForecastAudit(BaseModel):
     after: Any = None
 
 
+class ForecastSettings(BaseModel):
+    """Forecast-wide settings (one document, id "default"). Bands apply to
+    P(opportunity) × P(solution) (spec §6); crm_columns adds header names per
+    import field on top of the built-in aliases (spec §11)."""
+    id: str = "default"
+    band_firm: float = Field(default=0.75, gt=0, le=1)
+    band_likely: float = Field(default=0.40, ge=0, lt=1)
+    horizon_quarters: int = Field(default=8, ge=1, le=40)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    crm_columns: dict[str, list[str]] = {}
+    won_stages: list[str] = ["closed won", "won"]
+    lost_stages: list[str] = ["closed lost", "lost", "closed - lost", "dead", "no bid"]
+
+    @model_validator(mode="after")
+    def _bands_ordered(self):
+        if self.band_likely >= self.band_firm:
+            raise ValueError("The 'likely' threshold must be below the 'firm' threshold")
+        return self
+
+
+class AliasRule(BaseModel):
+    """Enrichment Wizard learning (ALG-09): text that should always mean a
+    particular end point, cable system, or nothing at all."""
+    id: str
+    pattern: str = Field(min_length=1)
+    kind: Literal["endpoint", "system", "ignore"]
+    endpoint: Optional[ForecastEndpoint] = None
+    system_id: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _target_matches_kind(self):
+        if self.kind == "endpoint" and self.endpoint is None:
+            raise ValueError("An end-point rule needs the end point it means")
+        if self.kind == "system" and not self.system_id:
+            raise ValueError("A system rule needs the system it means")
+        return self
+
+
+class CrmImportBatch(BaseModel):
+    """One applied CRM snapshot import (history)."""
+    id: str
+    uploaded_by: str
+    uploaded_at: str
+    filename: str
+    row_count: int
+    opportunities: int
+    added: list[str] = []
+    changed: list[str] = []
+    absent: list[str] = []
+    reappeared: list[str] = []
+    merged: list[str] = []
+    errors: list[str] = []
+
+
+class LinkedMember(BaseModel):
+    opportunity_id: str
+    role: Literal["direct", "indirect"]
+    partner: Optional[str] = None
+
+
+class LinkedGroup(BaseModel):
+    """Deals that are the same underlying need (spec §8.6, Phase 4): one direct
+    deal plus the partners bidding it indirectly. Channel shares on their
+    solutions keep the need from being counted more than once (ALG-04)."""
+    id: str
+    name: str = Field(min_length=1)
+    members: list[LinkedMember] = []
+    notes: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[str] = None
+
+
 class Project(BaseModel):
     """A customer solution project — the top-level container for a set of
     saved circuits (ProjectCircuit) plus the commercial/administrative
@@ -917,10 +1027,23 @@ class Project(BaseModel):
     probability_override: Optional[float] = Field(default=None, ge=0, le=1)
     probability_override_reason: Optional[str] = None
     crm_stage: Optional[str] = None
-    status: Literal["open", "won", "lost", "absent"] = "open"
+    # merged = a pre-opportunity folded into its CRM opportunity (BR-17);
+    # it no longer counts and points at the survivor via merged_into.
+    status: Literal["open", "won", "lost", "absent", "merged"] = "open"
     nda: bool = False
     notes: Optional[str] = None
     solutions: list[ForecastSolution] = []
+    # Phase 2: what the latest CRM snapshot said (raw columns of its first
+    # row) and its line items' free text, kept for the Enrichment Wizard.
+    crm_fields: dict = {}
+    crm_lines: list[dict] = []
+    # Salesforce forecast category / commit status ("Commit", "Best Case",
+    # "Pipeline", "Omitted") as the CRM states it.
+    crm_commit_status: Optional[str] = None
+    crm_last_seen: Optional[str] = None
+    merged_into: Optional[str] = None
+    # Phase 4: the Linked Group this deal belongs to, if any.
+    linked_group_id: Optional[str] = None
 
     _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 

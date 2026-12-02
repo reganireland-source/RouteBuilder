@@ -67,6 +67,9 @@ from .auth.oidc import OidcAuthError, OidcVerifier, auth_mode
 from .api import (
     auth as auth_api,
     forecast,
+    forecast_analytics,
+    forecast_crm,
+    forecast_groups,
     bulk,
     capacity,
     city_pairs,
@@ -925,6 +928,9 @@ app.include_router(bulk.router, prefix="/api")
 app.include_router(interfaces.router, prefix="/api")
 app.include_router(projects.router, prefix="/api")
 app.include_router(forecast.router, prefix="/api")
+app.include_router(forecast_crm.router, prefix="/api")
+app.include_router(forecast_analytics.router, prefix="/api")
+app.include_router(forecast_groups.router, prefix="/api")
 app.include_router(tech_lookups.router, prefix="/api")
 app.include_router(feature_requests.router, prefix="/api")
 app.include_router(solution_notes.router, prefix="/api")

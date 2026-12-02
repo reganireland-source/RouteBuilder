@@ -166,6 +166,8 @@ def list_opportunities(request: Request, scope: Literal["mine", "all"] = Query("
     out = []
     for p in load_projects():
         p = logic.normalise(p)
+        if p.status == "merged":
+            continue                       # folded into its CRM opportunity (BR-17)
         if scope == "mine" and not logic.owns(p, viewer):
             continue
         doc = logic.present(p, viewer, nodes, sites)
@@ -239,7 +241,9 @@ class SolutionIn(BaseModel):
     name: str = Field(min_length=1)
     a_end: Optional[ForecastEndpoint] = None
     z_end: Optional[ForecastEndpoint] = None
+    service_type: Literal["lit", "fibre", "spectrum"] = "lit"
     bandwidth_gbps: Optional[float] = Field(default=None, gt=0)
+    spectrum_fraction: Optional[float] = Field(default=None, gt=0, le=1)
     quantity: int = Field(default=1, ge=1)
     protected: bool = False
     commercial: Literal["lease", "iru", "unknown"] = "unknown"
@@ -248,6 +252,9 @@ class SolutionIn(BaseModel):
     channel: Literal["direct", "indirect"] = "direct"
     channel_partner: Optional[str] = None
     channel_share: float = Field(default=1.0, ge=0, le=1)
+    target_price: Optional[float] = Field(default=None, ge=0)
+    win_price: Optional[float] = Field(default=None, ge=0)
+    price_basis: Literal["monthly", "one_off"] = "monthly"
 
 
 def _check_endpoints(body: SolutionIn) -> None:
@@ -273,7 +280,10 @@ def add_solution(project_id: str, body: SolutionIn, request: Request):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     _check_endpoints(body)
-    sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", **body.model_dump())
+    try:
+        sol = ForecastSolution(solution_id=f"sol-{uuid.uuid4().hex[:8]}", **body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     saved = _save(p.model_copy(update={"solutions": [*p.solutions, sol]}))
     _audit(viewer, "solution", f"{p.id}/{sol.solution_id}", [("created", None, sol.name)])
     return _out(saved, viewer)
@@ -285,12 +295,19 @@ def update_solution(project_id: str, sid: str, body: SolutionIn, request: Reques
     p = _editable(project_id, viewer)
     old = _solution(p, sid)
     _check_endpoints(body)
-    new = ForecastSolution(solution_id=sid, **body.model_dump())
+    # Fields the form does not carry (duplicates_solution, set by Linked
+    # Groups) survive the edit.
+    try:
+        new = ForecastSolution(**{**old.model_dump(), **body.model_dump(), "solution_id": sid})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if new.protected and any(c.protect_route_snapshot is None for c in logic.options_of(p, sid)):
         raise HTTPException(status_code=422, detail="Every option of a protected solution needs a protect path.")
     saved = _save(p.model_copy(update={"solutions": [new if s.solution_id == sid else s for s in p.solutions]}))
     _audit(viewer, "solution", f"{p.id}/{sid}", [(f, getattr(old, f), getattr(new, f))
-                                                 for f in ("probability", "channel_share", "protected", "quantity", "bandwidth_gbps")])
+                                                 for f in ("probability", "channel_share", "protected", "quantity",
+                                                           "bandwidth_gbps", "service_type", "spectrum_fraction",
+                                                           "target_price", "win_price")])
     return _out(saved, viewer)
 
 

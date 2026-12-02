@@ -1,0 +1,373 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# forecast/demand.py — demand lines and their aggregation (spec ALG-02,
+# ALG-05, §6). Pure functions over already-loaded data.
+#
+# A SERVICE is one circuit option of one solution, carrying its weighted
+# demand (ALG-01) in both units — lit Gbps and fibre pairs (FP). A solution
+# with no options yet is one unrouted service at city-pair level (BR-16).
+#
+# Grouping decides what one service contributes:
+#   segment       its full demand on every segment of every path (a protect
+#                 path consumes capacity on its own segments — BR-07)
+#   system        once per path per system it crosses (three segments of the
+#                 same cable are one use of that cable)
+#   city_pair, country_pair, site, reason
+#                 once per service (the customer buys one service)
+#
+# Units (the user's choice, spec §8.9):
+#   separate  lit Gbps and fibre pairs side by side ("1.5 FP + 2 T lit")
+#   gbps      everything as capacity: FP × design capacity per FP
+#   fp        everything as fibre pairs: Gbps ÷ design capacity per FP
+# Design capacity is the segment's own figure, else its system's. A city-pair
+# or site figure uses the lowest design capacity along the option's primary
+# path. Demand whose path has no design capacity cannot convert and is
+# reported separately as "unconverted".
+#
+# Serviceability (ALG-05), per service: an end at a Target Site → no
+# presence; a path over a Target Cable → not on system; no path yet →
+# unrouted; else serviceable. Per segment and quarter, cumulative demand
+# (as capacity) above the segment's Free capacity is "owned but full".
+# What-if: assume_sites / assume_cables treat those Target Sites as popped
+# out and those Target Cables (by system or segment id) as bought.
+# ─────────────────────────────────────────────────────────────────────────────
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Iterable, Optional
+
+from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
+from . import logic
+
+BANDS = ("firm", "likely", "speculative", "won")
+METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
+GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer")
+REASONS = ("serviceable", "unrouted", "no_presence", "not_on_system")
+
+
+# ── Quarters ─────────────────────────────────────────────────────────────────
+
+def q_index(q: str) -> int:
+    y, n = q.split("-Q")
+    return int(y) * 4 + int(n) - 1
+
+
+def q_label(i: int) -> str:
+    return f"{i // 4}-Q{i % 4 + 1}"
+
+
+def current_quarter(today: Optional[date] = None) -> str:
+    d = today or date.today()
+    return f"{d.year}-Q{(d.month - 1) // 3 + 1}"
+
+
+def window(start: Optional[str], end: Optional[str], horizon: int) -> list[str]:
+    a = q_index(start or current_quarter())
+    b = q_index(end) if end else a + horizon - 1
+    if b < a:
+        a, b = b, a
+    return [q_label(i) for i in range(a, min(b, a + 59) + 1)]
+
+
+# ── Network context ──────────────────────────────────────────────────────────
+
+@dataclass
+class Network:
+    nodes: dict
+    segments: dict
+    systems: dict
+    sites: dict
+    capacity: dict          # segment id → SegmentCapacity
+
+    def design_t(self, seg_id: str) -> Optional[float]:
+        seg = self.segments.get(seg_id)
+        if seg is None:
+            return None
+        if seg.design_capacity_per_fp_t:
+            return seg.design_capacity_per_fp_t
+        sy = self.systems.get(seg.system_id)
+        return sy.design_capacity_per_fp_t if sy else None
+
+    def system_design_t(self, system_id: str) -> Optional[float]:
+        sy = self.systems.get(system_id)
+        return sy.design_capacity_per_fp_t if sy else None
+
+
+@dataclass
+class End:
+    key: str
+    label: str
+    city: str
+    country: str
+    target_site: Optional[str]      # unpromoted Target Site id at this end
+
+
+def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
+    if ep is None:
+        return None
+    if ep.level == "pop":
+        n = net.nodes.get(ep.node_id)
+        return End(f"pop:{ep.node_id}", f"{ep.node_id} · {n.name}" if n else str(ep.node_id),
+                   (n.city or n.name) if n else "?", n.country if n else "?", None)
+    if ep.level == "target_site":
+        s = net.sites.get(ep.target_site_id)
+        if s is None:
+            return End(f"site:{ep.target_site_id}", str(ep.target_site_id), "?", "?", ep.target_site_id)
+        if s.promoted_to_node_id:            # BR-12: demand follows the site to its PoP
+            n = net.nodes.get(s.promoted_to_node_id)
+            return End(f"pop:{s.promoted_to_node_id}", f"{s.promoted_to_node_id} · {n.name if n else s.name}",
+                       s.city, s.country, None)
+        return End(f"site:{s.id}", f"{s.id} · {s.name}", s.city, s.country, s.id)
+    return End(f"city:{ep.city}|{ep.country}", f"{ep.city} (city)", ep.city or "?", ep.country or "?", None)
+
+
+# ── Services (demand lines before grouping) ──────────────────────────────────
+
+@dataclass
+class Service:
+    opp: Project
+    sol: ForecastSolution
+    solution_id: str
+    option_id: Optional[str]
+    gbps: float
+    fp: float
+    quarter: str
+    band: str
+    reason: str
+    a: Optional[End]
+    z: Optional[End]
+    paths: list = field(default_factory=list)          # [(role, [(segment_id, system_id, ownership)])]
+    design_t: Optional[float] = None
+    target_cables: list = field(default_factory=list)  # segment ids
+    summary_text: str = ""
+    provisional: bool = False     # read from CRM text, not yet enriched (BR-16)
+
+
+def band_of(p: float, settings: ForecastSettings) -> str:
+    if p >= settings.band_firm:
+        return "firm"
+    return "likely" if p >= settings.band_likely else "speculative"
+
+
+def _path(snapshot: Optional[dict], net: Network) -> list[tuple[str, str, str]]:
+    out = []
+    for s in (snapshot or {}).get("segments") or []:
+        sid = s.get("segment_id")
+        live = net.segments.get(sid)
+        system = live.system_id if live else s.get("system_id")
+        own = live.ownership if live else s.get("ownership")
+        out.append((sid, system, str(getattr(own, "value", own))))
+    return out
+
+
+def _quantity_text(sol) -> str:
+    if sol.service_type == "fibre":
+        return f"{sol.quantity} × fibre pair"
+    if sol.service_type == "spectrum":
+        return f"{sol.quantity} × {round((sol.spectrum_fraction or 0) * 100)}% FP spectrum"
+    bw = sol.bandwidth_gbps or 0
+    return f"{sol.quantity} × {bw / 1000:g}T" if bw >= 1000 else f"{sol.quantity} × {bw:g}G"
+
+
+def services(projects: Iterable[Project], net: Network, settings: ForecastSettings, *,
+             include_won: bool = False, assume_sites: Iterable[str] = (), assume_cables: Iterable[str] = (),
+             today: Optional[date] = None, provisional=None) -> list[Service]:
+    """provisional(project) → solutions read from an unenriched deal's text
+    (the Enrichment Wizard, without route search), so a deal with no
+    solutions yet still counts at city-pair level (BR-16)."""
+    assume_sites, assume_cables = set(assume_sites), set(assume_cables)
+    now_q = current_quarter(today)
+    out: list[Service] = []
+    for raw in projects:
+        p = logic.normalise(raw)
+        if not p.in_forecast or p.status not in ("open", "won") or (p.status == "won" and not include_won):
+            continue
+        is_provisional = False
+        if not p.solutions and provisional is not None:
+            guessed = provisional(p)
+            if guessed:
+                p = p.model_copy(update={"solutions": guessed})
+                is_provisional = True
+        summ = logic.summary(p)
+        p_opp = logic.opportunity_probability(p)
+        for sol in p.solutions:
+            s_sum = summ["solutions"][sol.solution_id]
+            band = "won" if p.status == "won" else band_of(p_opp * sol.probability, settings)
+            quarter = sol.rfs_quarter or p.close_quarter or now_q
+            a, z = resolve_end(sol.a_end, net), resolve_end(sol.z_end, net)
+            no_presence = any(e is not None and e.target_site and e.target_site not in assume_sites for e in (a, z))
+            options = logic.options_of(p, sol.solution_id)
+            entries = [(c, s_sum["options"][c.circuit_id]) for c in options] or [(None, s_sum)]
+            for c, fig in entries:
+                paths = []
+                if c is not None:
+                    paths.append(("primary", _path(c.route_snapshot, net)))
+                    if sol.protected and c.protect_route_snapshot:
+                        paths.append(("protect", _path(c.protect_route_snapshot, net)))
+                target = [sid for _, segs in paths for sid, sys_id, own in segs
+                          if own == "target" and sid not in assume_cables and sys_id not in assume_cables]
+                if no_presence:
+                    reason = "no_presence"
+                elif target:
+                    reason = "not_on_system"
+                elif c is None:
+                    reason = "unrouted"
+                else:
+                    reason = "serviceable"
+                designs = [net.design_t(sid) for sid, _, _ in (paths[0][1] if paths else [])]
+                designs = [d for d in designs if d]
+                out.append(Service(
+                    opp=p, sol=sol, solution_id=sol.solution_id, option_id=c.circuit_id if c else None,
+                    gbps=fig["weighted_gbps"], fp=fig["weighted_fp"], quarter=quarter, band=band,
+                    reason=reason, a=a, z=z, paths=paths, design_t=min(designs) if designs else None,
+                    target_cables=sorted(set(target)),
+                    summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · read from CRM text" if is_provisional else ""),
+                    provisional=is_provisional,
+                ))
+    return out
+
+
+# ── Records (one service's contribution to one group) ────────────────────────
+
+@dataclass
+class Record:
+    key: str
+    label: str
+    svc: Service
+    design_t: Optional[float]
+
+    def values(self) -> dict:
+        g, f, d = self.svc.gbps, self.svc.fp, self.design_t
+        return {
+            "gbps": g, "fp": f,
+            "eq_gbps": g + (f * d * 1000 if d else 0.0),
+            "eq_fp": f + (g / (d * 1000) if d else 0.0),
+            "unconv_gbps": 0.0 if d else g,
+            "unconv_fp": 0.0 if d else f,
+        }
+
+
+def _pair(x: str, y: str) -> tuple[str, str]:
+    a, b = sorted([x or "?", y or "?"])
+    return f"{a}|{b}", f"{a} ↔ {b}"
+
+
+def records(svcs: list[Service], group_by: str, net: Network, customer_of=None) -> list[Record]:
+    """customer_of(project) → (key, label) for group_by="customer"; the API
+    passes one that hides NDA customers from viewers without InfraDev NDA."""
+    out: list[Record] = []
+    for s in svcs:
+        if group_by == "segment":
+            for _, segs in s.paths:
+                for sid, _, _ in segs:
+                    seg = net.segments.get(sid)
+                    out.append(Record(sid, seg.name if seg else sid, s, net.design_t(sid)))
+        elif group_by == "system":
+            for _, segs in s.paths:
+                seen = []
+                for sid, sys_id, _ in segs:
+                    if sys_id not in seen:
+                        seen.append(sys_id)
+                        sy = net.systems.get(sys_id)
+                        out.append(Record(sys_id, sy.name if sy else sys_id, s,
+                                          net.system_design_t(sys_id) or net.design_t(sid)))
+        elif group_by == "city_pair":
+            key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")
+            out.append(Record(key, label, s, s.design_t))
+        elif group_by == "country_pair":
+            key, label = _pair(s.a.country if s.a else "?", s.z.country if s.z else "?")
+            out.append(Record(key, label, s, s.design_t))
+        elif group_by == "site":
+            ends = [e for e in (s.a, s.z) if e is not None]
+            for i, e in enumerate(ends):
+                if i == 1 and e.key == ends[0].key:
+                    continue
+                out.append(Record(e.key, e.label, s, s.design_t))
+        elif group_by == "reason":
+            out.append(Record(s.reason, s.reason, s, s.design_t))
+        elif group_by == "customer":
+            key, label = customer_of(s.opp) if customer_of else (s.opp.customer or "?", s.opp.customer or "?")
+            out.append(Record(key, label, s, s.design_t))
+        else:
+            raise ValueError(f"Unknown grouping {group_by!r}")
+    return out
+
+
+def _zero(n: int) -> dict:
+    return {m: {b: [0.0] * n for b in BANDS} for m in METRICS}
+
+
+def aggregate(recs: list[Record], quarters: list[str]) -> dict[str, dict]:
+    """Per group: label, series[mode][metric][band][i], carried_in (demand
+    that started before the window), deal count."""
+    idx = {q: i for i, q in enumerate(quarters)}
+    first, last = q_index(quarters[0]), q_index(quarters[-1])
+    groups: dict[str, dict] = {}
+    for r in recs:
+        g = groups.setdefault(r.key, {"key": r.key, "label": r.label, "new": _zero(len(quarters)),
+                                      "carried_in": {m: {b: 0.0 for b in BANDS} for m in METRICS},
+                                      "deals": set()})
+        qi = q_index(r.svc.quarter)
+        if qi > last:
+            continue
+        g["deals"].add(r.svc.opp.id)
+        vals = r.values()
+        for m, v in vals.items():
+            if qi < first:
+                g["carried_in"][m][r.svc.band] += v
+            else:
+                g["new"][m][r.svc.band][idx[r.svc.quarter]] += v
+    for g in groups.values():
+        cum = _zero(len(quarters))
+        for m in METRICS:
+            for b in BANDS:
+                running = g["carried_in"][m][b]
+                for i, v in enumerate(g["new"][m][b]):
+                    running += v
+                    cum[m][b][i] = running
+        g["cumulative"] = cum
+        g["deals"] = len(g["deals"])
+        g["total"] = {m: sum(cum[m][b][-1] for b in BANDS) for m in METRICS}
+    return groups
+
+
+def segment_extras(groups: dict[str, dict], net: Network) -> None:
+    """Free capacity, headroom and 'owned but full' excess per quarter."""
+    for sid, g in groups.items():
+        seg = net.segments.get(sid)
+        cap = net.capacity.get(sid)
+        own = str(getattr(seg.ownership, "value", seg.ownership)) if seg else None
+        g["ownership"] = own
+        g["system_id"] = seg.system_id if seg else None
+        g["design_t"] = net.design_t(sid)
+        g["free_gbps"] = cap.available_capacity_t * 1000 if cap else None
+        g["reserved_gbps"] = cap.reserved_capacity_t * 1000 if cap else None
+        g["total_gbps"] = cap.total_capacity_t * 1000 if cap else None
+        totals = [sum(g["cumulative"]["eq_gbps"][b][i] for b in BANDS if b != "won")
+                  for i in range(len(g["cumulative"]["eq_gbps"]["firm"]))]
+        if cap is None or own == "target":
+            g["excess_gbps"] = [0.0] * len(totals)
+        else:
+            free = cap.available_capacity_t * 1000
+            g["excess_gbps"] = [max(0.0, t - free) for t in totals]
+
+
+# ── Drill-down ───────────────────────────────────────────────────────────────
+
+def contributors(recs: list[Record], key: str, quarter: str, mode: str, bands: set[str]) -> dict:
+    """Per opportunity: what it contributes to one group at one quarter."""
+    qi = q_index(quarter)
+    per: dict[str, dict] = {}
+    for r in recs:
+        if r.key != key or r.svc.band not in bands:
+            continue
+        si = q_index(r.svc.quarter)
+        if (mode == "cumulative" and si > qi) or (mode == "new" and si != qi):
+            continue
+        entry = per.setdefault(r.svc.opp.id, {"project": r.svc.opp, "values": {m: 0.0 for m in METRICS},
+                                               "bands": set(), "quarters": set(), "lines": []})
+        for m, v in r.values().items():
+            entry["values"][m] += v
+        entry["bands"].add(r.svc.band)
+        entry["quarters"].add(r.svc.quarter)
+        if r.svc.summary_text not in entry["lines"]:
+            entry["lines"].append(r.svc.summary_text)
+    return per

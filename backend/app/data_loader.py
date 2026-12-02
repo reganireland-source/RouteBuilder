@@ -167,6 +167,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
     "target_sites", "forecast_roles", "forecast_audit", "username",
+    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
     "tech_l1_settings",
@@ -726,6 +727,36 @@ def append_forecast_audit(events: list[ForecastAudit]) -> None:
             _db_upsert_one("forecast_audit", "id", ev.id, ev.model_dump())
         else:
             _file_upsert_one(DATA_DIR / "forecast_audit.json", "id", ev)
+
+
+# Phase 2–4 forecast documents share one shape: table == cache key ==
+# "<table>.json" in file mode, primary key "id".
+_FORECAST_DOC_TABLES = {"forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups"}
+
+
+def load_forecast_docs(table: str, model) -> list:
+    if table not in _FORECAST_DOC_TABLES:
+        raise ValueError(f"Unknown forecast table {table!r}")
+    return _load_simple(table, table, "id", model, f"{table}.json")
+
+
+def upsert_forecast_doc(table: str, doc) -> None:
+    if table not in _FORECAST_DOC_TABLES:
+        raise ValueError(f"Unknown forecast table {table!r}")
+    _bust(table)
+    if _use_db():
+        _db_upsert_one(table, "id", doc.id, doc.model_dump())
+    else:
+        _file_upsert_one(DATA_DIR / f"{table}.json", "id", doc)
+
+
+def delete_forecast_doc(table: str, doc_id: str) -> bool:
+    if table not in _FORECAST_DOC_TABLES:
+        raise ValueError(f"Unknown forecast table {table!r}")
+    _bust(table)
+    if _use_db():
+        return _db_delete_one(table, "id", doc_id)
+    return _file_delete_one(DATA_DIR / f"{table}.json", "id", doc_id)
 
 
 # ── Rules ─────────────────────────────────────────────────────────────────────

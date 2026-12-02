@@ -33,7 +33,10 @@ _NDA_OPPORTUNITY_FIELDS = (
     "name", "customer", "account_manager", "solution_architect", "opportunity_id",
     "opportunity_name", "description", "notes", "owner", "crm_stage",
     "probability_override_reason", "pre_opportunity_id", "sld_config", "date_prepared",
+    "crm_fields", "crm_lines", "merged_into", "linked_group_id",
 )
+# Commercial detail stripped from each solution of a redacted NDA deal.
+_NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price")
 
 
 # ── Migration (ALG-10) ───────────────────────────────────────────────────────
@@ -121,20 +124,27 @@ def opportunity_probability(project: Project) -> float:
 
 
 def summary(project: Project) -> dict:
-    """Probability and weighted demand per solution and option (ALG-01)."""
+    """Probability and weighted demand per solution and option (ALG-01), in
+    both demand units: lit Gbps and fibre pairs (dark fibre = 1 FP per
+    circuit, spectrum = its fraction of an FP). A solution has one unit, so
+    one of the two figures is always zero for it."""
     p_opp = opportunity_probability(project)
-    out = {"probability": p_opp, "solutions": {}, "weighted_gbps": 0.0}
+    out = {"probability": p_opp, "solutions": {}, "weighted_gbps": 0.0, "weighted_fp": 0.0}
     for s in project.solutions:
         shares = effective_shares(project, s.solution_id)
-        per_circuit = (s.bandwidth_gbps or 0.0) * s.quantity
+        unit_gbps, unit_fp = s.unit_demand()
+        factor = s.quantity * p_opp * s.probability * s.channel_share
         opts = {}
         for cid, share in shares.items():
-            w = per_circuit * p_opp * s.probability * share * s.channel_share
-            opts[cid] = {"share": share, "weighted_gbps": w}
-        total = sum(o["weighted_gbps"] for o in opts.values())
-        out["solutions"][s.solution_id] = {"options": opts, "weighted_gbps": total,
-                                           "has_options": bool(opts)}
-        out["weighted_gbps"] += total
+            opts[cid] = {"share": share, "weighted_gbps": unit_gbps * factor * share,
+                         "weighted_fp": unit_fp * factor * share}
+        # A solution with no options yet still carries its demand (BR-16).
+        total_gbps = unit_gbps * factor if not opts else sum(o["weighted_gbps"] for o in opts.values())
+        total_fp = unit_fp * factor if not opts else sum(o["weighted_fp"] for o in opts.values())
+        out["solutions"][s.solution_id] = {"options": opts, "weighted_gbps": total_gbps,
+                                           "weighted_fp": total_fp, "has_options": bool(opts)}
+        out["weighted_gbps"] += total_gbps
+        out["weighted_fp"] += total_fp
     return out
 
 
@@ -201,7 +211,8 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
         sol_ids[orig.solution_id] = _opaque(f"{project.id}/{orig.solution_id}")
         s["solution_id"] = sol_ids[orig.solution_id]
         s["name"] = f"{_endpoint_label(orig.a_end, nodes, sites)} – {_endpoint_label(orig.z_end, nodes, sites)}"
-        s.pop("channel_partner", None)
+        for key in _NDA_SOLUTION_FIELDS:
+            s.pop(key, None)
     circuits = []
     circ_ids = {c.circuit_id: _opaque(f"{project.id}/{c.circuit_id}") for c in project.circuits}
     for c in project.circuits:
@@ -215,8 +226,9 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
     full = summary(project)
     doc["summary"] = {
         "probability": full["probability"], "weighted_gbps": full["weighted_gbps"],
+        "weighted_fp": full["weighted_fp"],
         "solutions": {sol_ids[sid]: {
-            "weighted_gbps": v["weighted_gbps"], "has_options": v["has_options"],
+            "weighted_gbps": v["weighted_gbps"], "weighted_fp": v["weighted_fp"], "has_options": v["has_options"],
             "options": {circ_ids[cid]: o for cid, o in v["options"].items()},
         } for sid, v in full["solutions"].items()},
     }
@@ -306,3 +318,39 @@ def nearest_on_net(nodes: list[Node], lat: float, lng: float) -> Optional[dict]:
     best = min(on_net, key=lambda n: haversine_km(lat, lng, n.lat, n.lng))
     return {"node_id": best.id, "name": best.name, "city": best.city,
             "distance_km": round(haversine_km(lat, lng, best.lat, best.lng), 1)}
+
+
+# ── Linked deals (ALG-04, BR-08) ─────────────────────────────────────────────
+
+def solution_key(project_id: str, solution_id: str) -> str:
+    return f"{project_id}/{solution_id}"
+
+
+def channel_errors(projects: list[Project]) -> list[str]:
+    """Each direct solution plus every indirect solution marked as the same
+    need (duplicates_solution) may share at most 100% between them."""
+    names = {solution_key(p.id, s.solution_id): f"{p.name} · {s.name}" for p in projects for s in p.solutions}
+    totals: dict[str, float] = {}
+    for p in projects:
+        for s in p.solutions:
+            key = s.duplicates_solution if s.duplicates_solution else solution_key(p.id, s.solution_id)
+            totals[key] = totals.get(key, 0.0) + s.channel_share
+    return [f"'{names.get(k, k)}' and the deals marked as the same need add up to {round(v * 100)}% — at most 100%."
+            for k, v in totals.items() if v > 1 + SHARE_EPSILON]
+
+
+def _end_city(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) -> str:
+    return _endpoint_label(ep, nodes, sites).lower()
+
+
+def match_direct_solution(sol: ForecastSolution, direct: Project, nodes: dict, sites: dict) -> Optional[str]:
+    """The direct deal's solution an indirect solution most likely duplicates:
+    same city pair (either direction) and unit; else the only solution."""
+    ends = {_end_city(sol.a_end, nodes, sites), _end_city(sol.z_end, nodes, sites)}
+    for d in direct.solutions:
+        if d.service_type == sol.service_type and \
+                {_end_city(d.a_end, nodes, sites), _end_city(d.z_end, nodes, sites)} == ends:
+            return solution_key(direct.id, d.solution_id)
+    if len(direct.solutions) == 1:
+        return solution_key(direct.id, direct.solutions[0].solution_id)
+    return None
