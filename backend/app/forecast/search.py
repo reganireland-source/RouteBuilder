@@ -11,11 +11,18 @@
 #   prob>=50  prob<30     probability in percent (>, >=, <, <=, =)
 #   gbps>=400  fp>=1      weighted demand: lit Gbps / fibre pairs
 # Plain words look in: name, customer, ids (CRM / pre-opportunity), seller,
-# architect, stage, commit status, segment, vertical, solution names (so city
-# names find deals), description and notes.
+# architect, stage, commit status, segment, vertical, description and notes —
+# AND everything about the solutions and circuits: solution names and service
+# (lit / dark fibre / spectrum, bandwidth), every end point (city, country,
+# PoP, Target Site) and every node a circuit passes through, the cable systems
+# and segments it uses, and the circuit labels. So "australia", "tokyo", "eac",
+# "c2c", "sin1" or "100g" each find the deals that touch them.
 # Fields: id, name, customer (account), owner (seller), sa (architect),
 # stage, commit, status, level (enrichment), source, segment, vertical
-# (industry), quarter (close), solution, service, notes, description.
+# (industry), quarter (close), solution, service, notes, description, and
+#   place:    (also city: country: node: pop: site:)  where a deal goes or passes
+#   cable:    (also system:)                          which cable systems and segment names
+#   route:    (also circuit: option: path:)           circuit labels and routes
 #
 # NDA: a deal under NDA seen without InfraDev NDA has no searchable detail. It
 # never matches a word or a field term, and fails any filter on a restricted
@@ -29,8 +36,10 @@ from typing import Optional
 
 from datetime import date as _date
 
-from ..models import Project
+from ..data_loader import load_nodes, load_segments, load_systems, load_target_sites
+from ..models import ForecastEndpoint, Project
 from . import lead_taxonomy as lead
+from .places import country_text
 from . import logic
 from .access import Viewer
 
@@ -41,12 +50,15 @@ FIELD_ALIASES = {
     "segment": "segment", "vertical": "vertical", "industry": "vertical", "quarter": "quarter", "close": "quarter",
     "solution": "solution", "service": "service", "notes": "notes", "description": "description", "desc": "description",
     "lead": "lead", "type": "lead", "family": "family", "evidence": "evidence", "competitor": "competitors",
+    "place": "place", "city": "place", "country": "place", "node": "place", "pop": "place", "site": "place", "location": "place",
+    "cable": "cable", "system": "cable",
+    "route": "route", "circuit": "route", "option": "route", "path": "route",
 }
 PLAIN_FIELDS = ("name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
-                "solution", "description", "notes", "lead", "competitors")
+                "solution", "description", "notes", "lead", "competitors", "place", "cable", "route")
 # Dimensions an NDA deal hides from viewers without InfraDev NDA.
 RESTRICTED = {"name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
-              "solution", "description", "notes", "linked", "lead", "family", "evidence", "competitors"}
+              "solution", "description", "notes", "linked", "lead", "family", "evidence", "competitors", "place", "cable", "route"}
 
 LEVEL_RANK = {"unenriched": 0, "auto_low": 1, "auto_high": 2, "verified": 3}
 
@@ -94,13 +106,84 @@ def _cmp(a: float, op: str, b: float) -> bool:
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
 _derived: dict[str, tuple[Project, dict]] = {}
+_ref_cache: dict = {"key": None, "nodes": {}, "segments": {}, "systems": {}, "sites": {}}
+
+
+def _reference() -> dict:
+    """Nodes, segments, systems and Target Sites by id — what turns the ids on a
+    deal's routes into words people search for. The loaders cache their lists, so
+    the identity of those lists says whether the data changed."""
+    nodes, segs, systems, sites = load_nodes(), load_segments(), load_systems(), load_target_sites()
+    key = (id(nodes), id(segs), id(systems), id(sites))
+    if _ref_cache["key"] != key:
+        _ref_cache.update(key=key, nodes={n.id: n for n in nodes}, segments={s.id: s for s in segs},
+                          systems={s.id: s for s in systems}, sites={s.id: s for s in sites})
+    return _ref_cache
+
+
+def _node_text(ref: dict, node_id: str) -> str:
+    n = ref["nodes"].get(node_id)
+    if n is None:
+        return node_id
+    return " ".join(x for x in (n.id, n.name, n.city or "", country_text(n.country)) if x)
+
+
+def _end_text(ref: dict, ep: Optional[ForecastEndpoint]) -> str:
+    if ep is None:
+        return ""
+    if ep.level == "pop" and ep.node_id:
+        return _node_text(ref, ep.node_id)
+    if ep.level == "target_site" and ep.target_site_id:
+        s = ref["sites"].get(ep.target_site_id)
+        return " ".join(x for x in (ep.target_site_id, s.name if s else "", s.facility or "" if s else "", s.city if s else "",
+                                    country_text(s.country) if s else "") if x)
+    return " ".join(x for x in (ep.city or "", country_text(ep.country)) if x)
+
+
+def _service_text(s) -> str:
+    kind = {"lit": "lit capacity", "fibre": "dark fibre fiber", "spectrum": "spectrum"}.get(s.service_type, s.service_type)
+    gb = f" {s.bandwidth_gbps:g}g {s.bandwidth_gbps:g} gbps" if s.bandwidth_gbps else ""
+    prot = " protected" if s.protected else ""
+    return f"{kind}{gb}{prot} {s.commercial} {s.channel} {s.channel_partner or ''} {s.rfs_quarter or ''}"
+
+
+def _pick(o, key: str):
+    """A field of a stored route (a plain dict in the project document, or a model)."""
+    return o.get(key) if isinstance(o, dict) else getattr(o, key, None)
+
+
+def _elements(n: Project) -> dict[str, str]:
+    """Everything about a deal's solutions and circuits, as lower-case text for
+    searching: places (end points and every node on a route), cable systems and
+    segments, route/circuit labels, and the service spec of each solution."""
+    ref = _reference()
+    place: list[str] = []
+    cable: list[str] = []
+    route: list[str] = []
+    spec: list[str] = []
+    for s in n.solutions:
+        place += [_end_text(ref, s.a_end), _end_text(ref, s.z_end)]
+        spec.append(_service_text(s))
+    for c in n.circuits:
+        route += [c.label or "", c.search_label or "", c.circuit_description or ""]
+        for snap in (c.route_snapshot, c.protect_route_snapshot):
+            if snap is None:
+                continue
+            place += [_node_text(ref, nid) for nid in (_pick(snap, "nodes") or [])]
+            for rs in _pick(snap, "segments") or []:
+                seg_id, sys_id = _pick(rs, "segment_id") or "", _pick(rs, "system_id") or ""
+                seg, sysm = ref["segments"].get(seg_id), ref["systems"].get(sys_id)
+                cable += [seg_id, sys_id, seg.name if seg else "", sysm.name if sysm else ""]
+    flat = lambda xs: " ".join(x for x in dict.fromkeys(xs) if x).lower()  # noqa: E731 — de-duplicated, lower-cased
+    return {"place": flat(place), "cable": flat(cable), "route": flat(route), "spec": flat(spec)}
 
 
 def _derive(p: Project) -> dict:
     """Per-deal figures that do not depend on who is looking. Cached against
     the Project object itself, so an edit (a new object) recomputes."""
     hit = _derived.get(p.id)
-    if hit is not None and hit[0] is p:
+    key = _reference()["key"]
+    if hit is not None and hit[0] is p and hit[1]["ref_key"] == key:
         return hit[1]
     n = logic.normalise(p)
     summ = logic.summary(n)
@@ -111,6 +194,7 @@ def _derive(p: Project) -> dict:
         "services": sorted({s.service_type for s in n.solutions}),
         "protected": any(s.protected for s in n.solutions),
         "options": len(n.circuits),
+        "elements": _elements(n), "ref_key": key,
     }
     _derived[p.id] = (p, d)
     return d
@@ -191,7 +275,8 @@ def _haystack(p: Project, d: dict) -> dict[str, str]:
         "stage": (p.crm_stage or "").lower(), "commit": (p.crm_commit_status or "").lower(),
         "status": p.status, "level": d["level"], "source": p.source,
         "segment": (p.segment or "").lower(), "vertical": (p.vertical or "").lower(),
-        "quarter": (p.close_quarter or "").lower(), "solution": " ".join(d["solutions"]).lower(),
+        "quarter": (p.close_quarter or "").lower(), "solution": (" ".join(d["solutions"]) + " " + d["elements"]["spec"]).lower(),
+        "place": d["elements"]["place"], "cable": d["elements"]["cable"], "route": d["elements"]["route"],
         "service": " ".join(d["services"]), "notes": (p.notes or "").lower(),
         "description": (p.description or "").lower(),
         "lead": _lead_text(p), "family": _family_text(p), "evidence": _evidence_text(p),

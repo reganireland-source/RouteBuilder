@@ -56,9 +56,13 @@ const PICKERS: PickerDef[] = [
 ]
 
 const EXAMPLES: [string, string][] = [
-  ['tokyo bank', 'every word must match (name, customer, route, seller …)'],
+  ['tokyo bank', 'every word must match — deal details, solutions, cities, countries, cables, routes'],
   ['"global rfp"', 'an exact phrase'],
   ['owner:priya', 'one field — also customer, sa, stage, segment, vertical, id, solution, notes'],
+  ['country:australia', 'where a deal goes or passes — also city:, node:, place:'],
+  ['cable:eac', 'a cable system or segment on its routes — also system:'],
+  ['route:primary', 'circuit and option labels — also circuit:'],
+  ['400g', 'service: lit, fibre, spectrum, bandwidth, protected'],
   ['-lost', 'leave out deals matching this'],
   ['vertical:bfsi -stage:closed', 'combine them freely'],
   ['prob>=50', 'probability (also <, <=, >, =)'],
@@ -87,7 +91,7 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
       {people && (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
           <input type="search" value={filters.q} onChange={e => onChange({ q: e.target.value })} aria-label="Search deals"
-            placeholder='Search: name, customer, route, seller…   try  owner:priya  vertical:bfsi  prob>=50'
+            placeholder='Search deals, customers, cities, countries, cables, routes…   try  cable:eac  country:japan  owner:priya'
             style={{ ...inputStyle(t), flex: 1, minWidth: 0 }} />
           <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
           {help && (

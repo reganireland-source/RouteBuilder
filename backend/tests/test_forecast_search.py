@@ -256,3 +256,55 @@ def test_crm_fields_are_read_only_but_enrichment_persists_across_imports(client)
     pre = client.post("/api/forecast/opportunities", headers=INFRADEV, json={"name": "Mine", "segment": "Enterprise", "vertical": "BFSI"}).json()
     r = client.put(f"/api/forecast/opportunities/{pre['id']}", headers=INFRADEV, json={"segment": "Mid-Market", "name": "Mine v2"})
     assert r.status_code == 200 and r.json()["segment"] == "Mid-Market"
+
+
+# ── Search reaches into the solutions and circuits ─────────────────────────
+
+def _routed_deal(client):
+    """A deal whose only mention of its route is in the solution's end points and its circuit's route."""
+    from tests.test_forecast_phase1 import _a_route, _deal, _option, _solution
+    seg, route = _a_route(client)                       # TGA Sydney–Auckland
+    deal = _deal(client, INFRADEV, name="Plain name", customer="Plain customer", crm_probability=0.5)
+    sid, _ = _solution(client, INFRADEV, deal["id"], name="Link A",
+                       a_end={"level": "pop", "node_id": seg["start_node_id"]}, z_end={"level": "city", "city": "Wellington", "country": "NZ"},
+                       bandwidth_gbps=400)
+    assert _option(client, INFRADEV, deal["id"], sid, route, label="Primary path").status_code == 201
+    return deal
+
+
+def test_search_finds_deals_by_places_cables_routes_and_service(client):
+    from tests.test_forecast_phase1 import _a_route
+    deal = _routed_deal(client)
+    _, route = _a_route(client)                          # the same route the deal was given
+    seg = route["segments"][0]
+    systems = {x["id"]: x["name"] for x in json.loads((client.data_dir / "systems.json").read_text())}
+    system_name = systems[seg["system_id"]].split()[0].lower()
+    found = lambda q: [i["id"] for i in _deals(client, q=q)["items"]]  # noqa: E731
+    for q in ("sydney", "auckland",                   # nodes on the route
+              "australia", "new zealand", "nz",       # country names and codes of the ends and the route
+              "wellington",                           # a city end point
+              seg["system_id"].lower(), system_name,  # the cable system, by id and by name
+              seg["segment_id"].lower(),              # the segment
+              "400g", "lit",                          # the service
+              "country:australia", "city:wellington", f"cable:{system_name}", f"system:{seg['system_id'].lower()}", "place:auckland",
+              "route:primary"):                       # the circuit label
+        assert deal["id"] in found(q), q
+    assert deal["id"] not in found("cable:eac")        # a different cable
+    assert deal["id"] not in found("country:japan")
+    assert deal["id"] not in found("-australia")       # exclusion works on these too
+    # all words must still match, across deal details and route elements together
+    assert deal["id"] in found(f"plain {system_name} wellington")
+    assert deal["id"] not in found("plain eac")
+
+
+def test_route_elements_of_an_nda_deal_are_not_searchable_without_infradev(client):
+    from tests.test_forecast_phase1 import _a_route, _deal, _option, _solution
+    seg, route = _a_route(client)
+    deal = _deal(client, INFRADEV, name="Secret", customer="Hidden Co", nda=True, crm_probability=0.5)
+    sid, _ = _solution(client, INFRADEV, deal["id"], name="S", a_end={"level": "pop", "node_id": seg["start_node_id"]},
+                       z_end={"level": "pop", "node_id": seg["end_node_id"]})
+    _option(client, INFRADEV, deal["id"], sid, route)
+    cable = route["segments"][0]["system_id"].lower()
+    assert _deals(client, headers=INFRADEV, q=cable)["total"] == 1
+    assert _deals(client, headers=FORECASTING, q=cable)["total"] == 0             # not even their existence leaks
+    assert _deals(client, headers=FORECASTING, q="australia")["total"] == 0
