@@ -692,6 +692,14 @@ def upsert_target_site(site: TargetSite) -> TargetSite:
     return site
 
 
+def delete_target_site_row(site_id: str) -> bool:
+    """Hard-delete one Target Site (sample-data removal only; users tombstone)."""
+    _bust("target_sites")
+    if _use_db():
+        return _db_delete_one("target_sites", "id", site_id)
+    return _file_delete_one(DATA_DIR / "target_sites.json", "id", site_id)
+
+
 def load_forecast_roles() -> list[ForecastRole]:
     # DB key column is "username" ("user" is reserved in PostgreSQL); the
     # document field is still `user`.

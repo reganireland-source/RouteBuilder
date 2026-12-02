@@ -146,10 +146,16 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
     except (ValueError, AttributeError) as exc:
         raise HTTPException(status_code=422, detail="merges must be a JSON object") from exc
     filename, content = await _read_upload(file)
+    return run_import(viewer, filename, content, confirmed)
+
+
+def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[str, str], id_prefix: str = "",
+               finder: Optional[auto_enrich.RouteFinder] = None) -> dict:
+    """Apply one snapshot (shared by the upload endpoint and sample data)."""
     rows, _, _, incoming, errors, plan, projects = _plan_for(filename, content)
     today = _today()
     by_id = {p.id: p for p in projects}
-    enricher = _enricher()
+    enricher = _enricher(finder)
     tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
 
     def enrich(p: Project) -> Project:
@@ -161,10 +167,10 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
         tally[logic.enrichment_status(out)] += 1
         return out
 
-    batch = CrmImportBatch(id=uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
+    batch = CrmImportBatch(id=id_prefix + uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
                            filename=filename, row_count=len(rows), opportunities=len(incoming), errors=errors)
     for inc in plan.new:
-        p = crm_import.new_project(inc, uuid.uuid4().hex[:12], today)
+        p = crm_import.new_project(inc, id_prefix + uuid.uuid4().hex[:12], today)
         pre_id = confirmed.get(inc.crm_id)
         match = plan.matches.get(inc.crm_id)
         if pre_id is None and match is not None and not match[1].startswith("similar"):
@@ -250,10 +256,10 @@ def _finder() -> auto_enrich.RouteFinder:
     return auto_enrich.RouteFinder(load_nodes(), {s.id: s for s in load_target_sites()}, load_segments(), load_systems())
 
 
-def _enricher():
+def _enricher(finder: Optional[auto_enrich.RouteFinder] = None):
     """project → auto-enriched project, or None if an architect owns it."""
     gaz = _gazetteer()
-    finder = _finder() if get_settings().auto_enrich_routes else None
+    finder = (finder or _finder()) if get_settings().auto_enrich_routes else None
     today = _today()
     return lambda p: auto_enrich.auto_enrich(p, gaz, finder, today)
 

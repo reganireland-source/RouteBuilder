@@ -46,17 +46,20 @@ class RouteFinder:
         self.connected = {x for s in segments for x in (s.start_node_id, s.end_node_id)}
         self.system_names = {s.id: s.name for s in systems}
         self.cache: dict[str, list[dict]] = {}
+        self.searches = 0          # route searches actually run (cache misses), for progress display
 
-    def options(self, prop: dict, limit: int = 3) -> list[dict]:
+    def options(self, prop: dict, limit: int = 3, include_target: bool = False) -> list[dict]:
         a, z = prop["a_end"]["endpoint"], prop["z_end"]["endpoint"]
         if not a or not z:
             return []
-        key = json.dumps([a, z, prop["protected"], prop.get("systems_hint") or []], sort_keys=True)
+        key = json.dumps([a, z, prop["protected"], prop.get("systems_hint") or [], include_target], sort_keys=True)
         if key not in self.cache:
-            self.cache[key] = self._search(a, z, prop["protected"], prop.get("systems_hint") or [], limit)
+            self.searches += 1
+            self.cache[key] = self._search(a, z, prop["protected"], prop.get("systems_hint") or [], limit, include_target)
         return self.cache[key]
 
-    def _search(self, a: dict, z: dict, protected: bool, hints: list[str], limit: int) -> list[dict]:
+    def _search(self, a: dict, z: dict, protected: bool, hints: list[str], limit: int,
+                include_target: bool = False) -> list[dict]:
         from ..api.routes import search_routes
         starts = wizard.candidate_nodes(ForecastEndpoint(**a), self.nodes, self.sites, self.connected)
         ends = wizard.candidate_nodes(ForecastEndpoint(**z), self.nodes, self.sites, self.connected)
@@ -66,7 +69,8 @@ class RouteFinder:
 
         def run(hint: list[str]) -> list[dict]:
             req = RouteRequest(start_node_id=starts[0].id, end_node_id=ends[0].id, must_include_systems=hint,
-                               diversity=DiversityType.full if protected else DiversityType.none)
+                               diversity=DiversityType.full if protected else DiversityType.none,
+                               include_target_cables=include_target)
             try:
                 res = search_routes(req)
             except HTTPException:

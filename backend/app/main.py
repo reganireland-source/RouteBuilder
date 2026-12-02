@@ -70,6 +70,7 @@ from .api import (
     forecast_analytics,
     forecast_crm,
     forecast_groups,
+    forecast_sample,
     bulk,
     capacity,
     city_pairs,
@@ -931,6 +932,7 @@ app.include_router(forecast.router, prefix="/api")
 app.include_router(forecast_crm.router, prefix="/api")
 app.include_router(forecast_analytics.router, prefix="/api")
 app.include_router(forecast_groups.router, prefix="/api")
+app.include_router(forecast_sample.router, prefix="/api")
 app.include_router(tech_lookups.router, prefix="/api")
 app.include_router(feature_requests.router, prefix="/api")
 app.include_router(solution_notes.router, prefix="/api")
