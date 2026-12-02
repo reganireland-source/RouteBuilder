@@ -36,12 +36,13 @@ import { TargetSiteForm } from './TargetSiteForm'
 import { ROLE_LABEL, errText } from './forecastUi'
 
 const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })))
+const QueueTab = lazy(() => import('./QueueTab').then(m => ({ default: m.QueueTab })))
 const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-type Tab = 'deals' | 'analytics' | 'linked' | 'sites' | 'import' | 'settings'
+type Tab = 'deals' | 'queue' | 'analytics' | 'linked' | 'sites' | 'import' | 'settings'
 const NAME_KEY = 'rb.forecastUser'
 const Z = 10500
 
@@ -66,6 +67,8 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [focusDeal, setFocusDeal] = useState<string | null>(null)
+  // How many deals are waiting on this person as architect (the tab's badge).
+  const [queueCount, setQueueCount] = useState<number | null>(null)
   // "Show these deals" from Analytics opens the Deals tab with the same slice.
   const [dealFilters, setDealFilters] = useState<DealFilters | null>(null)
 
@@ -75,6 +78,7 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
     api.forecastMe().then(setViewer).catch(e => setError(errText(e)))
     api.getTargetSites().then(setSites).catch(() => setSites([]))
     api.getForecastSettings().then(setSettings).catch(() => setSettings(null))
+    api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
   }, [name, viewAs])
   useEffect(() => () => setForecastIdentity(loadName(), ''), [])
 
@@ -97,6 +101,7 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
   const seesAll = !!viewer && (viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda'))
   const tabs: { id: Tab; label: string; show: boolean }[] = [
     { id: 'deals', label: 'Deals', show: true },
+    { id: 'queue', label: queueCount ? `Enrichment queue (${queueCount})` : 'Enrichment queue', show: true },
     { id: 'analytics', label: 'Analytics', show: true },
     { id: 'linked', label: 'Linked deals', show: seesAll },
     { id: 'sites', label: `Target Sites (${sites.filter(s => !s.promoted_to_node_id).length})`, show: true },
@@ -132,6 +137,10 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
             server, so nothing a fuller persona loaded lingers on screen. */}
         <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>
           {viewer && tab === 'deals' && <DealsTab key={identityKey} viewer={viewer} ctx={ctx} focus={focusDeal} initialFilters={dealFilters} />}
+          {viewer && tab === 'queue' && (
+            <QueueTab key={identityKey} viewer={viewer} ctx={ctx} onCount={setQueueCount}
+              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
+          )}
           {viewer && tab === 'analytics' && (
             <AnalyticsTab key={identityKey} viewer={viewer} nodes={nodes} segments={segments} systems={systems} sites={sites}
               currency={settings?.currency ?? 'USD'} onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }}

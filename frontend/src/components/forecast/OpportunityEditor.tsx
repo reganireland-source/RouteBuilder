@@ -11,7 +11,7 @@
  * the server already stripped of customer, names, notes and people; it is
  * shown read-only, as quantities only.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type {
   DealRow, ForecastAuditEvent, ForecastOpportunity, ForecastOpportunityInput, ForecastOptionInput, ForecastSolutionInput, ForecastViewer,
@@ -68,7 +68,7 @@ function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportuni
   }
 }
 
-export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged }: {
+export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard }: {
   opp: ForecastOpportunity
   viewer: ForecastViewer
   ctx: Ctx
@@ -76,10 +76,18 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   onDeleted: () => void
   /** A pre-opportunity was merged into this CRM opportunity (BR-17): open it. */
   onMerged: (crmId: string) => void
+  /** Open the Enrichment Wizard straight away (the work queue does this for deals that still need reading). */
+  autoWizard?: boolean
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
-  const [wizard, setWizard] = useState(false)
+  const [wizard, setWizard] = useState(!!autoWizard && opp.can_edit && !opp.redacted)
+  const wizardRef = useRef<HTMLDivElement>(null)
+  // Opened for you by the work queue: bring it into view, it is below the deal's details.
+  useEffect(() => {
+    if (autoWizard && wizardRef.current) wizardRef.current.scrollIntoView({ block: 'start' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const editable = opp.can_edit && !opp.redacted
 
@@ -120,7 +128,7 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
             title="Propose solutions from the CRM text (rule-based)">🧭 Enrichment Wizard</button>
         )}
       </div>
-      {wizard && <EnrichmentWizard opp={opp} ctx={ctx} onClose={() => setWizard(false)} onApplied={o => { onChanged(o); setWizard(false) }} />}
+      {wizard && <div ref={wizardRef}><EnrichmentWizard opp={opp} ctx={ctx} onClose={() => setWizard(false)} onApplied={o => { onChanged(o); setWizard(false) }} /></div>}
       {opp.solutions.length === 0 && !adding && (
         <div style={{ fontSize: 12, color: t.textFaint }}>No solutions yet. A solution is the end product the customer buys, e.g. "Singapore–Tokyo Protected 100G".</div>
       )}

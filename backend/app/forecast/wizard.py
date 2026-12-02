@@ -362,7 +362,15 @@ def propose(project: Project, gaz: Gazetteer, rfs_from) -> list[dict]:
             continue
         places.append(m)
     units, terms = read_units(text), read_terms(text)
-    pairs = [(places[i], places[i + 1]) for i in range(0, len(places) - 1, 2)]
+    pairs = []
+    seen_pairs: set = set()
+    for i in range(0, len(places) - 1, 2):
+        a_m, z_m = places[i], places[i + 1]
+        key = frozenset((a_m.place.endpoint.model_dump_json(), z_m.place.endpoint.model_dump_json()))
+        if key in seen_pairs:
+            continue              # the same corridor named again (deal name and description), either way round
+        seen_pairs.add(key)
+        pairs.append((a_m, z_m))
     if not pairs and places:
         pairs = [(places[0], None)]
     for a, z in pairs:

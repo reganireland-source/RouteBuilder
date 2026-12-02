@@ -14,7 +14,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.4 |
+| Version | 0.5 |
 | Status | **Phases 1–4 built** in the POC, now scaled to ~3,000 opportunities (§24); money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
@@ -41,6 +41,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.5 | 2026-12-02 | Architect enrichment work queue (new §25, BR-30–BR-32); wizard no longer proposes the same corridor twice when it is named in both the deal name and description. |
 | 0.4 | 2026-12-02 | Scale: server-side search, filters, facets and paging for thousands of opportunities; Customer Segment and Vertical from the CRM; slicing analytics; people groupings; bulk writes; explicit CRM-owned vs RouteBuilder-owned fields enforced by the server; 3,000-deal simulation. New §24; BR-26–BR-29. |
 | 0.3 | 2026-12-02 | Phases 2–4 built, plus lit / dark fibre / spectrum units, design capacity per FP, customer target / win price and price curves, enrichment levels (unenriched, auto low, auto high, verified), the commit-status CRM field, simulated demand data. New §18–§23; BR-18–BR-25. Supersedes the provisional CRM file (§11) and the 'unenriched deals count at city-pair level' rule BR-16. |
 | 0.2 | 2026-12-02 | Phase 1 built. §3, §8–§10, §12, §14 updated to as-built; ALG-06 and ALG-08 refined during the build; new §17 (as-built notes, code map, POC limitations). |
@@ -879,3 +880,48 @@ enrichment persistence across imports, bulk writes, 3,000-deal responsiveness).
 ### 24.8 Limitations
 Facet counts are recomputed per request (≈11 passes over the book): fine at thousands, index or materialise for tens of thousands. The deal list holds one page at a time, so
 Previous / Next in a deal moves within the current page. Segment and Vertical are free text (no controlled vocabulary or hierarchy between them).
+
+---
+
+## 25. Architect enrichment work queue [Built]
+
+The goal (§18.1) is every opportunity **verified** by a solution architect. The queue is each architect's list of what is left, ordered so the most valuable work comes first, with the reason each deal is not yet counted.
+Code: `backend/app/forecast/queue.py`, `backend/app/api/forecast_queue.py`; UI `frontend/src/components/forecast/QueueTab.tsx` (tab **Enrichment queue (N)**, N = deals waiting on you).
+
+### 25.1 What is queued and whose it is (BR-30)
+A deal is in an architect's queue when **its solution architect is that person** (the CRM's value, or one set in RouteBuilder while the CRM leaves it blank — §24.1), it is **open**, **in the forecast**, not merged, **not yet verified**,
+and the viewer may edit it (an NDA deal needs InfraDev NDA). Deals with no architect form the **unassigned** bucket.
+
+| State | Level | Meaning | Counts in the forecast |
+|---|---|---|---|
+| Not started | `unenriched` | nothing recognisable in the CRM text | No |
+| Needs completing | `auto_low` | read automatically but unsure | No |
+| Ready to verify | `auto_high` | exact matches; waiting for the architect to confirm | Yes |
+
+### 25.2 Ordering (BR-31)
+`priority = demand × urgency × (0.5 + probability)`; demand is weighted demand (lit Gbps + 1,000 per fibre pair), at least 20 so a deal with nothing read yet is not buried; urgency is 3 if it closes this quarter or is late, 2.5 next quarter, 1.8 the quarter after, else 1.
+Also sortable by close quarter, largest demand, and ready-first. Each item carries plain-words **reasons** ("A-end matched approximately", "no size stated", "service type guessed", "No route options yet" for a ready deal, "Nothing recognisable in the CRM text").
+
+### 25.3 Working the queue
+Open a deal beside the list; the **Enrichment Wizard opens by itself** (and scrolls into view) for deals not yet ready; **Verify & next** confirms every reading and opens the next; **Skip** moves on; **Open in Deals** goes to the full list.
+**Ready to verify** deals can be confirmed with an inline **✓ Verify**, or all together with **Verify all N ready…** after an explicit confirmation ("you are confirming that the automatic readings are correct"). A deal can be verified only as it stands: every
+unverified solution needs both end points, and lit solutions a bandwidth (BR-20); bulk verify skips and reports any that cannot (BR-32). Verified readings are RouteBuilder's own data and a weekly CRM import never overwrites them (§24.1).
+**Unassigned** deals show an "Assign an architect…" box (with the known architects suggested); it works only while the CRM leaves the architect blank (BR-26).
+Progress is shown as "8 of 24 open deals verified (33%) · 8 in the last 7 days" and the demand still waiting on verification.
+
+### 25.4 Forecasting view
+**Everyone's workload** (Forecasting / InfraDev): per architect — verified of open deals with a bar, ready / needs completing / not started, waiting demand, urgent deals (closing this quarter or next), earliest close, verified in the last 7 days — plus the unassigned row. Click a row to open that architect's queue. An architect cannot open anyone else's queue or the overview (403).
+
+### 25.5 API
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/forecast/queue?architect=me\|<name>\|unassigned&state=&sort=&offset=&limit=` | a page of items, `counts`, `progress`, `pending`, `ready_ids` |
+| GET | `/forecast/queue/architects` | workload per architect and totals (Forecasting / InfraDev) |
+| POST | `/forecast/queue/verify` `{ids}` (≤ 200) | bulk confirm; returns `verified` and `skipped` with reasons |
+
+### 25.6 Performance and tests
+3,000 deals across 50 architects: a queue page and the whole workload overview together in well under 4 seconds (tested). Tests: `backend/tests/test_forecast_queue.py` (states and reasons, priority and sorts, who may open whose queue incl. NDA, progress after verify,
+bulk verify skipping what cannot be confirmed, assigning an architect, workload overview, scale).
+
+### 25.7 Limitations
+Priority is a transparent heuristic, not a forecast of effort; a deal's reasons come from the stored automatic reading, so a deal never read (unenriched) can only say so. A verified deal is not re-queued when a later CRM import changes its text (a "re-check" signal is a possible next step).

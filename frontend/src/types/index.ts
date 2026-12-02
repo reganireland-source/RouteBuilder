@@ -1711,3 +1711,55 @@ export interface DealFilters {
   probMin: string; probMax: string
   nda: '' | 'yes' | 'no'; linked: '' | 'yes' | 'no'; inForecast: '' | 'yes' | 'no'; protectedOnly: '' | 'yes' | 'no'
 }
+
+// ── Architect enrichment work queue (spec §25) ──
+
+export type QueueState = 'not_started' | 'needs_completing' | 'ready'
+
+export interface QueueItem extends DealRow {
+  state: QueueState
+  state_label: string
+  next_action: 'Start' | 'Complete' | 'Verify'
+  /** Plain-words reasons the deal is not verified / not counted yet. */
+  reasons: string[]
+  priority: number
+  /** Every unverified solution can be confirmed as it stands. */
+  ready: boolean
+  architect?: string | null
+}
+
+export interface QueueResult {
+  architect: string | null
+  unassigned: boolean
+  total: number
+  offset: number
+  limit: number
+  items: QueueItem[]
+  counts: Record<QueueState, number>
+  progress: { verified: number; open_deals: number; verified_last_7_days: number; share: number | null }
+  pending: { gbps: number; fp: number }
+  ready_ids: string[]
+}
+
+export interface ArchitectLoad {
+  architect: string | null
+  open_deals: number
+  verified: number
+  not_started: number
+  needs_completing: number
+  ready: number
+  waiting: number
+  pending_gbps: number
+  pending_fp: number
+  earliest_close: string | null
+  verified_last_7_days: number
+  urgent: number
+  share: number | null
+}
+
+export interface WorkloadResult {
+  architects: ArchitectLoad[]
+  totals: { open_deals: number; verified: number; not_started: number; needs_completing: number; ready: number; waiting: number }
+}
+
+export interface BulkVerifyResult { verified: string[]; skipped: { id: string; reason: string }[] }
