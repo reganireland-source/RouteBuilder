@@ -45,6 +45,16 @@ def test_sample_data_loads_a_realistic_mix_and_removes_cleanly(client):
     assert any(d["nda"] for d in deals)
     assert any(d["status"] == "won" for d in deals) and any(d["status"] == "lost" for d in deals)
 
+    # classification, history and intel (spec §27)
+    classes = client.get("/api/forecast/lead-classes", headers=INFRADEV).json()
+    assert classes["stats"]["types"] and sum(t["signals"] for t in classes["stats"]["types"].values()) >= 40
+    assert any(t["converted"] and t["retired"] for t in classes["stats"]["types"].values())
+    intel = client.get("/api/forecast/intel", headers=INFRADEV, params={"limit": 200}).json()
+    assert intel["total"] >= 14 and len(intel["families"]) >= 3
+    la = client.get("/api/forecast/lead-analytics", headers=INFRADEV).json()
+    assert la["watchlist"]["deals"] >= 2 and la["families"] and la["evidence"][0]["code"] == "confirmed_written"
+    assert client.get("/api/forecast/deals", headers=INFRADEV, params={"watchlist": "true"}).json()["total"] >= 2
+
     # linked RFP counts once
     groups = client.get("/api/forecast/linked-groups", headers=INFRADEV).json()
     assert len(groups) == 1 and not groups[0]["errors"] and len(groups[0]["members"]) == 3
@@ -71,7 +81,8 @@ def test_sample_data_loads_a_realistic_mix_and_removes_cleanly(client):
 
     # removal leaves nothing behind
     removed = client.delete("/api/forecast/sample-data", headers=INFRADEV).json()
-    assert removed["projects"] >= 55 and removed["target_sites"] == 6 and removed["segments"] == 1
+    assert removed["projects"] >= 55 and removed["target_sites"] == 6 and removed["segments"] == 1 and removed["intel"] >= 14
+    assert client.get("/api/forecast/intel", headers=INFRADEV).json()["total"] == 0
     assert _all(client) == []
     assert client.get("/api/forecast/target-sites", headers=INFRADEV).json() == []
     systems = client.get("/api/systems").json()

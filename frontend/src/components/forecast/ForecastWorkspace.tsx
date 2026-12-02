@@ -40,10 +40,11 @@ const QueueTab = lazy(() => import('./QueueTab').then(m => ({ default: m.QueueTa
 const PipelineTab = lazy(() => import('./PipelineTab').then(m => ({ default: m.PipelineTab })))
 const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
+const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-type Tab = 'deals' | 'queue' | 'pipeline' | 'analytics' | 'linked' | 'sites' | 'import' | 'settings'
+type Tab = 'deals' | 'queue' | 'pipeline' | 'analytics' | 'leads' | 'linked' | 'sites' | 'import' | 'settings'
 const NAME_KEY = 'rb.forecastUser'
 const Z = 10500
 
@@ -105,6 +106,7 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
     { id: 'queue', label: queueCount ? `Enrichment queue (${queueCount})` : 'Enrichment queue', show: true },
     { id: 'pipeline', label: 'Enrichment pipeline', show: true },
     { id: 'analytics', label: 'Analytics', show: true },
+    { id: 'leads', label: 'Leads & intel', show: true },
     { id: 'linked', label: 'Linked deals', show: seesAll },
     { id: 'sites', label: `Target Sites (${sites.filter(s => !s.promoted_to_node_id).length})`, show: true },
     { id: 'import', label: 'CRM import', show: seesAll },
@@ -151,6 +153,10 @@ export function ForecastWorkspace({ onClose, nodes, segments, systems }: {
             <AnalyticsTab key={identityKey} viewer={viewer} nodes={nodes} segments={segments} systems={systems} sites={sites}
               currency={settings?.currency ?? 'USD'} onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }}
               onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }} />
+          )}
+          {viewer && tab === 'leads' && (
+            <LeadsTab key={identityKey} viewer={viewer} onShowDeals={f => { setDealFilters(f); setFocusDeal(null); setTab('deals') }}
+              onOpenDeal={id => { setFocusDeal(id); setDealFilters(null); setTab('deals') }} />
           )}
           {viewer && tab === 'linked' && <LinkedTab key={identityKey} />}
           {viewer && tab === 'sites' && <SitesTab t={t} phone={phone} sites={sites} viewer={viewer} nodes={nodes} onChanged={setSites} />}

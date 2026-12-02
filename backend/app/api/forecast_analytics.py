@@ -76,6 +76,7 @@ class Filters:
         self.assume_sites = _split(assume_sites)
         self.assume_cables = _split(assume_cables)
         self.deal = deal
+        self.include_watchlist = False
         # Slicing by people, stage or free text would let a seller read other
         # people's pipeline out of the totals.
         if not self.viewer.sees_all and (deal.q or deal.owner or deal.architect or deal.stage or deal.commit):
@@ -86,7 +87,8 @@ class Filters:
         d = self.deal
         return bool(d.q or d.owner or d.architect or d.stage or d.commit or d.status or d.level or d.source or d.segment
                     or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
-                    or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None)
+                    or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None
+                    or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None)
 
     def allowed_ids(self) -> Optional[set]:
         """Opportunity ids the deal filters keep, or None when not slicing.
@@ -118,11 +120,11 @@ def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[dema
     projects = load_projects()
     settings = get_settings()
     key = (id(projects), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
-           settings.model_dump_json(), f.include_won, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
+           settings.model_dump_json(), f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
     hit = _svc_cache.get(key)
     if hit is not None and hit[0] is projects:
         return hit[1]
-    svcs = demand.services(projects, net, settings, include_won=f.include_won,
+    svcs = demand.services(projects, net, settings, include_won=f.include_won, include_watchlist=f.include_watchlist,
                            assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else ())
     if len(_svc_cache) > 6:
         _svc_cache.clear()
@@ -140,12 +142,17 @@ def _filters(
     prob_min: Optional[float] = Query(None, ge=0, le=100), prob_max: Optional[float] = Query(None, ge=0, le=100),
     nda: Optional[bool] = None, linked: Optional[bool] = None, in_forecast: Optional[bool] = None,
     protected: Optional[bool] = None,
+    lead_family: list[str] = Query([]), lead_type: list[str] = Query([]), evidence: list[str] = Query([]),
+    watchlist: Optional[bool] = None, stale: Optional[bool] = None, include_watchlist: bool = False,
 ) -> Filters:
     deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
                           source=source, segment=segment, vertical=vertical, quarter=close, service=service,
                           prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
-                          protected=protected)
-    return Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
+                          protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
+                          watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days)
+    f = Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
+    f.include_watchlist = include_watchlist
+    return f
 
 
 def _attr_of(viewer: Viewer):

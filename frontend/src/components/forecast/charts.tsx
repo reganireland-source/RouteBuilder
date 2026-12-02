@@ -24,8 +24,8 @@ type T = ReturnType<typeof useTheme>
 // ── Colour ───────────────────────────────────────────────────────────────────
 
 const BAND_RAMP = {
-  light: { firm: '#0f4a96', likely: '#257de0', speculative: '#519ced', won: '#f47230' },
-  dark: { firm: '#84b9f3', likely: '#338ced', speculative: '#1757ac', won: '#e76624' },
+  light: { firm: '#0f4a96', likely: '#257de0', speculative: '#519ced', won: '#f47230', watchlist: '#9aa5b5' },
+  dark: { firm: '#84b9f3', likely: '#338ced', speculative: '#1757ac', won: '#e76624', watchlist: '#667389' },
 }
 const REASON_SLOTS = {
   light: ['#257de0', '#f47230', '#00b894', '#f2a600'],
@@ -45,7 +45,7 @@ export function reasonColor(t: T, reason: string): string {
   const i = Math.max(0, REASON_ORDER.indexOf(reason as typeof REASON_ORDER[number]))
   return REASON_SLOTS[isLight(t) ? 'light' : 'dark'][i]
 }
-export const BAND_LABEL: Record<DemandBand, string> = { firm: 'Firm', likely: 'Likely', speculative: 'Speculative', won: 'Won' }
+export const BAND_LABEL: Record<DemandBand, string> = { firm: 'Firm', likely: 'Likely', speculative: 'Speculative', won: 'Won', watchlist: 'Watchlist' }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

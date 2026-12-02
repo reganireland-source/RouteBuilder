@@ -22,6 +22,8 @@ import { inputStyle, iconBtn } from '../fullViewChrome'
 import { DealPicker } from './DealPicker'
 import { EnrichmentWizard } from './EnrichmentWizard'
 import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
+import { CloseOutBox, LeadBadges, LeadClassFields, ProbabilityGuidance, RelatedIntel, leadDraftOf, leadInput, type LeadDraft } from './LeadFields'
+import { useLeadCatalogue } from './leadCatalogue'
 import { ENRICHMENT, errText, fmtDemand, pct, quarterOptions, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -29,9 +31,10 @@ type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
 
 interface Draft {
   name: string; customer: string; close_quarter: string; crm_probability: string
-  override: string; reason: string; status: Exclude<ForecastOpportunity['status'], 'merged'>; in_forecast: boolean
+  override: string; reason: string; status: Exclude<ForecastOpportunity['status'], 'merged' | 'retired'>; in_forecast: boolean
   nda: boolean; solution_architect: string; account_manager: string; opportunity_id: string; notes: string
   segment: string; vertical: string
+  lead: LeadDraft
 }
 
 function draftOf(o: ForecastOpportunity): Draft {
@@ -39,21 +42,22 @@ function draftOf(o: ForecastOpportunity): Draft {
   return {
     name: o.name ?? '', customer: o.customer ?? '', close_quarter: o.close_quarter ?? '',
     crm_probability: p(o.crm_probability), override: p(o.probability_override), reason: o.probability_override_reason ?? '',
-    status: o.status === 'merged' ? 'open' : o.status, in_forecast: o.in_forecast, nda: o.nda, solution_architect: o.solution_architect ?? '',
+    status: o.status === 'merged' || o.status === 'retired' ? 'open' : o.status, in_forecast: o.in_forecast, nda: o.nda, solution_architect: o.solution_architect ?? '',
     account_manager: o.account_manager ?? '', opportunity_id: o.opportunity_id ?? '', notes: o.notes ?? '',
-    segment: o.segment ?? '', vertical: o.vertical ?? '',
+    segment: o.segment ?? '', vertical: o.vertical ?? '', lead: leadDraftOf(o),
   }
 }
 
-function toInput(d: Draft): ForecastOpportunityInput {
+function toInput(d: Draft, keepStatus = false): ForecastOpportunityInput {
   const prob = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.min(100, Number(v) || 0)) / 100)
   return {
     name: d.name.trim(), customer: d.customer.trim() || null, close_quarter: d.close_quarter || null,
     crm_probability: prob(d.crm_probability), probability_override: prob(d.override),
-    probability_override_reason: d.reason.trim() || null, status: d.status, in_forecast: d.in_forecast, nda: d.nda,
+    probability_override_reason: d.reason.trim() || null, ...(keepStatus ? {} : { status: d.status }), in_forecast: d.in_forecast, nda: d.nda,
     solution_architect: d.solution_architect.trim() || null, account_manager: d.account_manager.trim() || null,
     opportunity_id: d.opportunity_id.trim() || null, notes: d.notes.trim() || null,
     segment: d.segment.trim() || null, vertical: d.vertical.trim() || null,
+    ...leadInput(d.lead),
   }
 }
 
@@ -90,6 +94,11 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   }, [])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const editable = opp.can_edit && !opp.redacted
+  const { cat } = useLeadCatalogue()
+  const cityNames = opp.solutions.flatMap(s => [s.a_end, s.z_end]).flatMap(ep => {
+    const c = ep?.level === 'pop' && ep.node_id ? ctx.nodesById[ep.node_id]?.city : null
+    return c ? [c] : []
+  })
 
   // Every solution/option call returns the whole updated opportunity.
   const run = (p: Promise<ForecastOpportunity>) => p.then(onChanged)
@@ -109,8 +118,10 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
       <SummaryBar t={t} opp={opp} />
       {opp.redacted
         ? <RedactedNote t={t} />
-        : <HeaderForm key={opp.id + (opp.updated_at ?? '')} t={t} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
-      {editable && opp.source === 'pre_opportunity' && <MergeBox t={t} opp={opp} onMerged={onMerged} />}
+        : <HeaderForm key={opp.id + (opp.updated_at ?? '')} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />}
+      {editable && opp.source === 'pre_opportunity' && opp.status !== 'retired' && <MergeBox t={t} opp={opp} onMerged={onMerged} />}
+      {editable && opp.source === 'pre_opportunity' && opp.status !== 'merged' && <CloseOutBox t={t} cat={cat} opp={opp} onChanged={onChanged} />}
+      {!opp.redacted && <RelatedIntel t={t} opp={opp} cityNames={cityNames} />}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
@@ -185,7 +196,10 @@ function SummaryBar({ t, opp }: { t: T; opp: ForecastOpportunity }) {
       {stat('Close', opp.close_quarter ?? '—')}
       {opp.crm_commit_status && stat('Commit status', opp.crm_commit_status)}
       {stat('Enrichment', `${ENRICHMENT[opp.enrichment_status].icon} ${ENRICHMENT[opp.enrichment_status].label}`)}
-      {!opp.in_forecast && <span style={{ alignSelf: 'center', fontSize: 11, color: t.orange, fontWeight: 700 }}>Not yet in the forecast</span>}
+      {(opp.lead_type || opp.evidence) && <span style={{ alignSelf: 'center' }}><LeadBadges t={t} type={opp.lead_type} evidence={opp.evidence} /></span>}
+      {(opp.status === 'retired' || (opp.status === 'lost' && opp.source === 'pre_opportunity'))
+        ? <span style={{ alignSelf: 'center', fontSize: 11, color: t.textMuted, fontWeight: 700 }}>Closed out — not counted</span>
+        : !opp.in_forecast && <span style={{ alignSelf: 'center', fontSize: 11, color: t.orange, fontWeight: 700 }}>{opp.source === 'pre_opportunity' && opp.status === 'open' ? '👁 Watchlist — not in the firm forecast' : 'Not yet in the forecast'}</span>}
     </div>
   )
 }
@@ -226,8 +240,8 @@ function panelStyle(t: T, accent: string): React.CSSProperties {
   return { border: `1px solid ${t.border}`, borderLeft: `3px solid ${accent}`, borderRadius: 8, background: t.bgCard, padding: 12 }
 }
 
-function HeaderForm({ t, opp, viewer, editable, onSaved, onDelete }: {
-  t: T; opp: ForecastOpportunity; viewer: ForecastViewer; editable: boolean
+function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
+  t: T; cat: ReturnType<typeof useLeadCatalogue>['cat']; opp: ForecastOpportunity; viewer: ForecastViewer; editable: boolean
   onSaved: (o: ForecastOpportunity) => void; onDelete: () => void
 }) {
   const [d, setD] = useState<Draft>(() => draftOf(opp))
@@ -236,11 +250,12 @@ function HeaderForm({ t, opp, viewer, editable, onSaved, onDelete }: {
   const dirty = JSON.stringify(d) !== JSON.stringify(draftOf(opp))
   const set = <K extends keyof Draft>(k: K) => (v: Draft[K]) => setD({ ...d, [k]: v })
   const isCrm = opp.source === 'crm'
-  const ro = !editable
+  const ro = !editable || opp.status === 'retired'
+  const setLead = <K extends keyof LeadDraft>(k: K) => (v: LeadDraft[K]) => setD({ ...d, lead: { ...d.lead, [k]: v } })
 
   async function save() {
     setSaving(true); setError(null)
-    try { onSaved(await api.updateForecastOpportunity(opp.id, isCrm ? toEnrichmentInput(d, !opp.solution_architect) : toInput(d))) }
+    try { onSaved(await api.updateForecastOpportunity(opp.id, isCrm ? toEnrichmentInput(d, !opp.solution_architect) : toInput(d, opp.status === 'lost'))) }
     catch (e) { setError(errText(e)) }
     finally { setSaving(false) }
   }
@@ -302,6 +317,8 @@ function HeaderForm({ t, opp, viewer, editable, onSaved, onDelete }: {
               <Text t={t} label="Solution architect" value={d.solution_architect} onChange={set('solution_architect')} ro={ro} placeholder="name or email" />
               <Text t={t} label="CRM opportunity ID" value={d.opportunity_id} onChange={set('opportunity_id')} ro={ro} />
             </div>
+            <ProbabilityGuidance t={t} cat={cat} leadType={d.lead.lead_type} />
+            <LeadClassFields t={t} cat={cat} d={d.lead} set={setLead} ro={ro} have={{ customer: !!d.customer.trim(), route: opp.solutions.length > 0 }} />
             {enrichment}
           </div>
         </div>

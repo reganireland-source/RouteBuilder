@@ -34,6 +34,8 @@ _NDA_OPPORTUNITY_FIELDS = (
     "opportunity_name", "description", "notes", "owner", "crm_stage",
     "probability_override_reason", "pre_opportunity_id", "sld_config", "date_prepared",
     "crm_fields", "crm_lines", "merged_into", "linked_group_id", "crm_commit_status", "segment", "vertical",
+    "lead_family", "lead_type", "evidence", "evidence_source", "heard_on", "date_basis", "decision_date",
+    "need_by_date", "source_intel_id", "retired_reason", "retired_on", "competitors",
 )
 # Commercial detail stripped from each solution of a redacted NDA deal.
 _NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price",

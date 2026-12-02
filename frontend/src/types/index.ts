@@ -1388,9 +1388,21 @@ export interface ForecastOpportunity {
   segment?: string | null
   vertical?: string | null
   description?: string | null
-  status: 'open' | 'won' | 'lost' | 'absent' | 'merged'
+  status: 'open' | 'won' | 'lost' | 'absent' | 'merged' | 'retired'
   nda: boolean
   notes?: string | null
+  lead_family?: string | null
+  lead_type?: string | null
+  evidence?: LeadEvidence | null
+  evidence_source?: string | null
+  heard_on?: string | null
+  date_basis?: DateBasis | null
+  decision_date?: string | null
+  need_by_date?: string | null
+  competitors?: string[]
+  source_intel_id?: string | null
+  retired_reason?: string | null
+  retired_on?: string | null
   crm_fields?: Record<string, string>
   crm_lines?: Record<string, string>[]
   crm_last_seen?: string | null
@@ -1413,8 +1425,16 @@ export interface ForecastOpportunityInput {
   probability_override_reason?: string | null
   notes?: string | null
   nda?: boolean
-  status?: Exclude<ForecastOpportunity['status'], 'merged'>
+  status?: Exclude<ForecastOpportunity['status'], 'merged' | 'retired'>
   in_forecast?: boolean
+  lead_type?: string | null
+  evidence?: LeadEvidence | null
+  evidence_source?: string | null
+  heard_on?: string | null
+  date_basis?: DateBasis | null
+  decision_date?: string | null
+  need_by_date?: string | null
+  competitors?: string[]
   account_manager?: string | null
   solution_architect?: string | null
   opportunity_id?: string | null
@@ -1467,6 +1487,7 @@ export interface ForecastSettings {
   band_likely: number
   horizon_quarters: number
   currency: string
+  stale_days?: number
   auto_enrich_routes?: boolean
   crm_columns: Record<string, string[]>
   won_stages: string[]
@@ -1526,7 +1547,7 @@ export interface AliasRule {
 
 export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
-export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won'
+export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp'
 /** series[metric][band][quarter index] */
 export type DemandSeries = Record<DemandMetric, Record<DemandBand, number[]>>
@@ -1646,6 +1667,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
+  | 'lead_family' | 'lead_type' | 'evidence'
 export interface FacetValue { value: string; count: number }
 
 /** One row of the deal list: slim (no circuits or route snapshots). An NDA
@@ -1670,6 +1692,15 @@ export interface DealRow {
   protected: boolean
   updated_at?: string | null
   can_edit: boolean
+  /** An open manual signal kept out of the firm forecast. */
+  watchlist?: boolean
+  /** A manual signal nobody has touched for the stale threshold. */
+  stale?: boolean
+  days_idle?: number | null
+  lead_family?: string | null
+  lead_type?: string | null
+  evidence?: LeadEvidence | null
+  decision_date?: string | null
   customer?: string | null
   owner?: string | null
   architect?: string | null
@@ -1710,6 +1741,8 @@ export interface DealFilters {
   source: string[]; segment: string[]; vertical: string[]; quarter: string[]; service: string[]
   probMin: string; probMax: string
   nda: '' | 'yes' | 'no'; linked: '' | 'yes' | 'no'; inForecast: '' | 'yes' | 'no'; protectedOnly: '' | 'yes' | 'no'
+  leadFamily: string[]; leadType: string[]; evidence: string[]
+  watchlist: '' | 'yes' | 'no'; stale: '' | 'yes' | 'no'
 }
 
 // ── Architect enrichment work queue (spec §25) ──
@@ -1794,4 +1827,59 @@ export interface PipelineResult {
   weekly: { week: string; verified: number }[]
   top_incomplete: (DealRow & { priority: number; state: QueueState; reasons: string[] })[]
   as_of: string
+}
+
+// ── Lead classification, watchlist, conversion and market intel (spec §27) ──
+
+export type LeadEvidence = 'confirmed_written' | 'confirmed_verbal' | 'third_party' | 'inference' | 'rumour'
+export type DateBasis = 'hard' | 'customer_quarter' | 'estimate' | 'placeholder'
+export type IntelImpact = 'more_demand' | 'less_demand' | 'price_pressure' | 'threat' | 'opportunity' | 'neutral'
+
+export interface LeadType {
+  code: string; label: string; kind: 'demand' | 'intel' | 'both'; description: string
+  typical_prob: [number, number]; requires: string[]; watchlist: boolean
+}
+export interface LeadFamily { code: string; label: string; description: string; types: LeadType[] }
+
+export interface ClassStats {
+  signals: number; open: number; retired: number; lost: number; won_direct: number
+  converted: number; converted_won: number; converted_lost: number; converted_in_progress: number
+  reasons: Record<string, number>
+  wins: number; losses: number; resolved: number; n_win: number; enough_for_guidance: boolean
+  conversion_rate: number | null; win_rate: number | null; avg_days_to_convert: number | null
+}
+
+export interface LeadCatalogue {
+  families: LeadFamily[]
+  evidence: { code: LeadEvidence; label: string; rank: number; description: string }[]
+  date_basis: { code: DateBasis; label: string; description: string }[]
+  retire_reasons: { code: string; label: string }[]
+  intel_impact: { code: IntelImpact; label: string }[]
+  stats: { types: Record<string, ClassStats>; families: Record<string, ClassStats>; min_sample: number }
+  stale_days: number
+}
+
+export interface MarketIntel {
+  id: string; title: string; family: string; type: string; summary?: string | null
+  evidence: LeadEvidence; evidence_source?: string | null; heard_on?: string | null
+  effective_date?: string | null; date_basis?: DateBasis | null; impact: IntelImpact
+  competitors: string[]; customers: string[]; places: ForecastEndpoint[]; system_ids: string[]
+  status: 'open' | 'actioned' | 'expired'; spawned_ids: string[]; nda: boolean
+  created_by?: string | null; created_at?: string | null; updated_at?: string | null
+  can_edit?: boolean; why?: string[]
+}
+export type MarketIntelInput = Pick<MarketIntel, 'title' | 'type' | 'evidence' | 'impact' | 'competitors' | 'customers' | 'places' | 'system_ids' | 'status' | 'nda'>
+  & { summary?: string | null; evidence_source?: string | null; heard_on?: string | null; effective_date?: string | null; date_basis?: DateBasis | null }
+
+export interface IntelList { total: number; offset: number; limit: number; families: Record<string, number>; items: MarketIntel[] }
+
+interface LeadSlice { code: string; label: string; deals: number; gbps: number; fp: number; watchlist?: number; family?: string }
+
+export interface LeadAnalytics {
+  open_signals: number; unclassified: number; stale_days: number
+  families: LeadSlice[]; types: LeadSlice[]; evidence: LeadSlice[]; date_basis: LeadSlice[]
+  untrusted_dates: { deals: number; gbps: number; fp: number }
+  watchlist: { deals: number; gbps: number; fp: number; by_family: Record<string, number> }
+  stale: { deals: number; items: DealRow[] }
+  conversion: { types: Record<string, ClassStats>; families: Record<string, ClassStats>; min_sample: number }
 }

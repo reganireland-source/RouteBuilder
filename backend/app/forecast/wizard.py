@@ -137,7 +137,9 @@ class Gazetteer:
             if s.facility:
                 add(s.facility, Place(ep, f"{s.id} · {s.name}", "exact", 2))
         for n in nodes:
-            if n.city and n.city.lower() not in self.cities:
+            # A waypoint such as a branching unit may carry a city but no country; it is not a place
+            # anyone buys service to, and a city end point needs both.
+            if n.city and n.country and n.city.lower() not in self.cities:
                 place = Place(ForecastEndpoint(level="city", city=n.city, country=n.country),
                               f"{n.city} (city)", "exact", 3)
                 self.cities[n.city.lower()] = place

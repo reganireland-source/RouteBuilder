@@ -21,6 +21,8 @@ import type { DealFilters, DealRow, DealSearch, EnrichmentLevel, FacetDim, Facet
 import { useTheme } from '../../theme'
 import { PHONE_PX, iconBtn, inputStyle, scrollerStyle, useMaxWidth } from '../fullViewChrome'
 import { FilterBar } from './FilterBar'
+import { BLANK_LEAD, LeadBadges, LeadClassFields, ProbabilityGuidance, leadInput, missingFor, startsOnWatchlist, type LeadDraft } from './LeadFields'
+import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
 import {
@@ -48,6 +50,8 @@ const PRESETS: Preset[] = [
   { id: 'uncounted', label: 'Not counted yet', patch: { level: ['unenriched', 'auto_low'], status: ['open'] } },
   { id: 'verify', label: 'Ready to verify', patch: { level: ['auto_high'], status: ['open'] } },
   { id: 'closing', label: 'Closing this quarter', patch: { quarter: [quarterOf(new Date())], status: ['open'] } },
+  { id: 'watchlist', label: '👁 Watchlist', patch: { watchlist: 'yes', status: ['open'] } },
+  { id: 'stale', label: '⏳ Stale signals', patch: { stale: 'yes' } },
   { id: 'mine', label: 'My deals', patch: { scope: 'mine' }, people: true },
 ]
 
@@ -314,6 +318,7 @@ function DealRowView({ t, d, onOpen }: { t: T; d: DealRow; onOpen: (id: string) 
       <div role="cell" style={cell}>
         <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.nda ? '🔒 ' : ''}{d.name}</div>
         <div style={sub}>{[d.code, d.headline].filter(Boolean).join(' · ')}</div>
+        {(d.lead_type || d.watchlist || d.stale) && <LeadBadges t={t} type={d.lead_type} evidence={d.evidence} watchlist={d.watchlist} stale={d.stale} compact />}
       </div>
       <div role="cell" style={cell}>{d.customer ?? <Dash t={t} />}</div>
       <div role="cell" style={cell}>
@@ -364,9 +369,13 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
   const [quarter, setQuarter] = useState('')
   const [prob, setProb] = useState('')
   const [nda, setNda] = useState(false)
+  const { cat } = useLeadCatalogue()
+  const [lead, setLead] = useState<LeadDraft>(BLANK_LEAD)
+  const [include, setInclude] = useState<boolean | null>(null)   // null = the class default
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const missing = missingFor(cat, lead, { customer: !!customer.trim() })
   async function create() {
     setSaving(true); setError(null)
     try {
@@ -374,6 +383,7 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
         name: name.trim(), customer: customer.trim() || null, close_quarter: quarter || null,
         crm_probability: prob.trim() === '' ? null : Math.max(0, Math.min(100, Number(prob) || 0)) / 100, nda,
         segment: segment.trim() || null, vertical: vertical.trim() || null,
+        ...leadInput(lead), in_forecast: include ?? undefined,
       }))
     } catch (e) { setError(errText(e)) }
     finally { setSaving(false) }
@@ -396,6 +406,13 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
         </label>
         <label style={label}>Probability %<input value={prob} onChange={e => setProb(e.target.value)} inputMode="numeric" placeholder="e.g. 30" style={inputStyle(t)} /></label>
       </div>
+      <ProbabilityGuidance t={t} cat={cat} leadType={lead.lead_type} />
+      <LeadClassFields t={t} cat={cat} d={lead} ro={false} have={{ customer: !!customer.trim(), route: false }}
+        set={k => v => { setLead(prev => ({ ...prev, [k]: v })); setInclude(null) }} />
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
+        <input type="checkbox" checked={include ?? !startsOnWatchlist(cat, lead)} onChange={e => setInclude(e.target.checked)} /> Include in the forecast
+        <span style={{ color: t.textFaint }}>— a route and quantity are added next</span>
+      </label>
       {viewer.roles.includes('infradev_nda') && (
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
           <input type="checkbox" checked={nda} onChange={e => setNda(e.target.checked)} /> 🔒 Deal under NDA
@@ -404,7 +421,8 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
       {viewer.needs_name && <div style={{ fontSize: 12, color: t.orange }}>Enter your name at the top first — it owns this deal.</div>}
       {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" onClick={() => void create()} disabled={!name.trim() || saving} style={{ ...iconBtn(t, t.green), opacity: name.trim() ? 1 : 0.5 }}>
+        <button type="button" onClick={() => void create()} disabled={!name.trim() || saving || missing.length > 0} style={{ ...iconBtn(t, t.green), opacity: name.trim() && !missing.length ? 1 : 0.5 }}
+          title={missing.length ? `Still needed: ${missing.join(', ')}` : undefined}>
           {saving ? 'Creating…' : 'Create'}
         </button>
         <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>

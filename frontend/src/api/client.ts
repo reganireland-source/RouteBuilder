@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -578,6 +578,16 @@ export const api = {
   updateLinkedGroup:       (id: string, body: LinkedGroupInput) => put<LinkedGroupView>(`/api/forecast/linked-groups/${enc(id)}`, body),
   setLinkedShares:         (id: string, items: { opportunity_id: string; solution_id: string; channel_share: number; duplicates_solution?: string | null }[]) => put<LinkedGroupView>(`/api/forecast/linked-groups/${enc(id)}/shares`, { items }),
   deleteLinkedGroup:       (id: string) => del(`/api/forecast/linked-groups/${enc(id)}`),
+  getLeadClasses:          () => get<LeadCatalogue>('/api/forecast/lead-classes'),
+  getLeadAnalytics:        (query: string) => get<LeadAnalytics>(`/api/forecast/lead-analytics?${query}`),
+  getIntel:                (query: string) => get<IntelList>(`/api/forecast/intel?${query}`),
+  getRelatedIntel:         (query: string) => get<MarketIntel[]>(`/api/forecast/intel/related?${query}`),
+  createIntel:             (body: MarketIntelInput) => post<MarketIntel>('/api/forecast/intel', body),
+  updateIntel:             (id: string, body: MarketIntelInput) => put<MarketIntel>(`/api/forecast/intel/${enc(id)}`, body),
+  deleteIntel:             (id: string) => del(`/api/forecast/intel/${enc(id)}`),
+  spawnFromIntel:          (id: string, body: { name: string; lead_type: string; customer?: string | null; decision_date?: string | null; date_basis?: string | null; crm_probability?: number | null; notes?: string | null }) => post<ForecastOpportunity>(`/api/forecast/intel/${enc(id)}/spawn`, body),
+  closeOutOpportunity:     (id: string, body: { outcome: 'lost' | 'retired'; reason: string; note?: string | null }) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/close-out`, body),
+  reopenOpportunity:       (id: string) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/reopen`, {}),
   getPipeline:             (query: string) => get<PipelineResult>(`/api/forecast/pipeline?${query}`),
   getQueue:                (query: string) => get<QueueResult>(`/api/forecast/queue?${query}`),
   getQueueWorkload:        () => get<WorkloadResult>('/api/forecast/queue/architects'),

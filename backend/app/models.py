@@ -938,6 +938,8 @@ class ForecastSettings(BaseModel):
     band_likely: float = Field(default=0.40, ge=0, lt=1)
     horizon_quarters: int = Field(default=8, ge=1, le=40)
     currency: str = Field(default="USD", min_length=3, max_length=3)
+    # A manual signal nobody has touched for this many days is flagged stale (spec §27).
+    stale_days: int = Field(default=45, ge=7, le=365)
     # Auto-enrichment also runs route search for high-confidence readings, so
     # they count on segments and systems, not just city pairs.
     auto_enrich_routes: bool = True
@@ -950,6 +952,34 @@ class ForecastSettings(BaseModel):
         if self.band_likely >= self.band_firm:
             raise ValueError("The 'likely' threshold must be below the 'firm' threshold")
         return self
+
+
+class MarketIntel(BaseModel):
+    """Qualitative market knowledge that changes the odds or the price but has
+    no quantity of its own — a competitor's move, a new cable, a rule change
+    (spec §27). Attaches to customers, places and systems, and can spawn
+    demand signals."""
+    id: str
+    title: str = Field(min_length=1)
+    family: str
+    type: str
+    summary: Optional[str] = None
+    evidence: Literal["confirmed_written", "confirmed_verbal", "third_party", "inference", "rumour"] = "third_party"
+    evidence_source: Optional[str] = None
+    heard_on: Optional[str] = None
+    effective_date: Optional[str] = None             # when it bites (a competitor cable's RFS, a rule's start)
+    date_basis: Optional[Literal["hard", "customer_quarter", "estimate", "placeholder"]] = None
+    impact: Literal["more_demand", "less_demand", "price_pressure", "threat", "opportunity", "neutral"] = "neutral"
+    competitors: list[str] = []
+    customers: list[str] = []
+    places: list[ForecastEndpoint] = []              # city / PoP / Target Site it concerns
+    system_ids: list[str] = []
+    status: Literal["open", "actioned", "expired"] = "open"
+    spawned_ids: list[str] = []                      # demand signals raised from it
+    nda: bool = False
+    created_by: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 class AliasRule(BaseModel):
@@ -1041,10 +1071,26 @@ class Project(BaseModel):
     crm_stage: Optional[str] = None
     # merged = a pre-opportunity folded into its CRM opportunity (BR-17);
     # it no longer counts and points at the survivor via merged_into.
-    status: Literal["open", "won", "lost", "absent", "merged"] = "open"
+    status: Literal["open", "won", "lost", "absent", "merged", "retired"] = "open"
     nda: bool = False
     notes: Optional[str] = None
     solutions: list[ForecastSolution] = []
+    # ── Lead classification (spec §27): what drives a manually-entered signal,
+    # how sure we are, and how certain its dates are. RouteBuilder-owned and
+    # kept permanently; carried onto the CRM opportunity when a pre-opportunity
+    # is merged into it, so conversion can be measured per class.
+    lead_family: Optional[str] = None
+    lead_type: Optional[str] = None
+    evidence: Optional[Literal["confirmed_written", "confirmed_verbal", "third_party", "inference", "rumour"]] = None
+    evidence_source: Optional[str] = None            # who told us / where we saw it
+    heard_on: Optional[str] = None                   # ISO date we learned of it
+    date_basis: Optional[Literal["hard", "customer_quarter", "estimate", "placeholder"]] = None
+    decision_date: Optional[str] = None              # when the customer decides (ISO date)
+    need_by_date: Optional[str] = None               # when the service must be ready (ISO date)
+    source_intel_id: Optional[str] = None            # the market intel this signal was raised from
+    competitors: list[str] = []                      # competitors involved (incumbent, bidders)
+    retired_reason: Optional[str] = None
+    retired_on: Optional[str] = None
     # Phase 2: what the latest CRM snapshot said (raw columns of its first
     # row) and its line items' free text, kept for the Enrichment Wizard.
     crm_fields: dict = {}

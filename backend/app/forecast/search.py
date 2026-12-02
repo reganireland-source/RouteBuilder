@@ -27,7 +27,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from datetime import date as _date
+
 from ..models import Project
+from . import lead_taxonomy as lead
 from . import logic
 from .access import Viewer
 
@@ -37,12 +40,13 @@ FIELD_ALIASES = {
     "commit": "commit", "status": "status", "level": "level", "enrichment": "level", "source": "source",
     "segment": "segment", "vertical": "vertical", "industry": "vertical", "quarter": "quarter", "close": "quarter",
     "solution": "solution", "service": "service", "notes": "notes", "description": "description", "desc": "description",
+    "lead": "lead", "type": "lead", "family": "family", "evidence": "evidence", "competitor": "competitors",
 }
 PLAIN_FIELDS = ("name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
-                "solution", "description", "notes")
+                "solution", "description", "notes", "lead", "competitors")
 # Dimensions an NDA deal hides from viewers without InfraDev NDA.
 RESTRICTED = {"name", "customer", "code", "owner", "architect", "stage", "commit", "segment", "vertical",
-              "solution", "description", "notes", "linked"}
+              "solution", "description", "notes", "linked", "lead", "family", "evidence", "competitors"}
 
 LEVEL_RANK = {"unenriched": 0, "auto_low": 1, "auto_high": 2, "verified": 3}
 
@@ -112,11 +116,46 @@ def _derive(p: Project) -> dict:
     return d
 
 
+def _lead_text(p: Project) -> str:
+    t = lead.type_of(p.lead_type)
+    return f"{t.label} {t.code}".lower() if t else ""
+
+
+def _family_text(p: Project) -> str:
+    f = next((f for f in lead.FAMILIES if f.code == p.lead_family), None)
+    return f.label.lower() if f else ""
+
+
+def _evidence_text(p: Project) -> str:
+    e = next((e for e in lead.EVIDENCE if e["code"] == p.evidence), None)
+    return f"{e['label']} {e['code']}".lower() if e else ""
+
+
+def days_idle(p: Project) -> Optional[int]:
+    """Days since a manual signal was last touched, or None for CRM deals."""
+    if p.source != "pre_opportunity":
+        return None
+    when = p.updated_at or p.heard_on or p.created_at
+    try:
+        return (_date.today() - _date.fromisoformat((when or "")[:10])).days
+    except ValueError:
+        return None
+
+
+def is_stale(p: Project, stale_days: int) -> bool:
+    d = days_idle(p)
+    return p.status == "open" and d is not None and d >= stale_days
+
+
+def is_watchlist(p: Project) -> bool:
+    return p.status == "open" and not p.in_forecast and p.source == "pre_opportunity"
+
+
 def _hidden(p: Project, viewer: Viewer) -> bool:
     return p.nda and not viewer.sees_nda
 
 
-def build_row(p: Project, viewer: Viewer) -> dict:
+def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
     """A slim list row (no circuits, no route snapshots) as this viewer may see it."""
     d = _derive(p)
     hidden = _hidden(p, viewer)
@@ -127,6 +166,7 @@ def build_row(p: Project, viewer: Viewer) -> dict:
         "enrichment_status": d["level"], "routing_status": d["routing"], "solution_count": len(d["solutions"]),
         "service_types": d["services"], "protected": d["protected"], "updated_at": p.updated_at,
         "can_edit": logic.can_edit(p, viewer) and not hidden,
+        "watchlist": is_watchlist(p), "stale": is_stale(p, stale_days),
     }
     if hidden:
         return {**base, "name": "NDA deal", "headline": f"{len(d['solutions'])} solution(s) · quantities only"}
@@ -137,6 +177,8 @@ def build_row(p: Project, viewer: Viewer) -> dict:
         "stage": p.crm_stage, "commit_status": p.crm_commit_status, "segment": p.segment, "vertical": p.vertical,
         "code": p.opportunity_id or p.pre_opportunity_id, "pre_opportunity_id": p.pre_opportunity_id,
         "opportunity_id": p.opportunity_id, "linked": bool(p.linked_group_id),
+        "lead_family": p.lead_family, "lead_type": p.lead_type, "evidence": p.evidence,
+        "decision_date": p.decision_date, "days_idle": days_idle(p),
         "headline": first + (f" +{more} more" if more > 0 else ""),
     }
 
@@ -152,6 +194,8 @@ def _haystack(p: Project, d: dict) -> dict[str, str]:
         "quarter": (p.close_quarter or "").lower(), "solution": " ".join(d["solutions"]).lower(),
         "service": " ".join(d["services"]), "notes": (p.notes or "").lower(),
         "description": (p.description or "").lower(),
+        "lead": _lead_text(p), "family": _family_text(p), "evidence": _evidence_text(p),
+        "competitors": " ".join(p.competitors).lower(),
     }
 
 
@@ -178,6 +222,12 @@ class Filters:
     linked: Optional[bool] = None
     in_forecast: Optional[bool] = None
     protected: Optional[bool] = None
+    lead_family: list[str] = field(default_factory=list)
+    lead_type: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+    watchlist: Optional[bool] = None          # open manual signals kept out of the firm forecast
+    stale: Optional[bool] = None              # not touched for stale_days
+    stale_days: int = 45
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -187,11 +237,13 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "commit": [p.crm_commit_status or ""], "status": [p.status], "level": [d["level"]], "source": [p.source],
         "segment": [p.segment or ""], "vertical": [p.vertical or ""], "quarter": [p.close_quarter or ""],
         "service": d["services"] or [""],
+        "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
     }
 
 
-FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service")
-_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical"}
+FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
+              "lead_family", "lead_type", "evidence")
+_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
@@ -214,6 +266,10 @@ def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool
     if f.in_forecast is not None and p.in_forecast != f.in_forecast:
         return False
     if f.protected is not None and d["protected"] != f.protected:
+        return False
+    if f.watchlist is not None and is_watchlist(p) != f.watchlist:
+        return False
+    if f.stale is not None and is_stale(p, f.stale_days) != f.stale:
         return False
     if f.linked is not None:
         if hidden:

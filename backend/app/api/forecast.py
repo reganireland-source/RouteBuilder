@@ -44,7 +44,7 @@ from ..data_loader import (
     load_nodes, load_projects, load_target_sites, upsert_forecast_role, upsert_project,
     upsert_target_site,
 )
-from ..forecast import logic
+from ..forecast import lead_taxonomy as lead, logic
 from ..forecast.access import (
     FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request,
 )
@@ -134,6 +134,16 @@ class OpportunityCreate(BaseModel):
     opportunity_id: Optional[str] = None
     segment: Optional[str] = None
     vertical: Optional[str] = None
+    # Lead classification (spec §27). in_forecast None = the class's default (weak or rumour → watchlist).
+    lead_type: Optional[str] = None
+    evidence: Optional[str] = None
+    evidence_source: Optional[str] = None
+    heard_on: Optional[str] = None
+    date_basis: Optional[str] = None
+    decision_date: Optional[str] = None
+    need_by_date: Optional[str] = None
+    competitors: list[str] = []
+    in_forecast: Optional[bool] = None
 
     _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
 
@@ -155,8 +165,70 @@ class OpportunityUpdate(BaseModel):
     owner: Optional[str] = None
     segment: Optional[str] = None
     vertical: Optional[str] = None
+    lead_type: Optional[str] = None
+    evidence: Optional[str] = None
+    evidence_source: Optional[str] = None
+    heard_on: Optional[str] = None
+    date_basis: Optional[str] = None
+    decision_date: Optional[str] = None
+    need_by_date: Optional[str] = None
+    competitors: Optional[list[str]] = None
 
     _q = field_validator("close_quarter")(classmethod(lambda cls, v: _check_quarter(v)))
+
+
+_ISO_DATE = __import__("re").compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _clean_classification(fields: dict) -> dict:
+    """Validate and normalise the classification part of a create/update body.
+    Raises 422 for an unknown class, evidence, date basis or malformed date."""
+    out = dict(fields)
+    t = out.get("lead_type")
+    if t:
+        if lead.type_of(t) is None:
+            raise HTTPException(status_code=422, detail=f"Unknown lead type '{t}'.")
+        out["lead_family"] = lead.FAMILY_OF[t]
+    elif "lead_type" in out:
+        out["lead_family"] = None
+    if out.get("evidence") and out["evidence"] not in lead.EVIDENCE_CODES:
+        raise HTTPException(status_code=422, detail="Evidence must be one of: " + ", ".join(lead.EVIDENCE_CODES))
+    if out.get("date_basis") and out["date_basis"] not in lead.DATE_BASIS_CODES:
+        raise HTTPException(status_code=422, detail="Date basis must be one of: " + ", ".join(lead.DATE_BASIS_CODES))
+    for key in ("heard_on", "decision_date", "need_by_date"):
+        v = (out.get(key) or "").strip()
+        if v and not _ISO_DATE.match(v):
+            raise HTTPException(status_code=422, detail=f"{key.replace('_', ' ')} must be a date like 2027-03-14.")
+        if key in out:
+            out[key] = v or None
+    if out.get("decision_date"):
+        d = out["decision_date"]
+        out["close_quarter"] = f"{d[:4]}-Q{(int(d[5:7]) - 1) // 3 + 1}"       # the quarter follows the manual date
+    for key in ("evidence_source", "evidence", "date_basis", "lead_type"):
+        if key in out and isinstance(out[key], str):
+            out[key] = out[key].strip() or None
+    if "competitors" in out and out["competitors"] is not None:
+        out["competitors"] = [c.strip() for c in out["competitors"] if c and c.strip()]
+    return out
+
+
+def _missing_for_type(p: Project) -> list[str]:
+    """Fields the lead type needs that are still empty (demand records only)."""
+    t = lead.type_of(p.lead_type)
+    if t is None:
+        return []
+    have = {"customer": p.customer, "decision_date": p.decision_date, "evidence_source": p.evidence_source,
+            "competitors": p.competitors}
+    label = {"customer": "customer", "decision_date": "decision date", "evidence_source": "who told us (source)",
+             "competitors": "competitor(s)"}
+    return [label[k] for k in t.requires if k in have and not have[k]]
+
+
+def _check_required(p: Project) -> None:
+    missing = _missing_for_type(p)
+    if missing:
+        t = lead.type_of(p.lead_type)
+        raise HTTPException(status_code=422, detail=f"'{t.label}' needs: " + ", ".join(missing) + ".")
 
 
 # Fields the weekly CRM snapshot owns on a CRM opportunity: read-only in RouteBuilder
@@ -179,7 +251,8 @@ def _reject_crm_edits(p: Project, changes: dict) -> None:
 
 
 _AUDITED = ("probability_override", "probability_override_reason", "crm_probability", "nda",
-            "status", "in_forecast", "owner", "close_quarter", "segment", "vertical")
+            "status", "in_forecast", "owner", "close_quarter", "segment", "vertical", "lead_type", "evidence",
+            "date_basis", "decision_date", "need_by_date")
 
 
 @router.get("/opportunities")
@@ -208,16 +281,25 @@ def create_opportunity(body: OpportunityCreate, request: Request):
         raise HTTPException(status_code=403, detail="Only InfraDev NDA can create a deal under NDA.")
     projects = load_projects()
     now = _today()
+    cls = _clean_classification({k: getattr(body, k) for k in (
+        "lead_type", "evidence", "evidence_source", "heard_on", "date_basis", "decision_date", "need_by_date", "competitors")})
+    if cls.get("lead_type") and not cls.get("heard_on"):
+        cls["heard_on"] = now                                   # learned of it today unless told otherwise
+    close_quarter = cls.pop("close_quarter", None) or body.close_quarter
+    # The class decides where it starts: weak or rumour-grade entries go to the watchlist
+    # (kept visible, out of the firm forecast) unless the seller includes them on purpose.
+    in_forecast = body.in_forecast if body.in_forecast is not None else lead.default_in_forecast(cls.get("lead_type"), cls.get("evidence"))
     p = Project(
         id=uuid.uuid4().hex[:12], name=body.name, customer=body.customer,
-        close_quarter=body.close_quarter, crm_probability=body.crm_probability, notes=body.notes,
+        close_quarter=close_quarter, crm_probability=body.crm_probability, notes=body.notes,
         nda=body.nda, account_manager=body.account_manager,
         solution_architect=(body.solution_architect or "").strip().lower() or None,
-        opportunity_id=body.opportunity_id, owner=viewer.user, in_forecast=True,
+        opportunity_id=body.opportunity_id, owner=viewer.user, in_forecast=in_forecast,
         segment=(body.segment or "").strip() or None, vertical=(body.vertical or "").strip() or None,
         source="pre_opportunity", pre_opportunity_id=logic.next_pre_opportunity_id(projects),
-        visibility="confidential", created_at=now, updated_at=now,
+        visibility="confidential", created_at=now, updated_at=now, **cls,
     )
+    _check_required(p)
     upsert_project(p)
     _audit(viewer, "opportunity", p.id, [("created", None, p.pre_opportunity_id), ("nda", None, p.nda)])
     return _out(p, viewer)
@@ -243,13 +325,60 @@ def update_opportunity(project_id: str, body: OpportunityUpdate, request: Reques
     for key in ("owner", "solution_architect"):
         if changes.get(key):
             changes[key] = changes[key].strip().lower()
+    cls_keys = ("lead_type", "evidence", "evidence_source", "heard_on", "date_basis", "decision_date", "need_by_date", "competitors")
+    touched = {k: changes[k] for k in cls_keys if k in changes}
+    if touched:
+        cls = _clean_classification(touched)
+        if p.source == "crm":
+            cls.pop("close_quarter", None)                      # a CRM deal's close quarter is the CRM's
+        changes.update(cls)
     merged = p.model_copy(update=changes)
+    if touched and merged.source == "pre_opportunity":
+        _check_required(merged)
     if merged.probability_override is not None and not (merged.probability_override_reason or "").strip():
         raise HTTPException(status_code=422, detail="Give a reason for overriding the probability.")
     if merged.probability_override is None:
         merged = merged.model_copy(update={"probability_override_reason": None})
     saved = _save(merged)
     _audit(viewer, "opportunity", p.id, [(f, getattr(p, f), getattr(saved, f)) for f in _AUDITED])
+    return _out(saved, viewer)
+
+
+class CloseOutIn(BaseModel):
+    outcome: Literal["lost", "retired"]
+    reason: str
+    note: Optional[str] = None
+
+
+@router.post("/opportunities/{project_id}/close-out")
+def close_out(project_id: str, body: CloseOutIn, request: Request):
+    """End a manually-entered signal that will not become a won deal, and say why
+    (spec §27) — the reasons feed the per-class conversion analytics. A CRM
+    opportunity's outcome comes from the CRM, never from here."""
+    viewer = viewer_from_request(request)
+    p = _editable(project_id, viewer)
+    if p.source != "pre_opportunity":
+        raise HTTPException(status_code=422, detail="A CRM opportunity's outcome comes from the CRM.")
+    if p.status != "open":
+        raise HTTPException(status_code=422, detail="This entry is already closed out.")
+    if body.reason not in lead.RETIRE_CODES or body.reason == "absorbed_into_crm":
+        raise HTTPException(status_code=422, detail="Choose a reason: " + ", ".join(r["label"] for r in lead.RETIRE_REASONS if r["code"] != "absorbed_into_crm"))
+    label = next(r["label"] for r in lead.RETIRE_REASONS if r["code"] == body.reason)
+    line = f"Closed out ({body.outcome}): {label}" + (f" — {body.note.strip()}" if body.note and body.note.strip() else "")
+    saved = _save(p.model_copy(update={"status": body.outcome, "retired_reason": body.reason, "retired_on": _today(),
+                                       "notes": (p.notes + "\n" if p.notes else "") + line}))
+    _audit(viewer, "opportunity", p.id, [("status", "open", body.outcome), ("retired_reason", None, body.reason)])
+    return _out(saved, viewer)
+
+
+@router.post("/opportunities/{project_id}/reopen")
+def reopen(project_id: str, request: Request):
+    viewer = viewer_from_request(request)
+    p = _editable(project_id, viewer)
+    if p.source != "pre_opportunity" or p.status not in ("lost", "retired"):
+        raise HTTPException(status_code=422, detail="Only a closed-out manual entry can be reopened.")
+    saved = _save(p.model_copy(update={"status": "open", "retired_reason": None, "retired_on": None}))
+    _audit(viewer, "opportunity", p.id, [("status", p.status, "open")])
     return _out(saved, viewer)
 
 

@@ -82,6 +82,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const [likely, setLikely] = useState(String(Math.round(s.band_likely * 100)))
   const [horizon, setHorizon] = useState(String(s.horizon_quarters))
   const [currency, setCurrency] = useState(s.currency)
+  const [stale, setStale] = useState(String(s.stale_days ?? 45))
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
   const [won, setWon] = useState(s.won_stages.join(', '))
   const [lost, setLost] = useState(s.lost_stages.join(', '))
@@ -94,7 +95,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     try {
       const saved = await api.saveForecastSettings({
         ...s, band_firm: Number(firm) / 100, band_likely: Number(likely) / 100, horizon_quarters: Math.round(Number(horizon)) || 8,
-        currency: currency.trim().toUpperCase(), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
+        currency: currency.trim().toUpperCase(), stale_days: Math.max(7, Math.min(365, Math.round(Number(stale)) || 45)), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
       onSaved(saved); setMsg('Saved.')
@@ -109,9 +110,10 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <Labelled t={t} label="Firm at or above %"><input disabled={ro} value={firm} onChange={e => setFirm(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Likely at or above %"><input disabled={ro} value={likely} onChange={e => setLikely(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Quarters shown"><input disabled={ro} value={horizon} onChange={e => setHorizon(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Signal is stale after (days)"><input disabled={ro} value={stale} onChange={e => setStale(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Price currency"><input disabled={ro} value={currency} maxLength={3} onChange={e => setCurrency(e.target.value)} style={inputStyle(t)} /></Labelled>
         </div>
-        <div style={{ fontSize: 11.5, color: t.textMuted }}>Bands apply to P(opportunity) × P(solution); below "likely" is speculative.</div>
+        <div style={{ fontSize: 11.5, color: t.textMuted }}>Bands apply to P(opportunity) × P(solution); below "likely" is speculative. A manual signal nobody has touched for the stale period is flagged for a look (7–365 days).</div>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
           <input type="checkbox" disabled={ro} checked={routes} onChange={e => setRoutes(e.target.checked)} />
           Auto-enrichment also finds routes for high-confidence readings (so they count on segments and systems)
@@ -297,7 +299,7 @@ function SampleData({ t }: { t: T }) {
 
   const levels = st?.by_enrichment ?? {}
   return (
-    <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature. The CRM opportunities arrive through the real weekly import (read-only, replaced each week); the manual pre-opportunities, verification and notes are RouteBuilder enrichment (kept). Demo set: ~65 deals. At scale: 3,000 deals, 100 sellers, 50 architects, 11 verticals, 6 segments. Everything is tagged and removed in one click.">
+    <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature. The CRM opportunities arrive through the real weekly import (read-only, replaced each week); the manual pre-opportunities (classified by driver and evidence, some on the watchlist), their earlier history (converted, retired, lost), market intel, verification and notes are RouteBuilder enrichment (kept). Demo set: ~65 deals. At scale: 3,000 deals, 100 sellers, 50 architects, 11 verticals, 6 segments. Everything is tagged and removed in one click.">
       {st?.loaded && !running && (
         <div style={{ fontSize: 12, color: t.text }}>
           Loaded: {st.crm_deals} CRM deals · {st.pre_opportunities} pre-opportunities ·

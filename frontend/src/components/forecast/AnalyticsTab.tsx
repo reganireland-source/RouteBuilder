@@ -49,6 +49,8 @@ interface Filters {
   to: string
   bands: DemandBand[]
   includeWon: boolean
+  /** Manual signals kept off the firm forecast (the watchlist), shown as upside. */
+  includeWatchlist: boolean
   serviceType: '' | 'lit' | 'fibre' | 'spectrum'
   commercial: '' | 'lease' | 'iru'
   assumeSites: string[]
@@ -59,16 +61,22 @@ interface Filters {
 }
 
 const DEFAULTS: Filters = {
-  unit: 'separate', mode: 'cumulative', from: '', to: '', bands: ['firm', 'likely', 'speculative'], includeWon: false,
+  unit: 'separate', mode: 'cumulative', from: '', to: '', bands: ['firm', 'likely', 'speculative'], includeWon: false, includeWatchlist: false,
   serviceType: '', commercial: '', assumeSites: [], assumeCables: [], slice: EMPTY_FILTERS, sliceKey: '',
+}
+
+/** The bands to ask for: the ticked ones plus the optional won and watchlist views. */
+function bandList(f: Filters): string {
+  return [...f.bands, ...(f.includeWon ? ['won'] : []), ...(f.includeWatchlist ? ['watchlist'] : [])].join(',')
 }
 
 function query(f: Filters, extra: Record<string, string | number | undefined> = {}, whatIf = false): string {
   const p = new URLSearchParams()
   if (f.from) p.set('from', f.from)
   if (f.to) p.set('to', f.to)
-  p.set('bands', [...f.bands, ...(f.includeWon ? ['won'] : [])].join(','))
+  p.set('bands', bandList(f))
   if (f.includeWon) p.set('include_won', 'true')
+  if (f.includeWatchlist) p.set('include_watchlist', 'true')
   if (f.serviceType) p.set('service_type', f.serviceType)
   if (f.commercial) p.set('commercial', f.commercial)
   if (whatIf && f.assumeSites.length) p.set('assume_sites', f.assumeSites.join(','))
@@ -185,6 +193,10 @@ function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
         <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <input type="checkbox" checked={f.includeWon} onChange={e => set({ includeWon: e.target.checked })} /> Include won
         </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Weak, speculative and rumour-grade manual signals are kept out of the firm forecast. Tick to see them as upside.">
+          <input type="checkbox" checked={f.includeWatchlist} onChange={e => set({ includeWatchlist: e.target.checked })} />
+          <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: bandColor(t, 'watchlist'), display: 'inline-block' }} /> Include watchlist (upside)
+        </label>
       </span>
       {showWhatIf && (f.assumeSites.length > 0 || f.assumeCables.length > 0) && (
         <button type="button" onClick={() => set({ assumeSites: [], assumeCables: [] })} style={iconBtn(t, t.orange)}>Clear what-if</button>
@@ -199,10 +211,16 @@ function Message({ t, children, tone }: { t: T; children: React.ReactNode; tone?
 
 // ── Demand ───────────────────────────────────────────────────────────────────
 
-function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, includeWon: boolean, enabled: DemandBand[]): Series[] {
+function bandShown(b: DemandBand, includeWon: boolean, includeWatchlist: boolean, enabled: DemandBand[]): boolean {
+  if (b === 'won') return includeWon
+  if (b === 'watchlist') return includeWatchlist
+  return enabled.includes(b)
+}
+
+function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, includeWon: boolean, enabled: DemandBand[], includeWatchlist = false): Series[] {
   const src = g.series[mode][metric]
-  return (['firm', 'likely', 'speculative', 'won'] as DemandBand[])
-    .filter(b => (b === 'won' ? includeWon : enabled.includes(b)))
+  return (['firm', 'likely', 'speculative', 'won', 'watchlist'] as DemandBand[])
+    .filter(b => bandShown(b, includeWon, includeWatchlist, enabled))
     .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: src[b] }))
 }
 
@@ -212,7 +230,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
-  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
+  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
   const groups = data?.groups ?? []
@@ -296,7 +314,7 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
       {charts.length === 0 && <Message t={t}>No demand of this kind.</Message>}
       {charts.map(c => (
         <StackedBars key={c.metric} title={c.title} unitLabel={f.mode === 'cumulative' ? 'cumulative' : 'new each quarter'} quarters={view.quarters}
-          series={bandSeries(t, g, c.metric, f.mode, f.includeWon, f.bands)} format={fmtKind(c.kind)}
+          series={bandSeries(t, g, c.metric, f.mode, f.includeWon, f.bands, f.includeWatchlist)} format={fmtKind(c.kind)}
           line={f.mode === 'cumulative' ? freeLine(g, c.metric, c.kind) : null} selected={qIndex} onSelect={onQ} />
       ))}
     </div>
@@ -307,7 +325,7 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
   t: T; f: Filters; groupBy: DemandGrouping; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
 }) {
   const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
-  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.serviceType, f.commercial, groupBy, f.unit, f.sliceKey])
+  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, groupBy, f.unit, f.sliceKey])
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -349,8 +367,8 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
 
 // ── Unmet demand ─────────────────────────────────────────────────────────────
 
-function reasonSeriesOf(t: T, data: UnmetView, mode: Mode, metric: DemandMetric, includeWon: boolean): Series[] {
-  const bands = data.bands.filter(b => b !== 'won' || includeWon)
+function reasonSeriesOf(t: T, data: UnmetView, mode: Mode, metric: DemandMetric, includeWon: boolean, includeWatchlist = false): Series[] {
+  const bands = data.bands.filter(b => (b !== 'won' || includeWon) && (b !== 'watchlist' || includeWatchlist))
   const at = (r: string, i: number) => bands.reduce((sum, b) => sum + (data.by_reason[r].series[mode][metric][b]?.[i] ?? 0), 0)
   return REASON_ORDER.filter(r => data.by_reason[r]).map(r => ({
     key: r, label: REASON_LABEL[r], color: reasonColor(t, r), values: data.quarters.map((_, i) => at(r, i)),
@@ -367,14 +385,14 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
 }) {
   const [showAll, setShowAll] = useState(false)
   const { data, error, loading } = useFetch<UnmetView>(() => api.getUnmet(query(f, {}, true)),
-    [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join(), f.sliceKey])
+    [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join(), f.sliceKey])
   const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
   const kind: 'gbps' | 'fp' = f.unit === 'fp' ? 'fp' : 'gbps'
   const fmtAmt = (v: Partial<Record<DemandMetric, number>>) => fmtTotal(v, f.unit === 'separate' ? 'separate' : f.unit)
   const siteName = Object.fromEntries(sites.map(s => [s.id, s.name]))
   const sysName = Object.fromEntries(systems.map(s => [s.id, s.name]))
 
-  const reasonSeries = useMemo(() => (data ? reasonSeriesOf(t, data, f.mode, metric, f.includeWon) : []), [data, t, f.mode, metric, f.includeWon])
+  const reasonSeries = useMemo(() => (data ? reasonSeriesOf(t, data, f.mode, metric, f.includeWon, f.includeWatchlist) : []), [data, t, f.mode, metric, f.includeWon, f.includeWatchlist])
 
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
   if (!data) return <Message t={t}>{loading ? 'Loading…' : 'No data.'}</Message>
@@ -475,7 +493,7 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
     api.getDemand(query(f, { group_by: 'segment', limit: 2000 })),
     api.getDemand(query(f, { group_by: 'site', limit: 500 })),
   ]), [f])
-  const { data, error } = useFetch(base, [f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
+  const { data, error } = useFetch(base, [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
   if (!data) return <Message t={t}>Loading…</Message>
   if (data[0].groups.length === 0) return <Message t={t}>No routed demand to draw yet.</Message>
@@ -490,11 +508,11 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
   const [unit, setUnit] = useState<'gbps' | 'fp' | 'lit' | 'fibre'>('gbps')
   const [basis, setBasis] = useState<'monthly' | 'one_off'>('monthly')
   const [quarter, setQuarter] = useState('')
-  const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
+  const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const options = routes.data?.groups ?? []
   const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options, unit)
   const curve = useFetch<PriceCurve>(chosen ? () => api.getPriceCurve(query(f, { group_by: groupBy, key: chosen, unit, basis, quarter })) : null,
-    [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.serviceType, f.commercial, f.sliceKey])
+    [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const unitIsFp = unit === 'fp' || unit === 'fibre'
   const fmtQty = (v: number) => (unitIsFp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
   const per = unit === 'lit' || unit === 'gbps' ? 'per Gbps' : 'per fibre pair'
@@ -535,7 +553,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
           {points.length === 0
             ? <Message t={t}>No deal on this route has a {basis === 'monthly' ? 'monthly' : 'one-off'} price in this unit. Add a customer target price on the solutions.</Message>
             : <PriceStaircase points={points} supply={curve.data.supply} formatQty={fmtQty} formatPrice={fmtP} />}
-          <Legend t={t} items={(['firm', 'likely', 'speculative', 'won'] as DemandBand[]).filter(b => points.some(p => p.bandLabel === BAND_LABEL[b])).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b) }))} />
+          <Legend t={t} items={(['firm', 'likely', 'speculative', 'won', 'watchlist'] as DemandBand[]).filter(b => points.some(p => p.bandLabel === BAND_LABEL[b])).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b) }))} />
           <PriceNotes t={t} unpriced={curve.data.unpriced.count} ndaHidden={curve.data.nda_hidden} />
           {points.length > 0 && <PriceTable t={t} points={points} per={per} fmtP={fmtP} fmtQty={fmtQty} />}
         </div>

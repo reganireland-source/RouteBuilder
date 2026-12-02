@@ -19,6 +19,7 @@ from fastapi import APIRouter, Query, Request
 from ..data_loader import load_projects
 from ..forecast import search
 from ..forecast.access import viewer_from_request
+from .forecast_crm import get_settings
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
@@ -35,20 +36,24 @@ def search_deals(
     prob_min: Optional[float] = Query(None, ge=0, le=100), prob_max: Optional[float] = Query(None, ge=0, le=100),
     nda: Optional[bool] = None, linked: Optional[bool] = None, in_forecast: Optional[bool] = None,
     protected: Optional[bool] = None,
+    lead_family: list[str] = Query([]), lead_type: list[str] = Query([]), evidence: list[str] = Query([]),
+    watchlist: Optional[bool] = None, stale: Optional[bool] = None,
     sort: str = "updated", dir: Literal["asc", "desc"] = "desc",
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), facets: bool = True,
 ):
     viewer = viewer_from_request(request)
+    stale_days = get_settings().stale_days
     f = search.Filters(q=q, scope=scope, owner=owner, architect=architect, stage=stage, commit=commit, status=status,
                        level=level, source=source, segment=segment, vertical=vertical, quarter=close, service=service,
                        prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
-                       protected=protected)
+                       protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
+                       watchlist=watchlist, stale=stale, stale_days=stale_days)
     res = search.run(load_projects(), viewer, f, facets=facets)
     ordered = search.sort_matched(res["matched"], sort, dir == "desc")
     page = ordered[offset:offset + limit]
     out = {
         "total": len(ordered), "offset": offset, "limit": limit,
-        "items": [search.build_row(p, viewer) for p, _, _ in page],
+        "items": [search.build_row(p, viewer, stale_days) for p, _, _ in page],
         "totals": search.totals(ordered),
     }
     if facets:

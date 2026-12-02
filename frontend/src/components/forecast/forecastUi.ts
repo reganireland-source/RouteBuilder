@@ -230,11 +230,12 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '',
 }
 
-const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service'] as const
+const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence'] as const
 
-const TRI = [['nda', 'nda'], ['linked', 'linked'], ['inForecast', 'in_forecast'], ['protectedOnly', 'protected']] as const
+const TRI = [['nda', 'nda'], ['linked', 'linked'], ['inForecast', 'in_forecast'], ['protectedOnly', 'protected'], ['watchlist', 'watchlist'], ['stale', 'stale']] as const
 
 function appendTriState(p: URLSearchParams, f: DealFilters): void {
   for (const [key, param] of TRI) {
@@ -249,6 +250,8 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
   if (f.scope === 'mine') p.set('scope', 'mine')
   for (const k of MULTI) for (const v of f[k]) p.append(k, v)
   for (const v of f.quarter) p.append('close', v)
+  for (const v of f.leadFamily) p.append('lead_family', v)
+  for (const v of f.leadType) p.append('lead_type', v)
   if (f.probMin.trim() !== '') p.set('prob_min', f.probMin.trim())
   if (f.probMax.trim() !== '') p.set('prob_max', f.probMax.trim())
   appendTriState(p, f)
@@ -258,8 +261,8 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
 
 /** How many filters (not counting the search box) are active. */
 export function activeFilterCount(f: DealFilters): number {
-  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length
-  return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length
+  return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly, f.watchlist, f.stale].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
 }
 
 export function filtersActive(f: DealFilters): boolean {

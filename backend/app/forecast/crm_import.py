@@ -385,7 +385,14 @@ def merge_pre_into(pre: Project, crm: Project, today: str) -> tuple[Project, Pro
         upd["solution_architect"] = pre.solution_architect
     if pre.nda:
         upd["nda"] = True
+    # The class the signal was raised under follows it into the CRM, so conversion can be
+    # measured per class (spec §27); the CRM deal keeps any class it already has.
+    for key in ("lead_family", "lead_type", "evidence", "evidence_source", "heard_on", "date_basis", "need_by_date",
+                "source_intel_id", "competitors"):
+        if not getattr(crm, key) and getattr(pre, key):
+            upd[key] = getattr(pre, key)
     merged_crm = crm.model_copy(update=upd)
     merged_pre = pre.model_copy(update=dict(status="merged", merged_into=crm.id, in_forecast=False,
-                                            opportunity_id=crm.opportunity_id, updated_at=today))
+                                            opportunity_id=crm.opportunity_id, updated_at=today,
+                                            retired_reason="absorbed_into_crm", retired_on=today))
     return merged_crm, merged_pre

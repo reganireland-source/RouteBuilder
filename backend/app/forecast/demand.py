@@ -37,7 +37,7 @@ from typing import Iterable, Optional
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
 
-BANDS = ("firm", "likely", "speculative", "won")
+BANDS = ("firm", "likely", "speculative", "won", "watchlist")
 METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
 GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer", "customer_segment",
              "vertical", "owner", "architect")
@@ -143,6 +143,15 @@ class Service:
     provisional: bool = False     # auto-enriched (high confidence), not yet verified
 
 
+def _quarter_of(iso: Optional[str]) -> Optional[str]:
+    if not iso or len(iso) < 7:
+        return None
+    try:
+        return f"{iso[:4]}-Q{(int(iso[5:7]) - 1) // 3 + 1}"
+    except ValueError:
+        return None
+
+
 def band_of(p: float, settings: ForecastSettings) -> str:
     if p >= settings.band_firm:
         return "firm"
@@ -171,7 +180,7 @@ def _quantity_text(sol) -> str:
 
 def services(projects: Iterable[Project], net: Network, settings: ForecastSettings, *,
              include_won: bool = False, assume_sites: Iterable[str] = (), assume_cables: Iterable[str] = (),
-             today: Optional[date] = None) -> list[Service]:
+             today: Optional[date] = None, include_watchlist: bool = False) -> list[Service]:
     """Counted demand only: solutions that are verified or auto-enriched
     with high confidence (spec §4a, BR-18). See coverage() for the rest."""
     assume_sites, assume_cables = set(assume_sites), set(assume_cables)
@@ -179,7 +188,8 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
     out: list[Service] = []
     for raw in projects:
         p = logic.normalise(raw)
-        if not p.in_forecast or p.status not in ("open", "won") or (p.status == "won" and not include_won):
+        watch = (not p.in_forecast and include_watchlist and p.status == "open" and p.source == "pre_opportunity")
+        if (not p.in_forecast and not watch) or p.status not in ("open", "won") or (p.status == "won" and not include_won):
             continue
         summ = logic.summary(p)
         p_opp = logic.opportunity_probability(p)
@@ -188,7 +198,9 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                 continue
             s_sum = summ["solutions"][sol.solution_id]
             band = "won" if p.status == "won" else band_of(p_opp * sol.probability, settings)
-            quarter = sol.rfs_quarter or p.close_quarter or now_q
+            if watch:
+                band = "watchlist"        # upside: shown only when asked for, never in the firm bands
+            quarter = sol.rfs_quarter or _quarter_of(p.need_by_date) or p.close_quarter or now_q
             a, z = resolve_end(sol.a_end, net), resolve_end(sol.z_end, net)
             no_presence = any(e is not None and e.target_site and e.target_site not in assume_sites for e in (a, z))
             options = logic.options_of(p, sol.solution_id)
@@ -339,7 +351,7 @@ def segment_extras(groups: dict[str, dict], net: Network) -> None:
         g["free_gbps"] = cap.available_capacity_t * 1000 if cap else None
         g["reserved_gbps"] = cap.reserved_capacity_t * 1000 if cap else None
         g["total_gbps"] = cap.total_capacity_t * 1000 if cap else None
-        totals = [sum(g["cumulative"]["eq_gbps"][b][i] for b in BANDS if b != "won")
+        totals = [sum(g["cumulative"]["eq_gbps"][b][i] for b in BANDS if b not in ("won", "watchlist"))
                   for i in range(len(g["cumulative"]["eq_gbps"]["firm"]))]
         if cap is None or own == "target":
             g["excess_gbps"] = [0.0] * len(totals)

@@ -38,10 +38,11 @@ from ..data_loader import (
     upsert_target_site,
 )
 from ..models import (
-    AliasRule, CableSegment, CableSystem, CrmImportBatch, ForecastEndpoint, ForecastSolution, LinkedGroup,
+    MarketIntel, AliasRule, CableSegment, CableSystem, CrmImportBatch, ForecastEndpoint, ForecastSolution, LinkedGroup,
     LinkedMember, Ownership, Project, ProjectCircuit, TargetSite,
 )
 from . import auto_enrich, logic
+from . import lead_taxonomy as lead
 from .logic import haversine_km
 from .access import Viewer
 
@@ -696,6 +697,41 @@ def _manual_specs(today: date, sites: dict[str, TargetSite]) -> list[dict]:
     ]
 
 
+# Relative frequency of each lead type among manual entries, and how they usually end:
+# (weight, chance it reaches the CRM, chance a CRM deal from it is won, chance a non-converter is retired not lost).
+TYPE_PROFILE = {
+    "rfp_prealert": (6, 0.45, 0.35, 0.7), "rfp_in_prep": (5, 0.70, 0.45, 0.6), "budgetary_quote": (5, 0.35, 0.30, 0.7),
+    "stated_requirement": (8, 0.40, 0.40, 0.7), "capacity_plan": (4, 0.55, 0.55, 0.6), "workshop_trial": (3, 0.50, 0.45, 0.6),
+    "contract_expiry": (6, 0.70, 0.65, 0.5), "growth": (8, 0.65, 0.75, 0.5), "migration": (4, 0.50, 0.55, 0.6),
+    "winback": (2, 0.25, 0.35, 0.7), "cross_sell": (4, 0.40, 0.50, 0.7), "own_capacity": (2, 0.60, 0.70, 0.5),
+    "dc_region_launch": (4, 0.30, 0.35, 0.7), "new_site": (3, 0.30, 0.40, 0.7), "outage_diversity": (1, 0.50, 0.50, 0.6),
+    "dc_opening": (2, 0.20, 0.30, 0.7), "gov_programme": (1, 0.15, 0.25, 0.8), "comp_contract_expiry": (2, 0.25, 0.30, 0.7),
+    "comp_capacity": (1, 0.30, 0.40, 0.7), "partner_referral": (4, 0.30, 0.35, 0.7), "carrier_swap": (2, 0.40, 0.50, 0.6),
+    "public_tender": (2, 0.15, 0.20, 0.8), "rumour": (3, 0.05, 0.20, 0.9), "conference_chatter": (2, 0.08, 0.25, 0.9),
+    "press_hiring": (2, 0.10, 0.25, 0.9), "whitespace": (3, 0.06, 0.30, 0.9),
+}
+EVIDENCE_BY_FAMILY = {
+    "customer_procurement": ["confirmed_written", "confirmed_verbal", "confirmed_verbal"],
+    "account_lifecycle": ["confirmed_verbal", "inference", "confirmed_written"],
+    "customer_project": ["third_party", "confirmed_verbal", "inference"],
+    "market_ecosystem": ["third_party", "inference"], "competitor": ["third_party", "inference", "confirmed_verbal"],
+    "channel_referral": ["third_party", "confirmed_verbal"], "weak_speculative": ["rumour", "rumour", "inference"],
+}
+SOURCES = ["Customer CTO", "Procurement lead", "Account manager", "Partner referral", "Industry briefing", "Customer capacity pack",
+           "Conference conversation", "Press release", "Existing contract record", "Technical workshop"]
+
+
+def _pick_type(rng: random.Random) -> str:
+    codes = list(TYPE_PROFILE)
+    return rng.choices(codes, weights=[TYPE_PROFILE[c][0] for c in codes])[0]
+
+
+def _class_for(rng: random.Random, ltype: str) -> tuple:
+    fam = lead.FAMILY_OF[ltype]
+    return (ltype, rng.choice(EVIDENCE_BY_FAMILY[fam]), rng.choice(SOURCES), rng.randint(5, 120),
+            rng.choices(lead.DATE_BASIS_CODES, weights=[3, 4, 4, 2])[0])
+
+
 def _scale_manual_specs(today: date, count: int) -> list[dict]:
     """Pre-opportunities sellers shaped before (or without) a CRM record."""
     rng = random.Random(4242)
@@ -721,11 +757,52 @@ def _scale_manual_specs(today: date, count: int) -> list[dict]:
                 sols.append(_sol(f"{a}-{z} {bw}G{' protected' if prot else ''}", _city(a, ac), _city(z, zc), bw=bw, qty=qty, prot=prot,
                                  rfs=q(rng.randint(1, 7)), prob=rng.choice([1.0, 1.0, 0.7, 0.5]), price=price, options=rng.choice([1, 1, 2]),
                                  architect=acc["sa"]))
-        out.append(dict(key=f"sc{i}", name=f"{acc['name']} - {sols[0]['name']}{' and more' if len(sols) > 1 else ''} (pre-opportunity)",
+        ltype = _pick_type(rng)
+        out.append(dict(key=f"sc{i}", cls=_class_for(rng, ltype), name=f"{acc['name']} - {sols[0]['name']}{' and more' if len(sols) > 1 else ''} (pre-opportunity)",
                         customer=acc["name"], owner=acc["owner"], sa=acc["sa"], close=q(rng.randint(0, 6)), prob=rng.choice([0.2, 0.3, 0.5, 0.6]),
                         notes=rng.choice(["Seller intel: customer has budget this year.", "From an account-plan workshop.", "Competitor is bidding too.", "Verbal interest, nothing in the CRM yet."]),
                         sols=sols, segment=acc["segment"], vertical=acc["vertical"]))
     return out
+
+
+# Classification of the hand-written manual entries (spec §27): type, evidence, who told us, days ago heard, date basis.
+HAND_CLASS = {
+    "sdwan": ("stated_requirement", "confirmed_verbal", "Engineering lead, Quantix", 40, "customer_quarter"),
+    "merge-suggest": ("rfp_in_prep", "confirmed_written", "RFP document received", 25, "hard"),
+    "helix": ("capacity_plan", "confirmed_written", "Customer forecast pack", 70, "customer_quarter"),
+    "df-jakarta": ("capacity_plan", "confirmed_verbal", "Cirrus regional planning lead", 33, "customer_quarter"),
+    "spec-tokyo-la": ("stated_requirement", "confirmed_verbal", "Stratus network architect", 18, "estimate"),
+    "saigon": ("dc_region_launch", "third_party", "Local partner in Vietnam", 55, "estimate"),
+    "batam": ("dc_opening", "inference", "Account team site visit notes", 12, "placeholder"),
+    "java-aus": ("outage_diversity", "third_party", "Industry briefing", 47, "estimate"),
+    "energy": ("whitespace", "inference", "Account plan white-space review", 90, "placeholder"),
+    "orion-rfp": ("rfp_prealert", "confirmed_verbal", "Orion procurement lead", 21, "customer_quarter"),
+    "merge-explicit": ("budgetary_quote", "confirmed_written", "Email from Oriental Link", 15, "hard"),
+    "won-manual": ("contract_expiry", "confirmed_written", "Existing contract record", 200, "hard"),
+    "hanoi": ("press_hiring", "inference", "Job adverts for a new plant manager", 28, "placeholder"),
+}
+
+
+def _decision_date(close: str) -> str:
+    """A date inside a quarter label like '2027-Q2' (the middle month, the 15th)."""
+    y, n = close.split("-Q")
+    return date(int(y), (int(n) - 1) * 3 + 2, 15).isoformat()
+
+
+def _class_kwargs(sp: dict, today: date) -> dict:
+    """Project fields for a spec's classification, or {} when it has none."""
+    c = sp.get("cls") or HAND_CLASS.get(sp.get("key", ""))
+    if not c:
+        return {}
+    ltype, evidence, source, days_ago, basis = c
+    t = lead.type_of(ltype)
+    competitors = sp.get("competitors") or (["Rival Net"] if t and "competitors" in t.requires else [])
+    return {
+        "lead_type": ltype, "lead_family": lead.FAMILY_OF[ltype], "evidence": evidence, "evidence_source": source,
+        "heard_on": (today - timedelta(days=days_ago)).isoformat(), "date_basis": basis,
+        "decision_date": _decision_date(sp["close"]), "need_by_date": _decision_date(sp["close"]),
+        "competitors": competitors, "in_forecast": lead.default_in_forecast(ltype, evidence),
+    }
 
 
 def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_so_far: list[Project], note: list[str]) -> list[Project]:
@@ -760,16 +837,121 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
                     protect_route_snapshot=opt["protect_route_snapshot"] if s["prot"] else None,
                     share=share, share_overridden=share is not None))
         override = sp.get("override")
+        cls = _class_kwargs(sp, date.today())
         p = Project(
             id=pid, name=sp["name"], customer=sp["customer"], owner=sp["owner"], solution_architect=sp["sa"],
             segment=sp.get("segment") or classify(sp["customer"])[0], vertical=sp.get("vertical") or classify(sp["customer"])[1],
             close_quarter=sp["close"], crm_probability=sp["prob"], notes=sp["notes"], nda=sp.get("nda", False),
             probability_override=override[0] if override else None,
             probability_override_reason=override[1] if override else None,
-            status=sp.get("status", "open"), in_forecast=True, source="pre_opportunity", visibility="confidential",
+            status=sp.get("status", "open"), source="pre_opportunity", visibility="confidential",
             pre_opportunity_id=logic.next_pre_opportunity_id([*projects_so_far, *out]),
-            solutions=sols, circuits=circuits, created_at=today, updated_at=today)
+            solutions=sols, circuits=circuits, created_at=today, updated_at=today, **{"in_forecast": True, **cls})
         out.append(p)
+    return out
+
+
+# ── History: how earlier signals ended (feeds the conversion analytics) ──────
+
+RETIRE_WEIGHTS = {"went_to_competitor": 4, "cancelled": 3, "timing_slipped": 3, "no_longer_relevant": 2, "duplicate": 1}
+
+
+def _history(today: date, count: int) -> list[Project]:
+    """Earlier manual signals with an outcome: retired or lost (with a reason),
+    or merged into a CRM opportunity that was then won, lost or is in progress.
+    CRM stubs for the converted ones carry ids that clear() recognises."""
+    rng = random.Random(9090)
+    r = _roster()
+    out: list[Project] = []
+    n_crm = 0
+    for i in range(count):
+        ltype = _pick_type(rng)
+        _w, p_conv, p_win, p_retire = TYPE_PROFILE[ltype]
+        acc = rng.choices(r["accounts"], weights=r["weights"])[0]
+        ltype_t = lead.type_of(ltype)
+        evidence = rng.choice(EVIDENCE_BY_FAMILY[lead.FAMILY_OF[ltype]])
+        heard = today - timedelta(days=rng.randint(60, 520))
+        base = dict(
+            id=f"{PREFIX}hist-{i:04d}", name=f"{acc['name']} - earlier signal ({ltype_t.label})", customer=acc["name"],
+            owner=acc["owner"], solution_architect=acc["sa"], segment=acc["segment"], vertical=acc["vertical"],
+            source="pre_opportunity", pre_opportunity_id=f"PRE-{heard.year}-H{i:04d}", in_forecast=False,
+            lead_type=ltype, lead_family=lead.FAMILY_OF[ltype], evidence=evidence, evidence_source=rng.choice(SOURCES),
+            heard_on=heard.isoformat(), date_basis="estimate", competitors=["Rival Net"] if "competitors" in ltype_t.requires else [],
+            created_at=heard.isoformat(), crm_probability=rng.choice([0.2, 0.3, 0.5]),
+        )
+        roll = rng.random()
+        if roll < p_conv:                               # reached the CRM
+            n_crm += 1
+            closed = heard + timedelta(days=rng.randint(20, 160))
+            state = rng.random()
+            status = "won" if state < p_win else "lost"   # decided: an open stub would show up as "absent" in the week-2 import
+            crm_id = f"{PREFIX}hist-crm-{n_crm:04d}"
+            out.append(Project(id=crm_id, name=f"{acc['name']} - history ({status})", customer=acc["name"], owner=acc["owner"],
+                               solution_architect=acc["sa"], segment=acc["segment"], vertical=acc["vertical"], source="crm",
+                               opportunity_id=f"0068s{9000000 + n_crm:07d}SIM", status=status, in_forecast=False, close_quarter=None,
+                               lead_type=ltype, lead_family=lead.FAMILY_OF[ltype], evidence=evidence, heard_on=heard.isoformat(),
+                               created_at=closed.isoformat(), updated_at=closed.isoformat(), pre_opportunity_id=base["pre_opportunity_id"]))
+            out.append(Project(**base, status="merged", merged_into=crm_id, retired_reason="absorbed_into_crm",
+                               retired_on=closed.isoformat(), updated_at=closed.isoformat()))
+        else:
+            when = heard + timedelta(days=rng.randint(30, 300))
+            reason = rng.choices(list(RETIRE_WEIGHTS), weights=list(RETIRE_WEIGHTS.values()))[0]
+            retired = rng.random() < p_retire
+            out.append(Project(**base, status="retired" if retired else "lost", retired_reason=reason,
+                               retired_on=when.isoformat(), updated_at=when.isoformat(),
+                               notes=f"Closed out ({'retired' if retired else 'lost'}): {reason.replace('_', ' ')}"))
+    return out
+
+
+# ── Market intel ─────────────────────────────────────────────────────────────
+
+COMPETITORS = ["Rival Net", "Southern Pacific Carrier", "Orient Backbone", "Pacific Wholesale", "Meridian Fibre", "Atlas Transit"]
+INTEL_TEMPLATES = [  # (type, title, impact, kind of places, summary)
+    ("comp_pricing", "{c} cuts {a}-{z} 100G pricing", "price_pressure", "pair", "Wholesale price reported roughly 15% lower for 3-year terms."),
+    ("comp_win_loss", "{c} wins {cust}", "threat", "customer", "Customer moved its APAC network to {c}; our circuits are up for review."),
+    ("comp_exit", "{c} exits the {a} market", "opportunity", "city", "Selling its terrestrial assets; customers will need a new supplier."),
+    ("comp_capacity", "{c} short of capacity {a}-{z}", "opportunity", "pair", "Customers were told lead times of 9+ months."),
+    ("comp_contract_expiry", "{c} contract at {cust} expires", "opportunity", "customer", "Incumbent term ends next year; renewal not yet tendered."),
+    ("new_cable", "New cable system {a}-{z} announced", "threat", "pair", "Consortium formed; RFS expected in two years. Capacity to buy, or price pressure to meet."),
+    ("dc_opening", "New data-centre campus opens in {a}", "more_demand", "city", "First phase of a hyperscale campus; operators are asking about backhaul."),
+    ("regulatory", "{cc} data-localisation rule takes effect", "more_demand", "country", "Local hosting required for regulated sectors; demand to move workloads in-country."),
+    ("gov_programme", "{cc} national connectivity programme funded", "more_demand", "country", "Tender window expected this year."),
+    ("rumour", "Talk of a new region launch in {a}", "neutral", "city", "Heard at a conference; no confirmation."),
+    ("conference_chatter", "{cust} said to be reviewing its carriers", "neutral", "customer", "Second-hand from a conference conversation."),
+]
+
+
+def _intel_records(today: date, count: int, sites: dict[str, TargetSite]) -> list[MarketIntel]:
+    rng = random.Random(1212)
+    r = _roster()
+    out: list[MarketIntel] = []
+    corridor = [c[:4] for c in SCALE_CORRIDORS]
+    for i in range(count):
+        ltype, title, impact, where, summary = INTEL_TEMPLATES[i % len(INTEL_TEMPLATES)]
+        a, ac, z, zc = rng.choice(corridor)
+        cust = rng.choice(r["accounts"])["name"]
+        comp = rng.choice(COMPETITORS)
+        places: list[ForecastEndpoint] = []
+        if where == "pair":
+            places = [ForecastEndpoint(level="city", city=a, country=ac), ForecastEndpoint(level="city", city=z, country=zc)]
+        elif where in ("city", "country"):
+            places = [ForecastEndpoint(level="city", city=a, country=ac)]
+        if ltype == "dc_opening" and i % 3 == 0 and sites:
+            site = rng.choice(list(sites.values()))
+            places = [ForecastEndpoint(level="target_site", target_site_id=site.id)]
+        t = lead.type_of(ltype)
+        evidence = rng.choice(EVIDENCE_BY_FAMILY[lead.FAMILY_OF[ltype]])
+        heard = today - timedelta(days=rng.randint(2, 200))
+        fmt = dict(c=comp, a=a, z=z, cust=cust, cc=ac)
+        status = rng.choices(["open", "actioned", "expired"], weights=[7, 2, 2])[0]
+        out.append(MarketIntel(
+            id=f"{PREFIX}int-{i + 1:04d}", title=title.format(**fmt), family=lead.FAMILY_OF[ltype], type=ltype,
+            summary=summary.format(**fmt), evidence=evidence, evidence_source=rng.choice(SOURCES), heard_on=heard.isoformat(),
+            effective_date=(today + timedelta(days=rng.randint(30, 700))).isoformat() if ltype in ("new_cable", "regulatory", "comp_contract_expiry", "dc_opening") else None,
+            date_basis=rng.choice(["hard", "estimate", "customer_quarter"]) if ltype in ("new_cable", "regulatory") else None,
+            impact=impact, competitors=[comp] if "competitors" in t.requires else [], customers=[cust] if where == "customer" else [],
+            places=places, system_ids=[], status=status, created_by=rng.choice(r["sellers"]),
+            created_at=heard.isoformat() + "T00:00:00Z", updated_at=heard.isoformat() + "T00:00:00Z"))
     return out
 
 
@@ -801,6 +983,12 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     specs = _manual_specs(today, sites) + (_scale_manual_specs(today, SCALE_PRE_OPPS) if scale else [])
     projects = _build_manual(specs, finder, load_projects(), notes)
     upsert_projects(projects)
+
+    say("Adding earlier signals (how past leads ended) and market intel", finder)
+    upsert_projects(_history(today, 420 if scale else 40))
+    site_lookup = {st.id: st for st in load_target_sites()}
+    for rec in _intel_records(today, 70 if scale else 14, site_lookup):
+        upsert_forecast_doc("forecast_intel", rec)
 
     say("Verifying some deals, linking the RFP, setting win prices", finder)
     _verify_some(scale)
@@ -872,7 +1060,7 @@ def _counts() -> dict:
     ps = _sim_projects()
     levels: dict[str, int] = {}
     for p in ps:
-        if p.status == "open":
+        if p.status == "open" and p.in_forecast:
             lvl = logic.enrichment_status(p)
             levels[lvl] = levels.get(lvl, 0) + 1
     return {"crm_deals": sum(1 for p in ps if p.source == "crm"), "pre_opportunities": sum(1 for p in ps if p.source == "pre_opportunity"),
@@ -880,7 +1068,7 @@ def _counts() -> dict:
 
 
 def clear() -> dict:
-    removed = {"projects": 0, "target_sites": 0, "segments": 0, "systems": 0, "alias_rules": 0, "groups": 0, "imports": 0}
+    removed = {"projects": 0, "target_sites": 0, "segments": 0, "systems": 0, "alias_rules": 0, "groups": 0, "imports": 0, "intel": 0}
     # Sample ids, plus CRM deals a later sample snapshot (week 2) created.
     ids = [p.id for p in load_projects()
            if p.id.startswith(PREFIX) or ((p.opportunity_id or "").startswith("0068s") and (p.opportunity_id or "").endswith("SIM"))]
@@ -901,7 +1089,7 @@ def clear() -> dict:
         elif sy.design_capacity_per_fp_t == DESIGN_FP_T.get(sy.id, DESIGN_FP_DEFAULT_T):
             upsert_system(sy.model_copy(update={"design_capacity_per_fp_t": None}))
     for table, model, key in (("forecast_alias_rules", AliasRule, "alias_rules"), ("forecast_linked_groups", LinkedGroup, "groups"),
-                              ("forecast_imports", CrmImportBatch, "imports")):
+                              ("forecast_imports", CrmImportBatch, "imports"), ("forecast_intel", MarketIntel, "intel")):
         for doc in load_forecast_docs(table, model):
             if doc.id.startswith(PREFIX):
                 delete_forecast_doc(table, doc.id)

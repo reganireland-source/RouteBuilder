@@ -14,7 +14,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.6 |
+| Version | 0.7 |
 | Status | **Phases 1–4 built** in the POC, now scaled to ~3,000 opportunities (§24); money and direct Salesforce integration remain |
 | Last updated | 2026-12-02 |
 | Owner | RouteBuilder product owner |
@@ -30,6 +30,7 @@
 | 4 — Linked deals | Linked Groups with channel shares, what-if (pop out / lease a cable) views | **Built** (v0.3) — see §20 |
 | Units | Lit capacity, dark fibre and spectrum as demand; design capacity per fibre pair | **Built** (v0.3) — see §21 |
 | Sample data | Simulated customers and deals, loadable and removable in one click | **Built** (v0.3) — see §22 |
+| Lead classification | Driver, evidence, dates, watchlist, lifecycle, market intel, conversion analytics for manual entries | **Built** (v0.7) — see §27 |
 | Later | Revenue and business cases (price × demand, beyond the price curve), direct Salesforce integration | Not planned yet |
 
 Each section below is tagged **[Designed]**, **[Built]** or **[Changed in build]**. A
@@ -41,6 +42,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 0.7 | 2026-12-02 | Lead classification for manual entries (new §27, BR-34–BR-42): driver family → type, evidence, date basis, decision and need-by dates, the watchlist, lifecycle (close-out with reasons, reopen), market intel, probability guidance from measured history, conversion analytics. Also: the Enrichment Wizard no longer indexes a node's city when the node has no country (a branching unit named for a strait broke the simulation). |
 | 0.6 | 2026-12-02 | Global enrichment pipeline view (new §26, BR-33): how many deals are complete and how many are not, by level, by demand, and broken down by segment / vertical / close quarter / stage / source / seller / architect. |
 | 0.5 | 2026-12-02 | Architect enrichment work queue (new §25, BR-30–BR-32); wizard no longer proposes the same corridor twice when it is named in both the deal name and description. |
 | 0.4 | 2026-12-02 | Scale: server-side search, filters, facets and paging for thousands of opportunities; Customer Segment and Vertical from the CRM; slicing analytics; people groupings; bulk writes; explicit CRM-owned vs RouteBuilder-owned fields enforced by the server; 3,000-deal simulation. New §24; BR-26–BR-29. |
@@ -951,3 +953,70 @@ Ownership is stated on the screen: enrichment level is RouteBuilder's (kept perm
 ### 26.4 Tests and limits
 `backend/tests/test_forecast_pipeline.py`: totals by level, verifying moves deals to complete and into the weekly trend, breakdowns and biggest-incomplete ordering, slicing equals the deal list, people breakdowns / NDA / permissions, 3,000 deals across 50 architects in well under 4 s.
 Limits: the weekly trend counts deals *currently* verified by their latest verification date (it does not reconstruct history of deals since closed or removed); the pipeline is a current snapshot, not a stored history of past weeks' completeness (snapshotting it each import is a possible next step).
+
+---
+
+## 27. Lead classification for manual entries [Built]
+
+A B2B infrastructure sale runs 12–36 months, and most demand is visible long before it is a CRM opportunity. A manual entry therefore says **what is driving it**, **how sure we are it is real**, and **when**, along independent dimensions — not one status. Probability and dates stay **hard, manually-entered fields**; the system only offers guidance. Code: `backend/app/forecast/lead_taxonomy.py` (the lists), `lead_stats.py` (history), `backend/app/api/forecast_leads.py` (endpoints), the classification fields in `forecast.py`; UI `LeadFields.tsx`, `LeadsTab.tsx`, `IntelPanel.tsx`, `leadCatalogue.ts`. Everything here is RouteBuilder's own data, kept permanently; the CRM is never changed by it.
+
+### 27.1 Two kinds of record
+- **Demand signal** — a pre-opportunity with a route and quantity (what §8 already models), now classified.
+- **Market intel** — qualitative knowledge with no quantity: a competitor's move, a cable consortium forming, a rule change. It attaches to customers, places (city / Target Site / PoP) and cable systems, appears beside related deals, and can **spawn** demand signals. Intel is never part of the forecast on its own.
+
+### 27.2 Taxonomy: family → type (BR-34)
+Seven families, 31 types (the lists are code, in `lead_taxonomy.py`; the API serves them at `GET /forecast/lead-classes`, so a rebuild changes them in one place). Each type has a plain description, a `kind` (`demand`, `intel` or `both`), a **typical probability range** (guidance), the fields it **requires**, and whether it **defaults to the watchlist**.
+
+| Family | Types |
+|---|---|
+| Customer procurement | RFP/RFI pre-alert · RFP in preparation · budgetary quote request · customer-stated requirement · shared capacity plan · technical workshop or trial |
+| Existing-account lifecycle | contract/IRU expiry or renewal · growth on existing circuits · migration or consolidation · win-back · upsell/cross-sell · our own capacity-exhaustion trigger |
+| Customer project | data-centre campus or cloud-region launch · new plant, office or customer M&A |
+| Market and ecosystem | new cable or consortium forming · data-centre opening near a Target Site · landing/licence/sovereignty rule change · government or sovereign programme · outage-driven diversity demand |
+| Competitor | competitor win/loss at a customer · incumbent contract expiring · price move or new product · capacity shortage or outage · exit or divestment |
+| Channel and referral | partner/reseller referral · carrier capacity-swap interest · public tender notice |
+| Weak or speculative | rumour · conference/market chatter · press, hiring or job-ad signal · account-team hunch / white-space target |
+
+`requires` keys: `customer`, `decision_date`, `evidence_source`, `competitors`, `route_or_site`. The first four are **enforced** (422 `'<type>' needs: …`); `route_or_site` is **advice only** — the screen says a place-based signal needs a route or Target Site to appear in demand by route, but does not block saving.
+
+### 27.3 Evidence — how sure we are it is real (BR-35)
+Five levels, separate from probability: *confirmed in writing*, *confirmed verbally by the customer*, *reliable third party*, *our own inference*, *rumour* — plus a free-text **source** (who or what) and a **heard on** date (defaults to today on create). Evidence does not change probability or demand arithmetic; it drives the watchlist default (§27.4), a badge in lists, and the evidence breakdown in §27.9.
+
+### 27.4 The watchlist (BR-36)
+A **watchlist** signal is an open pre-opportunity with `in_forecast = false`. It is visible everywhere, **excluded from the firm totals**, and gets its own demand band `watchlist` (§9). Default for a new entry: `in_forecast = false` if the type is in the Weak/speculative family **or** the evidence is *rumour*; otherwise true. The creator can override either way ("Include in the forecast" — explicit choice is stored). Analytics add the band only when asked (`include_watchlist=true`; UI: **Include watchlist (upside)**), and it is excluded from the "full capacity" totals so it never inflates what we say we can serve. Moving a signal on or off the watchlist is audit-logged like any `in_forecast` change.
+
+### 27.5 Dates (BR-37)
+Three separate fields: **decision date** (when the customer decides), **need-by date** (when they want service), and a **date basis** saying how much to trust them: *hard*, *customer-stated quarter*, *our estimate*, *placeholder*. Timing for demand is `solution RFS quarter → need-by quarter → close quarter → current quarter` (first that exists). For a pre-opportunity the close quarter is **derived from the decision date**; for a CRM deal the CRM's close quarter is never overwritten. Estimate and placeholder dates are counted as **untrusted** in §27.9.
+
+### 27.6 Probability stays manual — guidance only (BR-38)
+The probability box is never auto-filled. Beside it the screen shows (a) the type's **typical range** and (b) once the class has **≥ 5 decided signals**, what actually happened: the share that were won and the share that reached the CRM. Below that threshold it says there is not enough history yet and shows no measured figure.
+
+### 27.7 Lifecycle and learning (BR-39, BR-40)
+A signal moves: **open → shaped → in the CRM (merged) → won / lost**, or is **closed out** without becoming a deal.
+- `POST /opportunities/{id}/close-out {outcome: lost|retired, reason, note}` — pre-opportunities only; the reason is one of: went to a competitor · cancelled by the customer · timing slipped · no longer relevant · duplicate · other (`absorbed_into_crm` is reserved for merges). The signal stays on record with `retired_reason` / `retired_on`, stops counting, and a line is appended to its notes. `POST /opportunities/{id}/reopen` reverses it.
+- **Merge (BR-17) carries the classification over**: the CRM deal receives driver, evidence, source, heard-on, date basis, need-by date, source intel and competitors **if it has none of its own**; the merged signal is marked `retired_reason = absorbed_into_crm`. This is what lets the system say how long signals of each kind take to reach the CRM and how often they win.
+- **Stale** (BR-41): an open signal untouched for `stale_days` (setting, default 45, 7–365) is flagged and listed so someone confirms, re-dates or closes it. Searchable as the *Stale signals* quick view and `stale` filter.
+
+### 27.8 Market intel (BR-42)
+Fields: headline, type (any family), detail, evidence + source + heard on, an optional **effective date** with its basis, **impact** (more demand · less demand · price pressure · threat · opportunity to displace · context only), competitors, customers, places (city / Target Site / PoP), cable systems, status (open · actioned · expired), NDA flag. IDs `INT-YYYY-NNNN`.
+- **Visibility:** intel is shared knowledge — everyone sees it, except NDA intel which only InfraDev NDA sees. Edit/delete by its creator or Forecasting.
+- **Related intel:** `GET /forecast/intel/related?customer=&cities=&sites=&systems=` returns open intel for the same customer, city, Target Site or system, ranked by how many ways it matches, then evidence, then recency; a deal's editor shows it with the reason ("same customer", "same city" …).
+- **Spawn:** `POST /forecast/intel/{id}/spawn` raises a demand signal that inherits the intel's evidence and source, records `source_intel_id`, applies the type's watchlist default, and marks the intel *actioned*. The probability is still the person's to set.
+
+### 27.9 Analytics (the **Leads & intel** tab)
+`GET /forecast/lead-analytics` (takes the shared deal filters) → open signals by **driver family and type**, **evidence**, **date basis**, `untrusted_dates` (placeholder + estimate), `watchlist` (deals, demand, by family), `stale` (count + the ten most idle), `unclassified`, and `conversion`.
+**Conversion** per type and family, over *signals with a lead type*: states are open / retired / lost / won / converted (a converted signal's outcome is its CRM deal's: in progress, won or lost). `resolved` counts decided signals; `conversion_rate` = decided signals that reached the CRM ÷ resolved; `win_rate` = wins ÷ (wins + losses); `avg_days_to_convert`; top reasons. `MIN_SAMPLE = 5` decided signals before a rate is offered as guidance — the table still shows smaller classes, marked "few". CRM deals still in progress are excluded from both sides of conversion so an unresolved deal cannot flatter or depress a rate.
+`GET /forecast/lead-classes` returns the lists plus per-class stats; `GET /forecast/intel` lists/searches intel (q, family, type, impact, status, competitor, customer, paging).
+
+### 27.10 Search and filters
+`/deals` and every analytics endpoint accept `lead_family`, `lead_type`, `evidence` (repeatable), `watchlist=yes|no`, `stale=yes|no`; facet dimensions `lead_family`, `lead_type`, `evidence` give live counts (restricted for NDA like other facets). Query terms: `lead:`/`type:`, `family:`, `evidence:`, `competitor:`. Quick views: **Watchlist**, **Stale signals**. Each deal row carries `watchlist`, `stale`, `lead_family`, `lead_type`, `evidence`, `decision_date`, `days_idle`.
+
+### 27.11 NDA
+Classification fields (type, evidence, source, dates, competitors, intel link, retire reason) are in the NDA redaction set: a user without InfraDev NDA sees a redacted deal with none of them. Their quantities and timing still count (BR-09).
+
+### 27.12 Simulated data
+The simulation (§22) now classifies every manual entry (a type mix weighted by how common each is, with evidence and date basis), seeds **earlier signals** with outcomes — 40 in the demo set, 420 at scale — that converted (won, or lost, via a CRM stub), were retired or lost with reasons, so the conversion table and probability guidance have something to show, and **market intel** (14 / 70 records). At least two entries are on the watchlist. All are tagged and removed with the rest. History CRM stubs are always decided (won or lost): an open stub would appear as "absent" in the week-2 import preview.
+
+### 27.13 Tests and limits
+`backend/tests/test_forecast_leads.py` (17 tests): taxonomy lists and defaults, validation and required fields, watchlist band and its exclusion from totals, close-out / reopen, merge carry-over, filters and facets, conversion arithmetic (including in-progress exclusion) and the sample-size threshold, lead analytics, intel CRUD / visibility / NDA / related / spawn, the wizard skipping a country-less waypoint. `test_forecast_sample_data.py` covers the seeded classes, history and intel.
+Limits: guidance uses all history, not weighted by recency or segment; there is no review-by date and no RFP milestone tracker (neither was selected); related intel does not yet match by cable system from a deal's routes (it matches customer, city, Target Site); conversion is by signal count, not demand volume.

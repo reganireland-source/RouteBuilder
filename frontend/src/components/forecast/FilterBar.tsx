@@ -18,13 +18,14 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
 import { ENRICHMENT, activeFilterCount, filtersActive, titleCase } from './forecastUi'
+import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 
 type T = ReturnType<typeof useTheme>
 type Facets = Record<FacetDim, FacetValue[]> | null
 
 const SOURCE_LABEL: Record<string, string> = { crm: 'CRM', pre_opportunity: 'Pre-opportunity' }
 const SERVICE_LABEL: Record<string, string> = { lit: 'Lit capacity', fibre: 'Dark fibre', spectrum: 'Spectrum' }
-const STATUS_LABEL: Record<string, string> = { open: 'Open', won: 'Won', lost: 'Lost', absent: 'Absent from CRM', merged: 'Merged' }
+const STATUS_LABEL: Record<string, string> = { open: 'Open', won: 'Won', lost: 'Lost', absent: 'Absent from CRM', merged: 'Merged', retired: 'Retired' }
 const LEVEL_FORMAT = (v: string) => (v in ENRICHMENT ? `${ENRICHMENT[v as keyof typeof ENRICHMENT].icon} ${ENRICHMENT[v as keyof typeof ENRICHMENT].label}` : v)
 
 interface PickerDef {
@@ -49,6 +50,9 @@ const PICKERS: PickerDef[] = [
   { dim: 'status', key: 'status', label: 'Status', format: v => STATUS_LABEL[v] ?? v, more: true, tag: 'CRM' },
   { dim: 'source', key: 'source', label: 'Source', format: v => SOURCE_LABEL[v] ?? v, more: true },
   { dim: 'service', key: 'service', label: 'Service', format: v => SERVICE_LABEL[v] ?? v, more: true, tag: 'RB' },
+  { dim: 'lead_family', key: 'leadFamily', label: 'Driver', format: leadLabel, more: true, tag: 'RB' },
+  { dim: 'lead_type', key: 'leadType', label: 'Lead type', format: leadLabel, more: true, tag: 'RB' },
+  { dim: 'evidence', key: 'evidence', label: 'Evidence', format: leadLabel, more: true, tag: 'RB' },
 ]
 
 const EXAMPLES: [string, string][] = [
@@ -59,6 +63,8 @@ const EXAMPLES: [string, string][] = [
   ['vertical:bfsi -stage:closed', 'combine them freely'],
   ['prob>=50', 'probability (also <, <=, >, =)'],
   ['gbps>=400', 'weighted lit demand; fp>=1 for fibre pairs'],
+  ['lead:rfp', 'manual signals by type (also family:, evidence:, competitor:)'],
+  ['evidence:rumour', 'how sure we are the signal is real'],
 ]
 
 export function FilterBar({ filters, onChange, facets, blank, people }: {
@@ -70,6 +76,7 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
   people: boolean
 }) {
   const t = useTheme()
+  useLeadCatalogue()                       // labels for the driver / type / evidence filters
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
   const shownPickers = PICKERS.filter(p => (people || !p.people) && (!p.more || more))
@@ -103,7 +110,7 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
         ))}
         <button type="button" onClick={() => setMore(!more)} aria-expanded={more} style={{ ...iconBtn(t), padding: '4px 10px', fontSize: 12 }}>{more ? 'Fewer filters' : 'More filters'}</button>
         {filtersActive(filters) && (
-          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '' })}
+          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '' })}
             style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
         )}
       </div>
@@ -114,7 +121,7 @@ export function FilterBar({ filters, onChange, facets, blank, people }: {
 }
 
 function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void }) {
-  const tri = (label: string, key: 'nda' | 'linked' | 'inForecast' | 'protectedOnly', yes: string, no: string) => (
+  const tri = (label: string, key: 'nda' | 'linked' | 'inForecast' | 'protectedOnly' | 'watchlist' | 'stale', yes: string, no: string) => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
       <select value={filters[key]} onChange={e => onChange({ [key]: e.target.value } as Partial<DealFilters>)} style={{ ...inputStyle(t), textTransform: 'none', fontWeight: 400 }}>
@@ -135,6 +142,8 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
       {tri('Linked deals', 'linked', 'Linked', 'Not linked')}
       {tri('In forecast', 'inForecast', 'In the forecast', 'Not in the forecast')}
       {tri('Protection', 'protectedOnly', 'Has protected solutions', 'Unprotected only')}
+      {tri('Watchlist', 'watchlist', 'On the watchlist', 'Not on the watchlist')}
+      {tri('Staleness', 'stale', 'Stale signals', 'Not stale')}
     </div>
   )
 }
@@ -148,7 +157,7 @@ function Chips({ t, filters, onChange, people }: { t: T; filters: DealFilters; o
     }
   }
   if (filters.probMin || filters.probMax) chips.push({ key: 'prob', text: `Probability ${filters.probMin || 0}–${filters.probMax || 100}%`, remove: () => onChange({ probMin: '', probMax: '' }) })
-  for (const [k, label] of [['nda', 'NDA'], ['linked', 'Linked'], ['inForecast', 'In forecast'], ['protectedOnly', 'Protected']] as const) {
+  for (const [k, label] of [['nda', 'NDA'], ['linked', 'Linked'], ['inForecast', 'In forecast'], ['protectedOnly', 'Protected'], ['watchlist', 'Watchlist'], ['stale', 'Stale']] as const) {
     if (filters[k]) chips.push({ key: k, text: `${label}: ${filters[k] === 'yes' ? 'yes' : 'no'}`, remove: () => onChange({ [k]: '' } as Partial<DealFilters>) })
   }
   if (filters.scope === 'mine') chips.push({ key: 'mine', text: 'My deals', remove: () => onChange({ scope: 'all' }) })
