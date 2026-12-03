@@ -1,6 +1,6 @@
 /**
  * "Narrow" layout for the forecast screens: true on a phone, and also whenever the
- * screens are inside RouteDemand's side panel (narrower than the old full-screen
+ * screens are inside RouteForecaster's side panel (narrower than the old full-screen
  * popup), so tables fall back to cards and grids stack.
  */
 import { createContext, useContext } from 'react'

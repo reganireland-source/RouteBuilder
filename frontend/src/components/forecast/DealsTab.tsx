@@ -63,13 +63,13 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   focus: string | null
   /** Told which deal is open (null when none), so the map can draw it. */
   onDealChange?: (o: ForecastOpportunity | null) => void
-  /** RouteDemand: draw the open deal on the map page. */
+  /** RouteForecaster: draw the open deal on the map page. */
   onShowOnMap?: () => void
-  /** RouteDemand: look at a circuit in RouteBuilder. */
+  /** RouteForecaster: look at a circuit in RouteBuilder. */
   onViewRoute?: (route: Route, label: string) => void
   /** Told whenever the list's filters change (so the shell can bring you back to this view). */
   onFiltersChange?: (f: DealFilters) => void
-  /** RouteDemand: pick a solution's circuit options in RouteBuilder. */
+  /** RouteForecaster: pick a solution's circuit options in RouteBuilder. */
   onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()

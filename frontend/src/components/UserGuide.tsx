@@ -2852,7 +2852,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   if (page === 10 && !printAll) return rebuildGuidePage
 
   // ── Page 11: Demand Logic ─────────────────────────────────────────────────
-  // Diagram-first explanation of how RouteDemand works (DemandLogicGuide.tsx): the pipeline, CRM →
+  // Diagram-first explanation of how RouteForecaster works (DemandLogicGuide.tsx): the pipeline, CRM →
   // enrichment, pre-opportunity types, weighting, aggregation and drill-down, serviceability, and the
   // real / target / future / under-discussion statuses of sites and cables.
   const demandLogicPage = (

@@ -71,9 +71,9 @@ export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, 
   onUpdateOption: (cid: string, body: ForecastOptionInput) => Promise<void>
   onDeleteOption: (cid: string) => Promise<void>
   onVerify: () => Promise<void>
-  /** Open this circuit in RouteBuilder (RouteDemand hands routes over rather than drawing them). */
+  /** Open this circuit in RouteBuilder (RouteForecaster hands routes over rather than drawing them). */
   onViewRoute?: (route: Route, label: string) => void
-  /** RouteDemand: pick this solution's routes in RouteBuilder ("Full select"). */
+  /** RouteForecaster: pick this solution's routes in RouteBuilder ("Full select"). */
   onFullSelect?: (solution: ForecastSolution, target: FullSelectTarget) => void
 }) {
   const t = useTheme()

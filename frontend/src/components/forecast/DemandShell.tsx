@@ -1,8 +1,8 @@
 /**
- * DemandShell — the RouteDemand application, full screen.
+ * DemandShell — the RouteForecaster application, full screen.
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md (§28).
  *
- * RouteDemand is a separate application in the RouteSuite (its own page, demand.html),
+ * RouteForecaster is a separate application in the RouteSuite (its own page, forecaster.html),
  * at the same level as RouteBuilder. It shares the infrastructure — sign-in, the API,
  * the network reference data, the theme and the map component — but none of
  * RouteBuilder's route-design screens. To see a circuit it hands off to RouteBuilder.
@@ -202,7 +202,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const nav = navFor(seesAll, queueCount, sites.filter(s => !s.promoted_to_node_id).length)
   const identityKey = identityKeyOf(viewer)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
-  // "Back to RouteDemand" there lands exactly here.
+  // "Back to RouteForecaster" there lands exactly here.
   const leaveForRouteBuilder = () => {
     const state: Saved = { page, focusDeal: openDeal?.id ?? focusDeal, dealFilters: liveFilters.current ?? dealFilters, dv, openDealId: openDeal?.id ?? null }
     try { sessionStorage.setItem(SAVED_KEY, JSON.stringify(state)) } catch { /* private mode */ }
@@ -272,7 +272,7 @@ function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton,
     <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
       <img src="/favicon.svg" alt="" style={{ width: 26, height: 26 }} />
       <div style={{ lineHeight: 1.15 }}>
-        <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteDemand</div>
+        <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteForecaster</div>
         {!phone && <div style={{ fontSize: 11, color: t.textFaint }}>Demand forecasting · RouteSuite</div>}
       </div>
     </div>
@@ -307,7 +307,7 @@ function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton,
 
 function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
   return (
-    <nav aria-label="RouteDemand" style={{ width: 208, flexShrink: 0, overflowY: 'auto', padding: '10px 8px', borderRight: `1px solid ${t.border}`, background: t.bgPanel, display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <nav aria-label="RouteForecaster" style={{ width: 208, flexShrink: 0, overflowY: 'auto', padding: '10px 8px', borderRight: `1px solid ${t.border}`, background: t.bgPanel, display: 'flex', flexDirection: 'column', gap: 12 }}>
       {nav.map(g => {
         const items = g.items.filter(i => i.show)
         if (!items.length) return null
@@ -332,7 +332,7 @@ function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p:
 
 function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
   return (
-    <nav aria-label="RouteDemand" style={{ display: 'flex', gap: 2, overflowX: 'auto', padding: '0 8px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, flexShrink: 0 }}>
+    <nav aria-label="RouteForecaster" style={{ display: 'flex', gap: 2, overflowX: 'auto', padding: '0 8px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, flexShrink: 0 }}>
       {nav.flatMap(g => g.items).filter(i => i.show).map(i => (
         <button key={i.id} type="button" onClick={() => go(i.id)} aria-current={page === i.id ? 'page' : undefined}
           style={{ padding: '9px 11px', background: 'none', border: 'none', borderBottom: `2px solid ${page === i.id ? t.blue : 'transparent'}`, color: page === i.id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>

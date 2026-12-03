@@ -1,6 +1,6 @@
 /**
  * DemandMapControls — the little control card that sits on the core map in
- * RouteDemand mode: which quarter, which unit, which bands, what the colours mean,
+ * RouteForecaster mode: which quarter, which unit, which bands, what the colours mean,
  * and — when you click a cable on the map — the deals behind it.
  *
  * It is rendered into the map area through a portal (the workspace in the left panel

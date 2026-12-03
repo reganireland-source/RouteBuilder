@@ -111,7 +111,7 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
   segmentNames?: Record<string, string>
   onAdd: (option: ForecastOptionInput) => Promise<void>
   onCancel: () => void
-  /** RouteDemand: hand this solution to RouteBuilder to pick routes there. */
+  /** RouteForecaster: hand this solution to RouteBuilder to pick routes there. */
   onFullSelect?: (target: FullSelectTarget) => void
 }) {
   const t = useTheme()

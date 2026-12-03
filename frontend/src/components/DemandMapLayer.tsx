@@ -1,7 +1,7 @@
 /**
- * DemandMapLayer — RouteDemand's drawing on the core map.
+ * DemandMapLayer — RouteForecaster's drawing on the core map.
  *
- * In RouteDemand mode the map shows demand where RouteBuilder mode shows routes:
+ * In RouteForecaster mode the map shows demand where RouteBuilder mode shows routes:
  *   lines    each cable segment, thicker the more weighted demand it carries
  *            (colour = headroom against the segment's Free capacity)
  *   circles  unmet demand at a Target Site (a place we are not present)

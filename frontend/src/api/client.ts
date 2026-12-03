@@ -615,7 +615,7 @@ export const api = {
       const body = await res.json().catch(() => null) as { detail?: string } | null
       throw new Error(body?.detail ?? `Export failed (${res.status})`)
     }
-    const filename = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'RouteDemand-Master-Export'
+    const filename = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'RouteForecaster-Master-Export'
     const url = URL.createObjectURL(await res.blob())
     const a = document.createElement('a')
     a.href = url

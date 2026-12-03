@@ -1,5 +1,5 @@
 /**
- * MapPage — demand on the network map, a page of RouteDemand.
+ * MapPage — demand on the network map, a page of RouteForecaster.
  *
  * Uses the same map component as RouteBuilder (the app supplies it through `renderMap`,
  * so reference data and map styling are shared) but draws DEMAND on it rather than routes:

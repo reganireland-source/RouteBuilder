@@ -1,6 +1,7 @@
 {
   "rewrites": [
-    { "source": "/demand", "destination": "/demand.html" },
+    { "source": "/forecaster", "destination": "/forecaster.html" },
+    { "source": "/demand", "destination": "/forecaster.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -1,6 +1,6 @@
 /**
  * useDemandMapLayer — turns the demand view (and the deal open in the panel) into
- * what the core map draws in RouteDemand mode (components/DemandMapLayer.tsx).
+ * what the core map draws in RouteForecaster mode (components/DemandMapLayer.tsx).
  *
  *   segments  /forecast/demand?group_by=segment  → a line per segment that carries demand
  *   sites     /forecast/demand?group_by=site     → a circle per Target Site with unmet demand

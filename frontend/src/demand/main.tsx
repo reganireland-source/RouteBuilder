@@ -1,7 +1,7 @@
 /**
- * demand/main.tsx — entry point of the RouteDemand application (loaded by demand.html).
+ * demand/main.tsx — entry point of the RouteForecaster application (loaded by forecaster.html).
  *
- * RouteDemand is a separate application in the RouteSuite, at the same level as RouteBuilder
+ * RouteForecaster is a separate application in the RouteSuite, at the same level as RouteBuilder
  * (src/main.tsx). It sits behind the same sign-in (AuthProvider + AuthGate) and shares the
  * API client, the network reference data, the theme and the map component — but none of
  * RouteBuilder's route-design screens.

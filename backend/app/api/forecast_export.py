@@ -70,7 +70,7 @@ def export_master(request: Request, format: Literal["xlsx", "csv"] = "xlsx",
     body = export.to_xlsx(sheets) if format == "xlsx" else export.to_csv_zip(sheets)
     rows = sum(len(b.rows) for s in sheets if s.kind != "guide" for b in s.blocks)
     _audit(f.viewer, "export", "master", [("download", None, f"{format} · {len(sheets)} tabs · {rows} rows" + (f" · {inputs.filters_text}" if inputs.filters_text else ""))])
-    name = f"RouteDemand-Master-Export-{date.today().isoformat()}.{'xlsx' if format == 'xlsx' else 'zip'}"
+    name = f"RouteForecaster-Master-Export-{date.today().isoformat()}.{'xlsx' if format == 'xlsx' else 'zip'}"
     return Response(content=body, media_type=_MEDIA[format],
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Export-Tabs": str(len(sheets)), "X-Export-Rows": str(rows),
                              "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Tabs, X-Export-Rows", "Cache-Control": "no-store"})

@@ -2,7 +2,7 @@
  * DealList — the list of deals, with the key fields editable IN PLACE.
  *
  * Two layouts, chosen by the width of the list itself (not the window), so the
- * same component is right in RouteDemand's side panel and in a wide popup:
+ * same component is right in RouteForecaster's side panel and in a wide popup:
  *   compact  two lines per deal — name, level, demand; then customer · seller and
  *            the little dropdowns. Dense: a dozen deals fit on a screen.
  *   table    columns, for a wide list (sortable headers).

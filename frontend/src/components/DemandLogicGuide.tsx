@@ -1,7 +1,7 @@
 /**
  * DemandLogicGuide — the "Demand Logic" page of the in-app guide (UserGuide page 11).
  *
- * A diagram-first explanation of how RouteDemand works:
+ * A diagram-first explanation of how RouteForecaster works:
  *   1  the whole pipeline, source to screen
  *   2  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
  *   3  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
@@ -571,7 +571,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
       <header style={{ marginBottom: 6 }}>
         <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800 }}>How demand works</h1>
         <P>
-          RouteDemand turns sales opportunities and early signals into a forecast of demand on the network — then lets you add it up by country, city pair,
+          RouteForecaster turns sales opportunities and early signals into a forecast of demand on the network — then lets you add it up by country, city pair,
           cable, segment or PoP and drill back down to the deal. This page shows the logic in pictures; the rules are in the demand-forecasting spec.
         </P>
       </header>

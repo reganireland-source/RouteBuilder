@@ -1,5 +1,5 @@
 /**
- * ProbabilitySlider — how a probability is entered, everywhere in RouteDemand.
+ * ProbabilitySlider — how a probability is entered, everywhere in RouteForecaster.
  *
  * Never a free-typed box: a slider in steps of 5% with the value shown beside it, the confidence band it
  * would land in (Firm / Likely / Speculative — the colour of the slider follows it), and quick-pick chips

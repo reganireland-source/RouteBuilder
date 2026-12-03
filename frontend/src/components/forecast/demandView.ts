@@ -2,7 +2,7 @@
  * The demand view — the settings that decide WHAT demand is shown: units, bands
  * (firm / likely / speculative, plus optional won and watchlist), dates, service
  * type, and which deals (the slice). One object drives the Analytics charts AND the
- * core map in RouteDemand mode, so the two always agree.
+ * core map in RouteForecaster mode, so the two always agree.
  */
 import type { DealFilters, DemandBand } from '../../types'
 import { EMPTY_FILTERS, dealQuery } from './forecastUi'

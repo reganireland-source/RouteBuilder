@@ -339,7 +339,7 @@ interface Props {
    *  has no node/segment CRUD of its own to thread through, only chains and
    *  cuts that one component already owns end to end. */
   kmlChop?: KmlChopMapLayerProps | null
-  /** RouteDemand mode: demand drawn on the network instead of routes — see DemandMapLayer.tsx. */
+  /** RouteForecaster mode: demand drawn on the network instead of routes — see DemandMapLayer.tsx. */
   demandLayer?: DemandLayerData | null
 }
 
@@ -1784,7 +1784,7 @@ export function NetworkMap({ nodes, segments, selectedRoutes, capacity, pinnedRo
       {/* ── KML chop session — see KmlChopMapLayer.tsx / KmlChopImport.tsx ── */}
       {kmlChop && <KmlChopMapLayer {...kmlChop} />}
 
-      {/* ── RouteDemand: demand on the cables, unmet demand at sites, the open deal ── */}
+      {/* ── RouteForecaster: demand on the cables, unmet demand at sites, the open deal ── */}
       {demandLayer && <DemandMapLayer data={demandLayer} />}
     </MapContainer>
     </div>

@@ -69,10 +69,10 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   onOpenDeal: (id: string) => void
   /** Open the Deals tab showing exactly the deals in this slice. */
   onShowDeals: (filters: DealFilters) => void
-  /** The demand view. Owned by the workspace so the core map (RouteDemand mode) shows the same thing. */
+  /** The demand view. Owned by the workspace so the core map (RouteForecaster mode) shows the same thing. */
   f: Filters
   setF: React.Dispatch<React.SetStateAction<Filters>>
-  /** In RouteDemand mode the map is the main map, so the Map sub-tab is not needed. */
+  /** In RouteForecaster mode the map is the main map, so the Map sub-tab is not needed. */
   embedded?: boolean
 }) {
   const t = useTheme()

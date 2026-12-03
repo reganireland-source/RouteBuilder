@@ -86,11 +86,11 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   onMerged: (crmId: string) => void
   /** Open the Enrichment Wizard straight away (the work queue does this for deals that still need reading). */
   autoWizard?: boolean
-  /** RouteDemand: draw this deal on the map page. */
+  /** RouteForecaster: draw this deal on the map page. */
   onShowOnMap?: () => void
-  /** RouteDemand: look at a circuit in RouteBuilder. */
+  /** RouteForecaster: look at a circuit in RouteBuilder. */
   onViewRoute?: (route: Route, label: string) => void
-  /** RouteDemand: hand a solution to RouteBuilder to pick its circuit options there ("Full select"). */
+  /** RouteForecaster: hand a solution to RouteBuilder to pick its circuit options there ("Full select"). */
   onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()

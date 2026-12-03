@@ -1,11 +1,11 @@
 /**
- * The notes RouteDemand and RouteBuilder pass each other through sessionStorage (they are separate
+ * The notes RouteForecaster and RouteBuilder pass each other through sessionStorage (they are separate
  * pages of the suite, so a note and a link is the whole coupling):
  *
- *   rb.showRoute      RouteDemand → RouteBuilder   "look at this circuit"          (demand/DemandApp.tsx, App.tsx)
- *   rb.demandReturn   kept in RouteBuilder         "the way back to RouteDemand"   (components/ReturnToDemand.tsx)
- *   rb.addToSolution  RouteDemand → RouteBuilder   "pick routes for this solution" (this file, AddToSolutionBar.tsx)
- *   rb.demandState    kept in RouteDemand          "where you were"                (forecast/DemandShell.tsx)
+ *   rb.showRoute      RouteForecaster → RouteBuilder   "look at this circuit"          (demand/DemandApp.tsx, App.tsx)
+ *   rb.demandReturn   kept in RouteBuilder         "the way back to RouteForecaster"   (components/ReturnToDemand.tsx)
+ *   rb.addToSolution  RouteForecaster → RouteBuilder   "pick routes for this solution" (this file, AddToSolutionBar.tsx)
+ *   rb.demandState    kept in RouteForecaster          "where you were"                (forecast/DemandShell.tsx)
  */
 export const ADD_TO_SOLUTION_KEY = 'rb.addToSolution'
 
@@ -22,7 +22,7 @@ export interface AddToSolutionNote {
   to: string
   fromLabel: string
   toLabel: string
-  /** Where "Back to RouteDemand" goes. */
+  /** Where "Back to RouteForecaster" goes. */
   back: string
 }
 

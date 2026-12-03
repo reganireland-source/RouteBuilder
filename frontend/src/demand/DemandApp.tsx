@@ -1,9 +1,9 @@
 /**
- * DemandApp — the RouteDemand application page: loads the shared network reference data,
+ * DemandApp — the RouteForecaster application page: loads the shared network reference data,
  * owns the theme, and mounts the full-screen shell (components/forecast/DemandShell.tsx).
  *
  * The map on the Map page is RouteBuilder's own map component (NetworkMap), given a demand
- * layer instead of routes. To look at a circuit in detail, RouteDemand hands the route to
+ * layer instead of routes. To look at a circuit in detail, RouteForecaster hands the route to
  * RouteBuilder (a sessionStorage note, then a jump to "/") — see App.tsx where it is picked up.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
@@ -23,7 +23,7 @@ import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeM
 
 /** localStorage key shared by the suite's applications for the chosen theme. */
 const THEME_KEY = 'rb.theme'
-/** sessionStorage key RouteBuilder reads to show a circuit handed over from RouteDemand. */
+/** sessionStorage key RouteBuilder reads to show a circuit handed over from RouteForecaster. */
 export const SHOW_ROUTE_KEY = 'rb.showRoute'
 
 const THEMES: Record<ThemeMode, Theme> = { dark: darkTheme, dusk: duskTheme, light: lightTheme }
@@ -80,14 +80,14 @@ export function DemandApp() {
   )
 
   const onViewRoute = useCallback((route: Route, label: string) => {
-    // `back` is where RouteBuilder's "Back to RouteDemand" returns to; the shell has already saved the page, deal and filters.
-    try { sessionStorage.setItem(SHOW_ROUTE_KEY, JSON.stringify({ route, label, back: '/demand.html' + window.location.hash })) } catch { /* private mode */ }
+    // `back` is where RouteBuilder's "Back to RouteForecaster" returns to; the shell has already saved the page, deal and filters.
+    try { sessionStorage.setItem(SHOW_ROUTE_KEY, JSON.stringify({ route, label, back: '/forecaster.html' + window.location.hash })) } catch { /* private mode */ }
     window.location.href = '/'
   }, [])
 
   // "Full select": the shell has saved where you were; RouteBuilder gets the solution and sends you back after.
   const onAddToSolution = useCallback((note: Omit<AddToSolutionNote, 'back'>) => {
-    try { sessionStorage.setItem(ADD_TO_SOLUTION_KEY, JSON.stringify({ ...note, back: '/demand.html' + window.location.hash })) } catch { /* private mode */ }
+    try { sessionStorage.setItem(ADD_TO_SOLUTION_KEY, JSON.stringify({ ...note, back: '/forecaster.html' + window.location.hash })) } catch { /* private mode */ }
     window.location.href = '/'
   }, [])
 
@@ -103,7 +103,7 @@ export function DemandApp() {
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
         ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} />
-        : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteDemand…</div>}
+        : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
       {guideOpen && createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>
           <button type="button" onClick={() => setGuideOpen(false)} title="Close guide" aria-label="Close guide"

@@ -1,9 +1,9 @@
 /**
- * AddToSolutionBar — "Full select": RouteBuilder in service of a RouteDemand solution.
+ * AddToSolutionBar — "Full select": RouteBuilder in service of a RouteForecaster solution.
  *
- * RouteDemand handed over a solution (the deal, the solution and its two ends — the search form is
+ * RouteForecaster handed over a solution (the deal, the solution and its two ends — the search form is
  * prefilled). Search as usual; the routes ticked on the map are the ones this adds, as circuit options,
- * to that solution. Then it takes you back to RouteDemand, where you left off.
+ * to that solution. Then it takes you back to RouteForecaster, where you left off.
  */
 import { useState } from 'react'
 import { api, setForecastIdentity } from '../api/client'
@@ -12,7 +12,7 @@ import type { Theme } from '../theme'
 import { ADD_TO_SOLUTION_KEY, clearAddToSolution } from '../utils/demandHandoff'
 import type { AddToSolutionNote } from '../utils/demandHandoff'
 
-/** The cable systems a route runs over, in order — the option's label in RouteDemand. */
+/** The cable systems a route runs over, in order — the option's label in RouteForecaster. */
 function routeLabel(route: Route, systems: CableSystem[]): string {
   const names = route.segments.map(s => systems.find(x => x.id === s.system_id)?.name ?? s.system_id)
   return names.filter((n, i) => names[i - 1] !== n).join(' → ')
@@ -65,7 +65,7 @@ export function AddToSolutionBar({ theme, target, ticked, response, systems, onC
   else hint = `${usable.length} route${usable.length === 1 ? '' : 's'} ticked.`
   const back = () => { clearAddToSolution(); onCancel(); window.location.href = target.back }
   return (
-    <div role="region" aria-label="Add routes to a RouteDemand solution" style={{
+    <div role="region" aria-label="Add routes to a RouteForecaster solution" style={{
       position: 'fixed', bottom: 40, left: '50%', transform: 'translateX(-50%)', zIndex: 9000, display: 'flex', flexDirection: 'column', gap: 6,
       maxWidth: 'min(760px, calc(100vw - 24px))', padding: '9px 12px 9px 16px', borderRadius: 16, background: theme.bgPanel, color: theme.text,
       border: `1.5px solid ${theme.green}`, boxShadow: '0 6px 22px rgba(0,0,0,0.45)', fontSize: 12.5,
@@ -79,7 +79,7 @@ export function AddToSolutionBar({ theme, target, ticked, response, systems, onC
           {busy ? 'Adding…' : `Add ${usable.length || ''} selected to solution`.replace('  ', ' ')}
         </button>
         <button type="button" onClick={back} style={{ fontFamily: 'inherit', padding: '5px 12px', borderRadius: 14, border: `1px solid ${theme.border}`, background: 'transparent', color: theme.text, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-          ← Back to RouteDemand
+          ← Back to RouteForecaster
         </button>
       </div>
       <span id="add-sol-hint" style={{ fontSize: 11.5, color: error ? theme.red : theme.textMuted }}>{hint}</span>

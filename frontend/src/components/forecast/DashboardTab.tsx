@@ -1,5 +1,5 @@
 /**
- * DashboardTab — the forecast at a glance (RouteDemand's home page).
+ * DashboardTab — the forecast at a glance (RouteForecaster's home page).
  *
  *   headline tiles   demand we count, firm / likely / speculative, how much of the
  *                    book is verified, unmet demand, watchlist upside

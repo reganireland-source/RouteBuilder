@@ -1044,14 +1044,14 @@ export default function App() {
     api.getKmlPaths().then(r => setKmlPaths(r.paths)).catch(() => {})
   }, [])
 
-  // "Full select" from RouteDemand: a solution whose circuit options are being picked here (the search form
+  // "Full select" from RouteForecaster: a solution whose circuit options are being picked here (the search form
   // is prefilled with its two ends; the routes you tick are added to it).
   const [addTarget, setAddTarget] = useState<AddToSolutionNote | null>(readAddToSolution)
-  // Where RouteDemand sent us from, while a circuit it handed over is being looked at.
+  // Where RouteForecaster sent us from, while a circuit it handed over is being looked at.
   const [demandReturn, setDemandReturn] = useState<DemandReturn | null>(readDemandReturn)
   const dismissDemandReturn = () => { try { sessionStorage.removeItem(DEMAND_RETURN_KEY) } catch { /* private mode */ } setDemandReturn(null) }
 
-  // RouteDemand hands over a circuit to look at (a sessionStorage note, then a jump to "/").
+  // RouteForecaster hands over a circuit to look at (a sessionStorage note, then a jump to "/").
   // Show it exactly as if it had just been found by a search, once, then forget it.
   useEffect(() => {
     if (nodes.length === 0) return
@@ -1063,7 +1063,7 @@ export default function App() {
       setResponse({ routes: [route], primary_routes: [route], diverse_routes: [], total_found: 1 })
       setSelectedRouteIds([route.id])
       // Remember the way back (it survives a reload, and goes when you return or dismiss it).
-      const from: DemandReturn = { label: label ?? '', back: back ?? '/demand.html' }
+      const from: DemandReturn = { label: label ?? '', back: back ?? '/forecaster.html' }
       sessionStorage.setItem(DEMAND_RETURN_KEY, JSON.stringify(from))
       setDemandReturn(from)
     } catch { /* a malformed note is simply ignored */ }
@@ -1653,7 +1653,7 @@ export default function App() {
           shipsOnMap={shipsOnMap}
           onToggleShipsOnMap={toggleShipsOnMap}
           onOpenShipTracker={() => setShipTrackerOpen(true)}
-          onOpenForecast={() => { window.location.href = '/demand.html' }}
+          onOpenForecast={() => { window.location.href = '/forecaster.html' }}
           onShipClick={setMapShipMmsi}
           serviceChoice={serviceChoice}
           onServiceChoiceChange={setServiceChoice}
@@ -2043,16 +2043,16 @@ export default function App() {
                   RouteSuite ↗
                 </a>
               </Tooltip>
-              <Tooltip label="Open RouteDemand — demand forecasting (a separate application in the suite)">
+              <Tooltip label="Open RouteForecaster — demand forecasting (a separate application in the suite)">
                 <a
-                  href="/demand.html"
+                  href="/forecaster.html"
                   style={{
                     fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', textDecoration: 'none',
                     padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0,
                     border: `1px solid ${theme.border}`, color: theme.textMuted, background: 'transparent',
                   }}
                 >
-                  RouteDemand ↗
+                  RouteForecaster ↗
                 </a>
               </Tooltip>
             </div>

@@ -23,10 +23,10 @@ export default defineConfig({
     __BUILD_DATE__: JSON.stringify(buildDate),
   },
   plugins: [react()],
-  // Two application pages share one build: RouteBuilder (index.html) and RouteDemand (demand.html).
+  // Two application pages share one build: RouteBuilder (index.html) and RouteForecaster (forecaster.html).
   build: {
     rollupOptions: {
-      input: { main: resolve(__dirname, 'index.html'), demand: resolve(__dirname, 'demand.html') },
+      input: { main: resolve(__dirname, 'index.html'), forecaster: resolve(__dirname, 'forecaster.html') },
     },
   },
   server: {
