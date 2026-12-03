@@ -111,7 +111,9 @@ revenue forecasting (money comes later), replacing the CRM.
 | **Option share** | Chance that a given circuit option is the one the customer chooses. Shares within a solution total ≤ 100%. |
 | **Channel share** | For linked deals, the share of a common need expected to be won through a given deal (direct or a partner). |
 | **Linked Group** | A set of deals (direct and indirect) that represent the same underlying customer need. |
-| **Weighted demand** | Bandwidth × quantity × probabilities × shares (ALG-01). |
+| **Weighted demand** | Bandwidth × quantity × probabilities × shares (ALG-01). This is **RouteWise** (below). |
+| **RouteWise** | The capacity of the end-to-end circuit, counted once — what we **sell**. A 100G circuit over 2 terrestrial and 2 wet hops is 100G RouteWise (§30). |
+| **SegmentWise** | The capacity of every segment the circuit uses, summed, wet and terrestrial apart — what we **build and plan**. The same circuit is 400G SegmentWise: 200G wet + 200G terrestrial (§30). |
 | **Demand line** | Weighted demand of one circuit option on one segment, with its attributes (ALG-02). All reporting sums demand lines. |
 | **Confidence band** | Firm / likely / speculative grouping of weighted demand by overall probability. |
 | **Unmet demand** | Demand we cannot serve: *no presence*, *not on that system*, or *owned but full*. |
@@ -1202,3 +1204,41 @@ For anyone **without InfraDev NDA**, an NDA cable appears as an **anonymous plac
 
 ### 29.7 Build outline
 (a) Data model, API and a Cables Under Discussion page (cables, landing points, legs, partners, NDA placeholder rules); (b) cable-demand lines on the deal page and in the demand engine (the new serviceability reason, leg-level demand, weighted figures); (c) the map (dashed "under discussion" legs), the cables view, export tabs and filters; tests at each step.
+
+## 30. RouteWise and SegmentWise demand [Built]
+
+You **sell RouteWise**, but you **build and plan SegmentWise**. They are two different, equally valid numbers for the same demand, and every
+demand forecast reports both and names them — one is never quoted, summed or ranked as if it were the other.
+
+| | RouteWise | SegmentWise |
+|---|---|---|
+| Meaning | the capacity of the end-to-end circuit, counted once | the capacity of every segment the circuit uses, summed |
+| For a 100G circuit over 2 terrestrial + 2 wet hops | **100G** | **400G** = 200G wet + 200G terrestrial |
+| Answers | what are we selling, to whom, between where, at what price | how loaded is each segment and system, what must we build, lease or augment |
+| Metrics (§19) | `gbps`, `fp`, `eq_gbps`, `eq_fp` (`unconv_*`) | `sw_gbps`, `sw_fp`, `sw_eq_gbps`, `sw_eq_fp` |
+
+**Rules (ALG-12).**
+- SegmentWise of a service = Σ over every segment on its paths of the service's weighted demand, each **converted with that segment's own design
+  capacity per FP** (§21), and split by the segment's medium (wet / terrestrial).
+- A **protect path adds its own segments** to SegmentWise (it consumes capacity there, BR-07) but never changes RouteWise. A segment used by both the
+  primary and the protect path counts twice.
+- A service with **no route yet** has RouteWise but **no SegmentWise** until it is routed. The totals report that demand as "not routed yet" so the gap is
+  visible, not hidden.
+- SegmentWise ≥ RouteWise for any routed demand (it is RouteWise × the number of segments, converted).
+- Scope of a group's SegmentWise: a **segment** row is that segment alone (there RouteWise and SegmentWise are the same figure — which is why the rows of a
+  segment list add up to SegmentWise, never to RouteWise); a **cable system** row is that system's segments on the paths (RouteWise is the circuits that use
+  the system, once each); **city pair, country pair, site, customer, vertical, seller, architect, reason** rows use the service's whole footprint. A
+  **Target Cable** shows what is needed *on that cable*. The **PoP** summary is RouteWise only (a PoP has no segments of its own).
+
+**Where it shows.**
+- **API** — `GET /forecast/demand` returns every metric in both bases per group, `segment_split` (wet / terrestrial SegmentWise) per group, and
+  `overall`, `overall_split`, `unrouted` for the whole forecast; `basis=route|segment` chooses which basis ranks the groups. The drill-down, unmet view and
+  its Target Site / Target Cable rankings carry both.
+- **Dashboard** — separate RouteWise and SegmentWise tiles (with the wet / terrestrial split), band tiles that show both, and one chart per basis.
+- **Analytics** — a headline pair above the list, a **Rank by RouteWise / SegmentWise** switch, both numbers on every row and in the drill-down, and a chart
+  per basis (a single chart for a segment, where they coincide). The map's line thickness is labelled SegmentWise; deal and solution figures are labelled
+  RouteWise.
+- **Master Export** — every summary tab has `RouteWise …` columns and `SegmentWise total / wet / terrestrial` columns and a cumulative-by-quarter set for
+  each; Overview has both headline blocks and both quarter tables; Demand Lines has segments used, wet / terrestrial counts and the SegmentWise figures;
+  the Read me defines both terms.
+- **Guide** — the Demand Logic page, section 5, with a diagram of the 100G example.

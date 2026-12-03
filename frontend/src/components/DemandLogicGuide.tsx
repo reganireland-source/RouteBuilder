@@ -324,6 +324,40 @@ function WeightDiagram() {
   )
 }
 
+// ── 4b. RouteWise and SegmentWise ────────────────────────────────────────────
+
+function BasisDiagram() {
+  const t = useTheme()
+  const hops: [string, 'terrestrial' | 'wet'][] = [['Terrestrial', 'terrestrial'], ['Wet', 'wet'], ['Wet', 'wet'], ['Terrestrial', 'terrestrial']]
+  const xs = [60, 190, 320, 450, 580]
+  const names = ['A', 'PoP', 'PoP', 'PoP', 'Z']
+  const sell = ['Pipeline and deals', 'City pair · country pair', 'Customer · vertical · seller', 'Price per Gbps']
+  const build = ['Cable segment · cable system', 'Target Cables wanted', 'Owned but full (augment)', 'Map thickness']
+  return (
+    <Diagram uid="basis" w={1000} h={440} title="A 100 G circuit over two terrestrial and two wet hops is 100 G RouteWise, the end-to-end circuit counted once, and 400 G SegmentWise, 200 G wet plus 200 G terrestrial, the capacity of every segment it uses">
+      <Box x={20} y={14} w={640} h={44} title="One circuit: 100 G, A → Z, over 4 segments" lines={[]} color="green" />
+      {hops.map(([label, kind], i) => (
+        <g key={i}>
+          <Arrow d={`M${xs[i] + 19} 118 H${xs[i + 1] - 19}`} head={false} color={kind === 'wet' ? 'blue' : 'orange'} />
+          <Txt x={(xs[i] + xs[i + 1]) / 2} y={104} size={11} anchor="middle" fill={kind === 'wet' ? t.blue : t.orange} halo>{label}</Txt>
+          <Txt x={(xs[i] + xs[i + 1]) / 2} y={138} size={11} anchor="middle" halo>100 G</Txt>
+        </g>
+      ))}
+      {xs.map((x, i) => (
+        <g key={x}>
+          <circle cx={x} cy={118} r={19} fill={t.bgDeep} stroke={t.textMuted} strokeWidth={1.5} />
+          <Txt x={x} y={122} bold size={11} fill={t.text} anchor="middle">{names[i]}</Txt>
+        </g>
+      ))}
+      <Box x={20} y={176} w={316} h={140} title="RouteWise — 100 G" lines={['the end-to-end circuit, counted once', 'what we SELL', 'one customer, one service, one price']} color="blue" />
+      <Box x={354} y={176} w={306} h={140} title="SegmentWise — 400 G" lines={['100 G on each of the 4 segments, summed', '= 200 G wet + 200 G terrestrial', 'what we BUILD and PLAN', 'a protect path adds its own segments']} color="orange" />
+      <Box x={20} y={332} w={640} h={92} title="Both are valid. Never quote one without saying which." lines={['SegmentWise is the RouteWise × the number of segments (so it is always the larger one),', 'and a service with no route yet has RouteWise but no SegmentWise until it is routed.']} color="text" align="start" size={11.5} />
+      <Box x={690} y={14} w={290} h={196} title="You sell RouteWise" lines={sell} color="blue" align="start" />
+      <Box x={690} y={226} w={290} h={198} title="You build and plan SegmentWise" lines={build} color="orange" align="start" />
+    </Diagram>
+  )
+}
+
 // ── 5. Aggregation ───────────────────────────────────────────────────────────
 
 function AggregateDiagram() {
@@ -375,12 +409,12 @@ function LoadWarning({ y }: { y: number }) {
   return (
     <g>
       <rect x={20} y={y} width={380} height={150} rx={9} fill={t.orange + '1c'} stroke={t.orange} strokeWidth={1.5} />
-      <Txt x={34} y={y + 24} bold size={13} fill={t.text}>Do not add the Segment, Cable system or PoP columns</Txt>
+      <Txt x={34} y={y + 24} bold size={13} fill={t.text}>Segment, system and PoP rows are SegmentWise — do not add them</Txt>
       <Txt x={34} y={y + 46} size={11.5}>One 50 G service shows 250 G across the five segments</Txt>
       <Txt x={34} y={y + 64} size={11.5}>above — it really does use all five. Capacity planning</Txt>
       <Txt x={34} y={y + 82} size={11.5}>wants exactly that (“how loaded is this segment?”),</Txt>
-      <Txt x={34} y={y + 100} size={11.5}>but the totals of those tabs are not a forecast.</Txt>
-      <Txt x={34} y={y + 124} size={11.5}>For a total, use City pair or Country pair: once each.</Txt>
+      <Txt x={34} y={y + 100} size={11.5}>but that sum is SegmentWise, not what we sell (RouteWise).</Txt>
+      <Txt x={34} y={y + 124} size={11.5}>For RouteWise, use City pair or Country pair: once each.</Txt>
     </g>
   )
 }
@@ -601,24 +635,30 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <WeightDiagram />
       </Section>
 
-      <Section n={5} title="How it aggregates">
+      <Section n={5} title="Two numbers: RouteWise and SegmentWise">
+        <P>Every demand figure comes in two bases that are never merged. <b>RouteWise</b> is the capacity of the end-to-end circuit, counted once — it is what you <i>sell</i>. <b>SegmentWise</b> is the capacity of every segment the circuit uses, summed (wet and terrestrial shown apart) — it is what you <i>build and plan</i>.</P>
+        <BasisDiagram />
+        <Callout title="Where you see them:">the Dashboard tiles, the Analytics rankings and charts, the drill-down, unmet demand, the map and the Master Export all name both. Rank the Analytics list by either with the <b>Rank by</b> switch; on a single segment the two figures are the same, which is why the segment rows add up to SegmentWise, never to RouteWise.</Callout>
+      </Section>
+
+      <Section n={6} title="How it aggregates">
         <P>One service is counted differently at each level. Segment, cable-system and PoP levels measure <i>load</i> (the service uses all of them); pair and country levels measure <i>volume</i> (the service counts once).</P>
         <AggregateDiagram />
         <P>Demand is also laid out in time, by the quarter each solution is needed.</P>
         <QuartersDiagram />
       </Section>
 
-      <Section n={6} title="How it disaggregates">
+      <Section n={7} title="How it disaggregates">
         <P>Nothing is a dead end. Every number opens to the lines behind it, and the same slice can be applied to every page.</P>
         <DrillDiagram />
       </Section>
 
-      <Section n={7} title="Can we serve it today?">
+      <Section n={8} title="Can we serve it today?">
         <P>Each service is classed by three questions asked in order. Everything that is not serviceable is unmet demand.</P>
         <ServiceDiagram />
       </Section>
 
-      <Section n={8} title="Real, target, future — sites and cables">
+      <Section n={9} title="Real, target, future — sites and cables">
         <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
         <SitesDiagram />
         <CablesDiagram />

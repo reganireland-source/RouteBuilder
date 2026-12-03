@@ -224,10 +224,10 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
       <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
         <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: 1 }}>
+          <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: '1 1 100%' }}>
             {options.map(g => <option key={g} value={g}>By {GROUP_LABEL[g].toLowerCase()}</option>)}
           </select>
-          <select aria-label="Rank and size by" value={basis} onChange={e => setBasis(e.target.value as Basis)} title={BASIS_EXAMPLE} style={{ ...inputStyle(t), flex: '0 0 auto', color: basisColor(t, basis), fontWeight: 700 }}>
+          <select aria-label="Rank and size by" value={basis} onChange={e => setBasis(e.target.value as Basis)} title={BASIS_EXAMPLE} style={{ ...inputStyle(t), flex: '1 1 auto', color: basisColor(t, basis), fontWeight: 700 }}>
             <option value="route">Rank by RouteWise</option><option value="segment">Rank by SegmentWise</option>
           </select>
           <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{data ? `${data.group_count} · ${data.deals} deals` : ''}</span>
