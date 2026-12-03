@@ -1,0 +1,630 @@
+/**
+ * DemandLogicGuide — the "Demand Logic" page of the in-app guide (UserGuide page 11).
+ *
+ * A diagram-first explanation of how RouteDemand works:
+ *   1  the whole pipeline, source to screen
+ *   2  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
+ *   3  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
+ *   4  from a deal to weighted demand (probabilities, option shares, bands, units)
+ *   5  aggregation (one service counted at every level; quarters)
+ *   6  disaggregation (from a total back to the deal, solution, circuit and segments)
+ *   7  "can we serve it today?" (the serviceability decision)
+ *   8  real, target, future and under-discussion sites and cables
+ *
+ * Everything is static SVG / HTML: the guide's print path renders every page at once, off-screen,
+ * so nothing here may depend on hover or a click. Diagrams take their colours from the theme.
+ * The facts are the spec's (docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md); section numbers
+ * are quoted so a reader can go to the rule itself.
+ */
+import { createContext, useContext } from 'react'
+import { useTheme } from '../theme'
+
+type T = ReturnType<typeof useTheme>
+type Tone = 'text' | 'blue' | 'green' | 'orange' | 'pink' | 'red' | 'yellow'
+
+const Uid = createContext('d')
+
+const tone = (t: T, k: Tone): string => ({ text: t.textMuted, blue: t.blue, green: t.green, orange: t.orange, pink: t.pink, red: t.red, yellow: t.yellow })[k]
+
+// ── Diagram primitives ───────────────────────────────────────────────────────
+
+function Diagram({ uid, w, h, title, children }: { uid: string; w: number; h: number; title: string; children: React.ReactNode }) {
+  const t = useTheme()
+  const tones: Tone[] = ['text', 'blue', 'green', 'orange', 'pink', 'red', 'yellow']
+  return (
+    <figure style={{ margin: '14px 0 6px' }}>
+      <svg viewBox={`0 0 ${w} ${h}`} width="100%" role="img" aria-label={title}
+        style={{ display: 'block', background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 10, fontFamily: 'system-ui, sans-serif' }}>
+        <defs>
+          {tones.map(k => (
+            <marker key={k} id={`${uid}-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill={tone(t, k)} />
+            </marker>
+          ))}
+        </defs>
+        <Uid.Provider value={uid}>{children}</Uid.Provider>
+      </svg>
+    </figure>
+  )
+}
+
+function Txt({ x, y, children, size = 12, bold = false, fill, anchor = 'start', halo = false }: {
+  x: number; y: number; children: React.ReactNode; size?: number; bold?: boolean; fill?: string; anchor?: 'start' | 'middle' | 'end'; halo?: boolean
+}) {
+  const t = useTheme()
+  return (
+    <text x={x} y={y} fontSize={size} fontWeight={bold ? 700 : 400} fill={fill ?? t.textMuted} textAnchor={anchor}
+      stroke={halo ? t.bgCard : undefined} strokeWidth={halo ? 5 : undefined} paintOrder={halo ? 'stroke' : undefined}>{children}</text>
+  )
+}
+
+/** A rounded box: a bold title and up to a handful of quiet lines. */
+function Box({ x, y, w, h, title, lines = [], color = 'blue', dashed = false, align = 'middle', size = 11.5 }: {
+  x: number; y: number; w: number; h: number; title: string; lines?: string[]; color?: Tone; dashed?: boolean; align?: 'middle' | 'start'; size?: number
+}) {
+  const t = useTheme()
+  const c = tone(t, color)
+  const tx = align === 'middle' ? x + w / 2 : x + 12
+  return (
+    <g>
+      <rect x={x} y={y} width={w} height={h} rx={9} fill={c + '1c'} stroke={c} strokeWidth={1.5} strokeDasharray={dashed ? '6 4' : undefined} />
+      <Txt x={tx} y={y + 21} bold size={13} fill={t.text} anchor={align}>{title}</Txt>
+      {lines.map((l, i) => <Txt key={l} x={tx} y={y + 40 + i * (size + 4)} size={size} anchor={align}>{l}</Txt>)}
+    </g>
+  )
+}
+
+function Arrow({ d, color = 'text', dashed = false, head = true }: { d: string; color?: Tone; dashed?: boolean; head?: boolean }) {
+  const t = useTheme()
+  const uid = useContext(Uid)
+  return <path d={d} fill="none" stroke={tone(t, color)} strokeWidth={1.8} strokeDasharray={dashed ? '6 4' : undefined} markerEnd={head ? `url(#${uid}-${color})` : undefined} />
+}
+
+function Pill({ x, y, w, label, color = 'blue', h = 28 }: { x: number; y: number; w: number; label: string; color?: Tone; h?: number }) {
+  const t = useTheme()
+  const c = tone(t, color)
+  return (
+    <g>
+      <rect x={x} y={y} width={w} height={h} rx={h / 2} fill={c + '26'} stroke={c} strokeWidth={1.3} />
+      <Txt x={x + w / 2} y={y + h / 2 + 4.5} bold size={12} fill={t.text} anchor="middle">{label}</Txt>
+    </g>
+  )
+}
+
+// ── Page furniture ───────────────────────────────────────────────────────────
+
+function Section({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  const t = useTheme()
+  return (
+    <section style={{ marginTop: 40 }}>
+      <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: t.text, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ width: 28, height: 28, borderRadius: 14, background: t.blue, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>{n}</span>
+        {title}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function P({ children }: { children: React.ReactNode }) {
+  const t = useTheme()
+  return <p style={{ margin: '6px 0', fontSize: 14, lineHeight: 1.6, color: t.textMuted, maxWidth: 820 }}>{children}</p>
+}
+
+function Callout({ kind = 'blue', title, children }: { kind?: Tone; title: string; children: React.ReactNode }) {
+  const t = useTheme()
+  const c = tone(t, kind)
+  return (
+    <div style={{ margin: '10px 0', padding: '10px 14px', borderRadius: 8, background: c + '14', border: `1px solid ${c}55`, fontSize: 13, lineHeight: 1.55, color: t.textMuted, maxWidth: 860 }}>
+      <b style={{ color: t.text }}>{title}</b> {children}
+    </div>
+  )
+}
+
+// ── 1. The whole pipeline ────────────────────────────────────────────────────
+
+function PipelineDiagram() {
+  const t = useTheme()
+  const levels = ['Country', 'Country pair', 'City pair', 'Cable system', 'Segment', 'PoP', 'Customer']
+  return (
+    <Diagram uid="pipe" w={1000} h={496} title="From CRM, pre-opportunities and cables under discussion, through deals, solutions and circuit options to demand lines, then aggregated into seven levels and shown on the dashboard, analytics, map and export">
+      <Txt x={20} y={24} bold size={11} fill={t.textFaint}>WHERE DEMAND COMES FROM</Txt>
+      <Box x={20} y={38} w={190} h={78} title="CRM (weekly import)" lines={['Opportunities from the CRM', 'its fields are read-only here']} color="blue" />
+      <Box x={20} y={128} w={190} h={78} title="Pre-opportunities" lines={['Entered by hand — early signals:', 'RFPs, rumours, white-space']} color="orange" />
+      <Box x={20} y={218} w={190} h={78} title="Cable under discussion" lines={['Planned: demand on a possible', 'new cable (spec §29)']} color="pink" dashed />
+      <Arrow d="M210 77 H240" head={false} /><Arrow d="M210 167 H240" head={false} /><Arrow d="M210 257 H240" head={false} />
+      <Arrow d="M240 77 V257" head={false} /><Arrow d="M240 176 H258" />
+      <Box x={262} y={96} w={160} h={160} title="Deal" lines={['customer · seller · architect', 'probability (CRM, or an', 'architect override)', 'close quarter · NDA', 'A pre-opp and its CRM twin', 'count once']} color="blue" size={11} />
+      <Arrow d="M422 176 H446" />
+      <Box x={450} y={96} w={150} h={160} title="Solutions" lines={['what the customer buys', 'A end → Z end', 'size × quantity', 'lit / fibre / spectrum', 'protected? lease / IRU', 'RFS quarter']} color="green" size={11} />
+      <Arrow d="M600 176 H624" />
+      <Box x={628} y={96} w={150} h={160} title="Circuit options" lines={['routes over real cables', 'the customer picks one:', 'shares total ≤ 100%', 'primary (+ protect path)', 'segments end to end']} color="green" size={11} />
+      <Arrow d="M778 176 H802" />
+      <Box x={806} y={96} w={174} h={160} title="Demand lines" lines={['one per circuit option', 'weighted Gbps and FP', 'quarter · band', 'serviceability reason', 'counted if verified or', 'auto high-confidence']} color="blue" size={11} />
+      <Arrow d="M525 256 V292 H893 V260" dashed color="orange" />
+      <Txt x={709} y={286} size={11} fill={t.orange} anchor="middle" halo>no route yet → still counted, at the solution’s city pair</Txt>
+
+      <Txt x={20} y={328} bold size={11} fill={t.textFaint}>EVERY DEMAND LINE IS ADDED UP AT SEVEN LEVELS</Txt>
+      <Arrow d="M893 260 V340" head={false} />
+      <path d="M79 340 H893" stroke={t.textMuted} strokeWidth={1.8} fill="none" />
+      {levels.map((l, i) => (
+        <g key={l}>
+          <Arrow d={`M${79 + i * 128} 340 V362`} />
+          <Pill x={20 + i * 128} y={364} w={118} label={l} color="blue" />
+        </g>
+      ))}
+      <Arrow d="M479 394 V422" />
+      <Box x={140} y={426} w={720} h={36} title="Dashboard · Analytics · Map · Master export" lines={[]} color="green" />
+      <Txt x={500} y={480} size={11} anchor="middle">every view reads the same demand lines, so they always agree</Txt>
+    </Diagram>
+  )
+}
+
+// ── 2. CRM → enrichment ──────────────────────────────────────────────────────
+
+function ImportDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="imp" w={1000} h={330} title="A weekly CRM snapshot replaces the CRM-owned fields of each deal but never the RouteBuilder-owned enrichment; deals missing from the snapshot leave the forecast but keep their history">
+      <Box x={20} y={50} w={190} h={150} title="CRM export" lines={['one file, every week', 'Opportunity ID · name', 'account · owner · architect', 'stage · probability', 'close date · description', 'line items (free text)']} color="blue" />
+      <Arrow d="M210 125 H290" />
+      <Txt x={250} y={116} bold size={12} fill={t.text} anchor="middle" halo>Import</Txt>
+      <Box x={294} y={30} w={310} h={118} title="CRM-owned · read-only" lines={['opportunity · customer · seller · architect', 'stage · CRM probability · close date', 'description · line items', 'replaced by every weekly import']} color="blue" />
+      <Box x={294} y={166} w={310} h={134} title="RouteBuilder-owned · kept permanently" lines={['solutions · circuit options · paths', 'probability override + reason', 'notes · NDA flag · links', 'verification (who, when)', 'an import never touches these']} color="green" />
+      <Arrow d="M604 89 H640" color="blue" />
+      <Box x={644} y={30} w={336} h={72} title="Still in this week’s file" lines={['CRM fields refreshed, enrichment untouched']} color="blue" />
+      <Box x={644} y={116} w={336} h={90} title="Missing, or closed-lost" lines={['leaves the forecast, keeps its history', 'comes back if it reappears']} color="orange" />
+      <Box x={644} y={220} w={336} h={80} title="Closed-won" lines={['reported as won', 'does not change capacity or usage']} color="green" />
+    </Diagram>
+  )
+}
+
+function LadderDiagram() {
+  const t = useTheme()
+  const steps: { x: number; title: string; icon: string; lines: string[]; color: Tone }[] = [
+    { x: 20, title: 'Unenriched', icon: '○', lines: ['no solutions yet', 'NOT counted'], color: 'red' },
+    { x: 265, title: 'Auto · low confidence', icon: '◔', lines: ['read from CRM text, unsure', 'NOT counted until verified'], color: 'orange' },
+    { x: 510, title: 'Auto · high confidence', icon: '◕', lines: ['exact matches in the text', 'COUNTED, awaiting verification'], color: 'blue' },
+    { x: 755, title: 'Verified', icon: '●', lines: ['confirmed by a solution architect', 'COUNTED · never overwritten'], color: 'green' },
+  ]
+  return (
+    <Diagram uid="lad" w={1000} h={270} title="The enrichment ladder: unenriched and low-confidence deals do not count; high-confidence and verified ones do; the goal is every deal verified">
+      <Txt x={20} y={26} bold size={11} fill={t.textFaint}>EVERY DEAL SITS ON ONE RUNG</Txt>
+      {steps.map(s => <Box key={s.title} x={s.x} y={40} w={225} h={92} title={`${s.icon}  ${s.title}`} lines={s.lines} color={s.color} />)}
+      <Arrow d="M245 86 H261" /><Arrow d="M490 86 H506" /><Arrow d="M735 86 H751" />
+      <path d="M20 152 H490" stroke={t.textFaint} strokeWidth={3} />
+      <Txt x={255} y={174} bold size={12} fill={t.textFaint} anchor="middle">does not count in the forecast yet</Txt>
+      <path d="M510 152 H980" stroke={t.green} strokeWidth={3} />
+      <Txt x={745} y={174} bold size={12} fill={t.green} anchor="middle">counts in demand (high-confidence is marked “auto” and provisional)</Txt>
+      <Box x={20} y={190} w={960} h={66} title="How a deal climbs" lines={['The Enrichment Wizard reads product, bandwidth, quantity, A/Z end, term, RFS and target price from the CRM line items and learns your alias rules;', 'the architect completes the solution and clicks Verify. The aim is 100% verified — the Pipeline page shows where the gap is.']} color="blue" align="start" size={11.5} />
+    </Diagram>
+  )
+}
+
+// ── 3. Pre-opportunity types ─────────────────────────────────────────────────
+
+const FAMILIES: { name: string[]; color: Tone; types: string[]; note?: string }[] = [
+  { name: ['Customer', 'procurement'], color: 'green', types: ['RFP / RFI pre-alert', 'RFP in preparation', 'Budgetary quote', 'Stated requirement', 'Capacity plan', 'Workshop or trial'] },
+  { name: ['Existing-account', 'lifecycle'], color: 'green', types: ['Contract / IRU expiry', 'Growth on circuits', 'Migration', 'Win-back', 'Upsell / cross-sell', 'Our capacity trigger'] },
+  { name: ['Customer', 'project'], color: 'green', types: ['DC or cloud region', 'New site or M&A'] },
+  { name: ['Market and', 'ecosystem'], color: 'blue', types: ['New cable forming*', 'DC opening', 'Regulatory change*', 'Govt programme', 'Outage diversity'] },
+  { name: ['Competitor', ''], color: 'blue', types: ['Win or loss*', 'Incumbent expiring', 'Price move*', 'Capacity shortage', 'Competitor exit*'] },
+  { name: ['Channel and', 'referral'], color: 'blue', types: ['Partner referral', 'Carrier swap', 'Public tender'] },
+  { name: ['Weak or', 'speculative'], color: 'orange', types: ['Rumour', 'Conference chatter', 'Press or hiring', 'White-space hunch'], note: 'WATCHLIST' },
+]
+
+function FamiliesDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="fam" w={1000} h={290} title="Seven families of hand-entered signal and the types in each; the weak or speculative family defaults to the watchlist">
+      {FAMILIES.map((f, i) => {
+        const x = 6 + i * 142
+        const c = tone(t, f.color)
+        return (
+          <g key={f.name.join('')}>
+            <rect x={x} y={14} width={136} height={196} rx={9} fill={c + '18'} stroke={c} strokeWidth={1.5} />
+            {f.name.map((ln, k) => <Txt key={ln || 'x'} x={x + 10} y={34 + k * 15} bold size={12} fill={t.text}>{ln}</Txt>)}
+            {f.types.map((ty, j) => <Txt key={ty} x={x + 10} y={72 + j * 21} size={11}>{ty}</Txt>)}
+            {f.note && <Pill x={x + 10} y={176} w={116} h={22} label={f.note} color="orange" />}
+          </g>
+        )
+      })}
+      <Txt x={20} y={236} size={11.5}>* market intel only — no route or quantity; it attaches to a customer, place or cable and can spawn demand signals.</Txt>
+      <Txt x={20} y={256} size={11.5}>Each type shows a typical probability range and our measured win rate as guidance — the probability is always typed by a person.</Txt>
+      <Txt x={20} y={276} size={11.5}>Green = demand that starts with the customer · Blue = market and partners · Orange = unverified, worth watching, not counting.</Txt>
+    </Diagram>
+  )
+}
+
+const EVIDENCE_TONE: Tone[] = ['green', 'green', 'blue', 'blue', 'orange']
+
+function SignalFlowDiagram() {
+  const t = useTheme()
+  const evidence = ['In writing', 'Verbal', 'Third party', 'Inference', 'Rumour']
+  const dates = ['Hard date', 'Customer quarter', 'Our estimate', 'Placeholder']
+  return (
+    <Diagram uid="sig" w={1000} h={440} title="A hand-entered signal is either in the forecast or on the watchlist depending on its family and evidence; it ends by merging into a CRM opportunity, being won, retired or lost">
+      <Box x={20} y={30} w={200} h={130} title="Hand-entered signal" lines={['type · customer', 'A → Z and size', 'evidence · dates', 'probability (typed)']} color="orange" />
+      <Arrow d="M220 95 H262 V62 H300" /><Arrow d="M220 95 H262 V166 H300" />
+      <Box x={304} y={20} w={270} h={76} title="In the forecast" lines={['counted by band from its probability']} color="green" />
+      <Box x={304} y={126} w={270} h={96} title="On the watchlist" lines={['weak family, or rumour-grade evidence', 'visible · out of the firm forecast', 'can be included on purpose']} color="orange" />
+      <Arrow d="M439 126 V100" dashed color="orange" />
+      <Arrow d="M574 58 H600" head={false} /><Arrow d="M574 174 H600" head={false} /><Arrow d="M600 58 V255" head={false} />
+      <Arrow d="M600 58 H628" /><Arrow d="M600 133 H628" /><Arrow d="M600 189 H628" /><Arrow d="M600 255 H628" />
+      <Box x={632} y={20} w={348} h={78} title="Reaches the CRM → merge" lines={['counts once · notes and enrichment carry over', 'its class is kept to measure conversion']} color="blue" />
+      <Box x={632} y={110} w={348} h={46} title="Won" lines={[]} color="green" />
+      <Box x={632} y={166} w={348} h={46} title="Lost" lines={[]} color="red" />
+      <Box x={632} y={222} w={348} h={66} title="Retired — with a reason" lines={['went to a competitor · cancelled · timing slipped', 'no longer relevant · duplicate']} color="text" />
+
+      <Txt x={20} y={246} bold size={11} fill={t.textFaint}>HOW SURE ARE WE IT IS REAL?  (evidence — a different question from probability)</Txt>
+      {evidence.map((e, i) => <Pill key={e} x={20 + i * 118} y={256} w={110} h={30} label={e} color={EVIDENCE_TONE[i]} />)}
+      <Txt x={20} y={312} bold size={11} fill={t.textFaint}>HOW CERTAIN IS THE DATE?</Txt>
+      {dates.map((e, i) => <Pill key={e} x={20 + i * 150} y={322} w={142} h={30} label={e} color={i === 3 ? 'orange' : 'blue'} />)}
+      <Txt x={20} y={386} size={11.5}>A signal nobody has touched for 45 days (a setting) is flagged <tspan fontWeight={700} fill={t.text}>stale</tspan>, so it gets a look or is retired.</Txt>
+      <Txt x={20} y={406} size={11.5}>Evidence and probability are different: a rumour can be about a huge deal; a written RFP can be a long shot.</Txt>
+    </Diagram>
+  )
+}
+
+// ── 4. Deal → weighted demand ────────────────────────────────────────────────
+
+function WeightDiagram() {
+  const t = useTheme()
+  const chips: { w: number; title: string; v: string; sub: string; c: Tone }[] = [
+    { w: 130, title: 'Size', v: '100 G', sub: 'per circuit', c: 'green' },
+    { w: 120, title: 'Quantity', v: '2', sub: 'circuits', c: 'green' },
+    { w: 168, title: 'Deal probability', v: '35%', sub: 'override, else CRM', c: 'blue' },
+    { w: 150, title: 'Solution prob.', v: '100%', sub: 'default', c: 'blue' },
+    { w: 130, title: 'Channel share', v: '100%', sub: 'linked deals', c: 'blue' },
+  ]
+  let x = 20
+  return (
+    <Diagram uid="wgt" w={1000} h={470} title="Weighted demand is size times quantity times the deal, solution and channel probabilities; it is split across the circuit options by their shares, banded by probability, and held in lit Gbps, fibre pairs or spectrum slices">
+      <Txt x={20} y={24} bold size={11} fill={t.textFaint}>ONE SOLUTION, WEIGHTED   (example: 2 × 100 G on a 35% deal)</Txt>
+      {chips.map((c, i) => {
+        const bx = x
+        x += c.w + 30
+        return (
+          <g key={c.title}>
+            <rect x={bx} y={36} width={c.w} height={74} rx={9} fill={tone(t, c.c) + '1c'} stroke={tone(t, c.c)} strokeWidth={1.5} />
+            <Txt x={bx + c.w / 2} y={56} size={11} anchor="middle">{c.title}</Txt>
+            <Txt x={bx + c.w / 2} y={82} size={22} bold fill={t.text} anchor="middle">{c.v}</Txt>
+            <Txt x={bx + c.w / 2} y={100} size={10.5} anchor="middle" fill={t.textFaint}>{c.sub}</Txt>
+            {i < chips.length - 1 && <Txt x={bx + c.w + 15} y={80} size={22} bold fill={t.text} anchor="middle">×</Txt>}
+          </g>
+        )
+      })}
+      <Txt x={x - 15} y={80} size={22} bold fill={t.text} anchor="middle">=</Txt>
+      <rect x={x + 4} y={36} width={1000 - x - 24} height={74} rx={9} fill={t.green + '30'} stroke={t.green} strokeWidth={2} />
+      <Txt x={x + 4 + (1000 - x - 24) / 2} y={56} size={11} anchor="middle">Weighted demand</Txt>
+      <Txt x={x + 4 + (1000 - x - 24) / 2} y={90} size={24} bold fill={t.text} anchor="middle">70 G</Txt>
+
+      <Txt x={20} y={150} bold size={11} fill={t.textFaint}>…SPLIT ACROSS ITS CIRCUIT OPTIONS (the customer picks one — shares start even and total at most 100%)</Txt>
+      {[0, 1, 2].map(i => (
+        <g key={i}>
+          <rect x={20 + i * 320} y={162} width={310} height={44} rx={8} fill={t.blue + ['40', '2a', '1a'][i]} stroke={t.blue} strokeWidth={1.3} />
+          <Txt x={35 + i * 320} y={181} bold size={12} fill={t.text}>{`Option ${i + 1} · 33.3%`}</Txt>
+          <Txt x={35 + i * 320} y={197} size={11}>23.3 G of the 70 G, on its own segments</Txt>
+        </g>
+      ))}
+
+      <Txt x={20} y={244} bold size={11} fill={t.textFaint}>CONFIDENCE BAND  (deal probability × solution probability — the thresholds are settings)</Txt>
+      <rect x={20} y={254} width={380} height={30} fill={t.orange + '40'} stroke={t.orange} /><Txt x={210} y={274} bold size={12} fill={t.text} anchor="middle">Speculative · below 40%</Txt>
+      <rect x={400} y={254} width={350} height={30} fill={t.blue + '40'} stroke={t.blue} /><Txt x={575} y={274} bold size={12} fill={t.text} anchor="middle">Likely · 40% to 75%</Txt>
+      <rect x={750} y={254} width={230} height={30} fill={t.green + '40'} stroke={t.green} /><Txt x={865} y={274} bold size={12} fill={t.text} anchor="middle">Firm · 75% and above</Txt>
+      <Txt x={20} y={302} size={11}>0%</Txt><Txt x={400} y={302} size={11} anchor="middle">40%</Txt><Txt x={750} y={302} size={11} anchor="middle">75%</Txt><Txt x={980} y={302} size={11} anchor="end">100%</Txt>
+      <Txt x={20} y={322} size={11.5}>Won deals are reported as won and watchlist signals as upside; neither is in the Firm / Likely / Speculative bands.</Txt>
+
+      <Txt x={20} y={352} bold size={11} fill={t.textFaint}>THREE UNITS  (kept separate, or converted when you ask for one total)</Txt>
+      <Box x={20} y={362} w={300} h={64} title="Lit capacity" lines={['Gbps × quantity']} color="blue" />
+      <Box x={350} y={362} w={300} h={64} title="Dark fibre" lines={['1 fibre pair (FP) per circuit']} color="green" />
+      <Box x={680} y={362} w={300} h={64} title="Spectrum" lines={['a fraction of an FP (¼ FP …)']} color="pink" />
+      <Txt x={500} y={450} size={11.5} anchor="middle">Converting uses the route’s design capacity per FP: FP × capacity per FP = Gbps equivalent; Gbps ÷ capacity per FP = FP equivalent.</Txt>
+    </Diagram>
+  )
+}
+
+// ── 5. Aggregation ───────────────────────────────────────────────────────────
+
+function AggregateDiagram() {
+  const t = useTheme()
+  const rows: [string, string, string][] = [
+    ['Cable segment', 'S1, S2, S3, S4, S5 — 50 G on each', 'a service counts on every segment it uses; a protect path uses its own'],
+    ['Cable system', 'A, B, C — 50 G on each', 'once per system per path, however many of its segments the path crosses'],
+    ['PoP', 'PER, TYO terminating · DAR, HKG, SIN transited', 'terminating where the primary route starts and ends; transited where it passes'],
+    ['City pair', 'Perth ↔ Tokyo — 50 G', 'once, on its end-to-end pair (either way round)'],
+    ['Country pair', 'Australia ↔ Japan — 50 G', 'once, on its end-to-end pair'],
+    ['Country', 'Australia 50 G · Japan 50 G', 'once for each end’s country'],
+    ['Customer', 'Acme — 50 G', 'once (NDA deals are grouped as “NDA deals” unless you hold InfraDev NDA)'],
+  ]
+  const nodes: [string, number, number][] = [['PER', 50, 120], ['DAR', 140, 120], ['HKG', 230, 120], ['TYO', 320, 120], ['SIN', 185, 205]]
+  return (
+    <Diagram uid="agg" w={1000} h={470} title="One 50 G weighted service from Perth to Tokyo with a protect path is counted once or many times depending on the level it is aggregated to">
+      <Box x={20} y={16} w={380} h={60} title="One service" lines={['100 G Perth → Tokyo, protected · deal at 50% = 50 G weighted']} color="green" />
+      <Txt x={20} y={92} bold size={11} fill={t.textFaint}>ITS PATHS</Txt>
+      <Arrow d="M75 120 H140" head={false} color="blue" /><Arrow d="M165 120 H230" head={false} color="blue" /><Arrow d="M255 120 H320" head={false} color="blue" />
+      <Txt x={108} y={110} size={10.5} fill={t.blue} anchor="middle" halo>S1 · A</Txt><Txt x={198} y={110} size={10.5} fill={t.blue} anchor="middle" halo>S2 · B</Txt><Txt x={288} y={110} size={10.5} fill={t.blue} anchor="middle" halo>S3 · B</Txt>
+      <Arrow d="M70 134 L185 200" head={false} color="orange" /><Arrow d="M200 204 L330 134" head={false} color="orange" />
+      <Txt x={110} y={185} size={10.5} fill={t.orange} anchor="middle" halo>S4 · C</Txt><Txt x={282} y={185} size={10.5} fill={t.orange} anchor="middle" halo>S5 · C</Txt>
+      {nodes.map(([n, cx, cy]) => (
+        <g key={n}>
+          <circle cx={cx} cy={cy} r={19} fill={t.bgDeep} stroke={t.textMuted} strokeWidth={1.5} />
+          <Txt x={cx} y={cy + 4} bold size={11} fill={t.text} anchor="middle">{n}</Txt>
+        </g>
+      ))}
+      <Txt x={20} y={252} size={11.5} fill={t.blue}>— primary path: 3 segments over 2 cable systems (A, B)</Txt>
+      <Txt x={20} y={272} size={11.5} fill={t.orange}>— protect path: 2 segments over cable system C</Txt>
+      <LoadWarning y={300} />
+      {rows.map(([lvl, count, why], i) => {
+        const y = 14 + i * 64
+        return (
+          <g key={lvl}>
+            <rect x={430} y={y} width={550} height={56} rx={8} fill={t.bgDeep} stroke={t.border} />
+            <Txt x={444} y={y + 20} bold size={12.5} fill={t.text}>{lvl}</Txt>
+            <Txt x={560} y={y + 20} size={12} fill={t.blue}>{count}</Txt>
+            <Txt x={444} y={y + 42} size={11}>{why}</Txt>
+          </g>
+        )
+      })}
+    </Diagram>
+  )
+}
+
+function LoadWarning({ y }: { y: number }) {
+  const t = useTheme()
+  return (
+    <g>
+      <rect x={20} y={y} width={380} height={150} rx={9} fill={t.orange + '1c'} stroke={t.orange} strokeWidth={1.5} />
+      <Txt x={34} y={y + 24} bold size={13} fill={t.text}>Do not add the Segment, Cable system or PoP columns</Txt>
+      <Txt x={34} y={y + 46} size={11.5}>One 50 G service shows 250 G across the five segments</Txt>
+      <Txt x={34} y={y + 64} size={11.5}>above — it really does use all five. Capacity planning</Txt>
+      <Txt x={34} y={y + 82} size={11.5}>wants exactly that (“how loaded is this segment?”),</Txt>
+      <Txt x={34} y={y + 100} size={11.5}>but the totals of those tabs are not a forecast.</Txt>
+      <Txt x={34} y={y + 124} size={11.5}>For a total, use City pair or Country pair: once each.</Txt>
+    </g>
+  )
+}
+
+function QuartersDiagram() {
+  const t = useTheme()
+  const qs = ['Q1', 'Q2', 'Q3', 'Q4']
+  const added = [10, 5, 0, 20]
+  const carried = 8
+  let run = carried
+  const cum = added.map(a => (run += a))
+  return (
+    <Diagram uid="qtr" w={1000} h={250} title="Demand is placed in the quarter it is needed; the cumulative view is the demand carried in plus a running total of the new demand each quarter">
+      <Txt x={20} y={24} bold size={11} fill={t.textFaint}>NEW DEMAND PER QUARTER  (by each solution’s need-by quarter)</Txt>
+      <Txt x={520} y={24} bold size={11} fill={t.textFaint}>CUMULATIVE  (what the dashboard and map show)</Txt>
+      <rect x={20} y={36 + 150 - (carried / 50) * 150} width={60} height={(carried / 50) * 150} fill={t.textFaint + '55'} stroke={t.textFaint} />
+      <Txt x={50} y={204} size={10.5} anchor="middle">carried in</Txt>
+      {qs.map((q, i) => (
+        <g key={q}>
+          <rect x={100 + i * 90} y={36 + 150 - (added[i] / 50) * 150} width={60} height={(added[i] / 50) * 150} fill={t.blue + '66'} stroke={t.blue} />
+          <Txt x={130 + i * 90} y={180 - (added[i] / 50) * 150} size={11} bold fill={t.text} anchor="middle">{`+${added[i]}`}</Txt>
+          <Txt x={130 + i * 90} y={204} size={11} anchor="middle">{q}</Txt>
+        </g>
+      ))}
+      {qs.map((q, i) => (
+        <g key={q}>
+          <rect x={520 + i * 110} y={36 + 150 - (cum[i] / 50) * 150} width={80} height={(cum[i] / 50) * 150} fill={t.green + '55'} stroke={t.green} />
+          <Txt x={560 + i * 110} y={36 + 150 - (cum[i] / 50) * 150 - 6} size={12} bold fill={t.text} anchor="middle">{String(cum[i])}</Txt>
+          <Txt x={560 + i * 110} y={204} size={11} anchor="middle">{q}</Txt>
+        </g>
+      ))}
+      <Txt x={20} y={236} size={11.5}>Demand needed before the window starts is “carried in”. A deal counts from its need-by quarter onward — it never disappears at quarter end.</Txt>
+    </Diagram>
+  )
+}
+
+// ── 6. Disaggregation ────────────────────────────────────────────────────────
+
+function DrillDiagram() {
+  const t = useTheme()
+  const steps: [string, string][] = [
+    ['A total', 'tile or chart'],
+    ['One group', 'system, pair…'],
+    ['One quarter', 'click a bar'],
+    ['Top deals', 'who contributes'],
+    ['A deal', 'open it'],
+    ['Its solution', 'what is bought'],
+    ['Circuit option', 'its segments'],
+  ]
+  return (
+    <Diagram uid="drl" w={1000} h={360} title="Drilling from an aggregate number down to the deal, solution, circuit option and its segments, and the filters that cut every page the same way">
+      {steps.map(([a, b], i) => {
+        const x = 14 + i * 140
+        const y = 20 + i * 14
+        return (
+          <g key={a}>
+            <Box x={x} y={y} w={122} h={62} title={a} lines={[b]} color={i < 3 ? 'blue' : 'green'} size={11} />
+            {i < steps.length - 1 && <Arrow d={`M${x + 122} ${y + 31} L${x + 138} ${y + 45}`} />}
+          </g>
+        )
+      })}
+      <Txt x={20} y={196} bold size={11} fill={t.textFaint}>THE SAME SLICE EVERYWHERE</Txt>
+      <Box x={20} y={208} w={300} h={120} title="Slice filters" lines={['customer · city pair · country pair', 'segment · vertical · seller · architect', 'stage · enrichment · close quarter', 'cable system or segment (from the map)']} color="blue" />
+      <Arrow d="M320 268 H352" />
+      <Box x={356} y={208} w={290} h={120} title="Every page follows" lines={['Dashboard · Analytics · Pipeline', 'Signals · Map', 'the Deals list shows the same deals', '“Show these deals” opens the slice']} color="green" />
+      <Arrow d="M646 268 H678" />
+      <Box x={682} y={208} w={298} h={120} title="Pick on the map, carry across" lines={['click a cable segment or system', 'Open these deals → the Deals list', 'Slice dashboard → every page', 'the filters travel with you']} color="pink" />
+      <Txt x={500} y={350} size={11.5} anchor="middle">A segment total drills to the deals that use it; a deal drills down to the very segments its circuits run over.</Txt>
+    </Diagram>
+  )
+}
+
+// ── 7. Serviceability ────────────────────────────────────────────────────────
+
+function ServiceDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="svc" w={1000} h={360} title="Each service is classed as no presence, not on our system, no route yet or serviceable, by three questions in order; serviceable demand over a segment's Free capacity is flagged owned but full">
+      <Box x={14} y={118} w={120} h={60} title="One service" lines={['a circuit option']} color="green" />
+      <Arrow d="M134 148 H166" />
+      <Box x={170} y={106} w={170} h={84} title="An end at a Target Site?" lines={['a place with no presence']} color="blue" />
+      <Arrow d="M340 148 H372" /><Txt x={356} y={140} size={10.5} anchor="middle" halo>no</Txt>
+      <Box x={376} y={106} w={170} h={84} title="Path over a Target Cable?" lines={['a cable we hold no rights on']} color="blue" />
+      <Arrow d="M546 148 H578" /><Txt x={562} y={140} size={10.5} anchor="middle" halo>no</Txt>
+      <Box x={582} y={106} w={150} h={84} title="Has a route?" lines={['a circuit option exists']} color="blue" />
+      <Arrow d="M732 148 H764" /><Txt x={748} y={140} size={10.5} anchor="middle" halo>yes</Txt>
+      <Box x={768} y={106} w={218} h={84} title="Serviceable" lines={['on our network today']} color="green" />
+
+      <Arrow d="M255 190 V232" color="orange" /><Txt x={265} y={216} size={10.5} fill={t.orange}>yes</Txt>
+      <Box x={170} y={236} w={170} h={64} title="No presence" lines={['needs a PoP built there']} color="orange" />
+      <Arrow d="M461 190 V232" color="orange" /><Txt x={471} y={216} size={10.5} fill={t.orange}>yes</Txt>
+      <Box x={376} y={236} w={170} h={64} title="Not on our system" lines={['we would need rights']} color="orange" />
+      <Arrow d="M657 190 V232" color="orange" /><Txt x={667} y={216} size={10.5} fill={t.orange}>no</Txt>
+      <Box x={582} y={236} w={150} h={64} title="No route yet" lines={['counted at city pair']} color="orange" />
+      <Arrow d="M877 190 V232" /><Txt x={868} y={216} size={10.5} anchor="end">then, per segment and quarter</Txt>
+      <Box x={768} y={236} w={218} h={64} title="Owned but full?" lines={['demand above Free capacity']} color="red" />
+
+      <Box x={14} y={16} w={400} h={64} title="On a cable under discussion  (planned)" lines={['demand lines on a possible new cable — its own bucket (spec §29)']} color="pink" dashed />
+      <Txt x={500} y={334} size={11.5} anchor="middle">Everything outside “serviceable” is unmet demand: it is how the dashboard says where to build, buy rights or open a PoP.</Txt>
+    </Diagram>
+  )
+}
+
+// ── 8. Real, target, future, under discussion ────────────────────────────────
+
+function SitesDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="sit" w={1000} h={290} title="A Target Site is a place with no presence; promoting it to a PoP makes it real and its demand follows; a city end point is a precision level, not a site">
+      <Box x={20} y={24} w={290} h={150} title="Target Site" lines={['a place we want to serve, no presence yet', 'code TGT-AU-PER-001 (temporary)', 'can be an end point of a solution', 'never takes part in route search', 'demand there = “no presence”']} color="orange" align="start" />
+      <Arrow d="M310 99 H410" />
+      <Txt x={360} y={76} size={11.5} fill={t.text} anchor="middle" bold>Promote</Txt>
+      <Txt x={360} y={91} size={11.5} fill={t.text} anchor="middle" bold>to a PoP</Txt>
+      <Txt x={360} y={122} size={10.5} anchor="middle">Forecasting only</Txt>
+      <Txt x={360} y={136} size={10.5} anchor="middle">history is kept</Txt>
+      <Box x={414} y={24} w={290} h={150} title="Real PoP or landing station" lines={['in the network model', 'a code like SIN2 · on-net or off-net', 'takes part in route search', 'demand there is serviceable', 'a promoted Target Site’s demand moves here']} color="green" align="start" />
+      <Box x={730} y={24} w={250} h={150} title="City end point" lines={['not a site — a precision level', 'the route ends at a landing', 'station in that city', 'a complete end point on its own', '(no PoP needs to be chosen)']} color="text" align="start" />
+      <Box x={20} y={196} w={684} h={70} title="Landing points of a cable under discussion (planned)" lines={['exact positions are not known, so they are fictitious Target Sites — the same mechanism, named for the cable']} color="pink" dashed align="start" />
+      <Txt x={730} y={224} size={11.5}>A solution end can be any of the three:</Txt>
+      <Txt x={730} y={244} size={11.5} fill={t.text} bold>PoP / site · Target Site · City</Txt>
+    </Diagram>
+  )
+}
+
+function CablesDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="cab" w={1000} h={430} title="How cables move from under discussion, to future (planned, not yet RFS), to in service where we hold rights; a Target Cable is a real cable we hold no rights on and is promoted to a commercial tier; cables retire at end of life">
+      <Txt x={20} y={22} bold size={11} fill={t.textFaint}>LESS REAL  →  MORE REAL</Txt>
+      <Box x={14} y={36} w={226} h={170} title="Cable under discussion" lines={['a named project, not yet real', 'landings: fictitious Target Sites', 'demand lines — not solutions', 'partners · # FPs · modelled legs', 'InfraDev NDA flag · Active/Dropped', 'PLANNED — spec §29']} color="pink" dashed size={11} />
+      <Arrow d="M240 121 H262" /><Txt x={251} y={108} size={10} anchor="middle" halo>built</Txt>
+      <Box x={266} y={36} w={226} h={170} title="Future cable" lines={['named, under construction', 'status “planned” + an RFS quarter', 'in the network model', 'route search can ask “usable', 'on this date” — offered only', 'once built (RFS ≤ date)']} color="blue" size={11} />
+      <Arrow d="M492 121 H514" /><Txt x={503} y={108} size={10} anchor="middle" halo>RFS</Txt>
+      <Box x={518} y={36} w={226} h={170} title="In service · we hold rights" lines={['owned · IRU · consortium', 'lit lease · off-net resale', 'status “in service”', 'takes part in route search', 'carries demand; capacity is', 'Free / Reserved / Used']} color="green" size={11} />
+      <Arrow d="M744 121 H766" /><Txt x={755} y={108} size={10} anchor="middle" halo>EOL</Txt>
+      <Box x={770} y={36} w={216} h={170} title="End of life" lines={['status “EOL” + a quarter', 'unusable after that date', 'a segment cannot outlive', 'its cable system, nor go', 'live before it (the system', 'is a floor and a ceiling)']} color="text" size={11} />
+
+      <Box x={266} y={236} w={226} h={150} title="Target Cable" lines={['a REAL cable, no rights', 'lowest tier (below off-net resale)', 'drawn dashed and faint', 'excluded from route search', 'unless you include it', 'demand = “not on our system”']} color="orange" size={11} />
+      <Arrow d="M492 311 H620 V210" color="orange" />
+      <Txt x={610} y={284} size={11} fill={t.orange} bold anchor="end">Promote to a</Txt>
+      <Txt x={610} y={298} size={11} fill={t.orange} bold anchor="end">commercial tier</Txt>
+      <Txt x={610} y={330} size={10.5} fill={t.orange} anchor="end">Forecasting only</Txt>
+      <Txt x={610} y={344} size={10.5} fill={t.orange} anchor="end">demand history kept</Txt>
+      <Box x={14} y={236} w={226} h={150} title="Becoming real" lines={['a cable under discussion that', 'goes ahead is created in the', 'network model (as a future', 'cable); its demand lines are', 're-pointed by hand — there is', 'no automatic promotion']} color="pink" dashed size={11} />
+      <Arrow d="M127 236 V222 H379 V208" color="pink" dashed />
+      <Box x={650} y={236} w={336} h={150} title="Two different questions" lines={['Do we hold rights?  (ownership tier:', 'owned … off-net resale, or target)', 'Is it built yet?  (status: planned or', 'in service, with an RFS quarter)', 'A Target Cable can be built and live and', 'still be one we hold no rights on.']} color="text" align="start" size={11} />
+      <Txt x={500} y={414} size={11.5} anchor="middle" fill={t.textMuted}>Rights and build status are independent — that is why a future cable and a Target Cable are different things.</Txt>
+    </Diagram>
+  )
+}
+
+const TABLE: [string, string, string, string, string][] = [
+  ['Real PoP / landing station', 'Yes', 'Takes part', 'Serviceable', 'Already real'],
+  ['Target Site', 'No — a place of interest', 'Never', '“No presence”', 'Promote to a PoP (Forecasting)'],
+  ['City end point', 'No — a precision level', 'Ends at a landing station in the city', 'Serviceable if routed', 'Nothing to promote'],
+  ['Cable in service (rights held)', 'Yes', 'Takes part', 'Serviceable', 'Already real'],
+  ['Future cable (planned, not yet RFS)', 'Yes, with an RFS quarter', 'Offered once built, if you ask for a service date', 'Serviceable once routed', 'Reaches its RFS quarter'],
+  ['Target Cable (no rights)', 'Yes, as a modelled cable', 'Only if you include it', '“Not on our system”', 'Promote to a commercial tier (Forecasting)'],
+  ['Cable under discussion (planned)', 'No — its own record', 'Never', 'Its own bucket', 'Created by hand as a future cable'],
+]
+
+function StatusTable() {
+  const t = useTheme()
+  const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: `1px solid ${t.border}` }
+  const td: React.CSSProperties = { padding: '8px 10px', fontSize: 12.5, color: t.textMuted, borderBottom: `1px solid ${t.border}`, verticalAlign: 'top' }
+  return (
+    <div style={{ overflowX: 'auto', margin: '12px 0' }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 760, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 8 }}>
+        <thead><tr><th style={th}>Kind</th><th style={th}>In the network model?</th><th style={th}>Route search</th><th style={th}>Demand is classed as</th><th style={th}>Becomes real by</th></tr></thead>
+        <tbody>
+          {TABLE.map(r => (
+            <tr key={r[0]}>
+              <td style={{ ...td, fontWeight: 700, color: t.text }}>{r[0]}</td><td style={td}>{r[1]}</td><td style={td}>{r[2]}</td><td style={td}>{r[3]}</td><td style={td}>{r[4]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// ── The page ─────────────────────────────────────────────────────────────────
+
+export function DemandLogicGuide({ printMode = false }: { printMode?: boolean }) {
+  const t = useTheme()
+  return (
+    <div style={{ maxWidth: 1040, margin: '0 auto', padding: printMode ? '0 8px 24px' : '0 16px 60px', color: t.text, fontFamily: 'system-ui, sans-serif' }}>
+      <header style={{ marginBottom: 6 }}>
+        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800 }}>How demand works</h1>
+        <P>
+          RouteDemand turns sales opportunities and early signals into a forecast of demand on the network — then lets you add it up by country, city pair,
+          cable, segment or PoP and drill back down to the deal. This page shows the logic in pictures; the rules are in the demand-forecasting spec.
+        </P>
+      </header>
+
+      <Section n={1} title="The whole pipeline, source to screen">
+        <P>Three kinds of source feed deals. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>
+        <PipelineDiagram />
+        <Callout title="Remember:">a solution with no route yet is not lost — it counts at the city pair between its ends, and moves onto real segments as soon as a circuit option is added.</Callout>
+      </Section>
+
+      <Section n={2} title="CRM → enrichment">
+        <P>The CRM is the source of truth for who and when; RouteBuilder is the source of truth for what is bought and where it runs. A weekly import refreshes the first and never touches the second.</P>
+        <ImportDiagram />
+        <P>CRM text is rarely precise enough to use as-is, so each deal is <b>enriched</b> into solutions. Only enriched, trustworthy readings count towards demand.</P>
+        <LadderDiagram />
+      </Section>
+
+      <Section n={3} title="Pre-opportunity types">
+        <P>Demand is visible long before it is in the CRM. A hand-entered signal is described along independent dimensions — what drives it, how sure we are, how certain the date is — rather than one “type”.</P>
+        <FamiliesDiagram />
+        <SignalFlowDiagram />
+        <Callout kind="orange" title="Watchlist:">weak or speculative signals and rumour-grade evidence stay visible but out of the firm forecast, and can be included on purpose as upside.</Callout>
+      </Section>
+
+      <Section n={4} title="From a deal to weighted demand">
+        <P>Every demand line is weighted by how likely it is. The same figure is split across circuit options, banded by confidence, and kept in the unit the customer buys.</P>
+        <WeightDiagram />
+      </Section>
+
+      <Section n={5} title="How it aggregates">
+        <P>One service is counted differently at each level. Segment, cable-system and PoP levels measure <i>load</i> (the service uses all of them); pair and country levels measure <i>volume</i> (the service counts once).</P>
+        <AggregateDiagram />
+        <P>Demand is also laid out in time, by the quarter each solution is needed.</P>
+        <QuartersDiagram />
+      </Section>
+
+      <Section n={6} title="How it disaggregates">
+        <P>Nothing is a dead end. Every number opens to the lines behind it, and the same slice can be applied to every page.</P>
+        <DrillDiagram />
+      </Section>
+
+      <Section n={7} title="Can we serve it today?">
+        <P>Each service is classed by three questions asked in order. Everything that is not serviceable is unmet demand.</P>
+        <ServiceDiagram />
+      </Section>
+
+      <Section n={8} title="Real, target, future — sites and cables">
+        <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
+        <SitesDiagram />
+        <CablesDiagram />
+        <StatusTable />
+        <Callout kind="pink" title="Planned:">Cables Under Discussion are agreed in the spec (§29) but not built yet. They appear here so the full picture is in one place.</Callout>
+      </Section>
+    </div>
+  )
+}

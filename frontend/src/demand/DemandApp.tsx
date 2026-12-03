@@ -6,13 +6,16 @@
  * layer instead of routes. To look at a circuit in detail, RouteDemand hands the route to
  * RouteBuilder (a sessionStorage note, then a jump to "/") — see App.tsx where it is picked up.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api/client'
 import type { AppConfig, CableNode, CableSegment, CableSystem, Route, SegmentCapacity } from '../types'
 import { NetworkMap } from '../components/Map'
 import type { MapStyle } from '../components/Map'
 import type { DemandLayerData } from '../components/DemandMapLayer'
 import { DemandShell } from '../components/forecast/DemandShell'
+
+const UserGuide = lazy(() => import('../components/UserGuide').then(m => ({ default: m.UserGuide })))
 import type { MapView } from '../components/forecast/MapPage'
 import { ADD_TO_SOLUTION_KEY } from '../utils/demandHandoff'
 import type { AddToSolutionNote } from '../utils/demandHandoff'
@@ -45,6 +48,7 @@ export function DemandApp() {
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [mapStyle, setMapStyle] = useState<MapStyle>('standard')
   const [error, setError] = useState<string | null>(null)
+  const [guideOpen, setGuideOpen] = useState(false)
 
   useEffect(() => {
     Promise.all([api.getNodes(), api.getSegments(), api.getSystems(), api.getCapacity(), api.getConfig()])
@@ -98,8 +102,18 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteDemand…</div>}
+      {guideOpen && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>
+          <button type="button" onClick={() => setGuideOpen(false)} title="Close guide" aria-label="Close guide"
+            style={{ position: 'fixed', top: 16, right: 20, zIndex: 2001, background: theme.bgCard, border: `1px solid ${theme.border}`, borderRadius: '50%', width: 36, height: 36, fontSize: 18, lineHeight: 1, cursor: 'pointer', color: theme.textMuted, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.3)' }}>×</button>
+          <ThemeContext.Provider value={theme}>
+            <Suspense fallback={null}><UserGuide nodes={nodes} segments={segments} systems={systems} initialPage={11} /></Suspense>
+          </ThemeContext.Provider>
+        </div>,
+        document.body,
+      )}
     </ThemeContext.Provider>
   )
 }

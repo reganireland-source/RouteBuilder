@@ -7,7 +7,7 @@
  * MobileLayout) as a portal overlay when the user clicks the RouteBuilder logo /
  * the "?" help tab; App wraps it in a fixed backdrop with a close button.
  *
- * It paginates (state `page`, 1..10 — see the `Page` type) through: a
+ * It paginates (state `page`, 1..11 — see the `Page` type) through: a
  * step-by-step how-to (the STEPS array — open RouteFinder, pick endpoints, set
  * diversity, add constraints, search, review/sort, pin & export), a product
  * roadmap (ROADMAP), a feature-request form that reads/writes via
@@ -29,6 +29,7 @@ import { createPortal } from 'react-dom'
 import { useTheme } from '../theme'
 import { api } from '../api/client'
 import { ProductHistory } from './ProductHistory'
+import { DemandLogicGuide } from './DemandLogicGuide'
 
 import type { CableNode, CableSegment, CableSystem, FeatureRequest } from '../types'
 
@@ -61,7 +62,7 @@ const ROADMAP = [
 
 /** The guide's pages, in tab order. Kept as a named type so adding a page is
  *  one edit here plus one row in `pageTabs` — not a hunt through unions. */
-type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
+type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11
 
 /**
  * Props for {@link UserGuide}.
@@ -79,6 +80,8 @@ interface Props {
   segments: CableSegment[]
   /** All cable systems currently loaded (includes the synthetic 'TERRESTRIAL' system — see `systemCount` below, which filters it out for display). */
   systems: CableSystem[]
+  /** Open on this page (the Demand Logic page is 11); defaults to the overview. */
+  initialPage?: number
 }
 
 /**
@@ -111,9 +114,9 @@ interface Props {
  * @returns The JSX for whichever guide page is currently selected (or, in
  *   print-all mode, a portal containing every page stacked for printing).
  */
-export function UserGuide({ nodes, segments, systems }: Props) {
+export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   const t = useTheme()
-  const [page, setPage] = useState<Page>(1)
+  const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 11 ? (initialPage as Page) : 1))
   // When true, the component renders every page at once into an off-screen
   // print portal and triggers window.print() — see the second useEffect and
   // the "Print-all portal" branch near the end of this function.
@@ -509,6 +512,7 @@ export function UserGuide({ nodes, segments, systems }: Props) {
         [8, '🧪 Algo Evaluation'],
         [9, '🕹 Product History'],
         [10, '🧭 Rebuild Guide'],
+        [11, '🧬 Demand Logic'],
       ] as [Page, string][]).map(([p, label]) => (
         <button
           key={p}
@@ -2847,6 +2851,19 @@ export function UserGuide({ nodes, segments, systems }: Props) {
   )
   if (page === 10 && !printAll) return rebuildGuidePage
 
+  // ── Page 11: Demand Logic ─────────────────────────────────────────────────
+  // Diagram-first explanation of how RouteDemand works (DemandLogicGuide.tsx): the pipeline, CRM →
+  // enrichment, pre-opportunity types, weighting, aggregation and drill-down, serviceability, and the
+  // real / target / future / under-discussion statuses of sites and cables.
+  const demandLogicPage = (
+    <div style={{ fontFamily: 'system-ui, sans-serif', color: t.text, paddingBottom: 20 }}>
+      {!printAll && pageTabs}
+      <DemandLogicGuide printMode={printAll} />
+    </div>
+  )
+
+  if (page === 11 && !printAll) return demandLogicPage
+
   // ── Page 1: Product Overview ───────────────────────────────────────────────
   // The default/landing page (see the unconditional `return overview` at the
   // very end of this component, which serves as the implicit "page === 1"
@@ -3705,7 +3722,7 @@ export function UserGuide({ nodes, segments, systems }: Props) {
   // When printAll is true, none of the `if (page === N && !printAll)` guards
   // above fired, so execution falls all the way through to here with every
   // page const (overview, arch, algo, dataModel, projectsGuide, backlogPage,
-  // itPage, algoEvalPage, historyPage, rebuildGuidePage) already built. This assembles them
+  // itPage, algoEvalPage, historyPage, rebuildGuidePage, demandLogicPage) already built. This assembles them
   // into one off-screen document and renders it via a portal so it lives
   // outside this component's own DOM subtree, directly under <body> — which
   // is what lets the @media print rule injected by the printAll useEffect
@@ -3733,7 +3750,7 @@ export function UserGuide({ nodes, segments, systems }: Props) {
             between pages (`page-break-after` + its standard `break-after`
             equivalent, set for cross-browser support) — except the very
             last one, which naturally ends the document without a trailing
-            blank page. Order here matches the page-tab order (1–10, skipping
+            blank page. Order here matches the page-tab order (1–11, skipping
             6); note the Feature Backlog page (page 6 / `backlogPage`) is
             deliberately NOT included — it holds the live, per-user
             feature-request form, which has no sensible printed form. */}
@@ -3745,7 +3762,8 @@ export function UserGuide({ nodes, segments, systems }: Props) {
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{itPage}</div>
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{algoEvalPage}</div>
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{historyPage}</div>
-        <div>{rebuildGuidePage}</div>
+        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{rebuildGuidePage}</div>
+        <div>{demandLogicPage}</div>
       </div>
     )
     return createPortal(printContent, document.body)

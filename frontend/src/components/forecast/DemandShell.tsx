@@ -130,7 +130,7 @@ function navFor(seesAll: boolean, queueCount: number | null, siteCount: number):
   ]
 }
 
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution }: {
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
@@ -142,6 +142,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   onViewRoute: (route: Route, label: string) => void
   /** Hand a solution to RouteBuilder to pick its circuit options ("Full select"); it comes back here after. */
   onAddToSolution: (note: Omit<AddToSolutionNote, 'back'>) => void
+  /** Open the guide's "How demand works" page. */
+  onOpenGuide?: () => void
 }) {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
@@ -229,7 +231,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
       <SearchRefsContext.Provider value={searchRefs}>
       <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums' }}>
         <a href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }} className="rb-skip">Skip to content</a>
-        <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} />
+        <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} onGuide={onOpenGuide} />
         {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {!phone && <Rail t={t} nav={nav} page={page} go={go} />}
@@ -261,8 +263,9 @@ function PageTitle({ t, page, phone }: { t: T; page: Page; phone: boolean }) {
 
 // ── Chrome ───────────────────────────────────────────────────────────────────
 
-function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton }: {
+function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton, onGuide }: {
   t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; themeButton: React.ReactNode
+  onGuide?: () => void
 }) {
   const link: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textDecoration: 'none', padding: '5px 9px', borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${t.border}`, color: t.textMuted }
   const logo = (
@@ -274,7 +277,12 @@ function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton 
       </div>
     </div>
   )
-  const builder = <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
+  const builder = (
+    <>
+      <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
+      {onGuide && <button type="button" onClick={onGuide} style={{ ...link, background: 'none', cursor: 'pointer', fontFamily: 'inherit' }} title="Pictures of how demand is built, added up and drilled into">How it works</button>}
+    </>
+  )
   const identity = <IdentityBar t={t} phone={phone} viewer={viewer} name={name} onName={onName} viewAs={viewAs} onViewAs={onViewAs} />
   // A phone gets two compact rows (the app and its way out; who you are) instead of a wrapped pile.
   if (phone) {
