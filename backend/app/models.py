@@ -617,9 +617,9 @@ class SegmentOutage(BaseModel):
       - service_impact: OUTAGE only (never populated on a planned_event) —
         how materially the fault affects customer traffic: "impacting" |
         "partial_impacting" | "non_impacting". None means not yet
-        classified — either a row that predates this field, or one the AI
-        Outage Parser wasn't confident enough about to resolve on its own
-        (see api/outage_parser.py's system prompt). The frontend treats a
+        classified — either a row that predates this field, or one the
+        Outage Parser found no explicit wording for (it reads the table by
+        rule and never guesses; see outage_reader/rows.py read_impact). The frontend treats a
         None here as "impacting" for DISPLAY (red, matching every outage's
         colour before this field existed — see
         frontend/src/utils/outageImpact.ts's resolveImpact), but treats it

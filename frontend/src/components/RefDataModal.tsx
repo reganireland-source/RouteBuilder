@@ -72,15 +72,9 @@ import { BulkImportPanel } from './BulkImportPanel'
 import { TechEnrichmentPanel } from './TechEnrichmentPanel'
 import { capacityParts, capacitySplitError, formatTbps } from '../utils/capacity'
 
-// Feature flag: the AI Outage Parser (reads a pasted screenshot/table via an
-// LLM vision call — see backend/app/api/outage_parser.py). Disabled when
-// VITE_ENABLE_OUTAGE_PARSER === 'false'; defaults to enabled, matching the
-// backend's OUTAGE_PARSER_ENABLED default. Lazy-loaded only when enabled so
-// an enterprise deployment that turns this off never ships its bundle.
-const OUTAGE_PARSER_ENABLED = import.meta.env.VITE_ENABLE_OUTAGE_PARSER !== 'false'
-const OutageParserModal = OUTAGE_PARSER_ENABLED
-  ? lazy(() => import('./OutageParserModal').then(m => ({ default: m.OutageParserModal })))
-  : null
+// The Outage Parser (reads a pasted / uploaded outage or planned-event table by rule — no AI; see
+// backend/app/outage_reader). Lazy-loaded: only admins who open it download it.
+const OutageParserModal = lazy(() => import('./OutageParserModal').then(m => ({ default: m.OutageParserModal })))
 
 // ── Verification status components — module-level so React never remounts them
 // on a parent re-render (which would swallow busy/error state mid-save).
@@ -1583,7 +1577,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
   /**
    * Renders the Outages data tab. Splits `outages` (all backed by the single
    * SegmentOutage shape/API) into two groups by `event_type` and renders each
-   * with the local <OutageGroup> component, plus an "AI Outage Parser" launcher
+   * with the local <OutageGroup> component, plus an "Outage Parser" launcher
    * (opens <OutageParserModal>, toggled via the modal-level `outageParserOpen`
    * state) that lets an admin bulk-replace outages/events from pasted text.
    */
@@ -1763,21 +1757,17 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
 
     return (
       <>
-        {/* AI Outage Parser launcher (one button, mode toggle lives inside the
+        {/* Outage Parser launcher (one button, mode toggle lives inside the
             modal) + the two type-specific "+ Add" entry points. */}
         {isAdmin && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: isMobile ? '8px 12px' : '8px 20px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep }}>
-            {OUTAGE_PARSER_ENABLED && (
-              <>
-                <button
-                  onClick={() => setOutageParserOpen(true)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, padding: '6px 14px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${t.blue}55`, background: t.blue + '18', color: t.blue }}
-                >
-                  ⚡ AI Outage Parser
-                </button>
-                <span style={{ fontSize: 11, color: t.textFaint, flex: 1, minWidth: 160 }}>Paste or upload a table to bulk-replace outages or planned events with AI.</span>
-              </>
-            )}
+            <button
+              onClick={() => setOutageParserOpen(true)}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, padding: '6px 14px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${t.blue}55`, background: t.blue + '18', color: t.blue }}
+            >
+              ⚡ Outage Parser
+            </button>
+            <span style={{ fontSize: 11, color: t.textFaint, flex: 1, minWidth: 160 }}>Paste or upload a table to bulk-replace outages or planned events.</span>
             <button onClick={() => startAdd(addDefaults.outages)} style={{ ...actionBtn('add'), padding: '5px 12px' }}>+ Add Outage</button>
             <button onClick={() => startAdd(PLANNED_EVENT_ADD_DEFAULTS)} style={{ ...actionBtn('add'), padding: '5px 12px', borderColor: t.orange, color: t.orange }}>+ Add Planned Event</button>
           </div>
@@ -3054,8 +3044,8 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
 
       </div>
 
-      {/* AI Outage Parser overlay (opened from the Outages tab) */}
-      {OUTAGE_PARSER_ENABLED && OutageParserModal && outageParserOpen && (
+      {/* Outage Parser overlay (opened from the Outages tab) */}
+      {outageParserOpen && (
         <Suspense fallback={null}>
           <OutageParserModal
             segments={segments}

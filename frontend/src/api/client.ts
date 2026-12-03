@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -262,50 +262,24 @@ async function uploadFile<T>(path: string, file: File): Promise<T> {
 }
 
 /**
- * Stream the Outage Parser: POST the input as multipart, then read the
- * Server-Sent-Events response — {type:'progress',tokens} frames drive the live
- * counter (via onProgress), and a final {type:'result'} resolves the promise
- * ({type:'error'} rejects). Falls back gracefully if the body isn't streamable
- * (some proxies buffer): the counter just jumps at the end.
- * `eventType` ('outage' or 'planned_event') is sent as the `event_type` form
- * field so the backend extracts the right date fields (repair window vs
- * planned window) and scopes `existing_count` to that same type.
+ * Outage Parser: POST the pasted text and / or files as multipart. The server reads the table by rule (no AI) and
+ * answers with proposals plus how the columns were mapped. `mappings` ({table #: corrections}) re-reads the same
+ * input with the person's column choices. `eventType` ('outage' | 'planned_event') picks which date fields are
+ * read and scopes `existing_count` to that type.
  */
-async function parseOutagesStream(text: string, files: File[], eventType: OutageEventType, onProgress?: (tokens: number) => void): Promise<OutageParseResponse> {
+async function parseOutagesTable(text: string, files: File[], eventType: OutageEventType, mappings?: Record<string, OutageMapping>): Promise<OutageParseResponse> {
   const form = new FormData()
   if (text) form.append('text', text)
   for (const f of files) form.append('files', f)
   form.append('event_type', eventType)
+  if (mappings && Object.keys(mappings).length) form.append('mappings', JSON.stringify(mappings))
   const res = await fetch(`${BASE_URL}/api/outages/parse`, { method: 'POST', headers: authHeaders(), body: form })
-  if (!res.ok || !res.body) {
+  if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(detail || `Request failed (${res.status})`)
   }
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buf = ''
-  let result: OutageParseResponse | null = null
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    // SSE frames are separated by a blank line.
-    let sep: number
-    while ((sep = buf.indexOf('\n\n')) >= 0) {
-      const frame = buf.slice(0, sep).trim()
-      buf = buf.slice(sep + 2)
-      if (!frame) continue
-      const json = frame.startsWith('data:') ? frame.slice(5).trim() : frame
-      let ev: { type: string; tokens?: number; detail?: string; proposals?: unknown; existing_count?: number; model?: string }
-      try { ev = JSON.parse(json) } catch { continue }
-      if (ev.type === 'progress') onProgress?.(ev.tokens ?? 0)
-      else if (ev.type === 'error') throw new Error(ev.detail || 'Parse failed')
-      else if (ev.type === 'result') result = ev as unknown as OutageParseResponse
-    }
-  }
-  if (!result) throw new Error('Parser returned no result')
-  return result
+  return res.json()
 }
 
 /**
@@ -359,19 +333,12 @@ export const api = {
   createOutage:   (data: SegmentOutage)                                => post<SegmentOutage>('/api/outages', data),
   updateOutage:   (faultId: string, data: Partial<SegmentOutage>)      => put<SegmentOutage>(`/api/outages/${enc(faultId)}`, data),
   deleteOutage:   (faultId: string)                                    => del(`/api/outages/${enc(faultId)}`),
-  // Outage Parser: send pasted text and/or one-or-more files (screenshots pasted
-  // from the clipboard, and/or a CSV/XLSX) to be parsed into proposed outages by
-  // AI. Does not save. `replaceAllOutages` is the destructive "Accept All"
-  // commit. Multiple images are sent as repeated `files` fields and read
-  // together in a single vision call. `eventType` selects Outage vs Planned
-  // Event parsing/review mode (see OutageEventType) and is required on both
-  // calls so the right record type is parsed/replaced.
-  // Streams the parse: the backend sends Server-Sent-Events — repeated
-  // {type:'progress',tokens} frames (drive the live token counter) then a final
-  // {type:'result',...} or {type:'error',detail}. onProgress is called with the
-  // running output-token estimate; resolves with the final OutageParseResponse.
-  parseOutages:   (text: string, files: File[], eventType: OutageEventType, onProgress?: (tokens: number) => void) =>
-    parseOutagesStream(text, files, eventType, onProgress),
+  // Outage Parser: send pasted text and/or CSV / XLSX files; the server reads the table by rule (no AI) and
+  // returns proposed rows plus how the columns were mapped. Does not save. `mappings` re-reads the same input with
+  // the person's column corrections. `replaceAllOutages` is the destructive "Accept All" commit. `eventType`
+  // selects Outage vs Planned Event reading/review mode (see OutageEventType).
+  parseOutages:   (text: string, files: File[], eventType: OutageEventType, mappings?: Record<string, OutageMapping>) =>
+    parseOutagesTable(text, files, eventType, mappings),
   // TYPE-SCOPED replace: wipes and reinserts only the rows of `eventType`,
   // leaving the other type's records (outage vs planned_event) untouched.
   replaceAllOutages: (data: SegmentOutage[], eventType: OutageEventType)  => put<SegmentOutage[]>(`/api/outages?event_type=${eventType}`, data),

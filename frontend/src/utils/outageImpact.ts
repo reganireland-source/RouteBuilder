@@ -1,7 +1,7 @@
 /**
  * utils/outageImpact.ts — colour and labelling for SegmentOutage.service_impact.
  *
- * Three states an admin (or the AI Outage Parser) can classify a real outage
+ * Three states an admin (or the Outage Parser) can classify a real outage
  * as, per the materiality the business actually cares about:
  *   - impacting          — customer traffic is down. Red, same as every
  *                           outage looked before this field existed.
@@ -11,8 +11,8 @@
  *                           actually affected (e.g. spare/dark fibre, a
  *                           redundant leg with no traffic on it). Yellow.
  * `null`/`undefined` means "not yet classified" — every outage that predates
- * this field, and every AI-parsed row the model wasn't confident enough to
- * resolve on its own (see outage_parser.py's system prompt). Resolved to
+ * this field, and every parsed row whose table never said (the Outage Parser
+ * only reads explicit wording and never guesses; see outage_reader/rows.py). Resolved to
  * `impacting` wherever it's DISPLAYED (resolveImpact/impactColor below), so
  * nothing already on the map changes colour the day this shipped; but the
  * distinction matters where the field is being EDITED (OutageParserModal's

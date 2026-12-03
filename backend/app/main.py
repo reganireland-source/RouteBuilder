@@ -100,7 +100,7 @@ from .db import DATABASE_URL, DB_SSLMODE, init_db
 
 # ── Optional feature flags ────────────────────────────────────────────────────
 # Each of these gates one deploy-time-removable piece that calls an LLM/AI
-# service or an external third-party host. All four default to ENABLED (unset
+# service or an external third-party host. The rest default to ENABLED (unset
 # or anything but the literal string "false" keeps today's always-on
 # behaviour) — these are existing always-on features being retrofitted with an
 # opt-OUT switch, unlike NLP_ENABLED above which is a newer opt-IN feature.
@@ -108,12 +108,6 @@ from .db import DATABASE_URL, DB_SSLMODE, init_db
 # "false" (which also lets it stop mounting the corresponding router/import,
 # so the feature's module can later be deleted outright) — see each flag's
 # call site for exactly what it turns off.
-def _outage_parser_enabled() -> bool:
-    """AI Outage Parser (screenshot/table → structured outages via an LLM
-    vision call). False only when OUTAGE_PARSER_ENABLED is exactly "false"."""
-    return os.getenv("OUTAGE_PARSER_ENABLED", "").strip().lower() != "false"
-
-
 def _cable_import_research_enabled() -> bool:
     """Cable Import's "Research" step (Wikipedia fetch + LLM extraction).
     False only when CABLE_IMPORT_RESEARCH_ENABLED is exactly "false"."""
@@ -672,7 +666,7 @@ async def auth_guard(request: Request, call_next):
 
 # ── Request body size cap ──────────────────────────────────────────────────────
 # Rejects oversized payloads before they reach a handler. The largest legitimate
-# payload is the Outage Parser (several pasted screenshots of one big table);
+# payload is a spreadsheet upload (the Outage Parser's XLSX, the KML importers);
 # 25 MB leaves ample headroom while still bounding abuse.
 #
 # Finding #25: the previous version only checked the Content-Length header, so a
@@ -953,12 +947,10 @@ if os.getenv("NLP_ENABLED", "").lower() == "true":
     from .api import nlp
     app.include_router(nlp.router, prefix="/api")
 
-# AI Outage Parser — an LLM vision call; the whole router is one feature, so
-# skipping app.include_router (and the import) is enough to remove it, no
-# per-endpoint gating needed. Unmounted means the frontend's calls 404.
-if _outage_parser_enabled():
-    from .api import outage_parser
-    app.include_router(outage_parser.router, prefix="/api")
+# Outage Parser — reads a pasted / uploaded outage or planned-event table by rule
+# (app/outage_reader); no AI, no external call, so there is nothing to switch off.
+from .api import outage_parser
+app.include_router(outage_parser.router, prefix="/api")
 
 # Network Hazards overlay — external bushfire.io/USGS feeds, one self
 # contained router (app/api/hazards.py + app/hazards/*).

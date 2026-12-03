@@ -351,8 +351,8 @@ export type OutageEventType = 'outage' | 'planned_event'
  *  don't carry this) affects customer traffic. See
  *  utils/outageImpact.ts for the colour/label/resolution logic built on
  *  this type; `null` there means "not yet classified" (a legacy row, or an
- *  AI-parsed row the model wasn't confident enough to resolve on its own —
- *  see outage_parser.py's system prompt). */
+ *  parsed row whose table never said — the Outage Parser only reads
+ *  explicit wording and never guesses; see outage_reader/rows.py). */
 export type ServiceImpact = 'impacting' | 'partial_impacting' | 'non_impacting'
 
 export interface SegmentOutage {
@@ -480,9 +480,9 @@ export interface TrackedShip {
 
 /** A pair of cable systems that must NOT interconnect at a node (see InterconnectRule). */
 // ── Outage Parser ─────────────────────────────────────────────────────────────
-// A single proposed outage returned by POST /api/outages/parse. The first six
-// fields are the SegmentOutage shape that gets saved; the rest are review-only
-// metadata driving the traffic-light UI (green/amber/red) and the segment picker.
+// A single proposed outage returned by POST /api/outages/parse (a rule-based table reader — no AI). The first
+// fields are the SegmentOutage shape that gets saved; the rest are review-only metadata driving the
+// traffic-light UI (green/amber/red), the segment picker and the "why this segment" tooltip.
 export interface ParsedOutage {
   segment_id: string
   fault_id: string
@@ -490,7 +490,7 @@ export interface ParsedOutage {
   repair_start: string | null
   estimated_repair_date: string | null
   description: string
-  matched: boolean                       // did the AI map it to a real segment_id?
+  matched: boolean                       // was it matched to a real segment_id?
   confidence: 'high' | 'low' | 'none'    // green / amber / red
   candidates: string[]                   // other plausible segment_ids (for amber)
   raw_cable: string                      // cable name as written in the source
@@ -502,12 +502,45 @@ export interface ParsedOutage {
   // model wasn't confident enough to resolve it — OutageParserModal blocks
   // "Accept All & Replace" until every matched outage row has one set.
   service_impact?: ServiceImpact | null
+  match_reason?: string                  // what the segment was matched on ("system C2C, segment 3C, KR, JP")
+  source?: number                        // which table of the input the row came from
+  source_row?: number                    // its line within that table
+}
+
+/** One column of a table the Outage Parser read, and the field it was taken to be. */
+export interface OutageColumn {
+  index: number
+  header: string
+  field: string | null                   // a key of OutageParseResponse.fields, or null when ignored
+  how: 'header' | 'content' | 'you' | 'note' | ''
+  sample: string[]
+}
+
+/** How one table was read — shown so the person can correct the column mapping. */
+export interface OutageSource {
+  name: string
+  format: string                         // tab | comma | semicolon | pipe | spaces | lines | xlsx
+  rows: number
+  header_row: number                     // -1 = no header row
+  day_first: boolean
+  day_first_certain: boolean
+  columns: OutageColumn[]
+  preview: string[][]
+}
+
+/** The person's corrections for one table, sent back to read it again. */
+export interface OutageMapping {
+  header_row?: number
+  columns?: Record<string, string>       // column index → field key, '' to ignore
+  day_first?: boolean
 }
 
 export interface OutageParseResponse {
   proposals: ParsedOutage[]
   existing_count: number                 // how many outages the replace would overwrite
-  model: string                          // model id used for the parse
+  sources: OutageSource[]
+  warnings: string[]
+  fields: Record<string, string>         // field key → label, for the mapping dropdowns
 }
 
 export interface DisallowedPair {
