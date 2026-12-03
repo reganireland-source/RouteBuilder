@@ -138,13 +138,9 @@ import { CountryNodeDiagram } from './components/CountryNodeDiagram'
  * ============================================================================
  */
 
-// Feature flag: the natural-language search assistant (NlpChat / "TSABuddy").
-// Disabled when VITE_ENABLE_NLP === 'false'. Lazy-loaded only when enabled so
-// its bundle isn't shipped to users who have it turned off.
-const NLP_ENABLED = import.meta.env.VITE_ENABLE_NLP !== 'false'
-const NlpChat = NLP_ENABLED
-  ? lazy(() => import('./components/NlpChat'))
-  : null
+// "TSABuddy": the natural-language search assistant. It is rule-based (no AI service, no network call), so it is
+// always available; it is lazy-loaded because most sessions never open it.
+const NlpChat = lazy(() => import('./components/NlpChat'))
 
 // Feature flag: the Network Hazards overlay (bushfire.io + USGS, proxied
 // through the backend — see backend's HAZARDS_ENABLED). Disabled when
@@ -2169,17 +2165,17 @@ export default function App() {
             <>
             {mode === 'routebuilder' && (
               <>
-                {NlpChat && (
-                  <Suspense fallback={null}>
+                                  <Suspense fallback={null}>
                     <NlpChat
                       nodes={nodes}
+                      segments={segments}
+                      systems={systems}
                       onSearch={handleSearch}
                       onSwitchMode={switchMode}
                       onApplySort={handleApplySort}
                       onPrefill={req => setSearchPrefill({...req})}
                     />
                   </Suspense>
-                )}
                 <SearchForm nodes={nodes} segments={segments} systems={systems} onSearch={handleSearch} loading={loading} prefilledOrigin={prefilledOrigin} prefilledDest={prefilledDest} prefill={searchPrefill} kmlMode={kmlMode} onToggleKmlMode={toggleKmlMode} />
                 {error && <div style={{ marginTop: 12, color: theme.red, fontSize: 13 }}>{error}</div>}
               </>

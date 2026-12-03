@@ -833,6 +833,31 @@ class ForecastEndpoint(BaseModel):
         return self
 
 
+class RouteConstraints(BaseModel):
+    """The technical routing a solution must respect — the same constraint types RouteBuilder's route search takes
+    (nodes, segments, systems, countries: each include or avoid), a diversity mode, hop caps, an objective, a
+    service date and whether Target Cables may be used. Read from text by the Solution Parser and the CRM wizard,
+    stored on the solution, and applied whenever circuit options are generated for it. All empty = unconstrained."""
+    must_include_nodes: list[str] = []
+    must_avoid_nodes: list[str] = []
+    must_include_segments: list[str] = []
+    must_avoid_segments: list[str] = []
+    must_include_systems: list[str] = []
+    must_avoid_systems: list[str] = []
+    must_include_countries: list[str] = []
+    must_avoid_countries: list[str] = []
+    # None = the default for the solution: full diversity if it is protected, none if not.
+    diversity: Optional[DiversityType] = None
+    max_wet_hops: Optional[int] = Field(default=None, ge=1)
+    max_terrestrial_hops: Optional[int] = Field(default=None, ge=1)
+    optimise_for: Optional[Literal["hops", "distance", "latency", "ownership", "capacity"]] = None
+    service_date: Optional[str] = None
+    include_target_cables: bool = False
+
+    def is_empty(self) -> bool:
+        return not any(self.model_dump(exclude_defaults=True).values())
+
+
 class ForecastSolution(BaseModel):
     """The end product a customer buys within an opportunity, e.g.
     "Singapore–Tokyo Protected 100G" (spec §8.2). Its circuit options are the
@@ -852,6 +877,8 @@ class ForecastSolution(BaseModel):
     commercial: Literal["lease", "iru", "unknown"] = "unknown"
     rfs_quarter: Optional[str] = None
     probability: float = Field(default=1.0, ge=0, le=1)
+    # Technical routing constraints (via / avoid, diversity, hop caps …) applied when circuit options are generated.
+    routing: RouteConstraints = RouteConstraints()
     channel: Literal["direct", "indirect"] = "direct"
     channel_partner: Optional[str] = None
     channel_share: float = Field(default=1.0, ge=0, le=1)

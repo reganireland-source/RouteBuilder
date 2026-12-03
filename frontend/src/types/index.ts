@@ -1300,8 +1300,30 @@ export interface ForecastEndpoint {
   country?: string | null
 }
 
+/** The technical routing a solution must respect — the constraints RouteBuilder's route search takes. */
+export interface RouteConstraints {
+  must_include_nodes: string[]; must_avoid_nodes: string[]
+  must_include_segments: string[]; must_avoid_segments: string[]
+  must_include_systems: string[]; must_avoid_systems: string[]
+  must_include_countries: string[]; must_avoid_countries: string[]
+  /** null = the default: full diversity if the solution is protected, none if not. */
+  diversity: DiversityType | null
+  max_wet_hops: number | null; max_terrestrial_hops: number | null
+  optimise_for: 'hops' | 'distance' | 'latency' | 'ownership' | 'capacity' | null
+  service_date: string | null
+  include_target_cables: boolean
+}
+
+export const NO_ROUTING: RouteConstraints = {
+  must_include_nodes: [], must_avoid_nodes: [], must_include_segments: [], must_avoid_segments: [], must_include_systems: [],
+  must_avoid_systems: [], must_include_countries: [], must_avoid_countries: [], diversity: null, max_wet_hops: null,
+  max_terrestrial_hops: null, optimise_for: null, service_date: null, include_target_cables: false,
+}
+
 export interface ForecastSolution {
   solution_id: string
+  /** Technical constraints applied when circuit options are generated (absent on older solutions). */
+  routing?: RouteConstraints
   name: string
   a_end: ForecastEndpoint | null
   z_end: ForecastEndpoint | null
@@ -1538,7 +1560,22 @@ export interface WizardProposal {
   level: 'auto_high' | 'auto_low'
   confidence: Record<string, WizardConfidence>
   options: WizardOption[]
+  /** Technical constraints read from the text, how to show them, and what could not be used. */
+  routing?: RouteConstraints
+  routing_read?: ReadChip[]
+  unresolved?: string[]
 }
+
+/** One thing the parser read: a via / avoid constraint, or a diversity / limit / objective / date / Target Cable setting. */
+export interface ReadChip {
+  polarity: 'include' | 'avoid' | 'info'
+  what: 'node' | 'city' | 'segment' | 'system' | 'country' | 'diversity' | 'limit' | 'objective' | 'date' | 'target'
+  id: string; ids?: string[]; label: string; matched: string
+}
+
+/** A typed solution, read by the rule-based parser (no AI): the proposals, plus any lines that gave nothing. */
+export interface ParsedSolution extends WizardProposal { source_line: string }
+export interface SolutionParseResult { proposals: ParsedSolution[]; unread: string[] }
 
 export interface AliasRule {
   id: string; pattern: string; kind: 'endpoint' | 'system' | 'ignore'

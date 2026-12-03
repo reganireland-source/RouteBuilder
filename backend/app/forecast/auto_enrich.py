@@ -24,7 +24,7 @@ from typing import Callable, Optional
 
 from fastapi import HTTPException
 
-from ..models import DiversityType, ForecastEndpoint, ForecastSolution, Node, Project, ProjectCircuit, RouteRequest
+from ..models import DiversityType, ForecastEndpoint, ForecastSolution, Node, Project, ProjectCircuit, RouteConstraints, RouteRequest
 from . import crm_import, wizard
 
 HIGH = {"exact", "alias"}
@@ -54,14 +54,15 @@ class RouteFinder:
         a, z = prop["a_end"]["endpoint"], prop["z_end"]["endpoint"]
         if not a or not z:
             return []
-        key = json.dumps([a, z, prop["protected"], prop.get("systems_hint") or [], include_target], sort_keys=True)
+        routing = prop.get("routing") or {}
+        key = json.dumps([a, z, prop["protected"], prop.get("systems_hint") or [], include_target, routing], sort_keys=True)
         if key not in self.cache:
             self.searches += 1
-            self.cache[key] = self._search(a, z, prop["protected"], prop.get("systems_hint") or [], limit, include_target)
+            self.cache[key] = self._search(a, z, prop["protected"], prop.get("systems_hint") or [], limit, include_target, routing)
         return self.cache[key]
 
     def _search(self, a: dict, z: dict, protected: bool, hints: list[str], limit: int,
-                include_target: bool = False) -> list[dict]:
+                include_target: bool = False, routing: Optional[dict] = None) -> list[dict]:
         from ..api.routes import search_routes
         starts = wizard.candidate_nodes(ForecastEndpoint(**a), self.nodes, self.sites, self.connected)
         ends = wizard.candidate_nodes(ForecastEndpoint(**z), self.nodes, self.sites, self.connected)
@@ -69,10 +70,14 @@ class RouteFinder:
             return []
         names = self.system_names
 
+        rc = RouteConstraints(**(routing or {}))
+        extra = rc.model_dump(exclude={"diversity", "must_include_systems", "include_target_cables"})
+        diversity = rc.diversity or (DiversityType.full if protected else DiversityType.none)
+
         def run(hint: list[str]) -> list[dict]:
-            req = RouteRequest(start_node_id=starts[0].id, end_node_id=ends[0].id, must_include_systems=hint,
-                               diversity=DiversityType.full if protected else DiversityType.none,
-                               include_target_cables=include_target)
+            req = RouteRequest(start_node_id=starts[0].id, end_node_id=ends[0].id,
+                               must_include_systems=sorted({*rc.must_include_systems, *hint}),
+                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, **extra)
             try:
                 res = search_routes(req)
             except HTTPException:
@@ -101,6 +106,7 @@ def solution_from(prop: dict, level: str) -> ForecastSolution:
         spectrum_fraction=(prop["spectrum_fraction"] or 0.25) if st == "spectrum" else None,
         quantity=prop["quantity"], protected=prop["protected"], commercial=prop["commercial"],
         rfs_quarter=prop["rfs_quarter"], target_price=prop.get("target_price"),
+        routing=RouteConstraints(**(prop.get("routing") or {})),
         price_basis="one_off" if prop["commercial"] == "iru" else "monthly",
         enrichment=level, auto_source=(prop.get("source_text") or "")[:500],
         auto_confidence={"a_end": prop["a_end"]["confidence"], "z_end": prop["z_end"]["confidence"],

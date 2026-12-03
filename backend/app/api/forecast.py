@@ -50,7 +50,7 @@ from ..forecast.access import (
 )
 from ..models import (
     ForecastAudit, ForecastEndpoint, ForecastRole, ForecastSolution, Project, ProjectCircuit,
-    TargetSite, _check_quarter,
+    RouteConstraints, TargetSite, _check_quarter,
 )
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
@@ -382,6 +382,7 @@ class SolutionIn(BaseModel):
     commercial: Literal["lease", "iru", "unknown"] = "unknown"
     rfs_quarter: Optional[str] = None
     probability: float = Field(default=1.0, ge=0, le=1)
+    routing: RouteConstraints = RouteConstraints()    # technical constraints for circuit generation (omitted = unchanged on edit)
     channel: Literal["direct", "indirect"] = "direct"
     channel_partner: Optional[str] = None
     channel_share: float = Field(default=1.0, ge=0, le=1)
@@ -432,8 +433,11 @@ def update_solution(project_id: str, sid: str, body: SolutionIn, request: Reques
     _check_endpoints(body)
     # Fields the form does not carry (duplicates_solution, set by Linked
     # Groups) survive the edit.
+    data = body.model_dump()
+    if "routing" not in body.model_fields_set:      # a form that does not carry routing leaves it as it was
+        data.pop("routing")
     try:
-        new = ForecastSolution(**{**old.model_dump(), **body.model_dump(), "solution_id": sid})
+        new = ForecastSolution(**{**old.model_dump(), **data, "solution_id": sid})
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if new.protected and any(c.protect_route_snapshot is None for c in logic.options_of(p, sid)):
@@ -442,7 +446,7 @@ def update_solution(project_id: str, sid: str, body: SolutionIn, request: Reques
     _audit(viewer, "solution", f"{p.id}/{sid}", [(f, getattr(old, f), getattr(new, f))
                                                  for f in ("probability", "channel_share", "protected", "quantity",
                                                            "bandwidth_gbps", "service_type", "spectrum_fraction",
-                                                           "target_price", "win_price")])
+                                                           "target_price", "win_price", "routing")])
     return _out(saved, viewer)
 
 

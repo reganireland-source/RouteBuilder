@@ -17,7 +17,6 @@ interface ImportMetaEnv {
   /** Optional admin passphrase gate. When set, the app runs read-only until the user unlocks Admin mode (see AuthContext / AdminBar in App.tsx) by entering this value. */
   readonly VITE_APP_PASSWORD?: string
   /** Feature flag for the natural-language search assistant ("TSABuddy"/NlpChat). Set to the string 'false' to disable it; any other value (or unset) enables it. */
-  readonly VITE_ENABLE_NLP?: string
   /** Default map tile provider. 'osm' (OpenStreetMap, the default) or 'google' (Google Maps). The admin Config tab can override this at runtime. */
   readonly VITE_MAPS_PROVIDER?: string  // 'osm' (default) | 'google'
   /** Google Maps JavaScript API key. Required only when the maps provider is 'google'; without it the map falls back to OSM / shows an error status light. */

@@ -222,8 +222,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
       desc: `Find optimal paths between any two nodes on our ${nodeCount}-node subsea network. Configure wet, full or terrestrial diversity, enforce via/avoid constraints on specific nodes, segments or cable systems, and see all viable paths ranked instantly. The live map uses colour and size to distinguish node types — large orange dots for CLS (Landing Stations), grading down through Primary, Secondary, Extension PoPs to small amber Branching Units. Place names read in English worldwide, including across Japan, Korea, China and Taiwan, so the map is presentable to a customer as it stands.` },
     { icon: '🔦', title: 'Route Glow & Segment Spotlight',
       desc: 'Select a route and every segment of it lights up on the map with a soft halo that pulses once a second — visible across a shared screen or a projector, where a slightly thicker line is not. Hover any row in a route\'s Segment Breakdown and that single segment is spotlit in vivid orange-red, so "which one is the Guam–Sydney leg?" is answered by moving the cursor rather than by tracing the line. The spotlight is purely visual and never steals a click from the segment underneath.' },
-    { icon: '🤖', title: 'TSABuddy — AI Route Assistant',
-      desc: 'Type your request in plain English: "Singapore to Tokyo with full diversity, avoiding China, sort by latency." TSABuddy extracts origin, destination, diversity type, system/country/node constraints, and sort preference — then triggers the search automatically. Powered by Claude AI.' },
+    { icon: '🤖', title: 'TSABuddy — Route Assistant',
+      desc: 'Type your request in plain English: "Singapore to Tokyo with full diversity, avoiding China, sort by latency." TSABuddy understands it as you type — origin, destination, via / avoid for PoPs, cities, cable systems, segments and countries, diversity type, hop limits, optimise and sort — and fills the search form live; press Enter to search. It is rule-based (the same reading engine as the CRM import): no AI service is used.' },
     { icon: '🏙', title: 'City Pairs',
       desc: 'Explore city-to-city connectivity across our subsea network. Type to search cities by name or country — the live combobox filters as you type. See all viable system itineraries and key metrics without needing to know individual node IDs.' },
     { icon: '🌍', title: 'Country Viewer',
@@ -668,7 +668,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                   <span style={{ fontSize: 22 }}>🤖</span>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 800, color: '#fdba74' }}>Claude AI / Azure OpenAI</div>
-                    <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(253,186,116,0.6)', marginTop: 1 }}>Anthropic · Azure · TSABuddy</div>
+                    <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(253,186,116,0.6)', marginTop: 1 }}>TSABuddy (rule-based)</div>
                   </div>
                 </div>
                 <div style={{ fontSize: 10, color: 'rgba(253,186,116,0.7)', lineHeight: 1.6 }}>
@@ -742,7 +742,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
               ))}
             </div>
             <div style={{ marginTop: 10, fontSize: 10, color: t.textFaint, lineHeight: 1.5 }}>
-              Alongside it sit nine live status dots — Frontend, Backend, Data, Database, LLM API and Maps, plus the three external live-data feeds: Ship AIS (ShipTracker), Bushfire.io and USGS — each re-checked every 30 seconds. Grey means not configured; hover any dot for detail. Quote the build stamp whenever you raise an issue; it identifies the exact code you were running.
+              Alongside it sit nine live status dots — Frontend, Backend, Data, Database and Maps, plus the three external live-data feeds: Ship AIS (ShipTracker), Bushfire.io and USGS — each re-checked every 30 seconds. Grey means not configured; hover any dot for detail. Quote the build stamp whenever you raise an issue; it identifies the exact code you were running.
             </div>
           </div>
         </div>
@@ -782,10 +782,10 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
             {tier(
               'linear-gradient(135deg, rgba(234,88,12,0.18) 0%, rgba(194,65,12,0.08) 100%)',
               'rgba(251,146,60,0.3)', '🤖',
-              'AI Layer — TSABuddy',
-              'Claude (Anthropic) · Azure OpenAI · Natural Language Interface',
-              ['Claude AI', 'Azure OpenAI', 'NLP', 'Structured Extraction', 'TSABuddy'],
-              'TSABuddy supports multiple LLM backends — Claude (Anthropic) by default, or Azure OpenAI if preferred. When you type a plain-English route request, the backend sends your text to the configured provider with a structured prompt describing all valid node IDs, segments, systems, countries and parameter options. The model returns a JSON object with extracted values: origin, destination, diversity, constraints and sort preference. The backend validates that output and pre-fills the search form.',
+              'Understanding Layer — TSABuddy',
+              'Rule-based text reader · runs in the browser · no AI service',
+              ['Gazetteer', 'Cue words', 'Regular expressions', 'Live parsing', 'TSABuddy'],
+              'TSABuddy reads a plain-English route request in the browser, on every keystroke, with no model and no network call. A gazetteer built from the network\'s own names (PoP codes and names, cities and common abbreviations, cable systems and segments, countries, and any aliases the CRM wizard has been taught) finds the places; cue words (via, avoid, not through …) turn them into constraints; regular expressions read diversity types, hop limits, objectives and sort. It is the same engine, and the same word lists, that the CRM import and the Solution Parser use on the server, and a shared test keeps the two identical. The result pre-fills the search form as you type.',
             )}
 
           </div>
@@ -806,10 +806,10 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
 
             {flow('B', '#a5b4fc', 'Using TSABuddy', [
               'You type a natural language request ("SIN to HKG on EAC, wet diversity")',
-              'Browser sends the text to the backend\'s NLP endpoint',
-              'Backend forwards it to Claude (Anthropic) or Azure OpenAI — whichever is configured — with a structured prompt defining all valid node IDs and parameter options',
-              'The LLM returns a structured JSON with extracted route parameters',
-              'Backend validates the output and returns it to the browser, which fills all form fields and triggers the search automatically',
+              'The browser reads it as you type — no request is sent anywhere',
+              'A gazetteer of the network\'s own PoPs, cities, systems, segments and countries finds the places; cue words (via / avoid) and patterns find the constraints',
+              'What it understands is shown live: from, to, via / avoid, diversity, limits, optimise and sort',
+              'The search form is filled in as you type; press Enter and the search runs and the sort is applied',
             ])}
 
             {flow('C', '#86efac', 'Editing Reference Data', [
@@ -1760,7 +1760,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     { title: 'On-Net/Off-Net Classification', category: 'Route Search & Discovery',  desc: 'Automatic ownership classification of routes with on-net percentage badge on every result card.' },
     { title: 'Margin Scoring',                category: 'Route Search & Discovery',  desc: 'Weighted commercial margin score (1–10) on every route based on segment ownership and cable system margin weights.' },
     { title: 'Sequential Segment Breakdown',  category: 'Route Search & Discovery',  desc: 'Segment breakdown rows ordered A→B→C along the route direction, matching the actual path traversal.' },
-    { title: 'TSABuddy AI Route Assistant',   category: 'AI & Intelligence',         desc: 'Natural language route design via Claude AI or Azure OpenAI — extracts nodes, diversity, constraints and sort preference.' },
+    { title: 'TSABuddy Route Assistant',      category: 'AI & Intelligence',         desc: 'Natural language route design, rule-based and live as you type (no AI service) — nodes, cities, systems, segments, countries, via / avoid, diversity, hop limits, optimise and sort.' },
     { title: 'Manual Route Builder',          category: 'Manual Route Builder',      desc: 'Expert hop-by-hop route construction on the live map with per-hop latency, distance and margin stats.' },
     { title: 'Node Code Search in RouteManual',category: 'Manual Route Builder',     desc: 'Search and display nodes by their canonical 4-char code (e.g. SGCH) throughout the manual builder interface.' },
     { title: 'Country Viewer',                category: 'Country Explorer',          desc: 'Highlight all cable systems and backhaul routes for any country on the live map with subsea/backhaul filter toggles.' },
@@ -2135,7 +2135,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                   ['pydantic', '2.x', 'Data validation / serialisation'],
                   ['psycopg2-binary', '2.9+', 'PostgreSQL driver'],
                   ['python-dotenv', '1.x', 'Env var loading'],
-                  ['anthropic', '0.x (opt)', 'Claude LLM (NLP feature)'],
+                  ['anthropic', '0.x (opt)', 'Retired: TSABuddy no longer calls an LLM'],
                   ['openai', '1.x (opt)', 'GPT-4o-mini (NLP alt)'],
                   ['networkx', '3.x', 'Graph routing algorithms'],
                   ['shapely', '2.x', 'Geospatial geometry'],
@@ -2160,7 +2160,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
           {[
             { icon: '🗄', name: 'PostgreSQL', tier: 'Required', color: '#3b82f6', desc: 'Primary data store. Falls back to JSON files if DATABASE_URL is absent (dev only — not suitable for production multi-user use).' },
-            { icon: '🤖', name: 'LLM API (Claude / GPT)', tier: 'Optional', color: '#8b5cf6', desc: 'Powers TSABuddy natural language search. Set NLP_ENABLED=true + one API key. Application is fully functional without it.' },
+            { icon: '🤖', name: 'No AI service needed', tier: 'None', color: '#8b5cf6', desc: 'TSABuddy and the Solution Parser are rule-based and run in the browser — no LLM, API key or external call. (The old NLP_ENABLED / API-key settings are no longer used.)' },
             { icon: '🔑', name: 'Okta / Microsoft Entra ID', tier: 'Recommended', color: '#f59e0b', desc: 'SSO / OIDC. Both built and selectable via AUTH_MODE — see the integration guide below. The default remains a single shared admin key (ADMIN_KEY): fail-closed, viewer vs admin, no per-user identity. Turn on either SSO mode before production launch for individual accountability.' },
             { icon: '📦', name: 'CDN / Static Hosting', tier: 'Required', color: '#10b981', desc: 'Frontend build artefacts are static files. Serve via Vercel, S3+CloudFront, or Nginx. No server-side rendering required.' },
           ].map(svc => (
@@ -3132,7 +3132,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>TSABuddy — Natural Language Route Design</div>
               <div style={{ fontSize: 11, color: 'rgba(160,190,255,0.8)', marginTop: 2 }}>
-                Type a route request in plain English. TSABuddy configures all parameters and triggers the search automatically.
+                Type a route request in plain English. TSABuddy understands it as you type and fills the search form live; press Enter to run it.
               </div>
             </div>
           </div>

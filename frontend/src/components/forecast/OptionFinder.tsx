@@ -19,11 +19,13 @@
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  CableNode, CableSystem, DiversityType, ForecastOptionInput, ForecastSolution, Route, RouteRequest, TargetSite,
+  CableNode, CableSystem, DiversityType, ForecastOptionInput, ForecastSolution, Route, RouteConstraints, RouteRequest, TargetSite,
 } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { SegmentChain } from './SegmentChain'
+import { RoutingChips, hasRouting } from './RoutingChips'
+import type { ChipLookups } from './RoutingChips'
 import { candidateNodes, endpointLabel, plural, routeSegmentIds, routeSystems, routeUsesTargetCable } from './forecastUi'
 import { useFetch } from './useFetch'
 
@@ -42,13 +44,26 @@ const PARALLEL = 2
 const DIVERSITY: { id: DiversityType; label: string }[] = [
   { id: 'full', label: 'Fully diverse (no shared segments or nodes)' },
   { id: 'wet', label: 'Diverse subsea (no shared wet segments)' },
+  { id: 'full_nodes', label: 'Diverse nodes (no shared nodes)' },
+  { id: 'terrestrial_both', label: 'Diverse terrestrial at both ends' },
+  { id: 'terrestrial_origin', label: 'Diverse terrestrial at the origin' },
+  { id: 'terrestrial_destination', label: 'Diverse terrestrial at the destination' },
 ]
 
-function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean): RouteRequest {
+/** One search: the pair, the diversity, and the solution's own routing constraints (via / avoid, hop caps, objective, date). */
+function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean, routing?: RouteConstraints): RouteRequest {
+  const r = routing
   return {
     start_node_id: start, end_node_id: end,
-    must_include_nodes: [], must_avoid_nodes: [], must_avoid_segments: [], must_include_segments: [],
-    must_include_systems: [], must_avoid_systems: [], diversity, include_target_cables: includeTarget,
+    must_include_nodes: r?.must_include_nodes ?? [], must_avoid_nodes: r?.must_avoid_nodes ?? [],
+    must_avoid_segments: r?.must_avoid_segments ?? [], must_include_segments: r?.must_include_segments ?? [],
+    must_include_systems: r?.must_include_systems ?? [], must_avoid_systems: r?.must_avoid_systems ?? [],
+    must_include_countries: r?.must_include_countries ?? [], must_avoid_countries: r?.must_avoid_countries ?? [],
+    ...(r?.max_wet_hops ? { max_wet_hops: r.max_wet_hops } : {}),
+    ...(r?.max_terrestrial_hops ? { max_terrestrial_hops: r.max_terrestrial_hops } : {}),
+    ...(r?.optimise_for ? { optimise_for: r.optimise_for } : {}),
+    ...(r?.service_date ? { service_date: r.service_date } : {}),
+    diversity, include_target_cables: includeTarget,
   }
 }
 
@@ -71,14 +86,14 @@ function rank(found: Candidate[]): Candidate[] {
 /** Search every pairing (a couple at a time). `onPartial` is told the best-so-far after each pairing, so the
  *  list appears as soon as the first answer is in rather than after the slowest. */
 async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, includeTarget: boolean,
-  onPartial: (list: Candidate[]) => void): Promise<Candidate[]> {
+  routing: RouteConstraints | undefined, onPartial: (list: Candidate[]) => void): Promise<Candidate[]> {
   const found: Candidate[] = []
   const queue = [...pairs]
   let lastError: unknown = null
   const worker = async () => {
     for (let pair = queue.shift(); pair; pair = queue.shift()) {
       try {
-        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', includeTarget))
+        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', includeTarget, routing))
         const label = `${pair[0]} → ${pair[1]}`
         const got = protectedSolution
           ? res.primary_routes.map((p, i) => ({ primary: p, protect: res.diverse_routes[i] ?? null, pair: label })).filter(c => c.protect)
@@ -119,8 +134,9 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const fromNodes = useMemo(() => candidateNodes(solution.a_end, nodes, sitesById, connected), [solution.a_end, nodes, sitesById, connected])
   const toNodes = useMemo(() => candidateNodes(solution.z_end, nodes, sitesById, connected), [solution.z_end, nodes, sitesById, connected])
-  const [diversity, setDiversity] = useState<DiversityType>('full')
-  const [includeTarget, setIncludeTarget] = useState(false)
+  const routing = solution.routing
+  const [diversity, setDiversity] = useState<DiversityType>(initialDiversity(routing))
+  const [includeTarget, setIncludeTarget] = useState(!!routing?.include_target_cables)
   const [rerun, setRerun] = useState(0)
   const [choose, setChoose] = useState<{ from: string; to: string } | null>(null)    // "I'll choose the PoPs myself"
   const [ticked, setTicked] = useState<Set<string>>(new Set())
@@ -130,9 +146,9 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
 
   const pairs = useMemo(() => pairsFor(fromNodes, toNodes, choose), [fromNodes, toNodes, choose])
   const ready = !!solution.a_end && !!solution.z_end && pairs.length > 0
-  const key = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, includeTarget, rerun].join('|')
+  const key = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, includeTarget, JSON.stringify(routing ?? null), rerun].join('|')
   const { data: results, error: searchError, loading } = useFetch<Candidate[]>(
-    ready ? () => searchPairs(pairs, solution.protected, diversity, includeTarget, list => setPartial({ key, list })) : null, [key])
+    ready ? () => searchPairs(pairs, solution.protected, diversity, includeTarget, routing, list => setPartial({ key, list })) : null, [key])
   const shown = results ?? (partial.key === key ? partial.list : [])
   const chosen = shown.filter(c => ticked.has(sameRoute(c)))
 
@@ -159,15 +175,17 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
   const fromLabel = endpointLabel(solution.a_end, nodesById, sitesById)
   const toLabel = endpointLabel(solution.z_end, nodesById, sitesById)
   const error = searchError ?? addError
+  const lookups = { nodesById, systemsById, segmentNames }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: `1px dashed ${t.border}` }}>
       <Intro t={t} choose={!!choose} a={Math.min(fromNodes.length, PER_END)} z={Math.min(toNodes.length, PER_END)} />
       <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} includeTarget={includeTarget} onIncludeTarget={setIncludeTarget} />
+      <RoutingApplied t={t} routing={routing} lookups={lookups} />
       {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
       {loading && ready && <Note t={t}>Searching {plural(pairs.length, 'pairing')}{shown.length ? ' — best so far below' : ''}…</Note>}
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
-      {results && results.length === 0 && <Note t={t}>No route found between these places{solution.protected ? ' with a diverse protect path' : ''}. Try “Full select”, or include Target Cables.</Note>}
+      {results && results.length === 0 && <NoRoute t={t} protectedSolution={solution.protected} constrained={hasRouting(routing, lookups)} />}
       {shown.map((c, i) => (
         <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairs.length > 1}
           ticked={ticked.has(sameRoute(c))} onTick={() => toggle(sameRoute(c))} onAdd={() => void addAll([c])} />
@@ -184,6 +202,25 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
       )}
     </div>
   )
+}
+
+/** The diversity a search starts with: the one the solution's routing asked for, else full. */
+function initialDiversity(routing: RouteConstraints | undefined): DiversityType {
+  return routing?.diversity && routing.diversity !== 'none' ? routing.diversity : 'full'
+}
+
+function RoutingApplied({ t, routing, lookups }: { t: T; routing: RouteConstraints | undefined; lookups: ChipLookups }) {
+  if (!hasRouting(routing, lookups)) return null
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: t.textMuted }}>
+      <span>Applying this solution’s routing:</span><RoutingChips routing={routing} lookups={lookups} />
+    </div>
+  )
+}
+
+function NoRoute({ t, protectedSolution, constrained }: { t: T; protectedSolution: boolean; constrained: boolean }) {
+  const why = constrained ? ' that meets this solution’s routing constraints — edit the solution to relax one' : ''
+  return <Note t={t}>No route found between these places{protectedSolution ? ' with a diverse protect path' : ''}{why}. Try “Full select”, or include Target Cables.</Note>
 }
 
 function Intro({ t, choose, a, z }: { t: T; choose: boolean; a: number; z: number }) {

@@ -1,0 +1,1064 @@
+[
+ {
+  "text": "Singapore to Tokyo 2 x 100G protected IRU Q3 2027 target $14,000",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 2,
+     "protected": true,
+     "commercial": "iru",
+     "rfs_quarter": "2027-Q3",
+     "target_price": 14000.0,
+     "systems_hint": [],
+     "routing": {
+      "service_date": "2027-09-30"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "sngapore to tokyo 400G",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "fuzzy",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 400.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_low",
+     "name": "Singapore–Tokyo 400G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Sydney - LAX 400G lease 2028-Q2",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Sydney (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 400.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "lease",
+     "rfs_quarter": "2028-Q2",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "service_date": "2028-06-30"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Sydney–Los Angeles 400G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "dark fibre 2 FP Sydney to Melbourne",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Sydney (city)",
+     "a_conf": "exact",
+     "z": "Melbourne (city)",
+     "z_conf": "exact",
+     "service_type": "fibre",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": null,
+     "quantity": 2,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Sydney–Melbourne Dark Fibre"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "quarter spectrum Hong Kong to Los Angeles",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "spectrum",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": 0.25,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Los Angeles ¼ Spectrum"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "half spectrum Perth to Darwin",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Darwin (city)",
+     "z_conf": "exact",
+     "service_type": "spectrum",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": 0.5,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Darwin ½ Spectrum"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "1200 GHz spectrum Singapore to Sydney",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Sydney (city)",
+     "z_conf": "exact",
+     "service_type": "spectrum",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": 0.25,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Sydney ¼ Spectrum"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "HK to SG 10G\nPerth to Darwin 100G x4 protected",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Singapore (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Singapore 10G"
+    },
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Darwin (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 4,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Darwin Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "blah blah nothing here",
+  "expect": {
+   "proposals": [],
+   "unread": [
+    "blah blah nothing here"
+   ]
+  }
+ },
+ {
+  "text": "Singapore Tokyo",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_low",
+     "name": "Singapore–Tokyo"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Japan 100G",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": null,
+     "z_conf": "missing",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [
+      "Japan is a country — pick a city or PoP for the end point (or say “via / avoid Japan”)"
+     ],
+     "level": "auto_low",
+     "name": "Singapore–? 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 2 x 100G protected via Guam avoiding Hong Kong",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 2,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_nodes": [
+       "GUM1"
+      ],
+      "must_avoid_nodes": [
+       "HKCC",
+       "CHKK",
+       "TKOH",
+       "HKDW",
+       "HKCK",
+       "HKTH",
+       "HKGG",
+       "HKMI",
+       "HKG1",
+       "HKHH",
+       "HKEA",
+       "HKKW"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Perth to Los Angeles 400G avoid China and Russia, via Hawaii",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 400.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_nodes": [
+       "HAW1"
+      ],
+      "must_avoid_countries": [
+       "CN",
+       "RU"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Los Angeles 400G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Sydney to Singapore 100G not via Indigo West wet diverse max 2 wet hops",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Sydney (city)",
+     "a_conf": "exact",
+     "z": "Singapore (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_avoid_systems": [
+       "INDIGO_W"
+      ],
+      "diversity": "wet",
+      "max_wet_hops": 2
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Sydney–Singapore Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G using APG avoid SMW3 lowest latency",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_systems": [
+       "APG"
+      ],
+      "must_avoid_systems": [
+       "SMW3"
+      ],
+      "optimise_for": "latency"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G over APG",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_systems": [
+       "APG"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G APG",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [
+      "APG"
+     ],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G avoid TGA-SYD-AKL",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_avoid_segments": [
+       "TGA-SYD-AKL"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "HK to LA 10G terrestrial diverse at origin include target cables Q1 2028",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": "2028-Q1",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "diversity": "terrestrial_origin",
+      "service_date": "2028-03-31",
+      "include_target_cables": true
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Los Angeles Protected 10G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Hong Kong to Los Angeles 10G terrestrial diverse at destination",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "diversity": "terrestrial_destination"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Los Angeles Protected 10G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Hong Kong to Los Angeles 10G terrestrial diverse",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "diversity": "terrestrial_both"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Los Angeles Protected 10G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G avoid Japan via Japan",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_countries": [
+       "JP"
+      ],
+      "must_avoid_countries": [
+       "JP"
+      ]
+     },
+     "unresolved": [
+      "JP is both included and avoided — nothing can satisfy that"
+     ],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Mumbai to London 100G via Marseille node diverse",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Mumbai (city)",
+     "a_conf": "exact",
+     "z": "London (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_include_nodes": [
+       "MRS1"
+      ],
+      "diversity": "full_nodes"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Mumbai–London Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Hong Kong to Los Angeles 10G max 3 terrestrial hops fewest hops",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "max_terrestrial_hops": 3,
+      "optimise_for": "hops"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Hong Kong–Los Angeles 10G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G protected",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Sydney to Auckland 1.6T Q3 FY27 price 12k",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Sydney (city)",
+     "a_conf": "exact",
+     "z": "Auckland (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 1600.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q3",
+     "target_price": 12000.0,
+     "systems_hint": [],
+     "routing": {
+      "service_date": "2027-09-30"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Sydney–Auckland 1.6T"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "London to Marseille 100G 5 year IRU",
+  "expect": {
+   "proposals": [
+    {
+     "a": "London (city)",
+     "a_conf": "exact",
+     "z": "Marseille (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "iru",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "London–Marseille 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Tokyo to Singapore 10 Gbps x 2 rumour of a budget USD 9,500",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Tokyo (city)",
+     "a_conf": "exact",
+     "z": "Singapore (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 10.0,
+     "spectrum_fraction": null,
+     "quantity": 2,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": 9500.0,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Tokyo–Singapore 10G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Perth to Singapore 100G excluding Indonesia",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Singapore (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_avoid_countries": [
+       "ID"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Singapore 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Perth to Los Angeles 400G no Russia no protection",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Los Angeles (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 400.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_avoid_countries": [
+       "RU"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Los Angeles 400G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Perth to Darwin 100G unprotected",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Darwin (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Darwin 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Perth to Darwin 100G not protected but diverse",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Perth (city)",
+     "a_conf": "exact",
+     "z": "Darwin (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": true,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Perth–Darwin Protected 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Hong Kong 100G shortest",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Hong Kong (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "optimise_for": "distance"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Hong Kong 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Hong Kong 100G most capacity not through Hong Kong",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Hong Kong (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {
+      "must_avoid_nodes": [
+       "HKCC",
+       "CHKK",
+       "TKOH",
+       "HKDW",
+       "HKCK",
+       "HKTH",
+       "HKGG",
+       "HKMI",
+       "HKG1",
+       "HKHH",
+       "HKEA",
+       "HKKW"
+      ],
+      "optimise_for": "capacity"
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Hong Kong 100G"
+    }
+   ],
+   "unread": []
+  }
+ }
+]

@@ -19,6 +19,7 @@
 # Import and merge rules: spec BR-01, BR-02, BR-03, BR-17 and §11.
 # ─────────────────────────────────────────────────────────────────────────────
 import json
+import re
 import uuid
 from typing import Literal, Optional
 
@@ -260,7 +261,7 @@ def merge_pre_opportunity(project_id: str, body: MergeIn, request: Request):
 
 def _gazetteer() -> wizard.Gazetteer:
     return wizard.Gazetteer(load_nodes(), load_target_sites(), load_systems(),
-                            load_forecast_docs("forecast_alias_rules", AliasRule))
+                            load_forecast_docs("forecast_alias_rules", AliasRule), load_segments())
 
 
 def _finder() -> auto_enrich.RouteFinder:
@@ -288,6 +289,35 @@ def wizard_proposals(project_id: str, request: Request, with_routes: bool = True
             prop["options"] = finder.options(prop)
     texts = {"crm_lines": len(p.crm_lines or []), "has_crm_fields": bool(p.crm_fields)}
     return {"proposals": props, "inputs": texts}
+
+
+class SolutionParseIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    default_quarter: Optional[str] = None       # the deal's close quarter, used when the text gives no RFS
+
+
+@router.post("/solution-parse")
+def solution_parse(body: SolutionParseIn, request: Request):
+    """The Solution Parser: read what someone typed ("Singapore to Tokyo 2 x 100G protected IRU Q3 2027") with the
+    same rule-based engine as the CRM import and Enrichment Wizard — no AI or LLM. Each non-empty line (or ; part)
+    is read on its own. Nothing is saved: the page shows the reading for the person to check and correct."""
+    viewer = viewer_from_request(request)
+    require_role(viewer, "sales", FORECASTING, INFRADEV)
+    gaz = _gazetteer()
+    proposals: list[dict] = []
+    unread: list[str] = []
+    for line in re.split(r"[\n;]+", body.text):
+        line = line.strip()
+        if not line:
+            continue
+        found = wizard.propose_text(line, gaz, body.default_quarter, rfs_from=crm_import.parse_quarter, source="typed text")
+        for prop in found:
+            prop["level"] = auto_enrich.classify(prop)
+            prop["source_line"] = line
+        proposals.extend(found)
+        if not found:
+            unread.append(line)
+    return {"proposals": proposals[:10], "unread": unread}
 
 
 class WizardOption(BaseModel):

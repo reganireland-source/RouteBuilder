@@ -23,6 +23,7 @@ import { useBoxWidth } from './DealList'
 import { DealPicker } from './DealPicker'
 import { EnrichmentWizard } from './EnrichmentWizard'
 import { SolutionsMap } from './SolutionsMap'
+import { SolutionParser } from './SolutionParser'
 import { SolutionCard, SolutionForm, blankSolution } from './SolutionCard'
 import { CloseOutBox, OptionalLead, ProbabilityGuidance, RelatedIntel, leadDraftOf, leadInput, type LeadDraft } from './LeadFields'
 import { useLeadCatalogue } from './leadCatalogue'
@@ -95,6 +96,8 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
+  const [parser, setParser] = useState(false)
+  const [justAdded, setJustAdded] = useState<string | null>(null)   // a solution just created from the parser: circuit generation opens on it
   const [wizard, setWizard] = useState(!!autoWizard && opp.can_edit && !opp.redacted)
   const wizardRef = useRef<HTMLDivElement>(null)
   // Opened for you by the work queue: bring it into view, it is below the deal's details.
@@ -149,18 +152,26 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
         {editable && unverified.length > 1 && (
           <VerifyAll t={t} count={unverified.length} onVerify={() => sol.verify(unverified.map(s => s.solution_id))} />
         )}
+        {editable && !parser && (
+          <button type="button" onClick={() => setParser(true)} style={iconBtn(t, t.blue)}
+            title="Type a solution in plain words; it is read by the same rule-based engine as the CRM import">✎ Solution parser</button>
+        )}
         {editable && !wizard && (
           <button type="button" onClick={() => setWizard(true)} style={iconBtn(t, t.blue)}
             title="Propose solutions from the CRM text (rule-based)">🧭 Enrichment Wizard</button>
         )}
       </div>
+      {parser && (
+        <SolutionParser ctx={ctx} defaultQuarter={opp.close_quarter ?? null} onClose={() => setParser(false)}
+          onCreate={async b => { const o = await api.addForecastSolution(opp.id, b); onChanged(o); setJustAdded(o.solutions[o.solutions.length - 1]?.solution_id ?? null) }} />
+      )}
       {wizard && <div ref={wizardRef}><EnrichmentWizard opp={opp} ctx={ctx} onClose={() => setWizard(false)} onApplied={o => { onChanged(o); setWizard(false) }} /></div>}
       {opp.solutions.length === 0 && !adding && (
         <div style={{ fontSize: 12, color: t.textFaint }}>No solutions yet. A solution is the end product the customer buys, e.g. "Singapore–Tokyo Protected 100G".</div>
       )}
       {opp.solutions.length > 0 && <SolutionsMap opp={opp} ctx={ctx} />}
       {opp.solutions.map((s, i) => (
-        <SolutionCard key={s.solution_id} opp={opp} solution={s} index={i} ctx={ctx} editable={editable}
+        <SolutionCard key={s.solution_id} opp={opp} solution={s} index={i} openFinder={s.solution_id === justAdded} ctx={ctx} editable={editable}
           onSave={b => sol.save(s.solution_id, b)} onDelete={() => sol.del(s.solution_id)}
           onAddOption={b => sol.addOpt(s.solution_id, b)}
           onUpdateOption={(cid, b) => sol.saveOpt(s.solution_id, cid, b)}

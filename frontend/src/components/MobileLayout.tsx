@@ -69,10 +69,7 @@ import type {
 const RefDataModal = lazy(() => import('./RefDataModal').then(m => ({ default: m.RefDataModal })))
 const CapacityDashboard = lazy(() => import('./CapacityDashboard').then(m => ({ default: m.CapacityDashboard })))
 
-const NLP_ENABLED = import.meta.env.VITE_ENABLE_NLP !== 'false'
-const NlpChat = NLP_ENABLED
-  ? lazy(() => import('./NlpChat'))
-  : null
+const NlpChat = lazy(() => import('./NlpChat'))
 
 // ── Sheet snap positions ────────────────────────────────────────────────────
 type SheetSnap = 'peek' | 'full'
@@ -1195,17 +1192,17 @@ export function MobileLayout({
                 </div>
               )}
 
-              {NlpChat && (
-                <Suspense fallback={null}>
+                              <Suspense fallback={null}>
                   <NlpChat
                     nodes={nodes}
+                    segments={segments}
+                    systems={systems}
                     onSearch={onSearch}
                     onSwitchMode={switchMode}
                     onApplySort={onApplySort}
                     onPrefill={req => setSearchPrefill({...req} as import('../types').RouteRequest)}
                   />
                 </Suspense>
-              )}
 
               <SearchForm
                 nodes={nodes} segments={segments} systems={systems}

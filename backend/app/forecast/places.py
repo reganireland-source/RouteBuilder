@@ -51,3 +51,22 @@ def country_name(code: str | None) -> str:
     if len(c) == 2 and c.upper() in COUNTRY_NAMES:
         return _DISPLAY.get(c.upper()) or COUNTRY_NAMES[c.upper()].title()
     return c
+
+
+_ALIASES = {
+    "AE": ["united arab emirates", "uae", "emirates"], "CZ": ["czechia", "czech republic"],
+    "GB": ["united kingdom", "uk", "britain", "great britain", "england"], "KR": ["south korea", "korea"],
+    "MM": ["myanmar", "burma"], "MO": ["macau", "macao"], "NL": ["netherlands", "holland"],
+    "PF": ["french polynesia", "tahiti"], "PG": ["papua new guinea", "png"], "TL": ["timor leste", "east timor"],
+    "US": ["united states", "usa", "america"],
+}
+
+
+def country_phrases() -> dict[str, str]:
+    """Every way of naming a country in text (lower case) → its ISO code ("usa" and "united states" → US)."""
+    out: dict[str, str] = {}
+    for code, names in COUNTRY_NAMES.items():
+        for phrase in _ALIASES.get(code, [names]):
+            out[phrase] = code
+    return out
+

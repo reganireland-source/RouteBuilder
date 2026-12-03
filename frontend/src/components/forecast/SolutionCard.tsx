@@ -16,6 +16,7 @@ import type {
 } from '../../types'
 import { useTheme } from '../../theme'
 import { SegmentChain } from './SegmentChain'
+import { RoutingChips, hasRouting } from './RoutingChips'
 import { LineSample, patternFor, solutionColor, SolutionSwatch } from './SolutionStyle'
 import type { CircuitPattern } from './SolutionStyle'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -58,11 +59,15 @@ interface Ctx {
   currency: string
 }
 
-export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
+export type SolutionFormCtx = Ctx
+
+export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
   /** Its position among the deal's solutions — picks its colour (as on the deal's map). */
   index?: number
+  /** Open circuit generation as soon as the card appears (a solution just created from the parser). */
+  openFinder?: boolean
   ctx: Ctx
   editable: boolean
   onSave: (body: ForecastSolutionInput) => Promise<void>
@@ -78,7 +83,7 @@ export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, 
 }) {
   const t = useTheme()
   const [editing, setEditing] = useState(false)
-  const [finding, setFinding] = useState(false)
+  const [finding, setFinding] = useState(openFinder)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [verifyError, setVerifyError] = useState<string | null>(null)
   const level = ENRICHMENT[solution.enrichment ?? 'verified']
@@ -101,6 +106,7 @@ export function SolutionCard({ opp, solution, index = 0, ctx, editable, onSave, 
             {endpointLabel(solution.a_end, ctx.nodesById, ctx.sitesById)} → {endpointLabel(solution.z_end, ctx.nodesById, ctx.sitesById)}
           </div>
           <SolutionFacts t={t} s={solution} currency={ctx.currency} />
+          {hasRouting(solution.routing, ctx) && <div style={{ marginTop: 4 }}><RoutingChips routing={solution.routing} lookups={ctx} /></div>}
           {solution.enrichment !== 'verified' && solution.auto_source && (
             <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3, overflowWrap: 'anywhere' }}>Read from: “{solution.auto_source}”</div>
           )}
@@ -236,8 +242,9 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
 }
 
 /** Create or edit a solution's definition. */
-export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false }: {
+export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false, saveLabel = 'Save solution' }: {
   ctx: Ctx
+  saveLabel?: string
   initial: ForecastSolutionInput
   onSave: (body: ForecastSolutionInput) => Promise<void>
   onCancel: () => void
@@ -324,6 +331,13 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false 
         <input type="checkbox" checked={d.protected} onChange={e => setD({ ...d, protected: e.target.checked })} />
         Protected — each option has a primary and a protect path
       </label>
+      {hasRouting(d.routing, ctx) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Routing constraints</span>
+          <RoutingChips routing={d.routing} lookups={ctx} onChange={routing => setD({ ...d, routing })} />
+          <span style={{ fontSize: 11, color: t.textFaint }}>Applied when circuit options are generated. Remove one to relax it; the Solution parser reads new ones from words.</span>
+        </div>
+      )}
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
       {autosave ? (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -332,7 +346,7 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false 
         </div>
       ) : (
         <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : 'Save solution'}</button>
+          <button type="button" onClick={() => void save()} disabled={saving} style={iconBtn(t, t.green)}>{saving ? 'Saving…' : saveLabel}</button>
           <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
         </div>
       )}

@@ -1,437 +1,207 @@
 /**
- * NlpChat ("TSABuddy") — natural-language route request bar backed by an LLM parser.
+ * NlpChat ("TSABuddy") — a natural-language route request bar. No AI, no LLM, no network call.
  *
- * A collapsible strip with a robot avatar where the user types a request like
- * "Singapore to Hong Kong with wet diversity". On submit it POSTs the text to
- * /api/nlp/parse (api.parseNlp), which uses a backend LLM to turn the sentence into a
- * structured NlpParseResponse: origin/destination node IDs, must-include/avoid nodes,
- * segments, systems and countries, diversity level (physically separate backup path),
- * max wet/terrestrial hop limits, optimise-for and sort preferences, plus a confidence
- * rating and any ambiguities.
+ * Type a request like "Singapore to Tokyo via Guam avoiding Hong Kong and Russia, wet diverse, lowest latency".
+ * TSABuddy reads it ON EVERY KEYSTROKE with the same rule-based engine the CRM import and the Solution Parser use
+ * (utils/solutionText.ts — a gazetteer of the network's own names, cue words and regular expressions) and shows what it
+ * understands as it goes: from, to, via / avoid (PoPs, cities, cable systems, segments, countries), diversity, hop limits,
+ * optimise-for and result sort. The route search form is FILLED LIVE from that reading, so the search is built while you
+ * type; Enter (or "Find routes") runs it.
  *
- * If confidence is high or medium and both endpoints resolved, it auto-runs the search:
- * switches the app to 'routebuilder' mode (onSwitchMode), prefills the form (onPrefill),
- * fires the search (onSearch) and applies any requested result sort (onApplySort).
- * Low-confidence parses render a summary with a manual "Search anyway" button instead.
- * HTTP 404/503/500 errors are translated into friendly setup hints (NLP_ENABLED flag,
- * missing ANTHROPIC_API_KEY/OPENAI_API_KEY on the Railway deployment, etc.).
+ * What it asks of you: a city that has several nodes is resolved to the best one (landing station first) and says so —
+ * name a node ("from SIN3") to choose another. A country is a constraint ("avoid Russia"), never an end point.
  *
- * Props: nodes (to display names for parsed node IDs) and the four callbacks above.
- * Mounted from: App.tsx and MobileLayout.tsx via lazy() — only imported when the
- * build-time NLP_ENABLED flag is on. Default export (required by React.lazy).
- * Backend endpoints: POST /api/nlp/parse.
+ * Props: nodes / segments / systems (the network's own names), and the callbacks the old assistant used:
+ * onSwitchMode + onPrefill + onSearch + onApplySort. Mounted from App.tsx and MobileLayout.tsx via lazy().
+ * Default export (required by React.lazy).
  */
-import { useState, useRef, useEffect } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useTheme } from '../theme'
-import { nodeLabelById } from '../utils/nodeLabel'
-import type { AppMode, CableNode, NlpParseResponse, NlpSortMode, RouteRequest } from '../types'
+import type { AliasRule, AppMode, CableNode, CableSegment, CableSystem, NlpSortMode, RouteRequest } from '../types'
+import { Gazetteer } from '../utils/solutionText'
+import { toRouteRequest, understand } from '../utils/tsaBuddy'
+import type { EndNote, Understood } from '../utils/tsaBuddy'
+import { RoutingChips } from './forecast/RoutingChips'
 
-/**
- * Props for NlpChat.
- *
- * @property nodes - Full node list, used only to look up display names
- *   (via nodeLabelById) for the origin/destination node IDs the backend
- *   returns; NlpChat does not otherwise read or mutate node data.
- * @property onSearch - Fires the actual route search with the built
- *   RouteRequest. Called both on auto-run (high/medium confidence) and from
- *   the manual "Search anyway" button (low confidence).
- * @property onSwitchMode - Switches the app's top-level view to
- *   'routebuilder' before searching, so the results are visible.
- * @property onApplySort - Optional; applies the parsed sort_mode (e.g.
- *   "by latency") to the results list after the search fires.
- * @property onPrefill - Optional; mirrors the built RouteRequest into the
- *   visible route-builder form fields so the UI reflects what was searched,
- *   not just the results.
- */
 interface Props {
   nodes: CableNode[]
+  segments: CableSegment[]
+  systems: CableSystem[]
   onSearch: (req: RouteRequest) => void
   onSwitchMode: (mode: AppMode) => void
   onApplySort?: (mode: NlpSortMode) => void
   onPrefill?: (req: Partial<RouteRequest>) => void
 }
 
-/** Decorative robot-head avatar (hand-drawn SVG, no external asset) shown
- *  next to the TSABuddy label and next to each parsed response. Purely
- *  presentational — `size` scales it for the two call sites (header icon
- *  vs. inline next to the explanation text). */
+/** Decorative robot-head avatar (hand-drawn SVG, no external asset). */
 function TSABuddyAvatar({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-      {/* Antenna */}
       <line x1="16" y1="5" x2="16" y2="9" stroke="#60a5fa" strokeWidth="1.5" strokeLinecap="round"/>
       <circle cx="16" cy="3.5" r="2" fill="#60a5fa"/>
-      {/* Head */}
       <rect x="4" y="9" width="24" height="17" rx="4" fill="#1e3a5f" stroke="#60a5fa" strokeWidth="1.5"/>
-      {/* Ear bolts */}
       <rect x="1.5" y="14" width="2.5" height="5" rx="1" fill="#1e3a5f" stroke="#60a5fa" strokeWidth="1"/>
       <rect x="28" y="14" width="2.5" height="5" rx="1" fill="#1e3a5f" stroke="#60a5fa" strokeWidth="1"/>
-      {/* Eyes */}
       <circle cx="11.5" cy="17" r="3.5" fill="#0ea5e9" opacity="0.9"/>
       <circle cx="20.5" cy="17" r="3.5" fill="#0ea5e9" opacity="0.9"/>
       <circle cx="12.5" cy="16" r="1.2" fill="white" opacity="0.85"/>
       <circle cx="21.5" cy="16" r="1.2" fill="white" opacity="0.85"/>
-      {/* Mouth — segmented bar */}
-      <rect x="9"  y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.7"/>
+      <rect x="9" y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.7"/>
       <rect x="12.5" y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.9"/>
-      <rect x="16"  y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.7"/>
+      <rect x="16" y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.7"/>
       <rect x="19.5" y="22.5" width="2.5" height="2" rx="0.5" fill="#60a5fa" opacity="0.5"/>
     </svg>
   )
 }
 
-/** Badge color per NlpParseResponse.confidence level — green/amber/red,
- *  matching the traffic-light convention used elsewhere in the app. */
-const CONFIDENCE_COLOR: Record<string, string> = {
-  high:   '#22c55e',
-  medium: '#f59e0b',
-  low:    '#ef4444',
-}
+const CERTAINTY_COLOR = { high: '#22c55e', medium: '#f59e0b', low: '#ef4444' } as const
 
-/** Clickable example prompts shown above the input before a result exists,
- *  to demonstrate the range of phrasing the backend LLM parser understands
- *  (endpoints, diversity, avoidance, hop limits, sort). Clicking one fills
- *  the input but does not auto-submit. */
+/** Clickable examples, shown until something is typed. Clicking one fills the box. */
 const EXAMPLES = [
   'Singapore to Hong Kong with wet diversity',
   'Sydney to Tokyo avoiding AAG, optimise for margin',
-  'Perth to Singapore via SIN3, max 1 wet hop',
-  'SIN3 to TKO1 on EAC, full diversity, sort by latency',
+  'Perth to Los Angeles via Hawaii, avoid China and Russia',
+  'Mumbai to London via Marseille, node diverse, lowest latency, max 3 wet hops',
 ]
 
-/**
- * "TSABuddy" — collapsible natural-language route request bar.
- *
- * Renders a collapsed header strip by default; expanding it reveals an
- * example-prompt row (before any result), a text input + submit, and,
- * after a parse, an explanation/confidence summary of what the backend
- * understood. See the file header for the full request/response contract
- * and the auto-search vs. manual-search behavior split by confidence.
- *
- * Default export (required by React.lazy — see the file header on why this
- * component is lazy-loaded only when NLP_ENABLED is on).
- *
- * @param props - See {@link Props}.
- */
-export default function NlpChat({ nodes, onSearch, onSwitchMode, onApplySort, onPrefill }: Props) {
+const CONF_BADGE = { exact: '✓', alias: '✓', fuzzy: '≈ check', guessed: 'assumed', missing: '?' } as const
+
+function EndPill({ which, end }: { which: string; end: EndNote | null }) {
   const t = useTheme()
-  const [input, setInput]           = useState('')
-  const [loading, setLoading]       = useState(false)
-  const [result, setResult]         = useState<NlpParseResponse | null>(null)
-  const [error, setError]           = useState<string | null>(null)
-  const [expanded, setExpanded]     = useState(false)
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <span style={{ fontSize: 9, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{which}</span>
+      {end?.node ? (
+        <span style={{ fontSize: 12, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${end.node.name} (${end.node.id})`}>
+          <b>{end.node.city ?? end.node.name}</b> <span style={{ color: t.textFaint, fontFamily: 'ui-monospace, monospace' }}>{end.node.id}</span>{' '}
+          <span style={{ color: end.confidence === 'fuzzy' ? t.orange : t.green, fontSize: 10, fontWeight: 700 }}>{CONF_BADGE[end.confidence]}</span>
+        </span>
+      ) : (
+        <span style={{ fontSize: 12, color: t.textFaint }}>{end ? end.label : 'not yet…'}</span>
+      )}
+    </div>
+  )
+}
+
+/** What TSABuddy understands so far, drawn as the request builds up. */
+function Understanding({ u, nodesById, systemsById, segmentNames }: {
+  u: Understood; nodesById: Record<string, CableNode>; systemsById: Record<string, CableSystem>; segmentNames: Record<string, string>
+}) {
+  const t = useTheme()
+  return (
+    <div aria-live="polite" style={{ marginTop: 8, padding: '8px 9px', borderRadius: 7, background: t.bgBase, border: `1px solid ${t.border}`, display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <EndPill which="From" end={u.start} />
+        <span aria-hidden style={{ color: t.textFaint, alignSelf: 'center' }}>→</span>
+        <EndPill which="To" end={u.end} />
+      </div>
+      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+        <RoutingChips routing={{ ...u.routing, diversity: u.req.diversity && u.req.diversity !== 'none' ? u.routing.diversity ?? u.req.diversity : null, optimise_for: null, service_date: null }} lookups={{ nodesById, systemsById, segmentNames }} />
+        {u.req.diversity && u.req.diversity !== 'none' && !u.routing.diversity && <Chip text={`${u.req.diversity} diversity`} />}
+        {u.extras.map(c => <Chip key={c.id} text={c.label} />)}
+        {u.routing.optimise_for && !u.extras.some(c => c.id === u.routing.optimise_for) && <Chip text={`optimise for ${u.routing.optimise_for}`} />}
+      </div>
+      {u.ambiguities.map(a => <div key={a} style={{ fontSize: 11, color: t.orange, lineHeight: 1.4 }}>⚠ {a}</div>)}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+        <span style={{ fontSize: 11, color: t.textMuted, lineHeight: 1.45, flex: 1 }}>{u.explanation}</span>
+        <span title="How sure the reading is" style={{ fontSize: 9, fontWeight: 800, color: CERTAINTY_COLOR[u.certainty], border: `1px solid ${CERTAINTY_COLOR[u.certainty]}`, borderRadius: 8, padding: '1px 6px', textTransform: 'uppercase' }}>{u.certainty}</span>
+      </div>
+    </div>
+  )
+}
+
+function Chip({ text }: { text: string }) {
+  const t = useTheme()
+  return <span style={{ fontSize: 11.5, padding: '2px 8px', borderRadius: 11, background: t.blue + '1f', border: `1px solid ${t.blue}66`, color: t.text }}><span aria-hidden style={{ color: t.blue, fontWeight: 800 }}>◆ </span>{text}</span>
+}
+
+export default function NlpChat({ nodes, segments, systems, onSearch, onSwitchMode, onApplySort, onPrefill }: Props) {
+  const t = useTheme()
+  const [input, setInput] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [rules, setRules] = useState<AliasRule[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
-
+  useEffect(() => { if (expanded) inputRef.current?.focus() }, [expanded])
+  // Words people have taught the CRM wizard ("SG3" = this PoP) work here too, if this user may read them.
   useEffect(() => {
-    if (expanded) inputRef.current?.focus()
+    if (!expanded) return
+    let live = true
+    api.getAliasRules().then(r => { if (live) setRules(r) }).catch(() => undefined)
+    return () => { live = false }
   }, [expanded])
 
-  /**
-   * Submits the typed text to the backend NLP parser and, depending on the
-   * result's confidence, either runs the search immediately or leaves it
-   * for the user to trigger manually.
-   *
-   * Flow:
-   *  1. Guard against empty input or a request already in flight.
-   *  2. POST the raw text via api.parseNlp — the backend LLM does all the
-   *     actual understanding; this function just interprets the structured
-   *     response.
-   *  3. High/medium confidence WITH both endpoints resolved: build a full
-   *     RouteRequest from the parsed fields, switch the app into
-   *     'routebuilder' mode, prefill the visible form, fire the search, and
-   *     apply any requested sort — all without further user action.
-   *  4. Low confidence (or missing endpoints): just render the summary;
-   *     the "Search anyway" button (further down, duplicating this same
-   *     RouteRequest-building logic) lets the user trigger it by hand.
-   *  5. On failure, translate common HTTP status prefixes on the thrown
-   *     error's message (set by api/client.ts) into actionable setup hints
-   *     rather than a raw stack trace.
-   */
-  async function handleSubmit() {
-    const text = input.trim()
-    if (!text || loading) return
-    setLoading(true)
-    setError(null)
-    setResult(null)
-    try {
-      const res = await api.parseNlp(text)
-      setResult(res)
+  const gaz = useMemo(() => new Gazetteer({ nodes, systems, segments, rules }), [nodes, systems, segments, rules])
+  const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
+  const systemsById = useMemo(() => Object.fromEntries(systems.map(s => [s.id, s])), [systems])
+  const segmentNames = useMemo(() => Object.fromEntries(segments.map(s => [s.id, s.name])), [segments])
+  // Read on every keystroke: a few hundred microseconds of string matching, no request.
+  const understood = useMemo(() => (input.trim() ? understand(input, gaz, nodesById) : null), [input, gaz, nodesById])
 
-      // Auto-search if confidence is high or medium and we have endpoints
-      if ((res.confidence === 'high' || res.confidence === 'medium') && res.start_node_id && res.end_node_id) {
-        onSwitchMode('routebuilder')
-        // Field-by-field mapping from the LLM's parsed response shape
-        // (NlpParseResponse) to the route-search request shape
-        // (RouteRequest) — the two are similar but not identical (e.g.
-        // nullable optional fields here become `undefined` to match
-        // RouteRequest's optional-property contract).
-        const req: RouteRequest = {
-          start_node_id:          res.start_node_id,
-          end_node_id:            res.end_node_id,
-          must_include_nodes:     res.must_include_nodes,
-          must_avoid_nodes:       res.must_avoid_nodes,
-          must_include_segments:  res.must_include_segments,
-          must_avoid_segments:    res.must_avoid_segments,
-          must_include_systems:   res.must_include_systems,
-          must_avoid_systems:     res.must_avoid_systems,
-          must_include_countries: res.must_include_countries ?? [],
-          must_avoid_countries:   res.must_avoid_countries   ?? [],
-          diversity:              res.diversity,
-          max_wet_hops:           res.max_wet_hops ?? undefined,
-          max_terrestrial_hops:   res.max_terrestrial_hops ?? undefined,
-          optimise_for:           res.optimise_for ?? undefined,
-        }
-        onPrefill?.({...req})
-        onSearch(req)
-        if (res.sort_mode && onApplySort) {
-          onApplySort(res.sort_mode)
-        }
-      }
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e)
-      // api/client.ts throws Errors whose message is prefixed with the HTTP
-      // status code (e.g. "404 Not Found: ..."); branch on that prefix to
-      // give a specific, actionable hint per known failure mode rather than
-      // surfacing the raw backend error text.
-      if (msg.startsWith('404')) {
-        setError('TSABuddy is not enabled on the backend — set NLP_ENABLED=true in your Railway environment variables')
-      } else if (msg.startsWith('503')) {
-        setError('TSABuddy has no LLM provider configured — set ANTHROPIC_API_KEY (or OPENAI_API_KEY) in Railway')
-      } else if (msg.startsWith('500')) {
-        const detail = msg.slice(4).trim()
-        setError(detail ? `TSABuddy server error: ${detail}` : 'TSABuddy server error — check Railway logs for details')
-      } else {
-        setError(`TSABuddy error: ${msg}`)
-      }
-    } finally {
-      setLoading(false)
-    }
+  // Build the search form while typing: whatever has been read is pushed into it (without searching).
+  const prefill = useRef(onPrefill)
+  useEffect(() => { prefill.current = onPrefill })
+  const reqKey = understood ? JSON.stringify(understood.req) : ''
+  useEffect(() => {
+    if (!expanded || !understood || !understood.req.start_node_id && !understood.req.end_node_id) return
+    const id = setTimeout(() => prefill.current?.({ ...understood.req }), 250)
+    return () => clearTimeout(id)
+    // understood is derived from reqKey's source text; the key is what says the reading changed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reqKey, expanded])
+
+  function run() {
+    const req = understood && toRouteRequest(understood)
+    if (!understood || !req) return
+    onSwitchMode('routebuilder')
+    onPrefill?.({ ...req })
+    onSearch(req)
+    if (understood.sort && onApplySort) onApplySort(understood.sort)
   }
 
-  const borderColor = t.border
-  const panelBg = t.bgCard
-
+  const border = t.border
   return (
-    <div style={{
-      borderTop: `1px solid ${borderColor}`,
-      background: panelBg,
-      flexShrink: 0,
-      minWidth: 0,
-      overflow: 'hidden',
-    }}>
-      {/* Header — always visible */}
-      <button
-        onClick={() => setExpanded(v => !v)}
-        style={{
-          width: '100%', display: 'flex', alignItems: 'center', gap: 8,
-          padding: '7px 12px', background: 'none', border: 'none',
-          cursor: 'pointer', color: t.text,
-        }}
-      >
+    <div style={{ borderTop: `1px solid ${border}`, background: t.bgCard, flexShrink: 0, minWidth: 0, overflow: 'hidden' }}>
+      <button onClick={() => setExpanded(v => !v)} aria-expanded={expanded}
+        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', background: 'none', border: 'none', cursor: 'pointer', color: t.text }}>
         <TSABuddyAvatar size={22} />
-        <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', flex: 1, textAlign: 'left' }}>
-          TSABuddy
-        </span>
-        <span style={{ fontSize: 10, color: t.textFaint }}>
-          {expanded ? '▲' : '▼'}
-        </span>
+        <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', flex: 1, textAlign: 'left' }}>TSABuddy</span>
+        <span style={{ fontSize: 10, color: t.textFaint }}>{expanded ? '▲' : '▼'}</span>
       </button>
 
-      {/* Expandable body */}
       {expanded && (
         <div style={{ padding: '0 10px 10px' }}>
-
-          {/* Example prompts */}
-          {!result && !loading && (
+          {!input.trim() && (
             <div style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
               {EXAMPLES.map(ex => (
-                <button
-                  key={ex}
-                  onClick={() => { setInput(ex); inputRef.current?.focus() }}
-                  style={{
-                    fontSize: 9, padding: '2px 6px', borderRadius: 10,
-                    border: `1px solid ${borderColor}`, background: 'none',
-                    color: t.textFaint, cursor: 'pointer', lineHeight: 1.4,
-                  }}
-                >
-                  {ex}
-                </button>
+                <button key={ex} onClick={() => { setInput(ex); inputRef.current?.focus() }}
+                  style={{ fontSize: 10, padding: '2px 7px', borderRadius: 10, border: `1px solid ${border}`, background: 'none', color: t.textFaint, cursor: 'pointer', lineHeight: 1.4, textAlign: 'left' }}>{ex}</button>
               ))}
             </div>
           )}
-
-          {/* Input row */}
           <div style={{ display: 'flex', gap: 6 }}>
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleSubmit() }}
-              placeholder="Ask me to build a route…"
-              style={{
-                flex: 1, fontSize: 12, padding: '6px 8px', borderRadius: 6,
-                border: `1px solid ${borderColor}`, background: t.bgBase,
-                color: t.text, outline: 'none',
-              }}
-            />
-            <button
-              onClick={handleSubmit}
-              disabled={loading || !input.trim()}
-              style={{
-                padding: '6px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600,
-                border: 'none', cursor: loading ? 'wait' : 'pointer',
-                background: loading ? t.border : t.blue,
-                color: '#fff', opacity: !input.trim() ? 0.4 : 1,
-                transition: 'opacity 0.15s',
-              }}
-            >
-              {loading ? '…' : '→'}
+            <input ref={inputRef} value={input} onChange={e => setInput(e.target.value)} aria-label="Describe the route you want"
+              onKeyDown={e => { if (e.key === 'Enter') run() }}
+              placeholder="Say where from and to — I build it as you type…"
+              style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '6px 8px', borderRadius: 6, border: `1px solid ${border}`, background: t.bgBase, color: t.text }} />
+            <button onClick={run} disabled={!understood?.complete} title="Run the search (Enter)"
+              style={{ padding: '6px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, border: 'none', cursor: understood?.complete ? 'pointer' : 'default', background: t.blue, color: '#fff', opacity: understood?.complete ? 1 : 0.4 }}>
+              Find routes
             </button>
           </div>
-
-          {/* Error */}
-          {error && (
-            <p style={{ fontSize: 11, color: t.red, marginTop: 8, lineHeight: 1.4 }}>{error}</p>
+          {input.trim() && !understood && (
+            <p style={{ fontSize: 11, color: t.textFaint, marginTop: 8, lineHeight: 1.4 }}>No place found yet — try “Singapore to Tokyo”, a PoP code, or a city.</p>
           )}
-
-          {/* Result */}
-          {result && (
-            <div style={{ marginTop: 10 }}>
-              {/* Explanation + confidence */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6 }}>
-                <TSABuddyAvatar size={18} />
-                <p style={{ fontSize: 11, color: t.text, lineHeight: 1.5, flex: 1, margin: 0, minWidth: 0, wordBreak: 'break-word' }}>
-                  {result.explanation}
-                </p>
-              </div>
-
-              {/* Confidence + badge row */}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-                <span style={{
-                  fontSize: 10, padding: '1px 7px', borderRadius: 10,
-                  background: CONFIDENCE_COLOR[result.confidence] + '22',
-                  color: CONFIDENCE_COLOR[result.confidence], fontWeight: 600,
-                }}>
-                  {result.confidence} confidence
-                </span>
-                {result.optimise_for && (
-                  <span style={{
-                    fontSize: 10, padding: '1px 7px', borderRadius: 10,
-                    background: t.blue + '22', color: t.blue, fontWeight: 600,
-                  }}>
-                    optimise: {result.optimise_for}
-                  </span>
-                )}
-                {result.sort_mode && (
-                  <span style={{
-                    fontSize: 10, padding: '1px 7px', borderRadius: 10,
-                    background: t.blue + '22', color: t.blue, fontWeight: 600,
-                  }}>
-                    sort: {result.sort_mode}
-                  </span>
-                )}
-              </div>
-
-              {/* Parsed params summary */}
-              <div style={{
-                fontSize: 10, color: t.textMuted, lineHeight: 1.6,
-                background: t.bgBase, borderRadius: 6, padding: '6px 8px',
-              }}>
-                {result.start_node_id && (
-                  <div><span style={{ color: t.textFaint }}>From: </span>
-                    <strong>{nodeLabelById(result.start_node_id, nodesById)}</strong>
-                    <span style={{ color: t.textFaintest }}> ({result.start_node_id})</span>
-                  </div>
-                )}
-                {result.end_node_id && (
-                  <div><span style={{ color: t.textFaint }}>To: </span>
-                    <strong>{nodeLabelById(result.end_node_id, nodesById)}</strong>
-                    <span style={{ color: t.textFaintest }}> ({result.end_node_id})</span>
-                  </div>
-                )}
-                {result.diversity !== 'none' && (
-                  <div><span style={{ color: t.textFaint }}>Diversity: </span>{result.diversity}</div>
-                )}
-                {result.must_include_nodes.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Via: </span>{result.must_include_nodes.join(', ')}</div>
-                )}
-                {result.must_avoid_nodes.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Avoid nodes: </span>{result.must_avoid_nodes.join(', ')}</div>
-                )}
-                {result.must_avoid_segments.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Avoid segs: </span>{result.must_avoid_segments.join(', ')}</div>
-                )}
-                {result.must_include_systems.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Must use: </span>{result.must_include_systems.join(', ')}</div>
-                )}
-                {result.must_avoid_systems.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Avoid systems: </span>{result.must_avoid_systems.join(', ')}</div>
-                )}
-                {result.must_include_countries?.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Must include countries: </span>{result.must_include_countries.join(', ')}</div>
-                )}
-                {result.must_avoid_countries?.length > 0 && (
-                  <div><span style={{ color: t.textFaint }}>Avoid countries: </span>{result.must_avoid_countries.join(', ')}</div>
-                )}
-                {result.max_wet_hops != null && (
-                  <div><span style={{ color: t.textFaint }}>Max wet hops: </span>🌊 {result.max_wet_hops}</div>
-                )}
-                {result.max_terrestrial_hops != null && (
-                  <div><span style={{ color: t.textFaint }}>Max land hops: </span>⛰️ {result.max_terrestrial_hops}</div>
-                )}
-                {result.optimise_for && (
-                  <div><span style={{ color: t.textFaint }}>Optimise for: </span>{result.optimise_for}</div>
-                )}
-              </div>
-
-              {/* Ambiguities */}
-              {result.ambiguities.length > 0 && (
-                <div style={{ marginTop: 6 }}>
-                  {result.ambiguities.map((a, i) => (
-                    <div key={i} style={{ fontSize: 10, color: t.orange, lineHeight: 1.5, wordBreak: 'break-word' }}>⚠ {a}</div>
-                  ))}
-                </div>
-              )}
-
-              {/* Manual trigger when confidence is low */}
-              {result.confidence === 'low' && result.start_node_id && result.end_node_id && (
-                <button
-                  onClick={() => {
-                    onSwitchMode('routebuilder')
-                    const req: RouteRequest = {
-                      start_node_id:          result.start_node_id!,
-                      end_node_id:            result.end_node_id!,
-                      must_include_nodes:     result.must_include_nodes,
-                      must_avoid_nodes:       result.must_avoid_nodes,
-                      must_include_segments:  result.must_include_segments,
-                      must_avoid_segments:    result.must_avoid_segments,
-                      must_include_systems:   result.must_include_systems,
-                      must_avoid_systems:     result.must_avoid_systems,
-                      must_include_countries: result.must_include_countries ?? [],
-                      must_avoid_countries:   result.must_avoid_countries   ?? [],
-                      diversity:              result.diversity,
-                      max_wet_hops:           result.max_wet_hops ?? undefined,
-                      max_terrestrial_hops:   result.max_terrestrial_hops ?? undefined,
-                      optimise_for:           result.optimise_for ?? undefined,
-                    }
-                    onPrefill?.({...req})
-                    onSearch(req)
-                    if (result.sort_mode && onApplySort) onApplySort(result.sort_mode)
-                  }}
-                  style={{
-                    marginTop: 8, width: '100%', padding: '5px', borderRadius: 6,
-                    border: `1px solid ${borderColor}`, background: 'none',
-                    color: t.textMuted, fontSize: 11, cursor: 'pointer', fontWeight: 600,
-                  }}
-                >
-                  Search anyway →
-                </button>
-              )}
-            </div>
+          {understood && <Understanding u={understood} nodesById={nodesById} systemsById={systemsById} segmentNames={segmentNames} />}
+          {understood && (
+            <p style={{ fontSize: 10.5, color: t.textFaint, marginTop: 6, lineHeight: 1.4 }}>
+              {understood.complete ? 'The search form is filled in as you type — press Enter to search.' : 'Name a second place and the search is ready.'}
+            </p>
           )}
+          <p style={{ fontSize: 10, color: t.textFaint, marginTop: 6, lineHeight: 1.4 }}>
+            Rule-based: no AI is used. Understands PoPs, cities, cable systems, segments and countries; “via” / “avoid”; diversity types; hop limits; optimise and sort.
+          </p>
         </div>
       )}
     </div>

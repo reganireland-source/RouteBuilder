@@ -292,9 +292,50 @@ def _not_counted_reason(p: Project, sol, i: Inputs) -> str:
     return "Outside this export's filters"
 
 
+def routing_text(r, net: demand.Network) -> str:
+    """A solution's routing constraints in words: "via GUM1 Guam; avoid Hong Kong (12 PoPs); avoid Russia; wet diversity"."""
+    if r is None:
+        return ""
+    parts: list[str] = []
+
+    def nodes(ids: list[str], verb: str):
+        by_city: dict[str, list[str]] = {}
+        for nid in ids:
+            n = net.nodes.get(nid)
+            by_city.setdefault((n.city if n and n.city else nid) if verb == "avoid" else nid, []).append(nid)
+        for key, group in by_city.items():
+            n = net.nodes.get(group[0])
+            if verb == "avoid" and len(group) > 1:
+                parts.append(f"avoid {key} ({len(group)} PoPs)")
+            else:
+                parts.append(f"{verb} {group[0]}" + (f" {n.name}" if n else ""))
+
+    nodes(r.must_include_nodes, "via")
+    nodes(r.must_avoid_nodes, "avoid")
+    for verb, ids in (("via", r.must_include_systems), ("avoid", r.must_avoid_systems)):
+        parts += [f"{verb} {net.systems[i].name if i in net.systems else i}" for i in ids]
+    for verb, ids in (("via", r.must_include_segments), ("avoid", r.must_avoid_segments)):
+        parts += [f"{verb} segment {i}" for i in ids]
+    for verb, ids in (("via", r.must_include_countries), ("avoid", r.must_avoid_countries)):
+        parts += [f"{verb} {_country_name(i)}" for i in ids]
+    if r.diversity and r.diversity.value != "none":
+        parts.append(r.diversity.value.replace("_", " ") + " diversity")
+    if r.max_wet_hops:
+        parts.append(f"max {r.max_wet_hops} wet hops")
+    if r.max_terrestrial_hops:
+        parts.append(f"max {r.max_terrestrial_hops} terrestrial hops")
+    if r.optimise_for:
+        parts.append(f"optimise for {r.optimise_for}")
+    if r.service_date:
+        parts.append(f"in service by {r.service_date}")
+    if r.include_target_cables:
+        parts.append("Target Cables allowed")
+    return "; ".join(parts)
+
+
 SOLUTION_COLS = [
     "Deal ID", "Deal", "Customer", "Solution ID", "Solution", "A end", "A city", "A country", "Z end", "Z city", "Z country",
-    "Service type", "Bandwidth (Gbps)", "Spectrum fraction", "Quantity", "Protected", "Commercial", "RFS quarter", "Solution probability %",
+    "Service type", "Bandwidth (Gbps)", "Spectrum fraction", "Quantity", "Protected", "Routing constraints", "Commercial", "RFS quarter", "Solution probability %",
     "Channel", "Channel partner", "Channel share %", "Target price", "Win price", "Price basis", "Enrichment", "Verified by", "Verified at",
     "Circuit options", "Counted", "Why not counted", "Weighted (Gbps)", "Weighted (FP)",
 ]
@@ -313,7 +354,7 @@ def _solutions(i: Inputs, counted: set) -> Sheet:
             rows.append([
                 p.id, p.name, p.customer or "", s.solution_id, s.name, *_end_cols(demand.resolve_end(s.a_end, i.net)),
                 *_end_cols(demand.resolve_end(s.z_end, i.net)), s.service_type, s.bandwidth_gbps, s.spectrum_fraction, s.quantity,
-                _yn(s.protected), s.commercial, s.rfs_quarter or "", _pct(s.probability), s.channel, s.channel_partner or "",
+                _yn(s.protected), routing_text(s.routing, i.net), s.commercial, s.rfs_quarter or "", _pct(s.probability), s.channel, s.channel_partner or "",
                 _pct(s.channel_share), s.target_price, s.win_price, s.price_basis, s.enrichment, s.verified_by or "", s.verified_at or "",
                 len(logic.options_of(n, s.solution_id)), _yn(ok), "" if ok else _not_counted_reason(p, s, i),
                 _n(fig["weighted_gbps"]), _n(fig["weighted_fp"]),

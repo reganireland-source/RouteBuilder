@@ -19,6 +19,7 @@ import { api } from '../../api/client'
 import type { ForecastEndpoint, ForecastOpportunity, ForecastServiceType, WizardConfidence, WizardProposal } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
+import { RoutingChips } from './RoutingChips'
 import { EndpointPicker } from './EndpointPicker'
 import type { SolutionCard } from './SolutionCard'
 import { SPECTRUM_FRACTIONS, errText, fmtGbps, plural, quarterOptions } from './forecastUi'
@@ -102,6 +103,7 @@ export function EnrichmentWizard({ opp, ctx, onApplied, onClose }: {
           spectrum_fraction: d.service_type === 'spectrum' ? (d.spectrum_fraction ?? 0.25) : null,
           quantity: d.quantity, protected: d.protected, commercial: d.commercial, rfs_quarter: d.rfs_quarter,
           target_price: d.target_price, price_basis: d.commercial === 'iru' ? 'one_off' : 'monthly',
+          routing: p.routing,
           options: endsKept ? p.options.filter((_, k) => d.options[k]) : [],
         }
       })
@@ -182,6 +184,13 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
       <div style={{ fontSize: 11, color: t.textFaint, fontFamily: 'ui-monospace, monospace', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {p.pairing} · “{p.source_text}”
       </div>
+      {(p.routing_read?.length ?? 0) > 0 && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 11.5, color: t.textMuted }}>
+          <span>Routing read from the text (used to find the circuit options):</span>
+          <RoutingChips routing={p.routing} lookups={ctx} />
+        </div>
+      )}
+      {(p.unresolved ?? []).map(u => <div key={u} style={{ fontSize: 11.5, color: t.orange }}>⚠ {u}</div>)}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
         {(['a', 'z'] as const).map(side => {
           const prop = side === 'a' ? p.a_end : p.z_end
