@@ -34,6 +34,8 @@ TEXTS = [
     "Hong Kong to Los Angeles 10G max 3 terrestrial hops fewest hops", "Singapore to Tokyo 100G protected", "Sydney to Auckland 1.6T Q3 FY27 price 12k",
     "London to Marseille 100G 5 year IRU", "Tokyo to Singapore 10 Gbps x 2 rumour of a budget USD 9,500", "Perth to Singapore 100G excluding Indonesia",
     "Perth to Los Angeles 400G no Russia no protection", "Perth to Darwin 100G unprotected", "Perth to Darwin 100G not protected but diverse", "Singapore to Hong Kong 100G shortest", "Singapore to Hong Kong 100G most capacity not through Hong Kong",
+    "Singapore to USA using BiFrost", "Singapore to Los Angeles using BiFrost", "Singapore to USA", "Jakarta to Guam via BiFrost",
+    "Tokyo to Singapore with APG", "Singapore to Japan using APG",
 ]
 
 

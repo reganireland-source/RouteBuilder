@@ -66,7 +66,7 @@ export function ratio(a: string, b: string): number {
 
 // ── Gazetteer ────────────────────────────────────────────────────────────────
 
-interface Place { endpoint: ForecastEndpoint; label: string; confidence: 'alias' | 'exact' | 'fuzzy'; priority: number }
+interface Place { endpoint: ForecastEndpoint; label: string; confidence: 'alias' | 'exact' | 'fuzzy'; priority: number; short?: string }
 export interface Mention { start: number; end: number; place: Place; text: string }
 
 const popEnd = (id: string): ForecastEndpoint => ({ level: 'pop', node_id: id })
@@ -89,7 +89,11 @@ export interface Reading {
   routing: RouteConstraints
   chips: ReadChip[]
   unresolved: string[]
+  /** Country names read with no via / avoid cue: an end point only when a cable system is named (its landing station there). */
+  countries: CountryMention[]
 }
+
+export interface CountryMention { start: number; end: number; code: string; text: string }
 
 export class Gazetteer {
   phrases = new Map<string, Place>()
@@ -101,6 +105,9 @@ export class Gazetteer {
   cityNodes = new Map<string, CableNode[]>()
   connected = new Set<string>()
   degree = new Map<string, number>()
+  /** Which cable systems land at (touch) each node, and the nodes of each country. */
+  nodeSystems = new Map<string, Set<string>>()
+  countryNodes = new Map<string, CableNode[]>()
   systemLabel = new Map<string, string>()
   segmentLabel = new Map<string, string>()
   maxLen = 1
@@ -108,6 +115,8 @@ export class Gazetteer {
   constructor(d: GazetteerData) {
     this.connected = new Set((d.segments ?? []).flatMap(s => [s.start_node_id, s.end_node_id]))
     for (const s of d.segments ?? []) for (const x of [s.start_node_id, s.end_node_id]) this.degree.set(x, (this.degree.get(x) ?? 0) + 1)
+    for (const s of d.segments ?? []) for (const x of [s.start_node_id, s.end_node_id]) this.nodeSystems.set(x, (this.nodeSystems.get(x) ?? new Set()).add(s.system_id))
+    for (const n of d.nodes) if (n.country) this.countryNodes.set(n.country, [...(this.countryNodes.get(n.country) ?? []), n])
     d.systems.forEach(s => this.systemLabel.set(s.id, s.name))
     ;(d.segments ?? []).forEach(s => this.segmentLabel.set(s.id, s.name))
     const liveSites = (d.sites ?? []).filter(s => !(s as { deleted?: boolean }).deleted)
@@ -272,7 +281,34 @@ export class Gazetteer {
     const r = new Reader(this, stream(withoutTechnical(text)))
     r.run()
     r.checkConflicts()
-    return { places: r.places, softSystems: r.soft, routing: { ...NO_ROUTING, ...r.cons, ...technical(text) }, chips: r.chips, unresolved: r.unresolved }
+    return { places: r.places, softSystems: r.soft, routing: { ...NO_ROUTING, ...r.cons, ...technical(text) }, chips: r.chips, unresolved: r.unresolved, countries: r.countries }
+  }
+
+  /** Where a city with no PoP named ends, best first: its own connected landing stations, else the nearest ones in its country. */
+  cityLanding(city: string, country: string | null): CableNode[] {
+    const inCity = this.cityNodes.get(city.toLowerCase()) ?? []
+    const own = inCity.filter(n => n.type === 'landing_station' && this.connected.has(n.id))
+    if (own.length || !inCity.length) return own
+    const lat = inCity.reduce((s, n) => s + n.lat, 0) / inCity.length
+    const lng = inCity.reduce((s, n) => s + n.lng, 0) / inCity.length
+    const near = (this.countryNodes.get(country ?? inCity[0].country) ?? []).filter(n => n.type === 'landing_station' && this.connected.has(n.id))
+    const d = (n: CableNode) => (n.lat - lat) ** 2 + (n.lng - lng) ** 2
+    return near.sort((a, b) => d(a) - d(b) || a.id.localeCompare(b.id))
+  }
+
+  /**
+   * The cable landing station (CLS) where a named cable system comes ashore in a city — or in a country, when no city is given
+   * — and how many such stations there were. A city with no PoP named is always assumed to end at a CLS; naming a system says
+   * which one. With no system there is no answer for a country (which of its stations?) and no change for a city.
+   */
+  landing(city: string | null, country: string | null, systems: Set<string>): { node: CableNode; count: number } | null {
+    if (!systems.size) return null
+    const pool = city ? (this.cityNodes.get(city.toLowerCase()) ?? []) : (this.countryNodes.get(country ?? '') ?? [])
+    const on = (n: CableNode) => [...(this.nodeSystems.get(n.id) ?? [])].filter(x => systems.has(x)).length
+    const cls = pool.filter(n => n.type === 'landing_station' && this.connected.has(n.id) && on(n) > 0)
+    if (!cls.length) return null
+    const best = [...cls].sort((a, b) => on(b) - on(a) || (this.degree.get(b.id) ?? 0) - (this.degree.get(a.id) ?? 0) || a.id.localeCompare(b.id))[0]
+    return { node: best, count: cls.length }
   }
 
   /** Used by the Reader: the same matching the rest of the gazetteer uses. */
@@ -283,6 +319,9 @@ export class Gazetteer {
   }
 }
 
+const countryName = (code: string): string => COUNTRY_DISPLAY[code as keyof typeof COUNTRY_DISPLAY] ?? code
+const countryMessage = (code: string): string => `${countryName(code)} is a country — pick a city or PoP for the end point (or say “via / avoid ${countryName(code)}”)`
+
 const KIND = { node: 'nodes', city: 'nodes', segment: 'segments', system: 'systems', country: 'countries' } as const
 
 /** One pass over the words of a piece of text, tracking whether a "via" / "avoid" cue is in force. */
@@ -291,6 +330,7 @@ class Reader {
   soft: string[] = []
   chips: ReadChip[] = []
   unresolved: string[] = []
+  countries: CountryMention[] = []
   cons: Record<ListKey, string[]> = {
     must_include_nodes: [], must_avoid_nodes: [], must_include_segments: [], must_avoid_segments: [], must_include_systems: [],
     must_avoid_systems: [], must_include_countries: [], must_avoid_countries: [],
@@ -368,9 +408,11 @@ class Reader {
   }
 
   private onCountry(code: string, matched: string): void {
-    const name = COUNTRY_DISPLAY[code as keyof typeof COUNTRY_DISPLAY] ?? code
-    if (this.scope === null) this.unresolved.push(`${name} is a country — pick a city or PoP for the end point (or say “via / avoid ${name}”)`)
-    else this.constrain(this.scope, 'country', code, name, matched)
+    const name = countryName(code)
+    if (this.scope === null) {
+      this.unresolved.push(countryMessage(code))
+      this.countries.push({ start: this.i - matched.split(' ').length, end: this.i, code, text: matched })
+    } else this.constrain(this.scope, 'country', code, name, matched)
   }
 
   /** The same thing both included and avoided can never be satisfied. */
@@ -570,6 +612,40 @@ function sizeName(u: Units): string {
 }
 
 /** The pairs of places in a text, in reading order; the same corridor named twice (either way round) is one. */
+function landingChip(gaz: Gazetteer, where: string, node: CableNode, count: number, systems: Set<string>): ReadChip {
+  const names = [...systems].filter(x => gaz.nodeSystems.get(node.id)?.has(x)).sort().map(x => gaz.systemLabel.get(x) ?? x).join(' / ')
+  const more = count > 1 ? ` — ${count} of its landing stations are there, name one to choose` : ''
+  return { polarity: 'info', what: 'landing', id: node.id, label: `${where} ends at ${node.id} (${names} landing station)${more}`, matched: '' }
+}
+
+/**
+ * The end-point places of a reading, with a named cable system taken to its landing station. "Singapore to USA using BiFrost" ends at
+ * BiFrost's CLS in Singapore and in the USA: a city becomes that CLS, and a country — otherwise not an end point — becomes the system's
+ * CLS there. With no system named a city stays a city (it will end at a CLS when it is routed).
+ */
+function landEnds(gaz: Gazetteer, reading: Reading): Mention[] {
+  const named = new Set([...(reading.routing.must_include_systems ?? []), ...reading.softSystems])
+  const out: { start: number; m: Mention }[] = reading.places.map(m => ({ start: m.start, m }))
+  const chips: { start: number; chip: ReadChip }[] = []
+  for (const c of reading.countries) {
+    const hit = gaz.landing(null, c.code, named)
+    if (!hit) continue
+    const msg = countryMessage(c.code)
+    reading.unresolved = reading.unresolved.filter(u => u !== msg)
+    out.push({ start: c.start, m: { start: c.start, end: c.end, place: { endpoint: popEnd(hit.node.id), label: `${hit.node.id} · ${hit.node.name}`, confidence: 'exact', priority: 1, short: hit.node.city ?? countryName(c.code) }, text: c.text } })
+    chips.push({ start: c.start, chip: landingChip(gaz, countryName(c.code), hit.node, hit.count, named) })
+  }
+  const landed = out.map(({ start, m }) => {
+    const ep = m.place.endpoint
+    const hit = ep.level === 'city' ? gaz.landing(ep.city ?? null, ep.country ?? null, named) : null
+    if (!hit) return { start, m }
+    chips.push({ start, chip: landingChip(gaz, ep.city ?? '', hit.node, hit.count, named) })
+    return { start, m: { ...m, place: { endpoint: popEnd(hit.node.id), label: `${hit.node.id} · ${hit.node.name}`, confidence: m.place.confidence, priority: 1, short: ep.city ?? undefined } } }
+  })
+  reading.chips.push(...chips.sort((a, b) => a.start - b.start).map(c => c.chip))
+  return landed.sort((a, b) => a.start - b.start).map(x => x.m)
+}
+
 function pairUp(places: Mention[]): [Mention, Mention | null][] {
   const pairs: [Mention, Mention | null][] = []
   const seen = new Set<string>()
@@ -590,7 +666,7 @@ function pairUp(places: Mention[]): [Mention, Mention | null][] {
 export function proposeText(text: string, gaz: Gazetteer, defaultQuarter: string | null = null): ParsedSolution[] {
   const reading = gaz.read(text)
   const places: Mention[] = []
-  for (const m of reading.places) {
+  for (const m of landEnds(gaz, reading)) {
     if (places.length && JSON.stringify(places[places.length - 1].place.endpoint) === JSON.stringify(m.place.endpoint)) continue
     places.push(m)
   }
@@ -606,7 +682,7 @@ export function proposeText(text: string, gaz: Gazetteer, defaultQuarter: string
   if (typedRfs) rfsConf = 'exact'
   else if (defaultQuarter) rfsConf = 'guessed'
   return pairs.map(([a, z]) => {
-    const name = `${shortLabel(endOf(a).label)}–${shortLabel(endOf(z).label)}${terms.protected ? ' Protected' : ''} ${sizeName(units)}`.trim()
+    const name = `${a?.place.short ?? shortLabel(endOf(a).label)}–${z?.place.short ?? shortLabel(endOf(z).label)}${terms.protected ? ' Protected' : ''} ${sizeName(units)}`.trim()
     const sizeConf = pairs.length > 1 && units.conf.size === 'exact' ? 'guessed' : units.conf.size
     const confidence: Record<string, WizardConfidence> = {
       ...units.conf, size: sizeConf, protected: terms.protected ? 'exact' : 'guessed',

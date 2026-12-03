@@ -61,7 +61,32 @@ function countryName(code: string): string | null {
   } catch { return null }
 }
 
-function has(hay: string, needle: string): boolean { return hay.toLowerCase().includes(needle) }
+/** Short ways of writing a country that the data spells out ("us" and "usa" are the United States). */
+const COUNTRY_WORDS: Record<string, string> = { us: 'united states', usa: 'united states', america: 'united states', uk: 'united kingdom', britain: 'united kingdom', uae: 'united arab emirates', hk: 'hong kong', korea: 'south korea' }
+const JOINERS = new Set(['to', 'and', 'via', 'v', 'vs', 'between', 'from'])
+
+/** The words of what was typed, with the joiners dropped: "Singapore to Tokyo", "Singapore-Tokyo", "sg ↔ tokyo" → singapore, tokyo. */
+function termsOf(text: string): string[][] {
+  const words = text.toLowerCase().split(/[\s,/→↔\-–—|+&]+/).filter(w => w && !JOINERS.has(w))
+  return words.map(w => {
+    // Two-letter country codes ("sg", "au") only mean a country next to another word: alone they are just letters being typed.
+    const code = words.length > 1 && w.length === 2 ? countryName(w.toUpperCase())?.toLowerCase() : undefined
+    const alt = COUNTRY_WORDS[w] ?? code
+    return alt && alt !== w ? [w, alt] : [w]
+  })
+}
+
+/**
+ * Does `hay` answer what was typed? One word matches anywhere in it ("ngap" finds Singapore); several words must each START a word
+ * of it, in any order, so "Singapore Tokyo", "tokyo to singapore" and "sg-tokyo" all find the pair "Singapore ↔ Tokyo".
+ */
+function has(hay: string, needle: string): boolean {
+  const h = hay.toLowerCase()
+  const terms = termsOf(needle)
+  if (terms.length <= 1) return h.includes(needle) || (terms[0] ?? []).some(w => h.includes(w))
+  const words = h.split(/[^\p{L}\p{N}]+/u)
+  return terms.every(alts => alts.some(a => (a.includes(' ') ? h.includes(a) : words.some(w => w.startsWith(a)))))
+}
 
 /** Values of one facet that contain the text, minus the ones already picked. */
 function fromFacet(badge: Badge, key: keyof DealFilters, facet: FacetValue[] | undefined, text: string, picked: string[], label = (v: string) => v): Suggestion[] {
@@ -101,13 +126,18 @@ function isQueryTerm(q: string): boolean {
 export function suggestionsFor(text: string, f: DealFilters, facets: Facets, refs: SearchRefs): Suggestion[] {
   const q = text.trim().toLowerCase()
   if (q.length < 1 || isQueryTerm(q)) return []                // empty, or a query-language term (owner:priya) typed on purpose
+  const pairs = [
+    ...fromFacet('CITY PAIR', 'cityPair', facets?.city_pair, q, f.cityPair),
+    ...fromFacet('COUNTRY PAIR', 'countryPair', facets?.country_pair, q, f.countryPair),
+  ]
+  const several = termsOf(q).length > 1                        // two places typed: a pair is what is meant, so it goes first
   return [
+    ...(several ? pairs : []),
     ...fromFacet('CUSTOMER', 'customer', facets?.customer, q, f.customer),
     ...fromCables(refs, q, f),
     ...fromPlaces(refs, q, f.place),
     ...fromPops(refs, q, f.place),
-    ...fromFacet('CITY PAIR', 'cityPair', facets?.city_pair, q, f.cityPair),
-    ...fromFacet('COUNTRY PAIR', 'countryPair', facets?.country_pair, q, f.countryPair),
+    ...(several ? [] : pairs),
     ...fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase),
     ...fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase),
     ...fromFacet('MARKET', 'segment', facets?.segment, q, f.segment),

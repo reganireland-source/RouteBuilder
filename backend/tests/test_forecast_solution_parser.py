@@ -154,3 +154,80 @@ def test_the_export_carries_the_routing_constraints(client):
     head = rows[0]
     cell = next(dict(zip(head, row))["Routing constraints"] for row in rows[1:] if row[head.index("Solution")] == "SG–Tokyo")
     assert "via GUM1" in cell and "avoid SEA-ME-WE 3" in cell and "avoid Russia" in cell and "wet diversity" in cell
+
+
+# ── a city ends at a landing station; a named cable says which one ───────────
+
+def test_a_named_cable_takes_each_end_to_its_landing_station(client):
+    p = _one(client, "Singapore to USA using BiFrost")
+    assert p["a_end"]["endpoint"] == {"level": "pop", "node_id": "TUAS", "target_site_id": None, "city": None, "country": None}
+    assert p["z_end"]["endpoint"]["node_id"] == "LAX1" and p["z_end"]["confidence"] == "exact"
+    assert p["unresolved"] == [] and p["routing"]["must_include_systems"] == ["BIFROST"]
+    chips = [c["label"] for c in p["routing_read"] if c["what"] == "landing"]
+    assert chips == ["Singapore ends at TUAS (BiFrost landing station)", "United States ends at LAX1 (BiFrost landing station)"]
+    assert p["name"] == "Singapore–Los Angeles"
+
+
+def test_a_city_with_a_named_cable_becomes_that_cables_landing_station_there(client):
+    p = _one(client, "Singapore to Los Angeles using BiFrost")
+    assert (p["a_end"]["endpoint"]["node_id"], p["z_end"]["endpoint"]["node_id"]) == ("TUAS", "LAX1")
+    # a cable that does not land in the city leaves the city as it is: it ends at a landing station when it is routed
+    q = _one(client, "Tokyo to Singapore with APG")
+    assert q["a_end"]["endpoint"]["level"] == "city" and q["z_end"]["endpoint"]["node_id"] == "SGCH"
+
+
+def test_a_country_is_still_not_an_end_without_a_cable_to_name_its_landing_station(client):
+    p = _one(client, "Singapore to USA")
+    assert p["z_end"]["endpoint"] is None and any("is a country" in u for u in p["unresolved"])
+
+
+def test_a_city_with_no_pop_named_is_routed_from_a_landing_station(client):
+    from app.data_loader import load_nodes, load_segments
+    from app.forecast import wizard
+    from app.models import ForecastEndpoint
+    nodes, segs = load_nodes(), load_segments()
+    connected = {x for s in segs for x in (s.start_node_id, s.end_node_id)}
+    by = {n.id: n for n in nodes}
+    kind = lambda n: str(getattr(n.type, "value", n.type))  # noqa: E731
+    sg = wizard.candidate_nodes(ForecastEndpoint(level="city", city="Singapore", country="SG"), nodes, {}, connected)
+    assert sg and all(kind(n) == "landing_station" for n in sg)
+    tokyo = wizard.candidate_nodes(ForecastEndpoint(level="city", city="Tokyo", country="JP"), nodes, {}, connected)
+    assert kind(tokyo[0]) == "landing_station" and tokyo[0].country == "JP"        # none in Tokyo itself: the nearest in Japan
+    on = {}
+    for s in segs:
+        for x in (s.start_node_id, s.end_node_id):
+            on.setdefault(x, set()).add(s.system_id)
+    apg = wizard.candidate_nodes(ForecastEndpoint(level="city", city="Tokyo", country="JP"), nodes, {}, connected, {"APG"}, on)
+    assert "APG" in on[apg[0].id] and kind(by[apg[0].id]) == "landing_station"
+
+
+# ── circuit options differ in their wet segments, not just their backhaul ────
+
+def _route(*segs):
+    from types import SimpleNamespace
+    return SimpleNamespace(segments=[SimpleNamespace(segment_id=i, type=t) for i, t in segs])
+
+
+def test_routes_over_the_same_wet_segments_are_one_option_whatever_the_backhaul():
+    from app.forecast.auto_enrich import distinct_cores, wet_key
+    core = [("C2C-S6", "wet"), ("C2C-S5", "wet")]
+    a = _route(*core, ("TERR_JP11", "terrestrial"))
+    b = _route(*core, ("TERR_JP22", "terrestrial"), ("TERR_JP14", "terrestrial"))      # same core, longer backhaul
+    c = _route(*core, ("XCONN", "terrestrial"), ("UNITY-CHK-WAD", "wet"))                # a different wet route
+    assert wet_key(a) == wet_key(b) != wet_key(c)
+    assert distinct_cores([(a, None), (b, None), (c, None)], 3) == [(a, None), (c, None)]
+    assert distinct_cores([(a, None), (b, None), (c, None)], 1) == [(a, None)]
+    land_a, land_b = _route(("T1", "terrestrial")), _route(("T2", "terrestrial"))        # all-terrestrial: the path is the core
+    assert len(distinct_cores([(land_a, None), (land_b, None)], 3)) == 2
+
+
+def test_the_route_finder_offers_options_over_different_wet_segments():
+    from app.data_loader import load_nodes, load_segments, load_systems, load_target_sites
+    from app.forecast import wizard
+    from app.forecast.auto_enrich import RouteFinder
+    nodes, segs, systems = load_nodes(), load_segments(), load_systems()
+    gaz = wizard.Gazetteer(nodes, load_target_sites(), systems, [], segs)
+    prop = wizard.propose_text("Singapore to Hong Kong 100G", gaz)[0]
+    opts = RouteFinder(nodes, {}, segs, systems).options(prop, limit=3)
+    cores = [frozenset(s["segment_id"] for s in o["route_snapshot"]["segments"] if s["type"] == "wet") for o in opts]
+    assert len(opts) >= 2 and len(set(cores)) == len(cores)

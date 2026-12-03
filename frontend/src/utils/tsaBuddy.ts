@@ -73,10 +73,12 @@ function endNote(end: ParsedSolution['a_end'], gaz: Gazetteer, nodesById: Record
     return { node, label: end.label ?? ep.node_id, confidence: end.confidence, note: null }
   }
   if (ep.level === 'city') {
+    // A city with no PoP named ends at a cable landing station (CLS); with none in the city, the nearest in its country.
+    const landing = gaz.cityLanding(ep.city ?? '', ep.country ?? null)
     const nodes = gaz.cityNodes.get((ep.city ?? '').toLowerCase()) ?? []
     const usable = nodes.filter(n => gaz.connected.has(n.id))
-    const pick = (usable.length ? usable : nodes)[0] ?? null
-    const note = pick && nodes.length > 1 ? `${ep.city} has ${nodes.length} nodes — using ${pick.id} (${pick.name}); name another to choose it` : null
+    const pick = landing[0] ?? (usable.length ? usable : nodes)[0] ?? null
+    const note = pick && landing.length > 1 ? `${ep.city} has ${landing.length} landing stations — using ${pick.id} (${pick.name}); name another to choose it` : null
     return { node: pick, label: end.label ?? String(ep.city), confidence: end.confidence, note }
   }
   return { node: null, label: end.label ?? 'a Target Site', confidence: end.confidence, note: 'a Target Site is not on the network — name a PoP or city' }

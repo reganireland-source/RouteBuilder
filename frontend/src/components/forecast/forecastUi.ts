@@ -98,34 +98,50 @@ function nearbyConnected(nodes: CableNode[], connected: Set<string>, country: st
       || distKm(lat, lng, a.lat, a.lng) - distKm(lat, lng, b.lat, b.lng))
 }
 
+/** Which cable systems land at (touch) each node: the first choice of landing station when a system is named. */
+export function nodeSystemsOf(segments: { start_node_id: string; end_node_id: string; system_id: string }[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const s of segments) for (const x of [s.start_node_id, s.end_node_id]) out.set(x, (out.get(x) ?? new Set<string>()).add(s.system_id))
+  return out
+}
+
 /** Graph nodes an end point can start a route search from, best first
  *  (`connected` = nodes that have at least one cable):
  *  - a PoP is itself;
- *  - a city offers its own connected nodes (landing stations first); when it
- *    has none on a cable — Tokyo's landing stations are outside Tokyo — the
- *    nearest connected landing stations in the same country, since a city end
- *    point terminates at the landing station serving it (spec BR-13);
+ *  - a city with no PoP named ends at a cable landing station (CLS): its own landing stations come first and are the only
+ *    ones offered when it has any. When it has none — Tokyo's landing stations are outside Tokyo — the nearest connected
+ *    landing stations in the same country, then the city's own connected nodes as a fallback (spec BR-13);
+ *  - naming cable systems (`systems`, with `nodeSystems` saying where each lands) puts the CLS those systems land at first;
  *  - a Target Site offers its nearest on-net PoP, then nearby connected nodes. */
 export function candidateNodes(ep: ForecastEndpoint | null | undefined, nodes: CableNode[],
-  sitesById: Record<string, TargetSite>, connected: Set<string>): CableNode[] {
+  sitesById: Record<string, TargetSite>, connected: Set<string>,
+  systems: string[] = [], nodeSystems: Map<string, Set<string>> = new Map()): CableNode[] {
   if (!ep) return []
   if (ep.level === 'pop') return nodes.filter(n => n.id === ep.node_id)
-  if (ep.level === 'city') {
-    const inCity = nodes.filter(n => (n.city ?? '').toLowerCase() === (ep.city ?? '').toLowerCase()
-      && (!ep.country || n.country === ep.country))
-    const own = inCity.filter(n => connected.has(n.id))
-      .sort((a, b) => Number(b.type === 'landing_station') - Number(a.type === 'landing_station'))
-    if (own.length || !inCity.length) return own.slice(0, MAX_CANDIDATES)
-    const lat = inCity.reduce((t, n) => t + n.lat, 0) / inCity.length
-    const lng = inCity.reduce((t, n) => t + n.lng, 0) / inCity.length
-    return nearbyConnected(nodes, connected, inCity[0].country, lat, lng).slice(0, MAX_CANDIDATES)
-  }
+  if (ep.level === 'city') return cityCandidates(ep, nodes, connected, new Set(systems), nodeSystems)
   const site = ep.target_site_id ? sitesById[ep.target_site_id] : undefined
   if (!site) return []
   const first = nodes.filter(n => n.id === site.nearest_on_net?.node_id)
   const rest = nearbyConnected(nodes, connected, site.country, site.lat, site.lng)
     .filter(n => n.id !== site.nearest_on_net?.node_id)
   return [...first, ...rest].slice(0, MAX_CANDIDATES)
+}
+
+function cityCandidates(ep: ForecastEndpoint, nodes: CableNode[], connected: Set<string>, systems: Set<string>, nodeSystems: Map<string, Set<string>>): CableNode[] {
+  const isCls = (n: CableNode) => n.type === 'landing_station'
+  const overlap = (n: CableNode) => [...(nodeSystems.get(n.id) ?? [])].filter(x => systems.has(x)).length
+  const onSystems = (pool: CableNode[]) => (systems.size ? pool.filter(n => overlap(n) > 0).sort((a, b) => overlap(b) - overlap(a)) : [])
+  const inCity = nodes.filter(n => (n.city ?? '').toLowerCase() === (ep.city ?? '').toLowerCase() && (!ep.country || n.country === ep.country))
+  const own = inCity.filter(n => connected.has(n.id)).sort((a, b) => Number(isCls(b)) - Number(isCls(a)))
+  const landing = own.filter(isCls)
+  if (onSystems(landing).length) return onSystems(landing).slice(0, MAX_CANDIDATES)
+  if (landing.length) return landing.slice(0, MAX_CANDIDATES)
+  if (!inCity.length) return []
+  const lat = inCity.reduce((t, n) => t + n.lat, 0) / inCity.length
+  const lng = inCity.reduce((t, n) => t + n.lng, 0) / inCity.length
+  const near = nearbyConnected(nodes, connected, inCity[0].country, lat, lng).filter(isCls)
+  const best = onSystems(near).length ? onSystems(near) : near
+  return [...best, ...own.filter(n => !best.some(b => b.id === n.id))].slice(0, MAX_CANDIDATES)
 }
 
 /** Distinct cities that have at least one node, for the city picker. */

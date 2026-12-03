@@ -24,7 +24,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Optional
 
@@ -91,6 +91,7 @@ class Place:
     label: str
     confidence: str       # alias | exact | fuzzy
     priority: int         # lower wins when two phrases tie on length
+    short: Optional[str] = None     # how a solution name shows this end when it is not the label (a CLS shows its city)
 
 
 @dataclass
@@ -115,6 +116,14 @@ class Gazetteer:
         for sg in segments or []:
             for x in (sg.start_node_id, sg.end_node_id):
                 self.degree[x] = self.degree.get(x, 0) + 1
+        self.node_systems: dict[str, set[str]] = {}      # which cable systems land at (touch) each node
+        for sg in segments or []:
+            for x in (sg.start_node_id, sg.end_node_id):
+                self.node_systems.setdefault(x, set()).add(sg.system_id)
+        self.country_nodes: dict[str, list[Node]] = {}
+        for n in nodes:
+            if n.country:
+                self.country_nodes.setdefault(n.country, []).append(n)
         self.system_label = {sy.id: sy.name for sy in systems}
         self.segment_label = {sg.id: sg.name for sg in (segments or [])}
         self.city_nodes: dict[str, list[Node]] = {}
@@ -296,6 +305,7 @@ class Reading:
     routing: dict                    # RouteConstraints as a dict
     chips: list[dict]                # what was read, for people: {polarity, what, id, label, matched}
     unresolved: list[str]            # things seen but not usable ("Japan is a country — choose a city")
+    countries: list = field(default_factory=list)    # unscoped country names: (start, end, ISO code, text) — an end when a cable system is named
 
 
 def _technical(text: str) -> dict:
@@ -332,12 +342,17 @@ def _without_technical(text: str) -> str:
     return t
 
 
+def _country_message(code: str) -> str:
+    return f"{country_name(code)} is a country — pick a city or PoP for the end point (or say “via / avoid {country_name(code)}”)"
+
+
 def _read(self: "Gazetteer", text: str) -> Reading:
     toks = stream(_without_technical(text))
     places: list[Mention] = []
     soft: list[str] = []
     chips: list[dict] = []
     unresolved: list[str] = []
+    countries: list[tuple] = []
     cons: dict[str, list[str]] = {k: [] for k in (
         "must_include_nodes", "must_avoid_nodes", "must_include_segments", "must_avoid_segments", "must_include_systems",
         "must_avoid_systems", "must_include_countries", "must_avoid_countries")}
@@ -402,7 +417,8 @@ def _read(self: "Gazetteer", text: str) -> Reading:
             constrain(scope or "include", "segment", val, self.segment_label.get(val, val), matched)
         elif kind == "country":
             if scope is None:
-                unresolved.append(f"{country_name(val)} is a country — pick a city or PoP for the end point (or say “via / avoid {country_name(val)}”)")
+                unresolved.append(_country_message(val))
+                countries.append((i - n, i, val, matched))
             else:
                 constrain(scope, "country", val, country_name(val), matched)
     for inc, av in (("must_include_nodes", "must_avoid_nodes"), ("must_include_segments", "must_avoid_segments"),
@@ -411,7 +427,7 @@ def _read(self: "Gazetteer", text: str) -> Reading:
         if both:
             unresolved.append(f"{', '.join(sorted(both))} is both included and avoided — nothing can satisfy that")
     routing = {**cons, **_technical(text)}
-    return Reading(places, soft, routing, chips, unresolved)
+    return Reading(places, soft, routing, chips, unresolved, countries)
 
 
 def _match(self: "Gazetteer", toks: list[str], i: int):
@@ -449,6 +465,22 @@ def _place_constraint(self: "Gazetteer", polarity: str, place: Place, matched: s
         unresolved.append(f"{place.label} is a Target Site — routes cannot go {'via' if polarity == 'include' else 'around'} one")
 
 
+def _landing(self: "Gazetteer", city: Optional[str], country: Optional[str], systems: set) -> tuple[Optional[Node], int]:
+    """The cable landing station (CLS) where a named cable system comes ashore in a city, or in a country when no city is
+    given — and how many such stations there were. A city with no PoP named is always assumed to end at a CLS; naming a
+    system says which one. No system means no answer for a country (which of its stations?) and no change for a city."""
+    if not systems:
+        return None, 0
+    pool = self.city_nodes.get((city or "").lower(), []) if city else self.country_nodes.get(country or "", [])
+    cls = [n for n in pool if str(getattr(n.type, "value", n.type)) == "landing_station" and n.id in self.connected
+           and self.node_systems.get(n.id, set()) & systems]
+    if not cls:
+        return None, 0
+    best = min(cls, key=lambda n: (-len(self.node_systems[n.id] & systems), -self.degree.get(n.id, 0), n.id))
+    return best, len(cls)
+
+
+Gazetteer.landing = _landing                # type: ignore[attr-defined]
 Gazetteer.read = _read                      # type: ignore[attr-defined]
 Gazetteer._match = _match                   # type: ignore[attr-defined]
 Gazetteer._place_constraint = _place_constraint   # type: ignore[attr-defined]
@@ -543,7 +575,9 @@ def _proposal(a: Optional[Mention], z: Optional[Mention], units: dict, terms: di
     size = (f"{_fmt_gbps(units['bandwidth_gbps'])}" if units["service_type"] == "lit" and units["bandwidth_gbps"]
             else "Dark Fibre" if units["service_type"] == "fibre"
             else f"{_fraction_label(units['spectrum_fraction'])} Spectrum" if units["service_type"] == "spectrum" else "")
-    name = f"{_short(_ep_dict(a)['label'])}–{_short(_ep_dict(z)['label'])}{' Protected' if terms['protected'] else ''} {size}".strip()
+    end_a = a.place.short if a and a.place.short else _short(_ep_dict(a)["label"])
+    end_z = z.place.short if z and z.place.short else _short(_ep_dict(z)["label"])
+    name = f"{end_a}–{end_z}{' Protected' if terms['protected'] else ''} {size}".strip()
     return {
         "name": name, "source_text": source, "pairing": pairing,
         "a_end": _ep_dict(a), "z_end": _ep_dict(z),
@@ -641,14 +675,48 @@ def read_price(text: str) -> Optional[float]:
     return v * 1000 if m.group(2) else v
 
 
+def _land_ends(gaz: "Gazetteer", reading: Reading) -> list[Mention]:
+    """The end-point places of a reading, with a named cable system taken to its landing station. "Singapore to USA using
+    BiFrost" ends at BiFrost's CLS in Singapore and in the USA: a city becomes that CLS, and a country — otherwise not an end
+    point — becomes the system's CLS there. With no system named a city stays a city (it will end at a CLS when routed)."""
+    named = set(reading.routing.get("must_include_systems") or []) | set(reading.soft_systems)
+    out: list[tuple[int, Mention]] = [(m.start, m) for m in reading.places]
+    chips: list[tuple[int, dict]] = []
+    for start, end, code, text in reading.countries:
+        node, n = gaz.landing(None, code, named)
+        if node is None:
+            continue
+        reading.unresolved = [u for u in reading.unresolved if u != _country_message(code)]
+        ep = ForecastEndpoint(level="pop", node_id=node.id)
+        out.append((start, Mention(start, end, Place(ep, f"{node.id} · {node.name}", "exact", 1, node.city or country_name(code)), text)))
+        chips.append((start, _landing_chip(gaz, country_name(code), node, n, named)))
+    landed: list[tuple[int, Mention]] = []
+    for start, m in out:
+        ep = m.place.endpoint
+        node, n = gaz.landing(ep.city, ep.country, named) if ep.level == "city" else (None, 0)
+        if node is not None:
+            m = Mention(m.start, m.end, Place(ForecastEndpoint(level="pop", node_id=node.id), f"{node.id} · {node.name}", m.place.confidence, 1, ep.city), m.text)
+            chips.append((start, _landing_chip(gaz, ep.city or "", node, n, named)))
+        landed.append((start, m))
+    reading.chips.extend(c for _, c in sorted(chips, key=lambda x: x[0]))
+    return [m for _, m in sorted(landed, key=lambda x: x[0])]
+
+
+def _landing_chip(gaz: "Gazetteer", where: str, node: Node, count: int, systems: set) -> dict:
+    names = " / ".join(gaz.system_label.get(s, s) for s in sorted(systems & gaz.node_systems.get(node.id, set())))
+    more = f" — {count} of its landing stations are there, name one to choose" if count > 1 else ""
+    return {"polarity": "info", "what": "landing", "id": node.id, "label": f"{where} ends at {node.id} ({names} landing station){more}", "matched": ""}
+
+
 def propose_text(text: str, gaz: Gazetteer, rfs_quarter: Optional[str] = None, *, rfs_from=None, source: str = "free text") -> list[dict]:
     """Solution proposals read from one piece of free text: places paired in reading order, then units, protection,
     commercial terms. Used for a deal's CRM text (rfs_quarter = its close quarter) and for the Solution Parser
     (typed text: `rfs_from` also reads an RFS quarter, and a target price, out of the text itself)."""
     reading = gaz.read(text)
     systems = reading.soft_systems
+    ends = _land_ends(gaz, reading)
     places: list[Mention] = []
-    for m in reading.places:
+    for m in ends:
         if places and places[-1].place.endpoint == m.place.endpoint:
             continue
         places.append(m)
@@ -684,28 +752,46 @@ def propose_text(text: str, gaz: Gazetteer, rfs_quarter: Optional[str] = None, *
 
 # ── Route options (ALG-09 step 6) ────────────────────────────────────────────
 
-def candidate_nodes(ep: Optional[ForecastEndpoint], nodes: list[Node], sites: dict, connected: set) -> list[Node]:
-    """Python twin of the frontend's forecastUi.candidateNodes (ALG-06)."""
+def candidate_nodes(ep: Optional[ForecastEndpoint], nodes: list[Node], sites: dict, connected: set,
+                    systems: Optional[set] = None, node_systems: Optional[dict] = None) -> list[Node]:
+    """Python twin of the frontend's forecastUi.candidateNodes (ALG-06). A city with no PoP named ends at a cable landing
+    station (CLS): its landing stations come first and are the only ones offered when it has any. Naming cable systems
+    prefers the CLS those systems land at — in the city, else the nearest of theirs in the same country."""
     if ep is None:
         return []
     if ep.level == "pop":
         return [n for n in nodes if n.id == ep.node_id]
+    systems, node_systems = systems or set(), node_systems or {}
+
+    def is_cls(n: Node) -> bool:
+        return str(getattr(n.type, "value", n.type)) == "landing_station"
+
+    def on_systems(pool: list[Node]) -> list[Node]:
+        return sorted([n for n in pool if node_systems.get(n.id, set()) & systems],
+                      key=lambda n: -len(node_systems[n.id] & systems)) if systems else []
 
     def nearby(country: str, lat: float, lng: float) -> list[Node]:
         pool = [n for n in nodes if n.id in connected and n.country == country]
-        return sorted(pool, key=lambda n: (str(getattr(n.type, "value", n.type)) != "landing_station",
-                                           haversine_km(lat, lng, n.lat, n.lng)))
+        return sorted(pool, key=lambda n: (not is_cls(n), haversine_km(lat, lng, n.lat, n.lng)))
 
     if ep.level == "city":
         in_city = [n for n in nodes if (n.city or "").lower() == (ep.city or "").lower()
                    and (not ep.country or n.country == ep.country)]
-        own = sorted([n for n in in_city if n.id in connected],
-                     key=lambda n: str(getattr(n.type, "value", n.type)) != "landing_station")
-        if own or not in_city:
-            return own[:8]
+        own = sorted([n for n in in_city if n.id in connected], key=lambda n: not is_cls(n))
+        landing = [n for n in own if is_cls(n)]
+        if on_systems(landing):
+            return on_systems(landing)[:8]
+        if landing:
+            return landing[:8]
+        if not in_city:
+            return []
+        # No landing station in the city itself (Tokyo's are outside it): it ends at the nearest ones in the country — those of
+        # the named systems first — with the city's own connected PoPs after them as a fallback.
         lat = sum(n.lat for n in in_city) / len(in_city)
         lng = sum(n.lng for n in in_city) / len(in_city)
-        return nearby(in_city[0].country, lat, lng)[:8]
+        near = [n for n in nearby(in_city[0].country, lat, lng) if is_cls(n)]
+        seen = {n.id for n in (on_systems(near) or near)}
+        return [*(on_systems(near) or near), *[n for n in own if n.id not in seen]][:8]
     site = sites.get(ep.target_site_id)
     if site is None:
         return []

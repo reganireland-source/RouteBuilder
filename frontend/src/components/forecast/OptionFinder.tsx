@@ -26,7 +26,7 @@ import { inputStyle, iconBtn } from '../fullViewChrome'
 import { SegmentChain } from './SegmentChain'
 import { RoutingChips, hasRouting } from './RoutingChips'
 import type { ChipLookups } from './RoutingChips'
-import { candidateNodes, endpointLabel, plural, routeSegmentIds, routeSystems, routeUsesTargetCable } from './forecastUi'
+import { candidateNodes, endpointLabel, nodeSystemsOf, plural, routeSegmentIds, routeSystems, routeUsesTargetCable } from './forecastUi'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -70,14 +70,26 @@ function request(start: string, end: string, diversity: DiversityType, includeTa
 /** The same route reached from the same ends is one option however it was found. */
 const sameRoute = (c: Candidate) => c.primary.nodes.join('>') + '|' + (c.protect?.nodes.join('>') ?? '')
 
-/** Merge candidates: one route reached from the same ends is one option; best weighted cost first. */
+/** The core of a route: its wet segments (primary and protect together). Routes over the same wet segments differ only in backhaul — the
+ *  same solution to the customer — so only the first is offered; an all-terrestrial route has no wet segments, so its whole path is its key. */
+function coreOf(c: Candidate): string {
+  const segs = [...c.primary.segments, ...(c.protect?.segments ?? [])]
+  const wet = segs.filter(s => s.type === 'wet').map(s => s.segment_id)
+  return [...new Set(wet.length ? wet : segs.map(s => s.segment_id))].sort().join('|')
+}
+
+/** Merge candidates: one route reached from the same ends is one option, and routes over different wet segments come first
+ *  (one per distinct core, best weighted cost first) — not the same core with another backhaul wound onto it. */
 function rank(found: Candidate[]): Candidate[] {
   const seen = new Set<string>()
+  const cores = new Set<string>()
   return [...found].sort((a, b) => a.primary.total_cost - b.primary.total_cost)
     .filter(c => {
       const k = sameRoute(c)
-      if (seen.has(k)) return false
+      const core = coreOf(c)
+      if (seen.has(k) || cores.has(core)) return false
       seen.add(k)
+      cores.add(core)
       return true
     })
     .slice(0, MAX_RESULTS)
@@ -115,9 +127,11 @@ function pairsFor(fromNodes: CableNode[], toNodes: CableNode[], only: { from: st
   return a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
 }
 
-export function OptionFinder({ solution, nodes, connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
+export function OptionFinder({ solution, nodes, segments = [], connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
+  /** The network's segments: which cable systems land where, so a named system picks its landing station. */
+  segments?: { start_node_id: string; end_node_id: string; system_id: string }[]
   /** Node ids with at least one cable — route search can only start there. */
   connected: Set<string>
   sites: TargetSite[]
@@ -132,8 +146,10 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
   const t = useTheme()
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
-  const fromNodes = useMemo(() => candidateNodes(solution.a_end, nodes, sitesById, connected), [solution.a_end, nodes, sitesById, connected])
-  const toNodes = useMemo(() => candidateNodes(solution.z_end, nodes, sitesById, connected), [solution.z_end, nodes, sitesById, connected])
+  const named = solution.routing?.must_include_systems
+  const landings = useMemo(() => nodeSystemsOf(segments), [segments])
+  const fromNodes = useMemo(() => candidateNodes(solution.a_end, nodes, sitesById, connected, named, landings), [solution.a_end, nodes, sitesById, connected, named, landings])
+  const toNodes = useMemo(() => candidateNodes(solution.z_end, nodes, sitesById, connected, named, landings), [solution.z_end, nodes, sitesById, connected, named, landings])
   const routing = solution.routing
   const [diversity, setDiversity] = useState<DiversityType>(initialDiversity(routing))
   const [includeTarget, setIncludeTarget] = useState(!!routing?.include_target_cables)
@@ -185,6 +201,7 @@ export function OptionFinder({ solution, nodes, connected, sites, systemsById, s
       {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
       {loading && ready && <Note t={t}>Searching {plural(pairs.length, 'pairing')}{shown.length ? ' — best so far below' : ''}…</Note>}
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
+      {shown.length > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>Each option runs over different wet segments. Routes that only change the terrestrial backhaul around the same wet route are shown once.</div>}
       {results && results.length === 0 && <NoRoute t={t} protectedSolution={solution.protected} constrained={hasRouting(routing, lookups)} />}
       {shown.map((c, i) => (
         <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairs.length > 1}

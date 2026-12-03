@@ -1602,7 +1602,7 @@ export interface WizardProposal {
 /** One thing the parser read: a via / avoid constraint, or a diversity / limit / objective / date / Target Cable setting. */
 export interface ReadChip {
   polarity: 'include' | 'avoid' | 'info'
-  what: 'node' | 'city' | 'segment' | 'system' | 'country' | 'diversity' | 'limit' | 'objective' | 'date' | 'target'
+  what: 'node' | 'city' | 'segment' | 'system' | 'country' | 'diversity' | 'limit' | 'objective' | 'date' | 'target' | 'landing'
   id: string; ids?: string[]; label: string; matched: string
 }
 

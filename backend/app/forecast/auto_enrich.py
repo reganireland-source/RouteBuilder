@@ -37,6 +37,30 @@ def classify(prop: dict) -> str:
     return "auto_high" if ends and size else "auto_low"
 
 
+def wet_key(prim, prot=None) -> frozenset:
+    """The core of a route: its wet segments (primary and protect together). Two routes over the same wet segments differ only in
+    backhaul — the same solution to the customer — so only the first of them is a distinct option. An all-terrestrial route has no
+    wet segments, so its whole path is its key."""
+    routes = [r for r in (prim, prot) if r is not None]
+    wet = {s.segment_id for r in routes for s in r.segments if str(getattr(s.type, "value", s.type)) == "wet"}
+    return frozenset(wet or {s.segment_id for r in routes for s in r.segments})
+
+
+def distinct_cores(pairs: list, limit: int) -> list:
+    """The best `limit` (primary, protect) routes that run over different wet segments, in rank order."""
+    seen: set = set()
+    out = []
+    for prim, prot in pairs:
+        key = wet_key(prim, prot)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((prim, prot))
+        if len(out) == limit:
+            break
+    return out
+
+
 class RouteFinder:
     """Route options for a proposal (ALG-09 step 6), cached per end-point
     pair so a snapshot with many similar deals searches each route once."""
@@ -44,6 +68,10 @@ class RouteFinder:
     def __init__(self, nodes: list[Node], sites: dict, segments: list, systems: list, cache: Optional[dict] = None):
         self.nodes, self.sites = nodes, sites
         self.connected = {x for s in segments for x in (s.start_node_id, s.end_node_id)}
+        self.node_systems: dict[str, set] = {}      # which cable systems land at each node (a named system picks its CLS)
+        for s in segments:
+            for x in (s.start_node_id, s.end_node_id):
+                self.node_systems.setdefault(x, set()).add(s.system_id)
         self.system_names = {s.id: s.name for s in systems}
         # A caller may pass a longer-lived cache (the simulated-data loader does,
         # so loading it twice does not repeat ~200 route searches).
@@ -64,31 +92,63 @@ class RouteFinder:
     def _search(self, a: dict, z: dict, protected: bool, hints: list[str], limit: int,
                 include_target: bool = False, routing: Optional[dict] = None) -> list[dict]:
         from ..api.routes import search_routes
-        starts = wizard.candidate_nodes(ForecastEndpoint(**a), self.nodes, self.sites, self.connected)
-        ends = wizard.candidate_nodes(ForecastEndpoint(**z), self.nodes, self.sites, self.connected)
+        names = self.system_names
+        rc = RouteConstraints(**(routing or {}))
+
+        def ends_for(hint: list[str]):
+            named = {*rc.must_include_systems, *hint}
+            return (wizard.candidate_nodes(ForecastEndpoint(**a), self.nodes, self.sites, self.connected, named, self.node_systems),
+                    wizard.candidate_nodes(ForecastEndpoint(**z), self.nodes, self.sites, self.connected, named, self.node_systems))
+
+        starts, ends = ends_for(hints)
         if not starts or not ends or starts[0].id == ends[0].id:
             return []
-        names = self.system_names
-
-        rc = RouteConstraints(**(routing or {}))
         extra = rc.model_dump(exclude={"diversity", "must_include_systems", "include_target_cables"})
         diversity = rc.diversity or (DiversityType.full if protected else DiversityType.none)
 
-        def run(hint: list[str]) -> list[dict]:
-            req = RouteRequest(start_node_id=starts[0].id, end_node_id=ends[0].id,
+        def search(hint: list[str], start: Node, end: Node, avoid: frozenset = frozenset()):
+            more = {**extra, "must_avoid_segments": sorted({*extra.get("must_avoid_segments", []), *avoid})}
+            req = RouteRequest(start_node_id=start.id, end_node_id=end.id,
                                must_include_systems=sorted({*rc.must_include_systems, *hint}),
-                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, **extra)
+                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, **more)
             try:
-                res = search_routes(req)
+                return search_routes(req)
             except HTTPException:
+                return None
+
+        def run(hint: list[str]) -> list[dict]:
+            starts, ends = ends_for(hint)
+            # A city ends at a landing station; if the first choice has no route, the next best pairings are tried.
+            tried = [(s, e) for s in starts[:2] for e in ends[:2] if s.id != e.id][:3]
+            found = None
+            for start, end in tried:
+                res = search(hint, start, end)
+                if res is not None and (res.primary_routes if protected else res.routes):
+                    found = (res, start, end)
+                    break
+            if found is None:
                 return []
+            res, start, end = found
             pairs = list(zip(res.primary_routes, res.diverse_routes)) if protected else [(r, None) for r in res.routes]
+            chosen = distinct_cores(pairs, limit)
+            # Few different wet cores in the answer? Ask again keeping off the wet segments already found, so a genuinely
+            # different wet route (not another backhaul round the same one) can surface.
+            for _ in range(2):
+                if len(chosen) >= limit:
+                    break
+                avoid = frozenset().union(*(wet_key(p, q) for p, q in chosen)) & {s.segment_id for p, q in chosen for r in (p, q) if r is not None for s in r.segments if str(getattr(s.type, "value", s.type)) == "wet"}
+                again = search(hint, start, end, avoid) if avoid else None
+                more_pairs = ([] if again is None else list(zip(again.primary_routes, again.diverse_routes)) if protected else [(r, None) for r in again.routes])
+                fresh = [(p, q) for p, q in distinct_cores([*chosen, *more_pairs], limit) if (p, q) not in chosen]
+                if not fresh:
+                    break
+                chosen = [*chosen, *fresh][:limit]
             out = []
-            for prim, prot in pairs[:limit]:
+            for prim, prot in chosen:
                 label = " → ".join(dict.fromkeys(names.get(s.system_id, s.system_id) for s in prim.segments))
                 if prot is not None:
                     label += " / protect " + " → ".join(dict.fromkeys(names.get(s.system_id, s.system_id) for s in prot.segments))
-                out.append({"label": label, "search_label": f"{starts[0].id} → {ends[0].id}",
+                out.append({"label": label, "search_label": f"{start.id} → {end.id}",
                             "route_snapshot": prim.model_dump(mode="json"),
                             "protect_route_snapshot": prot.model_dump(mode="json") if prot is not None else None,
                             "length_km": round(prim.total_length_km)})

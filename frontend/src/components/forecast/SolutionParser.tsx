@@ -165,6 +165,7 @@ function LiveSolution({ t, p, ctx, busy, onCreate, onEdit }: {
         <span style={{ fontSize: 11, color: t.textFaint }}>building as you type</span>
       </div>
       <ReadSummary t={t} p={p} />
+      {(p.routing_read ?? []).filter(c => c.what === 'landing').map(c => <div key={c.id} style={{ fontSize: 12, color: t.textMuted }}>↳ {c.label}</div>)}
       {(p.routing_read?.length ?? 0) > 0 && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Routing</span>
