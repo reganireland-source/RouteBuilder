@@ -3,7 +3,7 @@
  * Formatting, quarter lists, end-point labels and route summaries — no React.
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md.
  */
-import type { CableNode, CableSystem, ForecastEndpoint, ForecastRole, Route, TargetSite } from '../../types'
+import type { CableNode, CableSystem, DemandMetric, ForecastEndpoint, ForecastRole, Route, TargetSite } from '../../types'
 import { readable } from '../../utils/contrast'
 
 export const ROLE_LABEL: Record<ForecastRole, string> = {
@@ -179,7 +179,7 @@ export function fmtDemand(gbps: number, fp: number): string {
   return fmtGbps(gbps)
 }
 
-type Totals = Partial<Record<'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp', number>>
+export type Totals = Partial<Record<DemandMetric, number>>
 
 /** A total in the chosen unit, flagging what could not convert (no design
  *  capacity per fibre pair on that cable). */
@@ -191,6 +191,18 @@ export function fmtTotal(v: Totals, unit: UnitMode): string {
   }
   const rest = (v.unconv_gbps ?? 0) > 1e-9 ? ` + ${fmtGbps(v.unconv_gbps ?? 0)}*` : ''
   return fmtFp(v.eq_fp ?? 0) + rest
+}
+
+/** A SegmentWise total in the chosen unit. No "cannot convert" note: each segment converts with its own design capacity. */
+export function fmtSegTotal(v: Totals, unit: UnitMode): string {
+  if (unit === 'separate') return fmtDemand(v.sw_gbps ?? 0, v.sw_fp ?? 0)
+  if (unit === 'gbps') return fmtGbps(v.sw_eq_gbps ?? 0)
+  return fmtFp(v.sw_eq_fp ?? 0)
+}
+
+/** The SegmentWise metric that matches a RouteWise one (eq_gbps → sw_eq_gbps). */
+export function swMetric(m: DemandMetric): DemandMetric {
+  return m.startsWith('sw_') || m.startsWith('unconv_') ? m : (`sw_${m}` as DemandMetric)
 }
 
 /** The number to chart/rank by for a unit mode (separate ranks by lit). */

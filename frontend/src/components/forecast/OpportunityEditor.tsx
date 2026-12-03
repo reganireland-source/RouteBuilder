@@ -253,7 +253,7 @@ function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; o
   )
   return (
     <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, background: t.blue + '14', border: `1px solid ${t.blue}44` }}>
-      {stat('Weighted demand', fmtDemand(opp.summary.weighted_gbps, opp.summary.weighted_fp ?? 0), opp.solutions.length === 1 ? weightedWorking(opp.solutions[0], opp.summary.probability) : `${opp.solutions.length} solutions, added up`)}
+      {stat('Weighted demand · RouteWise', fmtDemand(opp.summary.weighted_gbps, opp.summary.weighted_fp ?? 0), opp.solutions.length === 1 ? weightedWorking(opp.solutions[0], opp.summary.probability) : `${opp.solutions.length} solutions, added up`)}
       {stat('Probability used', pct(opp.summary.probability))}
       {stat('Close', opp.close_quarter ?? '—')}
       {opp.crm_commit_status && stat('Commit status', opp.crm_commit_status)}

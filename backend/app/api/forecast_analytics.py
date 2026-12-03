@@ -6,7 +6,11 @@
 #
 #   GET  /forecast/demand              grouped time series (system, segment,
 #                                      city_pair, country_pair, site, reason,
-#                                      customer) in every unit, both modes
+#                                      customer) in every unit, both modes —
+#                                      each in BOTH bases: RouteWise (the
+#                                      end-to-end circuit, what we sell) and
+#                                      SegmentWise (every segment it uses,
+#                                      what we build and plan), spec §30
 #   GET  /forecast/demand/drilldown    top contributing opportunities
 #   GET  /forecast/unmet               unmet demand by reason, Target Site and
 #                                      Target Cable rankings, full segments;
@@ -204,7 +208,7 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
 @router.get("/demand")
 def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None, alias="from"),
                 end: Optional[str] = Query(None, alias="to"), limit: int = Query(50, ge=1, le=2000),
-                f: Filters = Depends(_filters)):
+                basis: Literal["route", "segment"] = "route", f: Filters = Depends(_filters)):
     settings = get_settings()
     try:
         quarters = demand.window(start, end, settings.horizon_quarters)
@@ -215,14 +219,19 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
     groups = demand.aggregate(_records(f, group_by, net, svcs), quarters)
     if group_by == "segment":
         demand.segment_extras(groups, net)
-    ranked = sorted(groups.values(), key=lambda g: (g["total"]["eq_gbps"], g["total"]["fp"]), reverse=True)
+    lead = ("sw_eq_gbps", "sw_fp") if basis == "segment" else ("eq_gbps", "fp")     # which basis ranks the groups
+    ranked = sorted(groups.values(), key=lambda g: (g["total"][lead[0]], g["total"][lead[1]]), reverse=True)
     totals = demand.aggregate(_records(f, "reason", net, svcs), quarters)
     overall = {m: sum(g["total"][m] for g in totals.values()) for m in demand.METRICS}
+    overall_split = {k: {m: sum(g["segment_split"][k][m] for g in totals.values()) for m in demand.SEG_METRICS} for k in demand.SEG_KINDS}
+    unrouted = totals["unrouted"]["total"] if "unrouted" in totals else None
     return {
         "group_by": group_by, "quarters": quarters, "bands": list(demand.BANDS), "currency": settings.currency,
         "band_thresholds": {"firm": settings.band_firm, "likely": settings.band_likely},
         "groups": [_public_group(g, net, group_by) for g in ranked[:limit]],
-        "group_count": len(ranked), "overall": overall,
+        "group_count": len(ranked), "overall": overall, "overall_split": overall_split,
+        # demand with no route yet: it has RouteWise but cannot have SegmentWise until it is routed
+        "unrouted": unrouted, "basis": basis,
         "deals": len({s.opp.id for s in svcs}),
         "coverage": demand.coverage(load_projects(), include_won=f.include_won),
     }
@@ -278,7 +287,8 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
     for s in svcs:
         if demand.q_index(s.quarter) > last or s.band == "won":
             continue
-        vals = demand.Record("", "", s, s.design_t).values()
+        whole = demand.service_record(s, net)
+        vals = whole.values()
         for e in (s.a, s.z):
             if e is not None and e.target_site and s.reason == "no_presence":
                 row = sites.get(e.target_site)
@@ -301,7 +311,10 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
                 row["deals"].add(s.opp.id)
                 row["segments"].update(x for x in s.target_cables
                                        if (net.segments[x].system_id if x in net.segments else x) == sys_id)
-                for m, v in vals.items():
+                # RouteWise is the circuits that want this cable; SegmentWise is what they need ON it
+                on_cable = demand.Record("", "", s, s.design_t, tuple(sid for sid in demand.all_segments(s)
+                                         if (net.segments[sid].system_id if sid in net.segments else sid) == sys_id), net)
+                for m, v in on_cable.values().items():
                     row["values"][m] += v
     for row in [*sites.values(), *cables.values()]:
         row["deals"] = len(row["deals"])

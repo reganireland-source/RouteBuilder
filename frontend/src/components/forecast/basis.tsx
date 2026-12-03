@@ -1,0 +1,79 @@
+/**
+ * Basis — RouteWise and SegmentWise demand, the two valid numbers behind every demand forecast (spec §30).
+ *
+ *   RouteWise    the capacity of the end-to-end circuit, counted once — what we SELL.
+ *                A 100 G circuit over 2 terrestrial and 2 wet hops is 100 G RouteWise.
+ *   SegmentWise  the capacity of every segment the circuit uses, summed — what we BUILD and PLAN.
+ *                The same circuit is 400 G SegmentWise: 200 G wet and 200 G terrestrial.
+ *
+ * They are never merged or swapped silently: wherever a demand figure appears both are shown and named. These
+ * pieces are shared by Analytics, the Dashboard and the map so they say it the same way.
+ */
+import type { useTheme } from '../../theme'
+import type { DemandView, SegmentSplit } from '../../types'
+import { fmtSegTotal, fmtTotal } from './forecastUi'
+import type { Totals, UnitMode } from './forecastUi'
+
+type T = ReturnType<typeof useTheme>
+
+export type Basis = 'route' | 'segment'
+
+export const BASIS_NAME: Record<Basis, string> = { route: 'RouteWise', segment: 'SegmentWise' }
+export const BASIS_ROLE: Record<Basis, string> = { route: 'what we sell', segment: 'what we build and plan' }
+export const BASIS_HINT: Record<Basis, string> = {
+  route: 'The capacity of the end-to-end circuit, counted once.',
+  segment: 'The capacity of every segment the circuit uses, summed (a protect path adds its own).',
+}
+export const BASIS_EXAMPLE = 'A 100 G circuit over 2 wet and 2 terrestrial hops is 100 G RouteWise and 400 G SegmentWise (200 G wet + 200 G terrestrial).'
+
+/** The colour a basis is drawn in, so the two are told apart at a glance. */
+export function basisColor(t: T, b: Basis): string {
+  return b === 'route' ? t.blue : t.orange
+}
+
+/** "200 G wet · 200 G terrestrial" for a SegmentWise split, in the chosen unit. */
+export function splitText(split: SegmentSplit | undefined, unit: UnitMode): string {
+  if (!split) return ''
+  return `${fmtSegTotal(split.wet, unit)} wet · ${fmtSegTotal(split.terrestrial, unit)} terrestrial`
+}
+
+/** One line carrying both numbers, named: "RouteWise 100 G · SegmentWise 400 G (200 G wet · 200 G terrestrial)". */
+export function BasisLine({ t, totals, split, unit, style }: { t: T; totals: Totals; split?: SegmentSplit; unit: UnitMode; style?: React.CSSProperties }) {
+  const seg = fmtSegTotal(totals, unit)
+  return (
+    <span style={style}>
+      <b style={{ color: basisColor(t, 'route') }}>RouteWise</b> {fmtTotal(totals, unit)}
+      <span style={{ color: t.textFaint }}> · </span>
+      <b style={{ color: basisColor(t, 'segment') }}>SegmentWise</b> {seg}
+      {split && (totals.sw_gbps ?? 0) + (totals.sw_fp ?? 0) > 0 && <span style={{ color: t.textFaint }}> ({splitText(split, unit)})</span>}
+    </span>
+  )
+}
+
+/** The headline pair: the whole forecast in both bases, with the wet / terrestrial split and what is not routed yet. */
+export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: UnitMode }) {
+  const card = (b: Basis, value: string, sub: string) => (
+    <div style={{ flex: '1 1 260px', minWidth: 0, padding: '8px 12px', borderRadius: 8, background: t.bgCard, border: `1px solid ${basisColor(t, b)}77` }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+        <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: basisColor(t, b), display: 'inline-block' }} />
+        <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.textMuted }}>{BASIS_NAME[b]}</span>
+        <span style={{ fontSize: 11, color: t.textFaint }}>· {BASIS_ROLE[b]}</span>
+      </div>
+      <div style={{ fontSize: 22, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      <div style={{ fontSize: 11, color: t.textFaint }}>{sub}</div>
+    </div>
+  )
+  const o = view.overall
+  const unrouted = view.unrouted && (view.unrouted.gbps > 1e-9 || view.unrouted.fp > 1e-9) ? view.unrouted : null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {card('route', fmtTotal(o, unit), BASIS_HINT.route)}
+        {card('segment', fmtSegTotal(o, unit), splitText(view.overall_split, unit) + (unrouted ? ` · excludes ${fmtTotal(unrouted, unit)} not routed yet` : ''))}
+      </div>
+      <div style={{ fontSize: 11, color: t.textFaint }}>
+        Both are valid and never interchangeable. {BASIS_EXAMPLE} You sell RouteWise; you build and plan SegmentWise.
+      </div>
+    </div>
+  )
+}

@@ -87,9 +87,9 @@ def test_summary_tabs_reconcile_with_the_demand_views(client):
         for g in view["groups"]:
             label = g["key"] if group_by in ("segment", "system") else g["label"]
             row = rows[label]
-            assert row["Total (Gbps eq)"] == pytest.approx(g["total"]["eq_gbps"], abs=1e-3), (tab, label)
+            assert row["RouteWise total (Gbps eq)"] == pytest.approx(g["total"]["eq_gbps"], abs=1e-3), (tab, label)
             assert row["Deals"] == g["deals"], (tab, label)
-            assert row[f"cum. {view['quarters'][-1]}"] == pytest.approx(g["total"]["eq_gbps"], abs=1e-3)
+            assert row[f"RouteWise cum. {view['quarters'][-1]}"] == pytest.approx(g["total"]["eq_gbps"], abs=1e-3)
 
 
 def test_demand_lines_add_up_to_the_forecast(client):
@@ -97,7 +97,7 @@ def test_demand_lines_add_up_to_the_forecast(client):
     wb = _book(client)
     lines = _table(wb["Demand Lines"])
     view = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", **WINDOW}).json()
-    assert sum(r["Weighted (Gbps)"] for r in lines) == pytest.approx(view["overall"]["gbps"], abs=1e-3)
+    assert sum(r["RouteWise weighted (Gbps)"] for r in lines) == pytest.approx(view["overall"]["gbps"], abs=1e-3)
     assert all(r["Quarter"] and r["Band"] and r["Serviceability"] for r in lines)
     routed = [r for r in lines if r["Segments"]]
     assert routed and all(" | " in r["Segments"] or r["Route km"] is not None for r in routed)
@@ -111,8 +111,8 @@ def test_country_tab_counts_a_service_once_per_end_country(client):
     ends = {c for r in lines for c in (r["A country"], r["Z country"]) if c}
     assert ends and ends <= set(countries)
     for name in ends:                          # the sum over its lines, each line once
-        want = sum(r["Gbps eq"] for r in lines if name in (r["A country"], r["Z country"]))
-        assert countries[name]["Total (Gbps eq)"] == pytest.approx(want, abs=1e-2)
+        want = sum(r["RouteWise Gbps eq"] for r in lines if name in (r["A country"], r["Z country"]))
+        assert countries[name]["RouteWise total (Gbps eq)"] == pytest.approx(want, abs=1e-2)
 
 
 def test_pop_tab_splits_terminating_and_transited(client):
@@ -149,7 +149,7 @@ def test_nda_and_seller_rules_in_the_raw_tabs(client):
     assert not any(w in text for w in words[:2])
     assert "Bea private" in text and "Bea Customer" in text
     nda_rows = [r for r in _table(fc["Deals"]) if r["Name"] == "NDA deal"]
-    assert len(nda_rows) == 1 and nda_rows[0]["Deal ID"] != nda["id"] and nda_rows[0]["Weighted (Gbps)"] == pytest.approx(50)
+    assert len(nda_rows) == 1 and nda_rows[0]["Deal ID"] != nda["id"] and nda_rows[0]["RouteWise weighted (Gbps)"] == pytest.approx(50)
     hidden = [r for r in _table(fc["Demand Lines"]) if r["Deal"] == "NDA deal"]
     assert hidden and all(not r["Segments"] and not r["A city"] and not r["Customer"] for r in hidden)
     assert all(r["Deal"] != "NDA deal" for r in _table(fc["Solutions"]))     # no solution detail for it at all
@@ -200,7 +200,7 @@ def test_export_honours_filters_and_the_window(client):
     assert "customer: Bank Secretive" in _all_text(_book(client, INFRADEV, customer="Bank Secretive"))
     wb = _book(client, INFRADEV, **{"from": "2027-Q2", "to": "2027-Q3"})
     head = [c.value for c in next(wb["Segment Demand"].iter_rows(min_row=2, max_row=2))]
-    assert [h for h in head if str(h).startswith("cum.")] == ["cum. 2027-Q2", "cum. 2027-Q3"]
+    assert [h for h in head if str(h).startswith("RouteWise cum.")] == ["RouteWise cum. 2027-Q2", "RouteWise cum. 2027-Q3"]
     assert client.get("/api/forecast/export/master", headers=INFRADEV, params={"from": "nonsense"}).status_code == 422
     assert client.get("/api/forecast/export/master", headers=SALES_A, params={"customer": "x"}).status_code == 403
 

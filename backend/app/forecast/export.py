@@ -145,26 +145,39 @@ def _total(g: dict, metric: str, bands: list[str]) -> float:
     return sum(g["cumulative"][metric][b][-1] for b in bands)
 
 
+def _sw(g: dict, kind: Optional[str], metric: str) -> float:
+    """A group's SegmentWise at the end of the window: all of it, or just its wet / terrestrial part."""
+    kinds = demand.SEG_KINDS if kind is None else (kind,)
+    return sum(g["segment_split"][k][metric] for k in kinds)
+
+
 def _summary(name: str, groups: dict, i: Inputs, lead: list[str], lead_fn: Callable[[dict], list], note: str, *,
-             after: Optional[tuple[list[str], Callable[[dict], list]]] = None, freeze: int = 2) -> Sheet:
-    """One aggregation level: a row per group, most demand first. Band columns and totals are the cumulative demand
-    at the end of the window; the quarter columns are the running total at the end of each quarter."""
+             after: Optional[tuple[list[str], Callable[[dict], list]]] = None, freeze: int = 2, segmentwise: bool = True) -> Sheet:
+    """One aggregation level: a row per group, most demand first. The two bases are always side by side — RouteWise (the
+    end-to-end circuit, what we sell) and SegmentWise (every segment it uses, what we build and plan; wet and terrestrial
+    shown apart). Band columns and totals are the cumulative demand at the end of the window; the quarter columns are the
+    running total at the end of each quarter."""
     bands, qs = i.bands, i.quarters
     ranked = sorted(groups.values(), key=lambda g: (_total(g, "eq_gbps", bands), _total(g, "fp", bands)), reverse=True)
-    cols = [*lead, "Deals", *[f"{BAND_LABEL[b]} (Gbps eq)" for b in bands], "Total (Gbps eq)", "Lit capacity (Gbps)",
-            "Dark fibre & spectrum (FP)", "Total (FP eq)", *(after[0] if after else []), *[f"cum. {q}" for q in qs]]
+    seg_cols = ["SegmentWise total (Gbps eq)", "SegmentWise wet (Gbps eq)", "SegmentWise terrestrial (Gbps eq)", "SegmentWise total (FP eq)"] if segmentwise else []
+    cols = [*lead, "Deals", *[f"{BAND_LABEL[b]} · RouteWise (Gbps eq)" for b in bands], "RouteWise total (Gbps eq)", "RouteWise lit (Gbps)",
+            "RouteWise fibre & spectrum (FP)", "RouteWise total (FP eq)", *seg_cols, *(after[0] if after else []),
+            *[f"RouteWise cum. {q}" for q in qs], *([f"SegmentWise cum. {q}" for q in qs] if segmentwise else [])]
     rows = []
     for g in ranked:
+        seg_vals = [_n(_sw(g, None, "sw_eq_gbps")), _n(_sw(g, "wet", "sw_eq_gbps")), _n(_sw(g, "terrestrial", "sw_eq_gbps")),
+                    _n(_sw(g, None, "sw_eq_fp"))] if segmentwise else []
         rows.append([
             *lead_fn(g), g["deals"], *[_n(g["cumulative"]["eq_gbps"][b][-1]) for b in bands],
             _n(_total(g, "eq_gbps", bands)), _n(_total(g, "gbps", bands)), _n(_total(g, "fp", bands)), _n(_total(g, "eq_fp", bands)),
-            *(after[1](g) if after else []),
+            *seg_vals, *(after[1](g) if after else []),
             *[_n(sum(g["cumulative"]["eq_gbps"][b][k] for b in bands)) for k in range(len(qs))],
+            *([_n(sum(g["cumulative"]["sw_eq_gbps"][b][k] for b in bands)) for k in range(len(qs))] if segmentwise else []),
         ])
     return Sheet(name, "summary", [Block(cols, rows, note=note)], freeze_cols=freeze)
 
 
-def _country_records(svcs: list[demand.Service]) -> list[demand.Record]:
+def _country_records(svcs: list[demand.Service], net: demand.Network) -> list[demand.Record]:
     out = []
     for s in svcs:
         seen = []
@@ -173,7 +186,7 @@ def _country_records(svcs: list[demand.Service]) -> list[demand.Record]:
             code = code.strip().upper() if len(code.strip()) == 2 else code.strip()
             if code and code != "?" and code not in seen:
                 seen.append(code)
-                out.append(demand.Record(code, _country_name(code) or code, s, s.design_t))
+                out.append(demand.service_record(s, net, code, _country_name(code) or code))
     return out
 
 
@@ -210,32 +223,50 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
         vals = [sum(g["cumulative"][metric][b][-1] for g in by_reason.values()) for b in bands]
         return [label, *[_n(v) for v in vals], _n(sum(vals))]
 
-    headline = Block(head_cols, [
-        head("Lit capacity (Gbps)", "gbps"), head("Dark fibre & spectrum (FP)", "fp"),
-        head("Everything as capacity (Gbps eq)", "eq_gbps"), head("Everything as fibre pairs (FP eq)", "eq_fp"),
-    ], title=f"Demand at the end of the window ({qs[-1]})", note="Weighted by probability. Counts verified and auto high-confidence solutions only.")
+    def head_split(label: str, kind: Optional[str], metric: str) -> list:
+        vals = [sum(g["cumulative"][metric][b][-1] for g in by_reason.values()) for b in bands]
+        if kind is not None:       # wet / terrestrial are known for the window as a whole, not per band
+            return [label, *["" for _ in bands], _n(sum(_sw(g, kind, metric) for g in by_reason.values()))]
+        return [label, *[_n(v) for v in vals], _n(sum(vals))]
 
-    def qrow(k: int, mode: str) -> list:
-        vals = [sum(g[mode]["eq_gbps"][b][k] for g in by_reason.values()) for b in bands]
+    headline = Block(head_cols, [
+        head("RouteWise · lit capacity (Gbps)", "gbps"), head("RouteWise · dark fibre & spectrum (FP)", "fp"),
+        head("RouteWise · everything as capacity (Gbps eq)", "eq_gbps"), head("RouteWise · everything as fibre pairs (FP eq)", "eq_fp"),
+        head_split("SegmentWise · everything as capacity (Gbps eq)", None, "sw_eq_gbps"),
+        head_split("   of which wet segments (Gbps eq)", "wet", "sw_eq_gbps"),
+        head_split("   of which terrestrial segments (Gbps eq)", "terrestrial", "sw_eq_gbps"),
+        head_split("SegmentWise · everything as fibre pairs (FP eq)", None, "sw_eq_fp"),
+    ], title=f"Demand at the end of the window ({qs[-1]})", note="Weighted by probability. Counts verified and auto high-confidence solutions only. "
+       "RouteWise = the capacity of the end-to-end circuits (what we sell). SegmentWise = the capacity of every segment those circuits use, summed (what we build and plan): "
+       "a 100G circuit over 2 wet and 2 terrestrial hops is 100G RouteWise and 400G SegmentWise (200G wet + 200G terrestrial). Demand with no route yet has RouteWise only.")
+
+    def qrow(k: int, mode: str, metric: str = "eq_gbps") -> list:
+        vals = [sum(g[mode][metric][b][k] for g in by_reason.values()) for b in bands]
         return [qs[k], *[_n(v) for v in vals], _n(sum(vals))]
 
-    cumulative = Block(["Quarter", *[BAND_LABEL[b] for b in bands], "Total"], [qrow(k, "cumulative") for k in range(len(qs))],
-                       title="Cumulative demand by quarter (Gbps eq)", note="Running total at the end of each quarter, including demand that started before the window.")
-    new = Block(["Quarter", *[BAND_LABEL[b] for b in bands], "Total"], [qrow(k, "new") for k in range(len(qs))],
-                title="New demand by quarter (Gbps eq)", note="Demand whose need-by quarter is that quarter.")
+    qcols = ["Quarter", *[BAND_LABEL[b] for b in bands], "Total"]
+    cumulative = Block(qcols, [qrow(k, "cumulative") for k in range(len(qs))],
+                       title="RouteWise · cumulative demand by quarter (Gbps eq)", note="Running total at the end of each quarter, including demand that started before the window.")
+    cumulative_sw = Block(qcols, [qrow(k, "cumulative", "sw_eq_gbps") for k in range(len(qs))],
+                          title="SegmentWise · cumulative demand by quarter (Gbps eq)", note="The same demand counted on every segment it uses — the build and planning view.")
+    new = Block(qcols, [qrow(k, "new") for k in range(len(qs))],
+                title="RouteWise · new demand by quarter (Gbps eq)", note="Demand whose need-by quarter is that quarter.")
+    new_sw = Block(qcols, [qrow(k, "new", "sw_eq_gbps") for k in range(len(qs))],
+                   title="SegmentWise · new demand by quarter (Gbps eq)", note="The same new demand counted on every segment it uses.")
 
     reason_rows = []
     for key in demand.REASONS:
         g = by_reason.get(key)
-        reason_rows.append([REASON_LABEL[key], g["deals"] if g else 0, _n(_total(g, "eq_gbps", bands)) if g else 0.0, _n(_total(g, "eq_fp", bands)) if g else 0.0])
-    reasons = Block(["Serviceability", "Deals", "Total (Gbps eq)", "Total (FP eq)"], reason_rows, title="Can we serve it today?",
+        reason_rows.append([REASON_LABEL[key], g["deals"] if g else 0, _n(_total(g, "eq_gbps", bands)) if g else 0.0, _n(_total(g, "eq_fp", bands)) if g else 0.0,
+                            _n(_sw(g, None, "sw_eq_gbps")) if g else 0.0])
+    reasons = Block(["Serviceability", "Deals", "RouteWise total (Gbps eq)", "RouteWise total (FP eq)", "SegmentWise total (Gbps eq)"], reason_rows, title="Can we serve it today?",
                     note="Per service: Target Site end → no presence; path over a Target Cable → not on our system; no route yet → no route yet.")
 
     cov = demand.coverage(projects, include_won=i.include_won)
-    coverage = Block(["Enrichment level", "Deals", "Weighted (Gbps)", "Weighted (FP)", "Counted in demand?"], [
+    coverage = Block(["Enrichment level", "Deals", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Counted in demand?"], [
         [LEVEL_LABEL[k], v["deals"], _n(v["gbps"]), _n(v["fp"]), _yn(k in ("verified", "auto_high"))] for k, v in cov["levels"].items()
     ], title="How much of the pipeline is counted", note="Deals in the forecast, by how far enrichment has got. The aim is 100% verified.")
-    return Sheet("Overview", "summary", [headline, cumulative, new, reasons, coverage])
+    return Sheet("Overview", "summary", [headline, cumulative, cumulative_sw, new, new_sw, reasons, coverage])
 
 
 # ── Raw tabs ─────────────────────────────────────────────────────────────────
@@ -243,7 +274,7 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
 DEAL_COLS = [
     "Deal ID", "Code", "Name", "Source", "Status", "In forecast", "Counted level", "Routing", "NDA", "Customer", "Segment (CRM)",
     "Vertical", "Seller", "Solution architect", "Stage", "Commit status", "Close quarter", "CRM probability %", "Override %",
-    "Probability used %", "Weighted (Gbps)", "Weighted (FP)", "Solutions", "Circuit options", "Service types", "Protected",
+    "Probability used %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Solutions", "Circuit options", "Service types", "Protected",
     "Linked group", "Lead family", "Lead type", "Evidence", "Decision date", "Need-by date", "Heard on", "Date basis", "Competitors",
     "Watchlist", "Stale", "Created", "Updated", "Notes",
 ]
@@ -259,8 +290,8 @@ def _deals(i: Inputs) -> Sheet:
         v = {
             "Deal ID": r["id"], "Source": "CRM" if p.source == "crm" else "Pre-opportunity", "Status": p.status, "In forecast": _yn(p.in_forecast),
             "Counted level": LEVEL_LABEL.get(r["enrichment_status"], ""), "Routing": r["routing_status"], "NDA": _yn(p.nda),
-            "Close quarter": p.close_quarter or "", "Probability used %": _pct(r["probability"]), "Weighted (Gbps)": _n(r["weighted_gbps"]),
-            "Weighted (FP)": _n(r["weighted_fp"]), "Solutions": r["solution_count"], "Circuit options": d["options"],
+            "Close quarter": p.close_quarter or "", "Probability used %": _pct(r["probability"]), "RouteWise weighted (Gbps)": _n(r["weighted_gbps"]),
+            "RouteWise weighted (FP)": _n(r["weighted_fp"]), "Solutions": r["solution_count"], "Circuit options": d["options"],
             "Service types": ", ".join(r["service_types"]), "Protected": _yn(r["protected"]), "Watchlist": _yn(r["watchlist"]),
             "Stale": _yn(r["stale"]), "Updated": r["updated_at"] or "",
         }
@@ -337,7 +368,7 @@ SOLUTION_COLS = [
     "Deal ID", "Deal", "Customer", "Solution ID", "Solution", "A end", "A city", "A country", "Z end", "Z city", "Z country",
     "Service type", "Bandwidth (Gbps)", "Spectrum fraction", "Quantity", "Protected", "Routing constraints", "Commercial", "RFS quarter", "Solution probability %",
     "Channel", "Channel partner", "Channel share %", "Target price", "Win price", "Price basis", "Enrichment", "Verified by", "Verified at",
-    "Circuit options", "Counted", "Why not counted", "Weighted (Gbps)", "Weighted (FP)",
+    "Circuit options", "Counted", "Why not counted", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)",
 ]
 
 
@@ -363,7 +394,7 @@ def _solutions(i: Inputs, counted: set) -> Sheet:
 
 
 CIRCUIT_COLS = [
-    "Deal ID", "Deal", "Solution ID", "Solution", "Circuit ID", "Label", "Share %", "Weighted (Gbps)", "Weighted (FP)", "Route km",
+    "Deal ID", "Deal", "Solution ID", "Solution", "Circuit ID", "Label", "Share %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Route km",
     "Latency ms", "Segments", "Segment count", "Protect segments", "Protect km", "Cable systems", "PoPs on route", "Uses a Target Cable", "Serviceability",
 ]
 
@@ -396,7 +427,8 @@ def _circuits(i: Inputs, reasons: dict) -> Sheet:
 LINE_COLS = [
     "Deal ID", "Deal", "Customer", "Solution ID", "Solution", "Circuit ID", "Quarter", "Band", "Serviceability",
     "A end", "A city", "A country", "Z end", "Z city", "Z country", "City pair", "Country pair",
-    "Service type", "Size", "Commercial", "Weighted (Gbps)", "Weighted (FP)", "Design capacity per FP (T)", "Gbps eq", "FP eq",
+    "Service type", "Size", "Commercial", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Design capacity per FP (T)", "RouteWise Gbps eq", "RouteWise FP eq",
+    "Segments used", "Wet segments", "Terrestrial segments", "SegmentWise Gbps eq", "SegmentWise wet Gbps eq", "SegmentWise terrestrial Gbps eq", "SegmentWise FP eq",
     "Segments", "Protect segments", "Route km", "Cable systems", "Auto-enriched (unverified)",
 ]
 
@@ -407,11 +439,16 @@ def _lines(i: Inputs) -> Sheet:
         p = s.opp
         if not logic.can_view(p, i.viewer):
             continue
-        eq = demand.Record("", "", s, s.design_t).values()
+        whole = demand.service_record(s, i.net)
+        eq, sp = whole.values(), whole.split()
+        kinds = [demand._kind_of(i.net, sid) for sid in whole.segs]
         v = {
             "Quarter": s.quarter, "Band": BAND_LABEL[s.band], "Serviceability": REASON_LABEL[s.reason], "Service type": s.sol.service_type,
-            "Weighted (Gbps)": _n(s.gbps), "Weighted (FP)": _n(s.fp), "Design capacity per FP (T)": s.design_t,
-            "Gbps eq": _n(eq["eq_gbps"]), "FP eq": _n(eq["eq_fp"]), "Auto-enriched (unverified)": _yn(s.provisional),
+            "RouteWise weighted (Gbps)": _n(s.gbps), "RouteWise weighted (FP)": _n(s.fp), "Design capacity per FP (T)": s.design_t,
+            "RouteWise Gbps eq": _n(eq["eq_gbps"]), "RouteWise FP eq": _n(eq["eq_fp"]), "Auto-enriched (unverified)": _yn(s.provisional),
+            "Segments used": len(whole.segs), "Wet segments": kinds.count("wet"), "Terrestrial segments": kinds.count("terrestrial"),
+            "SegmentWise Gbps eq": _n(eq["sw_eq_gbps"]), "SegmentWise wet Gbps eq": _n(sp["wet"]["sw_eq_gbps"]),
+            "SegmentWise terrestrial Gbps eq": _n(sp["terrestrial"]["sw_eq_gbps"]), "SegmentWise FP eq": _n(eq["sw_eq_fp"]),
         }
         if _hidden(p, i.viewer):    # an NDA deal: quantities only — no name, end points, route or size
             v.update({"Deal ID": logic._opaque(p.id), "Deal": "NDA deal"})
@@ -474,12 +511,15 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["Currency", i.settings.currency],
     ], title="About this export")
     units = Block(["Term", "Meaning"], [
+        ["RouteWise", "The capacity of the end-to-end circuit, counted once — what we SELL. A 100G circuit over 2 terrestrial and 2 wet hops is 100G RouteWise."],
+        ["SegmentWise", "The capacity of every segment the circuit uses, summed — what we BUILD and PLAN. The same circuit is 400G SegmentWise: 200G wet and 200G terrestrial. A protect path adds its own segments. Demand with no route yet has no SegmentWise."],
+        ["Two numbers, both valid", "Never quote one without saying which. RouteWise and SegmentWise differ by the number of segments in the route, so SegmentWise ≥ RouteWise for any routed demand."],
         ["Weighted", "Capacity × quantity × probability (opportunity × solution × channel share), split across a solution's circuit options by their shares."],
         ["Gbps eq / FP eq", "Everything as one unit: dark fibre and spectrum converted to capacity with the route's design capacity per fibre pair (or capacity to fibre pairs)."],
         ["Lit capacity (Gbps)", "Lit services only, unconverted. 'Dark fibre & spectrum (FP)' is the fibre-pair services only, unconverted."],
-        ["cum. 2027-Q1 …", "Cumulative demand (Gbps eq) at the end of that quarter, including demand that started before the window."],
-        ["Segment, Cable System, PoP tabs", "A service counts on EVERY item it uses (a protect path uses its own). Do not add these columns up — one circuit crosses many segments."],
-        ["City Pair, Country Pair tabs", "A service counts once, on its end-to-end pair."],
+        ["RouteWise cum. 2027-Q1 …", "Cumulative RouteWise demand (Gbps eq) at the end of that quarter, including demand that started before the window. 'SegmentWise cum.' is the same on every segment used."],
+        ["Segment, Cable System, PoP tabs", "A service counts on EVERY item it uses (a protect path uses its own). In these tabs the RouteWise column is the circuits that use the item and SegmentWise is the capacity on it. Do not add rows up for a RouteWise total — one circuit crosses many segments."],
+        ["City Pair, Country Pair tabs", "A service counts once, on its end-to-end pair: RouteWise is the circuit, SegmentWise is every segment it uses (wet and terrestrial shown apart)."],
         ["Country tab", "A service counts once for each end's country (twice if the ends are in different countries)."],
         ["PoP tab", "'Terminating' = where the primary route starts and ends; 'Transited' = passes through. Unrouted services count only at ends that are PoPs."],
         ["Counted demand", "Solutions that are verified, or read automatically with high confidence. Others appear in the Solutions tab with the reason they are not counted."],
@@ -505,7 +545,7 @@ def build_master(i: Inputs) -> list[Sheet]:
     def agg(group: str, attr_of=None) -> dict:
         return demand.aggregate(demand.records(svcs, group, net, attr_of=attr_of), qs)
 
-    country = demand.aggregate(_country_records(svcs), qs)
+    country = demand.aggregate(_country_records(svcs, net), qs)
     pairs_c = agg("country_pair")
     pairs_city = agg("city_pair")
     systems = agg("system")
@@ -560,8 +600,8 @@ def build_master(i: Inputs) -> list[Sheet]:
 
     summaries.append(_summary(
         "PoP Demand", pops, i, ["PoP ID", "PoP", "Type", "City", "Country"], pop_lead,
-        "Demand at each PoP: every service counts once at each PoP its route touches — 'Terminating' where it starts or ends, 'Transited' where it passes through.",
-        after=(["Terminating (Gbps eq)", "Transited (Gbps eq)", "Deals terminating"], pop_after), freeze=2))
+        "Demand at each PoP (RouteWise only — a PoP has no segments of its own): every service counts once at each PoP its route touches — 'Terminating' where it starts or ends, 'Transited' where it passes through.",
+        after=(["Terminating (Gbps eq)", "Transited (Gbps eq)", "Deals terminating"], pop_after), freeze=2, segmentwise=False))
 
     if sees_people:
         cust = demand.aggregate(demand.records(svcs, "customer", net, attr_of=i.attr_of), qs)

@@ -14,6 +14,11 @@
  * Only verified and high-confidence automatic demand counts (spec §4a); the
  * banner above every view says how much of the pipeline that is.
  *
+ * Every figure comes in two bases that are never merged (spec §30): RouteWise, the capacity of the end-to-end
+ * circuit (what we sell), and SegmentWise, the capacity of every segment it uses (what we build and plan) — a 100 G
+ * circuit over 2 wet and 2 terrestrial hops is 100 G RouteWise and 400 G SegmentWise. Both are named wherever a
+ * demand number appears.
+ *
  * Mixed demand — lit capacity and fibre pairs / spectrum — can be shown side
  * by side ("1.5 FP + 2 T lit"), all as capacity, or all as fibre pairs, using
  * each cable's design capacity per fibre pair. Anything that cannot convert
@@ -32,7 +37,9 @@ import {
   BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
 } from './charts'
 import type { Series } from './charts'
-import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtTotal, plural, quarterOptions } from './forecastUi'
+import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtSegTotal, fmtTotal, plural, quarterOptions, swMetric } from './forecastUi'
+import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
+import type { Basis } from './basis'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -193,23 +200,35 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
   t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void
 }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
+  const [basis, setBasis] = useState<Basis>('route')
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
-  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
   const groups = data?.groups ?? []
   const current = groups.find(g => g.key === picked) ?? groups[0] ?? null
-  const max = Math.max(...groups.map(g => g.total.eq_gbps), 1e-9)
-  const maxFp = Math.max(...groups.map(g => g.total.eq_fp), 1e-9)
+  const gKey = basis === 'segment' ? 'sw_eq_gbps' : 'eq_gbps'
+  const fKey = basis === 'segment' ? 'sw_eq_fp' : 'eq_fp'
+  const max = Math.max(...groups.map(g => g.total[gKey]), 1e-9)
+  const maxFp = Math.max(...groups.map(g => g.total[fKey]), 1e-9)
   const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
+  const rankShare = (g: DemandGroup) => (f.unit === 'fp' || (f.unit === 'separate' && g.total[gKey] === 0) ? g.total[fKey] / maxFp : g.total[gKey] / max)
+  const primary = (g: DemandGroup) => (basis === 'segment' ? fmtSegTotal(g.total, f.unit) : fmtTotal(g.total, f.unit))
+  const other = (g: DemandGroup) => (basis === 'segment' ? `RouteWise ${fmtTotal(g.total, f.unit)}` : `SegmentWise ${fmtSegTotal(g.total, f.unit)}`)
+
   return (
+    <div style={{ display: 'flex', gap: 10, flexDirection: 'column' }}>
+    {data && <BasisStrip t={t} view={data} unit={f.unit} />}
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
       <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
-        <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: 1 }}>
             {options.map(g => <option key={g} value={g}>By {GROUP_LABEL[g].toLowerCase()}</option>)}
+          </select>
+          <select aria-label="Rank and size by" value={basis} onChange={e => setBasis(e.target.value as Basis)} title={BASIS_EXAMPLE} style={{ ...inputStyle(t), flex: '0 0 auto', color: basisColor(t, basis), fontWeight: 700 }}>
+            <option value="route">Rank by RouteWise</option><option value="segment">Rank by SegmentWise</option>
           </select>
           <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{data ? `${data.group_count} · ${data.deals} deals` : ''}</span>
         </div>
@@ -219,17 +238,18 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
           {data && groups.length === 0 && <Message t={t}>No counted demand in this window. Verify deals, load simulated demand in Settings, or widen the filters.</Message>}
           {groups.map(g => (
             <RankBar key={g.key} t={t} label={g.label} selected={g.key === current?.key} onClick={() => { setPicked(g.key); setQIndex(null) }}
-              value={fmtTotal(g.total, f.unit)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'}`}
-              share={f.unit === 'fp' || (f.unit === 'separate' && g.total.eq_gbps === 0) ? g.total.eq_fp / maxFp : g.total.eq_gbps / max}
-              color={t.blue}
+              value={primary(g)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'} · ${other(g)}`}
+              share={rankShare(g)}
+              color={basisColor(t, basis)}
               badge={groupBy === 'segment' && (g.excess_gbps ?? []).some(x => x > 0) ? 'FULL' : undefined} />
           ))}
         </div>
       </div>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
         {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} />}
-        {current && data && qIndex != null && <DrilldownPanel t={t} f={f} groupBy={groupBy} g={current} quarter={data.quarters[qIndex]} onOpenDeal={onOpenDeal} onClose={() => setQIndex(null)} />}
+        {current && data && qIndex != null && <DrilldownPanel t={t} f={f} groupBy={groupBy} basis={basis} g={current} quarter={data.quarters[qIndex]} onOpenDeal={onOpenDeal} onClose={() => setQIndex(null)} />}
       </div>
+    </div>
     </div>
   )
 }
@@ -253,10 +273,25 @@ function freeLine(g: DemandGroup, metric: DemandMetric, kind: 'gbps' | 'fp'): { 
   return { label: 'Free ' + fmtFp(fp), value: fp }
 }
 
+/** What the two numbers mean for the thing being looked at — a segment row is one segment, a system row its segments. */
+const BASIS_NOTE: Record<DemandGrouping, string> = {
+  system: 'RouteWise = circuits that use this system (once each). SegmentWise = the capacity on this system’s own segments.',
+  segment: 'On a single segment RouteWise and SegmentWise are the same figure; the rows of this list add up to SegmentWise, never to RouteWise.',
+  city_pair: 'RouteWise = the circuit between these cities. SegmentWise = every segment those circuits use, summed.',
+  country_pair: 'RouteWise = the circuit between these countries. SegmentWise = every segment those circuits use, summed.',
+  site: 'RouteWise = circuits ending here. SegmentWise = every segment those circuits use, summed.',
+  reason: 'RouteWise = the circuits. SegmentWise = every segment they use, summed.',
+  customer: 'RouteWise = what this customer buys. SegmentWise = the network capacity their circuits consume.',
+  customer_segment: 'RouteWise = what these customers buy. SegmentWise = the network capacity their circuits consume.',
+  vertical: 'RouteWise = what this vertical buys. SegmentWise = the network capacity its circuits consume.',
+  owner: 'RouteWise = what this seller sells. SegmentWise = the network capacity those circuits consume.',
+  architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
+}
+
 function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
   t: T; g: DemandGroup; view: DemandView; f: Filters; groupBy: DemandGrouping; qIndex: number | null; onQ: (i: number) => void
 }) {
-  const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9)
+  const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9 || g.total[swMetric(c.metric)] > 1e-9)
   const full = g.excess_gbps ?? []
   const firstFull = full.findIndex(x => x > 0)
   const unconverted = unconvertedOf(g, f.unit)
@@ -266,9 +301,11 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
       <div>
         <div style={{ fontSize: 15, fontWeight: 800, color: t.text }}>{g.label}</div>
         <div style={{ fontSize: 11.5, color: t.textMuted }}>
-          {GROUP_LABEL[groupBy]} · {g.deals} deal{g.deals === 1 ? '' : 's'} · {fmtTotal(g.total, f.unit)} by {shortQuarter(view.quarters[view.quarters.length - 1])}
+          {GROUP_LABEL[groupBy]} · {g.deals} deal{g.deals === 1 ? '' : 's'} · by {shortQuarter(view.quarters[view.quarters.length - 1])}
           {designNote}
         </div>
+        <BasisLine t={t} totals={g.total} split={g.segment_split} unit={f.unit} style={{ display: 'block', fontSize: 12.5, color: t.text, marginTop: 3 }} />
+        <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{BASIS_NOTE[groupBy]}</div>
         {firstFull >= 0 && (
           <div style={{ fontSize: 12, color: t.red, fontWeight: 700, marginTop: 4 }}>
             ⚠ Demand passes Free capacity ({fmtGbps(g.free_gbps ?? 0)}) from {view.quarters[firstFull]} — over by {fmtGbps(Math.max(...full))} at the peak.
@@ -277,20 +314,25 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
         {unconverted > 1e-9 && <div style={{ fontSize: 11.5, color: t.orange, marginTop: 4 }}>* {f.unit === 'gbps' ? fmtFp(unconverted) : fmtGbps(unconverted)} cannot be converted: no design capacity per fibre pair on these cables (Reference Data → Systems).</div>}
       </div>
       {charts.length === 0 && <Message t={t}>No demand of this kind.</Message>}
-      {charts.map(c => (
-        <StackedBars key={c.metric} title={c.title} unitLabel={f.mode === 'cumulative' ? 'cumulative' : 'new each quarter'} quarters={view.quarters}
-          series={bandSeries(t, g, c.metric, f.mode, f.includeWon, f.bands, f.includeWatchlist)} format={fmtKind(c.kind)}
-          line={f.mode === 'cumulative' ? freeLine(g, c.metric, c.kind) : null} selected={qIndex} onSelect={onQ} />
-      ))}
+      {charts.flatMap(c => (['route', 'segment'] as Basis[]).filter(b => !(groupBy === 'segment' && b === 'route')).map(b => {
+        const metric = b === 'segment' ? swMetric(c.metric) : c.metric
+        const title = groupBy === 'segment' ? `Capacity on this segment (SegmentWise) · ${c.title}` : `${BASIS_NAME[b]} · ${c.title}`
+        return (
+          <StackedBars key={`${b}-${c.metric}`} title={title} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (b === 'segment' ? ', every segment used' : ', the circuit once')} quarters={view.quarters}
+            series={bandSeries(t, g, metric, f.mode, f.includeWon, f.bands, f.includeWatchlist)} format={fmtKind(c.kind)}
+            line={f.mode === 'cumulative' && b === 'segment' ? freeLine(g, c.metric, c.kind) : null} selected={qIndex} onSelect={onQ} />
+        )
+      }))}
     </div>
   )
 }
 
-function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
-  t: T; f: Filters; groupBy: DemandGrouping; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
+function DrilldownPanel({ t, f, groupBy, basis, g, quarter, onOpenDeal, onClose }: {
+  t: T; f: Filters; groupBy: DemandGrouping; basis: Basis; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
 }) {
-  const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
-  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, groupBy, f.unit, f.sliceKey])
+  const route: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
+  const metric = basis === 'segment' ? swMetric(route) : route
+  const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, groupBy, f.unit, basis, f.sliceKey])
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -301,7 +343,7 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
       {!data && !error && <Message t={t}>Loading…</Message>}
       {data && (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <div style={{ fontSize: 11.5, color: t.textMuted, marginBottom: 4 }}>{data.deals} deal{data.deals === 1 ? '' : 's'} · {fmtTotal(data.total, f.unit)}</div>
+          <div style={{ fontSize: 11.5, color: t.textMuted, marginBottom: 4 }}>{data.deals} deal{data.deals === 1 ? '' : 's'} · <BasisLine t={t} totals={data.total} unit={f.unit} /></div>
           {data.contributors.map((c, i) => (
             <div key={(c.id ?? '') + i} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '6px 0', borderTop: `1px solid ${t.border}`, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 11, color: t.textFaint, width: 18 }}>{i + 1}</span>
@@ -315,13 +357,13 @@ function DrilldownPanel({ t, f, groupBy, g, quarter, onOpenDeal, onClose }: {
                 <div style={{ fontSize: 11, color: t.textMuted }}>{c.lines.join(' · ')}</div>
               </div>
               <span style={{ display: 'flex', gap: 3 }}>{c.bands.map(b => <span key={b} title={BAND_LABEL[b]} style={{ fontSize: 11, fontWeight: 800, color: bandColor(t, b), border: `1px solid ${bandColor(t, b)}88`, borderRadius: 3, padding: '0 4px' }}>{BAND_LABEL[b]}</span>)}</span>
-              <b style={{ fontSize: 12.5, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtTotal(c.values, f.unit)}</b>
+              <BasisLine t={t} totals={c.values} unit={f.unit} style={{ fontSize: 12, color: t.text, fontVariantNumeric: 'tabular-nums' }} />
             </div>
           ))}
           {data.others.count > 0 && (
             <div style={{ display: 'flex', gap: 10, padding: '6px 0', borderTop: `1px solid ${t.border}`, fontSize: 12, color: t.textMuted }}>
               <span style={{ flex: 1 }}>{data.others.count} other deal{data.others.count === 1 ? '' : 's'} (not in the top 10, or not yours to see)</span>
-              <b style={{ color: t.text }}>{fmtTotal(data.others.values, f.unit)}</b>
+              <BasisLine t={t} totals={data.others.values} unit={f.unit} style={{ color: t.text }} />
             </div>
           )}
         </div>
@@ -385,6 +427,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
             <div key={r} style={{ padding: 10, borderRadius: 8, border: `1px solid ${reasonColor(t, r)}99`, background: t.bgCard }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{REASON_LABEL[r]}</div>
               <div style={{ fontSize: 18, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{totalOf(r) ? fmtAmt(totalOf(r)!) : '—'}</div>
+              <div style={{ fontSize: 11, color: t.textFaint }}>RouteWise{totalOf(r) ? ` · SegmentWise ${fmtSegTotal(totalOf(r)!, f.unit)}` : ''}</div>
               {base && <div style={{ fontSize: 11, color: t.textFaint }}>was {fmtAmt(base)}</div>}
               <div style={{ fontSize: 11, color: t.textFaint }}>{data.by_reason[r]?.deals ?? 0} deal{(data.by_reason[r]?.deals ?? 0) === 1 ? '' : 's'}</div>
             </div>
@@ -392,7 +435,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
         })}
       </div>
       <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
-        <StackedBars title={`Demand by whether we can serve it · ${Math.round(unmetShare * 100)}% is unmet`} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (f.unit === 'fp' ? ', as fibre pairs' : ', as capacity')}
+        <StackedBars title={`RouteWise demand by whether we can serve it · ${Math.round(unmetShare * 100)}% is unmet`} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (f.unit === 'fp' ? ', as fibre pairs' : ', as capacity')}
           quarters={data.quarters} series={reasonSeries} format={fmtKind(kind)} />
       </div>
       <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
@@ -402,7 +445,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
               <input type="checkbox" aria-label={`Assume we are present at ${s.label}`} checked={f.assumeSites.includes(s.id)} onChange={() => set({ assumeSites: toggle(f.assumeSites, s.id) })} style={{ marginLeft: 8 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <RankBar t={t} label={s.label} value={fmtAmt(s.values)} share={s.values[metric] / maxSite} color={reasonColor(t, 'no_presence')}
-                  sub={siteSub(s)} />
+                  sub={`${siteSub(s)} · SegmentWise ${fmtSegTotal(s.values, f.unit)}`} />
               </div>
             </div>
           ))}
@@ -418,13 +461,13 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
               <input type="checkbox" aria-label={`Assume we lease ${c.label}`} checked={f.assumeCables.includes(c.id)} onChange={() => set({ assumeCables: toggle(f.assumeCables, c.id) })} style={{ marginLeft: 8 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <RankBar t={t} label={c.label} value={fmtAmt(c.values)} share={c.values[metric] / maxCable} color={reasonColor(t, 'not_on_system')}
-                  sub={`${c.deals} deal${c.deals === 1 ? '' : 's'}`} />
+                  sub={`${c.deals} deal${c.deals === 1 ? '' : 's'} · RouteWise; ${fmtSegTotal(c.values, f.unit)} SegmentWise on this cable`} />
               </div>
             </div>
           ))}
         </Ranking>
       </div>
-      <Ranking t={t} title="Owned but full" hint="Segments where cumulative demand passes Free capacity — the augmentation list." empty="No segment is over its Free capacity in this window.">
+      <Ranking t={t} title="Owned but full" hint="SegmentWise: segments where cumulative demand passes Free capacity — the augmentation list (what we build)." empty="No segment is over its Free capacity in this window.">
         {data.full_segments.slice(0, 15).map(s => (
           <div key={s.segment_id} style={{ display: 'flex', gap: 10, padding: '7px 10px', borderBottom: `1px solid ${t.border}`, alignItems: 'baseline', flexWrap: 'wrap' }}>
             <span style={{ flex: 1, minWidth: 180, fontSize: 12.5, fontWeight: 600, color: t.text }}>{s.label}</span>
@@ -462,7 +505,15 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
   if (!data) return <Message t={t}>Loading…</Message>
   if (data[0].groups.length === 0) return <Message t={t}>No routed demand to draw yet.</Message>
-  return <DemandMap view={data[0]} sites={data[1]} nodes={nodes} segments={segments} unit={f.unit === 'fp' ? 'fp' : 'gbps'} />
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ fontSize: 11.5, color: t.textMuted }}>
+        Segment thickness is <b style={{ color: basisColor(t, 'segment') }}>SegmentWise</b> demand — the capacity on that segment, what we build and plan. It is not the
+        end-to-end circuit size (RouteWise): one circuit is drawn on every segment it uses.
+      </div>
+      <DemandMap view={data[0]} sites={data[1]} nodes={nodes} segments={segments} unit={f.unit === 'fp' ? 'fp' : 'gbps'} />
+    </div>
+  )
 }
 
 // ── Price ────────────────────────────────────────────────────────────────────
@@ -490,7 +541,8 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ fontSize: 12, color: t.textMuted }}>
-        How much demand is willing to pay what on one route, against the Free capacity we have there. Each block is a deal: as wide as its weighted quantity, as tall as the
+        How much demand is willing to pay what on one route, against the Free capacity we have there. Prices and quantities are <b style={{ color: basisColor(t, 'route') }}>RouteWise</b> — the
+        circuit we sell — set against the Free capacity of the segment or route it rides. Each block is a deal: as wide as its weighted quantity, as tall as the
         target (or win) price the customer gave. Highest price first — where our Free capacity line cuts the stairs is the price that clears it.
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

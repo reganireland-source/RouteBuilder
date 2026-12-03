@@ -14,6 +14,21 @@
 #   city_pair, country_pair, site, reason
 #                 once per service (the customer buys one service)
 #
+# TWO BASES — always kept apart (spec §30). You SELL RouteWise; you BUILD and
+# PLAN SegmentWise:
+#   RouteWise     the capacity of the end-to-end circuit, counted once. A 100G
+#                 circuit over 2 terrestrial and 2 wet hops is 100G RouteWise.
+#   SegmentWise   the capacity of every segment the circuit uses, summed. The
+#                 same circuit is 400G SegmentWise — 200G wet and 200G
+#                 terrestrial. A protected circuit also counts its protect
+#                 path's segments (it consumes capacity there, BR-07). A
+#                 service with no route yet has RouteWise but no SegmentWise.
+# The plain metrics (gbps, fp, eq_gbps, eq_fp) are RouteWise; the sw_* metrics
+# are SegmentWise, converted segment by segment with each one's own design
+# capacity. A group's SegmentWise covers the segments in its scope: a segment
+# group is that segment alone, a system group that system's segments on the
+# paths, every other group the whole footprint of its services.
+#
 # Units (the user's choice, spec §8.9):
 #   separate  lit Gbps and fibre pairs side by side ("1.5 FP + 2 T lit")
 #   gbps      everything as capacity: FP × design capacity per FP
@@ -38,7 +53,10 @@ from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Proje
 from . import logic
 
 BANDS = ("firm", "likely", "speculative", "won", "watchlist")
-METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
+ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
+SEG_METRICS = ("sw_gbps", "sw_fp", "sw_eq_gbps", "sw_eq_fp")
+METRICS = (*ROUTE_METRICS, *SEG_METRICS)
+SEG_KINDS = ("wet", "terrestrial")
 GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer", "customer_segment",
              "vertical", "owner", "architect")
 ATTRIBUTE_GROUPINGS = ("customer", "customer_segment", "vertical", "owner", "architect")
@@ -236,22 +254,64 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
 
 # ── Records (one service's contribution to one group) ────────────────────────
 
+def _kind_of(net: Optional[Network], sid: str) -> str:
+    seg = net.segments.get(sid) if net else None
+    return "terrestrial" if seg is not None and str(getattr(seg.type, "value", seg.type)) == "terrestrial" else "wet"
+
+
+def _seg_zero() -> dict:
+    return {m: 0.0 for m in SEG_METRICS}
+
+
 @dataclass
 class Record:
+    """One service's contribution to one group. `segs` are the segments (with repeats: a segment on both the primary
+    and the protect path is used twice) that count towards the group's SegmentWise, and `net` types and converts
+    them; without them the record has RouteWise only."""
     key: str
     label: str
     svc: Service
     design_t: Optional[float]
+    segs: tuple = ()
+    net: Optional[Network] = None
+    _split: Optional[dict] = field(default=None, repr=False, compare=False)
+
+    def split(self) -> dict:
+        """SegmentWise by medium: {"wet": {sw_*}, "terrestrial": {sw_*}} — each segment converted with its own design capacity."""
+        if self._split is None:
+            out = {k: _seg_zero() for k in SEG_KINDS}
+            g, f = self.svc.gbps, self.svc.fp
+            for sid in self.segs:
+                d = self.net.design_t(sid) if self.net else None
+                v = out[_kind_of(self.net, sid)]
+                v["sw_gbps"] += g
+                v["sw_fp"] += f
+                v["sw_eq_gbps"] += g + (f * d * 1000 if d else 0.0)
+                v["sw_eq_fp"] += f + (g / (d * 1000) if d else 0.0)
+            self._split = out
+        return self._split
 
     def values(self) -> dict:
         g, f, d = self.svc.gbps, self.svc.fp, self.design_t
+        sp = self.split()
         return {
             "gbps": g, "fp": f,
             "eq_gbps": g + (f * d * 1000 if d else 0.0),
             "eq_fp": f + (g / (d * 1000) if d else 0.0),
             "unconv_gbps": 0.0 if d else g,
             "unconv_fp": 0.0 if d else f,
+            **{m: sp["wet"][m] + sp["terrestrial"][m] for m in SEG_METRICS},
         }
+
+
+def all_segments(s: Service) -> tuple:
+    """Every segment the service's paths use (protect included), with repeats — its whole SegmentWise footprint."""
+    return tuple(sid for _, segs in s.paths for sid, _, _ in segs)
+
+
+def service_record(s: Service, net: Network, key: str = "", label: str = "") -> Record:
+    """The whole service as one record: RouteWise at its own design capacity, SegmentWise over every segment it uses."""
+    return Record(key, label, s, s.design_t, all_segments(s), net)
 
 
 def _pair(x: str, y: str) -> tuple[str, str]:
@@ -269,7 +329,7 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
             for _, segs in s.paths:
                 for sid, _, _ in segs:
                     seg = net.segments.get(sid)
-                    out.append(Record(sid, seg.name if seg else sid, s, net.design_t(sid)))
+                    out.append(Record(sid, seg.name if seg else sid, s, net.design_t(sid), (sid,), net))
         elif group_by == "system":
             for _, segs in s.paths:
                 seen = []
@@ -277,25 +337,26 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                     if sys_id not in seen:
                         seen.append(sys_id)
                         sy = net.systems.get(sys_id)
+                        mine = tuple(x for x, y, _ in segs if y == sys_id)
                         out.append(Record(sys_id, sy.name if sy else sys_id, s,
-                                          net.system_design_t(sys_id) or net.design_t(sid)))
+                                          net.system_design_t(sys_id) or net.design_t(sid), mine, net))
         elif group_by == "city_pair":
             key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")
-            out.append(Record(key, label, s, s.design_t))
+            out.append(service_record(s, net, key, label))
         elif group_by == "country_pair":
             key, label = _pair(s.a.country if s.a else "?", s.z.country if s.z else "?")
-            out.append(Record(key, label, s, s.design_t))
+            out.append(service_record(s, net, key, label))
         elif group_by == "site":
             ends = [e for e in (s.a, s.z) if e is not None]
             for i, e in enumerate(ends):
                 if i == 1 and e.key == ends[0].key:
                     continue
-                out.append(Record(e.key, e.label, s, s.design_t))
+                out.append(service_record(s, net, e.key, e.label))
         elif group_by == "reason":
-            out.append(Record(s.reason, s.reason, s, s.design_t))
+            out.append(service_record(s, net, s.reason, s.reason))
         elif group_by in ATTRIBUTE_GROUPINGS:
             key, label = attr_of(group_by, s.opp) if attr_of else ("?", "?")
-            out.append(Record(key, label, s, s.design_t))
+            out.append(service_record(s, net, key, label))
         else:
             raise ValueError(f"Unknown grouping {group_by!r}")
     return out
@@ -314,11 +375,15 @@ def aggregate(recs: list[Record], quarters: list[str]) -> dict[str, dict]:
     for r in recs:
         g = groups.setdefault(r.key, {"key": r.key, "label": r.label, "new": _zero(len(quarters)),
                                       "carried_in": {m: {b: 0.0 for b in BANDS} for m in METRICS},
+                                      "segment_split": {k: _seg_zero() for k in SEG_KINDS},
                                       "deals": set()})
         qi = q_index(r.svc.quarter)
         if qi > last:
             continue
         g["deals"].add(r.svc.opp.id)
+        for kind, part in r.split().items():
+            for m, v in part.items():
+                g["segment_split"][kind][m] += v
         vals = r.values()
         for m, v in vals.items():
             if qi < first:

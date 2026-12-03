@@ -117,7 +117,7 @@ export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx
         </div>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontSize: 15, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{fmtDemand(sum?.weighted_gbps ?? 0, sum?.weighted_fp ?? 0)}</div>
-          <div style={{ fontSize: 11, color: t.textFaint }}>weighted demand</div>
+          <div title="The end-to-end circuit, counted once — what we sell. The capacity on every segment it uses (SegmentWise) is in Analytics." style={{ fontSize: 11, color: t.textFaint }}>weighted demand · RouteWise</div>
           <div title="size × quantity × probability" style={{ fontSize: 11, color: t.textFaint }}>= {weightedWorking(solution, opp.summary.probability)}</div>
         </div>
         {editable && !editing && (

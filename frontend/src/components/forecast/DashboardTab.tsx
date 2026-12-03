@@ -8,20 +8,24 @@
  *   pipeline health  how far enrichment has got, with the work waiting (click to act)
  *   unmet demand     what we cannot serve, by reason
  *
+ * Demand is shown in both bases, named, never merged (spec §30): RouteWise — the end-to-end circuit, what we sell — and
+ * SegmentWise — every segment it uses, what we build and plan.
+ *
  * Every figure is the same arithmetic as the Analytics tab (the server's), and
  * respects who is looking (NDA deals are quantities only). The slice at the top
  * narrows everything on the page to a segment, vertical, seller… exactly as in Analytics.
  */
 import { Kpi } from './Kpi'
 import { api } from '../../api/client'
-import type { DealFilters, DemandBand, DemandGroup, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
+import type { DealFilters, DemandBand, DemandGroup, DemandMetric, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
 import { useTheme } from '../../theme'
 import { scrollerStyle } from '../fullViewChrome'
 import { REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, BAND_LABEL } from './charts'
 import type { Series } from './charts'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
-import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural } from './forecastUi'
+import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, swMetric } from './forecastUi'
+import { BASIS_EXAMPLE, BASIS_NAME, basisColor, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
@@ -32,7 +36,7 @@ const BANDS: DemandBand[] = ['firm', 'likely', 'speculative']
 const LEVELS: EnrichmentLevel[] = ['verified', 'auto_high', 'auto_low', 'unenriched']
 
 /** Sum a metric over all groups, per quarter, for one band (cumulative). */
-function totalSeries(groups: DemandGroup[], metric: 'eq_gbps' | 'eq_fp', band: DemandBand, n: number): number[] {
+function totalSeries(groups: DemandGroup[], metric: DemandMetric, band: DemandBand, n: number): number[] {
   return Array.from({ length: n }, (_, i) => groups.reduce((s, g) => s + (g.series.cumulative[metric][band]?.[i] ?? 0), 0))
 }
 
@@ -41,7 +45,7 @@ interface Data {
   reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>
   customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
-  unmetTotal: number; bands: DemandBand[]
+  unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
 }
 
 /** Everything the page shows, fetched once for the current demand view and slice. */
@@ -59,9 +63,11 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const pipeline = useFetch<PipelineResult>(() => api.getPipeline(dealQuery(slice, { group_by: 'segment' })), [dv.sliceKey])
   const leads = useFetch<LeadAnalytics>(() => api.getLeadAnalytics(dealQuery(slice)), [dv.sliceKey])
   const deals = useFetch<DealSearch>(() => api.searchDeals(dealQuery(slice, { limit: 1 })), [dv.sliceKey])
-  const unmetTotal = Object.entries(unmet.data?.by_reason ?? {}).filter(([k]) => k !== 'serviceable').reduce((s, [, v]) => s + (v.total[metric] ?? 0), 0)
+  const unmetOf = (m: DemandMetric) => Object.entries(unmet.data?.by_reason ?? {}).filter(([k]) => k !== 'serviceable').reduce((s, [, v]) => s + (v.total[m] ?? 0), 0)
+  const unmetTotal = unmetOf(metric)
+  const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, customers, unmet, pipeline, leads, deals, unmetTotal, bands: dv.bands }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, customers, unmet, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
 }
 
 type Go = (page: 'analytics' | 'queue' | 'pipeline' | 'leads' | 'map') => void
@@ -92,7 +98,7 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Health t={t} d={d} onOpen={open} /></div>
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <Top t={t} title="Top cables" hint="Cable systems carrying the most demand" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <Top t={t} title="Top city pairs" hint="Routes customers ask for" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           {d.seesAll && <Top t={t} title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />}
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Unmet t={t} d={d} onGo={onGo} /></div>
@@ -120,22 +126,30 @@ function Toolbar({ t, dv, setDv, fp }: { t: T; dv: DemandViewFilters; setDv: Rea
 
 function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo: Go; onOpen: (p: Partial<DealFilters>) => void }) {
   const groups = d.reasons.data?.groups ?? []
-  const bandValue = (b: DemandBand) => groups.reduce((s, g) => s + (g.series.cumulative[d.metric][b]?.[last] ?? 0), 0)
-  const bandAt = (b: DemandBand) => (d.reasons.data ? d.fmt(bandValue(b)) : '…')
+  const sw = swMetric(d.metric)
+  const bandValue = (b: DemandBand, metric: DemandMetric) => groups.reduce((s, g) => s + (g.series.cumulative[metric][b]?.[last] ?? 0), 0)
   const bands = BANDS.filter(b => d.bands.includes(b))
+  const sum = (metric: DemandMetric) => bands.reduce((s, b) => s + bandValue(b, metric), 0)
+  const both = (b: DemandBand) => (d.reasons.data ? `SegmentWise ${d.fmt(bandValue(b, sw))}` : undefined)
+  const bandAt = (b: DemandBand) => (d.reasons.data ? d.fmt(bandValue(b, d.metric)) : '…')
   const pt = d.pipeline.data?.totals
   const wl = d.leads.data?.watchlist.deals ?? 0
-  const sub = 'by the end of the horizon'
+  const split = d.reasons.data?.overall_split
+  const unit = d.fp ? 'fp' : 'gbps'
+  const segSplit = split ? splitText(split, unit) : undefined
+  const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
   return (
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-      <Tile t={t} label="Counted demand" value={d.reasons.data ? d.fmt(bands.reduce((s, b) => s + bandValue(b), 0)) : '…'} tone={t.blue}
-        sub={d.deals.data ? plural(d.deals.data.total, 'deal') : undefined} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Firm" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={sub} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Likely" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={sub} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Speculative" value={bandAt('speculative')} tone={bandColor(t, 'speculative')} sub={sub} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="RouteWise · what we sell" value={d.reasons.data ? d.fmt(sum(d.metric)) : '…'} tone={basisColor(t, 'route')}
+        sub={d.deals.data ? `${plural(d.deals.data.total, 'deal')} · the end-to-end circuits` : undefined} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')}
+        sub={segSplit ?? 'every segment those circuits use'} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Firm · RouteWise" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={both('firm')} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Likely · RouteWise" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={both('likely')} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Speculative · RouteWise" value={bandAt('speculative')} tone={bandColor(t, 'speculative')} sub={both('speculative')} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Verified" value={pt ? pct(pt.verified_share) : '…'} tone={enrichmentColor(t, 'verified')}
         sub={pt ? `${plural(pt.not_complete, 'deal')} not complete` : undefined} onClick={() => onGo('pipeline')} />
-      <Tile t={t} label="Unmet demand" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub="no presence, no route, or not on our system" onClick={() => onGo('map')} />
+      <Tile t={t} label="Unmet · RouteWise" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub={unmetSub} onClick={() => onGo('map')} />
       {wl > 0 && <Tile t={t} label="Watchlist upside" value={plural(wl, 'lead')} tone={t.textFaint} sub="kept out of the firm forecast" onClick={() => onOpen({ watchlist: 'yes' })} />}
     </div>
   )
@@ -158,10 +172,18 @@ function Attention({ t, d, onGo, onOpen }: { t: T; d: Data; onGo: Go; onOpen: (p
 function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const quarters = d.reasons.data?.quarters ?? []
   const groups = d.reasons.data?.groups ?? []
-  const series: Series[] = BANDS.filter(b => dv.bands.includes(b)).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: totalSeries(groups, d.metric, b, quarters.length) }))
-  if (quarters.length === 0 || series.length === 0) return <Empty t={t} loading={d.reasons.loading || !d.reasons.data} text="No counted demand in this slice yet." />
+  const seriesOf = (metric: DemandMetric): Series[] => BANDS.filter(b => dv.bands.includes(b))
+    .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: totalSeries(groups, metric, b, quarters.length) }))
+  if (quarters.length === 0 || seriesOf(d.metric).length === 0) return <Empty t={t} loading={d.reasons.loading || !d.reasons.data} text="No counted demand in this slice yet." />
   const format = d.fp ? (v: number) => (v === 0 ? '0' : `${Math.round(v * 100) / 100}`) : (v: number) => (v === 0 ? '0' : fmtGbps(v))
-  return <StackedBars title={d.fp ? 'Cumulative demand as fibre pairs' : 'Cumulative demand as capacity'} quarters={quarters} series={series} format={format} height={260} />
+  const what = d.fp ? 'fibre pairs' : 'capacity'
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <StackedBars title={`${BASIS_NAME.route} · cumulative demand as ${what}`} unitLabel="the end-to-end circuit, counted once — what we sell" quarters={quarters} series={seriesOf(d.metric)} format={format} height={200} />
+      <StackedBars title={`${BASIS_NAME.segment} · cumulative demand as ${what}`} unitLabel="every segment the circuits use, summed — what we build and plan" quarters={quarters} series={seriesOf(swMetric(d.metric))} format={format} height={200} />
+      <div style={{ fontSize: 11, color: t.textFaint }}>{BASIS_EXAMPLE}</div>
+    </div>
+  )
 }
 
 function Health({ t, d, onOpen }: { t: T; d: Data; onOpen: (p: Partial<DealFilters>) => void }) {
@@ -198,7 +220,7 @@ function Unmet({ t, d, onGo }: { t: T; d: Data; onGo: Go }) {
       {!by && <Empty t={t} loading text="" />}
       {by && REASON_ORDER.filter(r => r !== 'serviceable' && by[r]).map(r => {
         const v = by[r].total[d.metric] ?? 0
-        return <RankBar key={r} t={t} label={REASON_LABEL[r]} value={d.fmt(v)} share={d.unmetTotal ? v / d.unmetTotal : 0} color={reasonColor(t, r)} sub={plural(by[r].deals, 'deal')} />
+        return <RankBar key={r} t={t} label={REASON_LABEL[r]} value={d.fmt(v)} share={d.unmetTotal ? v / d.unmetTotal : 0} color={reasonColor(t, r)} sub={`${plural(by[r].deals, 'deal')} · RouteWise; SegmentWise ${d.fmt(by[r].total[swMetric(d.metric)] ?? 0)}`} />
       })}
       {by && d.unmetTotal === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 8 }}>Everything counted can be served today.</div>}
     </Panel>
@@ -235,10 +257,10 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
   )
 }
 
-function Top({ t, title, hint, view, metric, fmt, onMore }: { t: T; title: string; hint: string; view: DemandView | null; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; onMore: () => void }) {
+function Top({ t, title, hint, view, metric, fmt, onMore }: { t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void }) {
   // Cumulative demand at the end of the horizon — the same measure as the chart and the tiles.
   const last = Math.max(0, (view?.quarters.length ?? 1) - 1)
-  const at = (g: DemandGroup) => (view?.bands ?? []).filter(b => b !== 'won').reduce((s, b) => s + (g.series.cumulative[metric][b]?.[last] ?? 0), 0)
+  const at = (g: DemandGroup, m: DemandMetric = metric) => (view?.bands ?? []).filter(b => b !== 'won').reduce((s, b) => s + (g.series.cumulative[m][b]?.[last] ?? 0), 0)
   const rows = (view?.groups ?? []).map(g => ({ g, v: at(g) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v).slice(0, 8)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
   return (
@@ -246,7 +268,7 @@ function Top({ t, title, hint, view, metric, fmt, onMore }: { t: T; title: strin
       <Panel t={t} title={title} hint={hint} action={<button type="button" onClick={onMore} style={linkBtn(t)}>More in Analytics</button>}>
         {!view && <Empty t={t} loading text="" />}
         {view && rows.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 8 }}>Nothing counted yet.</div>}
-        {rows.map(({ g, v }) => <RankBar key={g.key} t={t} label={g.label} value={fmt(v)} share={v / max} color={t.blue} sub={plural(g.deals, 'deal')} />)}
+        {rows.map(({ g, v }) => <RankBar key={g.key} t={t} label={g.label} value={fmt(v)} share={v / max} color={basisColor(t, 'route')} sub={`${plural(g.deals, 'deal')} · RouteWise; SegmentWise ${fmt(at(g, swMetric(metric)))}`} />)}
       </Panel>
     </div>
   )

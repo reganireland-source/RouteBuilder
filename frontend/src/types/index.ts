@@ -1618,7 +1618,12 @@ export interface AliasRule {
 export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
-export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp'
+/** gbps / fp / eq_* / unconv_* are RouteWise (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
+ *  (every segment the circuit uses, summed — what we BUILD and PLAN). See the spec §30. */
+export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp' | 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
+export type SegmentMetric = 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
+/** SegmentWise at the end of the window, by medium. */
+export type SegmentSplit = Record<'wet' | 'terrestrial', Record<SegmentMetric, number>>
 /** series[metric][band][quarter index] */
 export type DemandSeries = Record<DemandMetric, Record<DemandBand, number[]>>
 
@@ -1629,6 +1634,8 @@ export interface DemandGroup {
   total: Record<DemandMetric, number>
   carried_in: Record<DemandMetric, Record<DemandBand, number>>
   series: { new: DemandSeries; cumulative: DemandSeries }
+  /** SegmentWise by medium (wet / terrestrial) at the end of the window. */
+  segment_split: SegmentSplit
   // segment grouping
   ownership?: string | null
   system_id?: string | null
@@ -1650,6 +1657,10 @@ export interface DemandView {
   groups: DemandGroup[]
   group_count: number
   overall: Record<DemandMetric, number>
+  overall_split: SegmentSplit
+  /** Demand with no route yet: it has RouteWise but cannot have SegmentWise until it is routed. */
+  unrouted: Record<DemandMetric, number> | null
+  basis: 'route' | 'segment'
   deals: number
   coverage: ForecastCoverage
 }

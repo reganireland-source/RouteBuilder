@@ -1,8 +1,10 @@
 /**
  * DemandMap — where demand lands on the network (spec §6 "Demand map").
  *
- *   Segment line thickness  weighted demand on the segment (cumulative to the
- *                           chosen quarter), in the chosen unit
+ *   Segment line thickness  SegmentWise demand on the segment — the capacity on
+ *                           that one segment (cumulative to the chosen quarter),
+ *                           in the chosen unit. Not the end-to-end circuit
+ *                           (RouteWise): a circuit is drawn on every segment it uses.
  *   Segment line colour     headroom against that segment's Free capacity:
  *                             blue    within half of Free
  *                             orange  over half of Free

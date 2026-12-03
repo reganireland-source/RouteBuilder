@@ -61,6 +61,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
         <b style={{ fontSize: 13 }}>Demand on the map</b>
         <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} cables · ${state.siteCount} sites`}</span>
       </div>
+      <div style={{ fontSize: 11, color: t.textFaint }}>Line thickness is SegmentWise — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise).</div>
       {state.error && <div style={{ fontSize: 11.5, color: t.red }}>⚠ {state.error}</div>}
       {state.quarters.length > 0 && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
