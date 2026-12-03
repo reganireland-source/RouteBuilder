@@ -43,6 +43,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 1.8 | 2026-12-03 | **Cables Under Discussion** requirements agreed in interview (§29) — not yet built. |
 | 1.7 | 2026-12-03 | **Master Export** (§28.19): one XLSX / CSV-zip with summary tabs (country, country pair, city pair, cable system, segment, PoP, customer) and raw tabs (deals, solutions, circuit options, demand lines); **City pair / Country pair** filters in the slicing menus. |
 | 1.6 | 2026-12-02 | Circuit rows list their segments in a code face (§28.18); the solutions map drops its place labels. |
 | 1.5 | 2026-12-02 | **Deal map of solutions** (§28.18): a still map with a colour per solution, a colour-plus-pattern per circuit, and a two-level legend that matches the cards. |
@@ -1147,3 +1148,39 @@ The **legend has two levels**: the solution (colour square, name, size) and, ben
 ### 28.10 Tests and limits
 Verified in a browser (demo data): the application page and its rail, the dashboard, the master–detail Deals page, the wide table, in-place edits persisting on the server, the Map page with the open deal drawn, the phone layout (no horizontal overflow), the portal card linking to `/demand.html`; and the production build emits both `index.html` and `demand.html`. Backend: `test_forecast_search.py` (search reach, NDA, the row fields in-place editing needs), `test_forecast_leads.py` (a lead saves with missing "needed" fields).
 Limits: the map is a planning view (straight/waypoint lines, not surveyed routes); clicking a Target Site circle shows only a tooltip (no deal drill-down); an old link to the Controls-menu popup no longer exists (RouteBuilder links to the app from its header, and the phone menu opens it); the dashboard does not yet offer saved views or export; "RouteForecaster" on the portal was a future-scope placeholder and the card is now RouteDemand — a later, broader capacity/investment-case application would need its own card.
+
+
+## 29. Cables Under Discussion [Agreed 2026-12-03 — not yet built]
+
+Captured in an interview with the product owner. The purpose is to **capture potential demand for cables that are being discussed but are not yet real**, so that demand can be weighed before a build decision.
+
+### 29.1 What it is
+A **Cable Under Discussion** (CUD) is a *named project* for a possible new cable. It is a different thing from a **future cable** (a named cable that is under construction but not yet RFS — those stay in the network model as cable systems with an RFS date) and from a **Target Cable** (a real cable we hold no rights on). A CUD has no RFS-grade facts: its landing positions are not known exactly, so they are **fictitious Target Sites** (the existing Target Site mechanism), and it may be flagged **InfraDev NDA**.
+
+### 29.2 The cable record (decided)
+- **Identity**: project name, short code, status **Active / Dropped** (simple on-off), optional target RFS quarter, notes.
+- **Model: route skeleton.** Landing points (fictitious Target Sites) and **legs** between them, each leg with its fibre-pair count and design capacity per FP — so the cable draws on the map and demand lands on its legs, as a real cable's segments do. Total **# FPs** for the cable.
+- **Partners: name + FP allocation.** Each partner (our own share included) and the fibre pairs it holds; the allocations are checked against the cable's total # FPs (a shortfall or excess is shown, not blocked).
+- **InfraDev NDA flag**: only InfraDev NDA can set it.
+- **Permissions**: only **InfraDev NDA** can create and edit cables, partners and legs. Everyone else can pick a (non-NDA) cable when adding demand to their own deals.
+- **Lifecycle**: Active or Dropped. There is no automatic promotion — if a CUD becomes a real cable it is created in the network model and its demand lines are re-pointed by hand. A Dropped cable keeps its demand for history and stops counting.
+
+### 29.3 Demand against a cable (decided)
+Demand is captured as **cable-demand lines on a deal** (a CRM opportunity or pre-opportunity) — *not* as solutions, and with no circuit options or routes. A line says: **which cable**, **what is wanted** (lit capacity in Gbps × quantity, whole fibre pairs, or a spectrum slice), **between which landing points** (an A and a Z landing point, or the cable as a whole), the **probability** and a **need-by date**. The deal keeps its customer, probability, NDA flag and forecast bands, so the forecast, search, filters and export keep working unchanged. A deal can carry both solutions and cable-demand lines.
+
+**A demand signal with no specific cable** is simply a solution at the **city-pair level**, exactly as today (§8.4 / BR-13, BR-16).
+
+### 29.4 Reporting (decided)
+Cable demand is counted in the Firm / Likely / Speculative bands by probability, as other demand is, but in **its own bucket**: a new serviceability reason **"On a cable under discussion"**, shown separately from unmet demand on today's network. A **Cables Under Discussion** view shows, per cable, the demand and fibre pairs wanted against the fibre pairs on offer (its total and each partner's allocation), by quarter and by leg. A cable-demand line's A–Z pair also feeds the City Pair and Country Pair views through its landing points' cities and countries.
+
+### 29.5 NDA behaviour (decided)
+For anyone **without InfraDev NDA**, an NDA cable appears as an **anonymous placeholder** ("NDA cable 3") with its FP count and status, so it is known to exist and to hold demand; its name, partners, landing points and legs are hidden. Its demand counts in totals.
+
+### 29.6 Points proposed while writing this up — to confirm before building
+1. **Attaching to an NDA cable.** Because only InfraDev NDA can see the cable's name, only InfraDev NDA can add a line against an NDA cable, and a deal that carries one is treated as NDA (it follows the existing NDA-deal rules). Others see the placeholder only.
+2. **Where a line's demand lands.** On the legs along the shortest path between its A and Z landing points (or on every leg for a whole-cable line), counted once per leg like a segment; a spectrum or FP line converts with the leg's design capacity as today.
+3. **Enrichment.** Cable-demand lines are entered by a person, so they count as *verified*; there is no automatic reading of CRM text for them.
+4. **Export and filters.** The Master Export gains a *Cables Under Discussion* summary tab and a *Cable Demand Lines* raw tab; the slicing menus gain a *Cable under discussion* picker.
+
+### 29.7 Build outline
+(a) Data model, API and a Cables Under Discussion page (cables, landing points, legs, partners, NDA placeholder rules); (b) cable-demand lines on the deal page and in the demand engine (the new serviceability reason, leg-level demand, weighted figures); (c) the map (dashed "under discussion" legs), the cables view, export tabs and filters; tests at each step.
