@@ -18,7 +18,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
 import { SmartSearch } from './SmartSearch'
-import { ENRICHMENT, activeFilterCount, cableLabels, filtersActive, titleCase } from './forecastUi'
+import { EMPTY_FILTERS, ENRICHMENT, activeFilterCount, cableLabels, filtersActive, titleCase } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 
 type T = ReturnType<typeof useTheme>
@@ -41,6 +41,8 @@ interface PickerDef {
 
 const PICKERS: PickerDef[] = [
   { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
+  { dim: 'city_pair', key: 'cityPair', label: 'City pair', tag: 'RB' },
+  { dim: 'country_pair', key: 'countryPair', label: 'Country pair', tag: 'RB' },
   { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },
   { dim: 'vertical', key: 'vertical', label: 'Vertical', tag: 'CRM' },
   { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
@@ -123,7 +125,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
         ))}
         <button type="button" onClick={() => setMore(!more)} aria-expanded={more} style={{ ...iconBtn(t), padding: '4px 10px', fontSize: 12 }}>{more ? 'Fewer filters' : 'More filters'}</button>
         {filtersActive(filters) && (
-          <button type="button" onClick={() => onChange({ q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [], vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '', leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [] })}
+          <button type="button" onClick={() => onChange({ ...EMPTY_FILTERS })}
             style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer' }}>Clear all{n ? ` (${n})` : ''}</button>
         )}
       </div>}

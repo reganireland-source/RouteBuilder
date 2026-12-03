@@ -45,13 +45,14 @@ const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m
 const QueueTab = lazy(() => import('./QueueTab').then(m => ({ default: m.QueueTab })))
 const PipelineTab = lazy(() => import('./PipelineTab').then(m => ({ default: m.PipelineTab })))
 const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.ImportTab })))
+const ExportTab = lazy(() => import('./ExportTab').then(m => ({ default: m.ExportTab })))
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
 const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'import' | 'settings'
-const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'import', 'settings']
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'export' | 'import' | 'settings'
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'export', 'import', 'settings']
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
 const SAVED_KEY = 'rb.demandState'
@@ -62,7 +63,11 @@ interface Saved { page: Page; focusDeal: string | null; dealFilters: DealFilters
 function loadSaved(): Saved | null {
   try {
     const raw = sessionStorage.getItem(SAVED_KEY)
-    return raw ? (JSON.parse(raw) as Saved) : null
+    if (!raw) return null
+    // Filters saved before a filter existed lack its key; fill them in so an old note never breaks a new page.
+    const saved = JSON.parse(raw) as Saved
+    return { ...saved, dealFilters: saved.dealFilters ? { ...EMPTY_FILTERS, ...saved.dealFilters } : saved.dealFilters,
+      dv: saved.dv ? { ...saved.dv, slice: { ...EMPTY_FILTERS, ...saved.dv.slice } } : saved.dv }
   } catch { return null }
 }
 
@@ -114,7 +119,10 @@ function navFor(seesAll: boolean, queueCount: number | null, siteCount: number):
       { id: 'linked', label: 'Linked deals', show: seesAll },
       { id: 'leads', label: 'Signals & intel', show: true },
     ] },
-    { title: 'Reference', items: [{ id: 'sites', label: 'Target Sites', show: true, badge: siteCount }] },
+    { title: 'Reference', items: [
+      { id: 'sites', label: 'Target Sites', show: true, badge: siteCount },
+      { id: 'export', label: 'Master export', show: true },
+    ] },
     { title: 'Admin', items: [
       { id: 'import', label: 'CRM import', show: seesAll },
       { id: 'settings', label: 'Settings', show: true },
@@ -241,7 +249,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 // every pixel, so theirs is there for screen readers only.
 const PAGE_TITLE: Record<Page, string> = {
   dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', pipeline: 'Pipeline',
-  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', import: 'CRM import', settings: 'Settings',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', export: 'Master export', import: 'CRM import', settings: 'Settings',
 }
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
@@ -403,6 +411,7 @@ function PageBody(p: {
     case 'linked': return <LinkedTab key={key} />
     case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
     case 'sites': return <SitesTab t={t} phone={false} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
+    case 'export': return <ExportTab key={key} viewer={viewer} />
     case 'import': return <ImportTab key={key} viewer={viewer} />
     default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />
   }

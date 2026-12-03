@@ -3,7 +3,7 @@
  *
  * Typing still searches every field live (names, customers, solutions, cities, countries, cables, routes…).
  * As you type, a picker offers what the text could BE — each row carries the same type badge RouteBuilder's
- * asset search uses (SYSTEM, SEGMENT, POP, CITY, COUNTRY) plus CUSTOMER, SELLER and the other deal values —
+ * asset search uses (SYSTEM, SEGMENT, POP, CITY, COUNTRY), CITY PAIR and COUNTRY PAIR, plus CUSTOMER, SELLER and the other deal values —
  * and picking one turns it into a proper filter
  * chip — so "C2C" can become the cable system C2C rather than every deal that mentions it, "acme" the customer
  * Acme, "los angeles" the place. Pick as many as you like; each becomes a removable chip and they combine.
@@ -28,12 +28,12 @@ import type { SearchRefs } from './searchRefs'
 type Facets = Record<FacetDim, FacetValue[]> | null
 
 /** What a suggestion is. The first five are RouteBuilder's own asset kinds (same words, same colours). */
-type Badge = 'SYSTEM' | 'SEGMENT' | 'POP' | 'CLS' | 'CITY' | 'COUNTRY' | 'CUSTOMER' | 'SELLER' | 'ARCHITECT' | 'MARKET' | 'VERTICAL' | 'STAGE'
+type Badge = 'SYSTEM' | 'SEGMENT' | 'POP' | 'CLS' | 'CITY' | 'COUNTRY' | 'CITY PAIR' | 'COUNTRY PAIR' | 'CUSTOMER' | 'SELLER' | 'ARCHITECT' | 'MARKET' | 'VERTICAL' | 'STAGE'
 
 interface Suggestion { key: string; badge: Badge; label: string; sub?: string; apply: Partial<DealFilters> }
 
 const BADGE_ACCENT: Record<Badge, (t: Theme) => string> = {
-  SYSTEM: KIND_ACCENT.system, SEGMENT: KIND_ACCENT.segment, POP: KIND_ACCENT.node, CLS: KIND_ACCENT.node, CITY: KIND_ACCENT.city, COUNTRY: KIND_ACCENT.country,
+  SYSTEM: KIND_ACCENT.system, SEGMENT: KIND_ACCENT.segment, POP: KIND_ACCENT.node, CLS: KIND_ACCENT.node, CITY: KIND_ACCENT.city, COUNTRY: KIND_ACCENT.country, 'CITY PAIR': KIND_ACCENT.city, 'COUNTRY PAIR': KIND_ACCENT.country,
   CUSTOMER: t => t.yellow, SELLER: t => t.textMuted, ARCHITECT: t => t.textMuted, MARKET: t => t.textMuted, VERTICAL: t => t.textMuted, STAGE: t => t.textMuted,
 }
 
@@ -106,6 +106,8 @@ export function suggestionsFor(text: string, f: DealFilters, facets: Facets, ref
     ...fromCables(refs, q, f),
     ...fromPlaces(refs, q, f.place),
     ...fromPops(refs, q, f.place),
+    ...fromFacet('CITY PAIR', 'cityPair', facets?.city_pair, q, f.cityPair),
+    ...fromFacet('COUNTRY PAIR', 'countryPair', facets?.country_pair, q, f.countryPair),
     ...fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase),
     ...fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase),
     ...fromFacet('MARKET', 'segment', facets?.segment, q, f.segment),

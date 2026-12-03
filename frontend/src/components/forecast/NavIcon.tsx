@@ -9,6 +9,7 @@ const PATHS: Record<string, React.ReactNode> = {
   linked: <><path d="M6.8 9.2a2.4 2.4 0 0 0 3.4 0l2.3-2.3a2.4 2.4 0 0 0-3.4-3.4l-.7.7" /><path d="M9.2 6.8a2.4 2.4 0 0 0-3.4 0L3.5 9.1a2.4 2.4 0 0 0 3.4 3.4l.7-.7" /></>,
   leads: <><circle cx="8" cy="8" r="1.4" /><path d="M4.6 4.6a4.8 4.8 0 0 0 0 6.8M11.4 4.6a4.8 4.8 0 0 1 0 6.8" /></>,
   sites: <><path d="M8 14s4.5-4 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 10 8 14 8 14z" /><circle cx="8" cy="6.5" r="1.5" /></>,
+  export: <><path d="M8 2.5V11M4.8 8 8 11.2 11.2 8" /><path d="M2.5 11.5v2h11v-2" /></>,
   import: <><path d="M8 11V2.5M4.8 5.5 8 2.3l3.2 3.2" /><path d="M2.5 10.5v3h11v-3" /></>,
   settings: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
 }

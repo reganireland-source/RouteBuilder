@@ -1667,7 +1667,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence' | 'customer'
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair'
 export interface FacetValue { value: string; count: number }
 
 /** One row of the deal list: slim (no circuits or route snapshots). An NDA
@@ -1753,6 +1753,8 @@ export interface DealFilters {
   onSegment: string[]; onSystem: string[]
   /** Picked from the smart search: customers, and cities / countries a deal goes to or passes. */
   customer: string[]; place: string[]
+  /** The city pair / country pair a solution runs between, either way round ("Perth ↔ Singapore"). */
+  cityPair: string[]; countryPair: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──

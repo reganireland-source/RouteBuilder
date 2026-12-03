@@ -39,7 +39,7 @@ from datetime import date as _date
 from ..data_loader import load_nodes, load_segments, load_systems, load_target_sites
 from ..models import ForecastEndpoint, Project
 from . import lead_taxonomy as lead
-from .places import country_text
+from .places import country_name, country_text
 from . import logic
 from .access import Viewer
 
@@ -167,6 +167,42 @@ def _route_ids(n: Project) -> tuple[frozenset, frozenset]:
     return frozenset(segs), frozenset(systems)
 
 
+def _end_place(ref: dict, ep) -> tuple[str, str]:
+    """(city, country) of a solution end, as the demand views read it (forecast/demand.resolve_end)."""
+    if ep is None:
+        return "", ""
+    if ep.level == "pop":
+        n = ref["nodes"].get(ep.node_id)
+        return ((n.city or n.name), n.country) if n else ("", "")
+    if ep.level == "target_site":
+        s = ref["sites"].get(ep.target_site_id)
+        if s is None:
+            return "", ""
+        return s.city, s.country
+    return ep.city or "", ep.country or ""
+
+
+def _pair_label(a: str, b: str) -> str:
+    x, y = sorted([a, b], key=str.lower)
+    return f"{x} ↔ {y}"
+
+
+def _pairs(n: Project) -> tuple[list[str], list[str]]:
+    """The city pairs and country pairs a deal's solutions run between (either way round), for the pair filters.
+    A solution with an end that is not placed yet has no pair."""
+    ref = _reference()
+    cities: dict[str, None] = {}
+    countries: dict[str, None] = {}
+    for s in n.solutions:
+        (ca, na), (cz, nz) = _end_place(ref, s.a_end), _end_place(ref, s.z_end)
+        if ca and cz:
+            cities[_pair_label(ca, cz)] = None
+        a, z = country_name(na), country_name(nz)
+        if a and z:
+            countries[_pair_label(a, z)] = None
+    return list(cities), list(countries)
+
+
 def _elements(n: Project) -> dict[str, str]:
     """Everything about a deal's solutions and circuits, as lower-case text for
     searching: places (end points and every node on a route), cable systems and
@@ -212,6 +248,7 @@ def _derive(p: Project) -> dict:
         "elements": _elements(n), "ref_key": key,
     }
     d["segment_ids"], d["system_ids"] = _route_ids(n)
+    d["city_pairs"], d["country_pairs"] = _pairs(n)
     _derived[p.id] = (p, d)
     return d
 
@@ -335,6 +372,8 @@ class Filters:
     on_system: list[str] = field(default_factory=list)    # ... or over any of these cable systems
     customer: list[str] = field(default_factory=list)     # the deal's customer is one of these
     place: list[str] = field(default_factory=list)        # a deal end point or route node in any of these cities / countries
+    city_pair: list[str] = field(default_factory=list)    # a solution runs between this pair of cities, either way round ("Perth ↔ Singapore")
+    country_pair: list[str] = field(default_factory=list) # ... or between this pair of countries ("Australia ↔ Singapore")
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -346,12 +385,15 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "service": d["services"] or [""],
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
         "customer": [p.customer or ""],
+        "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence", "customer")
-_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer"}
+              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair")
+# Where a deal goes is as restricted as who it is for: an NDA deal the viewer cannot see never matches a pair.
+_DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",
+                   "city_pair", "country_pair"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:

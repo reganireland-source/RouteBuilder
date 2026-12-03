@@ -36,3 +36,18 @@ def country_text(code: str | None) -> str:
         return ""
     c = code.strip().upper()
     return f"{c.lower()} {COUNTRY_NAMES.get(c, '')}".strip()
+
+
+# COUNTRY_NAMES carries search aliases after the name ("united states usa america"); for display, the proper name.
+_DISPLAY = {
+    "AE": "United Arab Emirates", "CZ": "Czechia", "GB": "United Kingdom", "KR": "South Korea", "PF": "French Polynesia",
+    "PG": "Papua New Guinea", "TL": "Timor-Leste", "US": "United States",
+}
+
+
+def country_name(code: str | None) -> str:
+    """'AU' -> 'Australia' for display; anything that is not a known two-letter code is returned as it was."""
+    c = (code or "").strip()
+    if len(c) == 2 and c.upper() in COUNTRY_NAMES:
+        return _DISPLAY.get(c.upper()) or COUNTRY_NAMES[c.upper()].title()
+    return c

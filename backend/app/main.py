@@ -68,6 +68,7 @@ from .api import (
     auth as auth_api,
     forecast,
     forecast_analytics,
+    forecast_export,
     forecast_crm,
     forecast_groups,
     forecast_leads,
@@ -935,6 +936,7 @@ app.include_router(projects.router, prefix="/api")
 app.include_router(forecast.router, prefix="/api")
 app.include_router(forecast_crm.router, prefix="/api")
 app.include_router(forecast_analytics.router, prefix="/api")
+app.include_router(forecast_export.router, prefix="/api")
 app.include_router(forecast_groups.router, prefix="/api")
 app.include_router(forecast_sample.router, prefix="/api")
 app.include_router(forecast_queue.router, prefix="/api")

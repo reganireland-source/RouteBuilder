@@ -365,3 +365,41 @@ def test_customer_and_place_are_real_filters_with_a_customer_facet(client):
     # a seller cannot slice the aggregates by customer (it would expose other people's pipeline per customer)
     r = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "reason", "customer": "Plain customer"})
     assert r.status_code == 403
+
+
+# ── City pair and country pair filters ───────────────────────────────────────
+
+def _between(client, headers, a, b, **deal):
+    """A deal with one solution from city a to city b (each (city, country code))."""
+    from tests.test_forecast_phase1 import _deal, _solution
+    d = _deal(client, headers, **deal)
+    ends = {"a_end": {"level": "city", "city": a[0], "country": a[1]}, "z_end": {"level": "city", "city": b[0], "country": b[1]}}
+    _solution(client, headers, d["id"], rfs_quarter="2027-Q1", **ends)
+    return d
+
+
+def test_city_pair_and_country_pair_filters_and_facets(client):
+    perth, sg, tokyo = ("Perth", "AU"), ("Singapore", "SG"), ("Tokyo", "JP")
+    a = _between(client, INFRADEV, perth, sg, name="Perth to SG", crm_probability=0.5)
+    b = _between(client, INFRADEV, sg, perth, name="SG to Perth", crm_probability=0.5)        # the same pair, the other way round
+    _between(client, INFRADEV, tokyo, sg, name="Tokyo to SG", crm_probability=0.5)
+    nda = _between(client, INFRADEV, perth, sg, name="Secret Perth", nda=True, customer="Hidden Co", crm_probability=0.5)
+
+    res = _deals(client, INFRADEV, city_pair="Perth ↔ Singapore")
+    assert _names(res) == sorted(["Perth to SG", "Secret Perth", "SG to Perth"])
+    assert _names(_deals(client, INFRADEV, country_pair="Australia ↔ Singapore")) == sorted(["Perth to SG", "Secret Perth", "SG to Perth"])
+    assert _names(_deals(client, INFRADEV, country_pair="Japan ↔ Singapore")) == ["Tokyo to SG"]
+    assert len(_deals(client, INFRADEV, city_pair=["Perth ↔ Singapore", "Singapore ↔ Tokyo"])["items"]) == 4      # several pairs: any of them
+
+    facets = _deals(client, INFRADEV, facets="true")["facets"]
+    assert {"value": "Perth ↔ Singapore", "count": 3} in facets["city_pair"]
+    assert {"value": "Singapore ↔ Tokyo", "count": 1} in facets["city_pair"]
+    assert {"value": "Australia ↔ Singapore", "count": 3} in facets["country_pair"]
+
+    # An NDA deal the viewer may not see in full never matches a pair, and is not counted in the picker.
+    assert _names(_deals(client, FORECASTING, city_pair="Perth ↔ Singapore")) == sorted(["Perth to SG", "SG to Perth"])
+    assert {"value": "Perth ↔ Singapore", "count": 2} in _deals(client, FORECASTING, facets="true")["facets"]["city_pair"]
+
+    # The demand views slice by the same pairs (a seller may: a pair names no person).
+    view = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "city_pair", "city_pair": "Singapore ↔ Tokyo"})
+    assert view.status_code == 200 and [g["label"] for g in view.json()["groups"]] == ["Singapore ↔ Tokyo"]

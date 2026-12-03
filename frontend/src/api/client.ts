@@ -608,6 +608,22 @@ export const api = {
     a.click()
     URL.revokeObjectURL(url)
   },
+  /** The Master Export (spec §28.19): the workbook or CSV zip, saved by the browser. Returns what was saved. */
+  downloadMasterExport:    async (query: string) => {
+    const res = await fetch(`${BASE_URL}/api/forecast/export/master?${query}`, { headers: authHeaders() })
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { detail?: string } | null
+      throw new Error(body?.detail ?? `Export failed (${res.status})`)
+    }
+    const filename = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'RouteDemand-Master-Export'
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+    return { filename, tabs: res.headers.get('X-Export-Tabs') ?? '?', rows: res.headers.get('X-Export-Rows') ?? '0' }
+  },
   getForecastRoles:        () => get<ForecastRoleRecord[]>('/api/forecast/roles'),
   setForecastRoles:        (user: string, roles: ForecastRoleRecord['roles']) => put<ForecastRoleRecord>(`/api/forecast/roles/${enc(user)}`, { user, roles }),
   deleteForecastRoles:     (user: string) => del(`/api/forecast/roles/${enc(user)}`),
