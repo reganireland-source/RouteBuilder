@@ -292,6 +292,8 @@ export interface RouteRequest {
   /** Demand Forecasting: also route over Prospective Cables (cables we hold no
    *  rights on). Off by default. */
   include_target_cables?: boolean
+  /** Also route over InfraDev NDA cables — honoured by the server only for a viewer who holds InfraDev NDA. */
+  include_nda_cables?: boolean
 }
 
 /**

@@ -19,16 +19,17 @@
 #   PUT    /api/capacity/{segment_id}   — patch an existing capacity record.
 #   DELETE /api/capacity/{segment_id}   — remove a capacity record.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from pydantic import ValidationError
-from ..data_loader import load_capacity, save_capacity
+from ..data_loader import load_capacity, load_segments, load_systems, save_capacity
 from ..models import SegmentCapacity, SegmentCapacityUpdate
 
 router = APIRouter()
 
 
 @router.get("/capacity", response_model=list[SegmentCapacity])
-def get_capacity():
+def get_capacity(request: Request):
     """GET /api/capacity — list all segment capacity records.
 
     Params: none.
@@ -38,7 +39,7 @@ def get_capacity():
 
     Auth: public read endpoint; no token required.
     """
-    return load_capacity()
+    return nda.visible_capacity(load_capacity(), load_segments(), load_systems(), nda.sees_nda(request))
 
 
 @router.post("/capacity", response_model=SegmentCapacity, status_code=201)

@@ -20,7 +20,9 @@
 # Endpoints:
 #   POST /api/routes  — search for routes between two nodes.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter
+from typing import Optional
+
+from fastapi import APIRouter, Request
 from ..models import RouteRequest, RouteResponse
 from ..data_loader import (
     load_nodes, load_segments, load_systems, load_rules, load_capacity, load_outages,
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/routes", tags=["routes"])
 
 
 @router.post("", response_model=RouteResponse)
-def search_routes(request: RouteRequest):
+def search_routes(request: RouteRequest, http_request: Request = None):  # type: ignore[assignment]
     """POST /api/routes — find routes between two nodes (the main search).
 
     Loads the full network state (nodes, segments, interconnect rules, capacity,
@@ -71,11 +73,18 @@ def search_routes(request: RouteRequest):
     # service_date (no field sent) means no filtering — unchanged behaviour.
     systems_by_id = {s.id: s for s in load_systems()} if request.service_date else None
 
+    # InfraDev NDA cables (confidential) are never routed over — unless the caller asks AND holds InfraDev NDA (spec §32).
+    from ..forecast.access import viewer_from_request
+    allow_nda = bool(request.include_nda_cables and http_request is not None and viewer_from_request(http_request).sees_nda)
+    hidden_systems = None if allow_nda else {s.id for s in load_systems() if s.confidential}
+    hidden_nodes = None if allow_nda else {n.id for n in nodes if n.confidential}
     G = build_graph(
         nodes, segments,
         service_date=request.service_date,
         systems_by_id=systems_by_id,
-        include_target_cables=request.include_target_cables,
+        include_target_cables=request.include_target_cables or allow_nda,
+        exclude_systems=hidden_systems,
+        exclude_nodes=hidden_nodes,
     )
     segments_by_id = {s.id: s for s in segments}
     capacities_by_id = {c.segment_id: c for c in capacities}

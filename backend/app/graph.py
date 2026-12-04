@@ -67,6 +67,8 @@ def build_graph(
     service_date: date | str | None = None,
     systems_by_id: dict[str, CableSystem] | None = None,
     include_target_cables: bool = False,
+    exclude_systems: frozenset | set | None = None,
+    exclude_nodes: frozenset | set | None = None,
 ) -> nx.Graph:
     """Build the undirected networkx graph from reference data.
 
@@ -113,16 +115,21 @@ def build_graph(
     Prospective Cables (ownership "target": cables we hold no rights on, Demand
     Forecasting) are left out unless `include_target_cables` is True, so no
     ordinary search can propose a route we cannot sell (spec BR-11). Demand
-    modelling turns them on explicitly.
+    modelling turns them on explicitly. Segments of `exclude_systems` (InfraDev NDA cables) and `exclude_nodes` (their landings) are
+    left out the same way.
     """
     G = nx.Graph()
 
     for node in nodes:
+        if exclude_nodes and node.id in exclude_nodes:
+            continue
         G.add_node(node.id, **node.model_dump())
 
     for seg in filter_segments_in_service(segments, systems_by_id, parse_service_date(service_date)):
         if not include_target_cables and str(getattr(seg.ownership, "value", seg.ownership)) == "target":
             continue
+        if exclude_systems and seg.system_id in exclude_systems:
+            continue                       # an InfraDev NDA cable: never routed over unless the viewer holds InfraDev NDA (spec §32)
         G.add_edge(
             seg.start_node_id,
             seg.end_node_id,

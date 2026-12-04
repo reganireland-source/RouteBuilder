@@ -17,16 +17,17 @@
 #   PUT    /api/segments/{segment_id}  — patch a segment.
 #   DELETE /api/segments/{segment_id}  — delete a segment.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import CableSegment, CableSegmentUpdate
-from ..data_loader import load_segments, save_segments
+from ..data_loader import load_segments, load_systems, save_segments
 from ..id_utils import normalize_id
 
 router = APIRouter(prefix="/segments", tags=["segments"])
 
 
 @router.get("", response_model=list[CableSegment])
-def get_segments():
+def get_segments(request: Request):
     """GET /api/segments — list all cable segments.
 
     Params: none.
@@ -34,7 +35,8 @@ def get_segments():
 
     Auth: public read endpoint; no token required.
     """
-    return load_segments()
+    # Segments of InfraDev NDA cables are left out for anyone without InfraDev NDA (spec §32).
+    return nda.visible_segments(load_segments(), load_systems(), nda.sees_nda(request))
 
 
 @router.post("", response_model=CableSegment, status_code=201)

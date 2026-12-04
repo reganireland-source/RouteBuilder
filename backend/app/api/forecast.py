@@ -508,6 +508,24 @@ def _segments(snapshot: Optional[dict]) -> list[str]:
     return [s.get("segment_id") for s in (snapshot or {}).get("segments") or []]
 
 
+def _uses_nda_cable(data: dict) -> bool:
+    """Does the option's path (or its protect path) run over an InfraDev NDA cable?"""
+    from ..data_loader import load_systems
+    conf = {s.id for s in load_systems() if s.confidential}
+    return bool(conf) and any(seg.get("system_id") in conf
+                              for snap in (data.get("route_snapshot"), data.get("protect_route_snapshot")) if snap
+                              for seg in (snap.get("segments") or []))
+
+
+def _nda_option_guard(data: dict, viewer: Viewer) -> bool:
+    """An option on an InfraDev NDA cable can only be added by InfraDev NDA, and its deal is then an NDA deal (spec §32)."""
+    if not _uses_nda_cable(data):
+        return False
+    if not viewer.sees_nda:
+        raise HTTPException(status_code=403, detail="Only InfraDev NDA can add an option on an InfraDev NDA cable.")
+    return True
+
+
 def _option_payload(sol: ForecastSolution, body: OptionIn) -> dict:
     if sol.protected and body.protect_route_snapshot is None:
         raise HTTPException(status_code=422, detail="A protected solution's option needs a protect path (BR-07).")
@@ -528,9 +546,10 @@ def add_option(project_id: str, sid: str, body: OptionIn, request: Request):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     sol = _solution(p, sid)
-    circuit = ProjectCircuit(circuit_id=uuid.uuid4().hex[:8], solution_id=sid,
-                             order=len(p.circuits), **_option_payload(sol, body))
-    saved = _save(p.model_copy(update={"circuits": [*p.circuits, circuit]}))
+    payload = _option_payload(sol, body)
+    makes_nda = _nda_option_guard(payload, viewer)
+    circuit = ProjectCircuit(circuit_id=uuid.uuid4().hex[:8], solution_id=sid, order=len(p.circuits), **payload)
+    saved = _save(p.model_copy(update={"circuits": [*p.circuits, circuit], **({"nda": True} if makes_nda else {})}))
     _audit(viewer, "option", f"{p.id}/{circuit.circuit_id}",
            [("path", None, _segments(circuit.route_snapshot)), ("share", None, circuit.share)])
     return _out(saved, viewer)
@@ -544,8 +563,10 @@ def update_option(project_id: str, sid: str, cid: str, body: OptionIn, request: 
     old = next((c for c in p.circuits if c.circuit_id == cid and c.solution_id == sid), None)
     if old is None:
         raise HTTPException(status_code=404, detail="Option not found")
-    new = old.model_copy(update=_option_payload(sol, body))
-    saved = _save(p.model_copy(update={"circuits": [new if c.circuit_id == cid else c for c in p.circuits]}))
+    payload = _option_payload(sol, body)
+    makes_nda = _nda_option_guard(payload, viewer)
+    new = old.model_copy(update=payload)
+    saved = _save(p.model_copy(update={"circuits": [new if c.circuit_id == cid else c for c in p.circuits], **({"nda": True} if makes_nda else {})}))
     _audit(viewer, "option", f"{p.id}/{cid}", [
         ("path", _segments(old.route_snapshot), _segments(new.route_snapshot)),
         ("protect_path", _segments(old.protect_route_snapshot), _segments(new.protect_route_snapshot)),

@@ -51,11 +51,28 @@ Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "re
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
 
 
-def _network() -> demand.Network:
+def _network(viewer: Optional[Viewer] = None) -> demand.Network:
+    """The network as this viewer may see it. For anyone without InfraDev NDA a confidential cable, its segments and its landings keep their
+    place (their demand still counts, spec §32) but lose their names: "NDA cable N", "NDA cable N · leg k", "NDA landing"."""
+    nodes, segments, systems = load_nodes(), load_segments(), load_systems()
+    if viewer is None or not viewer.sees_nda:
+        nda_ids = sorted(s.id for s in systems if s.confidential)
+        index = {sid: i + 1 for i, sid in enumerate(nda_ids)}
+        systems = [s.model_copy(update={"name": f"NDA cable {index[s.id]}", "code_name": None, "description": ""}) if s.id in index else s for s in systems]
+        legs: dict[str, int] = {}
+        redacted = []
+        for sg in segments:
+            if sg.system_id in index:
+                legs[sg.system_id] = legs.get(sg.system_id, 0) + 1
+                sg = sg.model_copy(update={"name": f"NDA cable {index[sg.system_id]} · leg {legs[sg.system_id]}"})
+            redacted.append(sg)
+        segments = redacted
+        nodes = [n.model_copy(update={"name": "NDA landing", "city": "NDA", "trading_name": None, "description": None, "street_address": None})
+                 if n.confidential else n for n in nodes]
     return demand.Network(
-        nodes={n.id: n for n in load_nodes()},
-        segments={s.id: s for s in load_segments()},
-        systems={s.id: s for s in load_systems()},
+        nodes={n.id: n for n in nodes},
+        segments={s.id: s for s in segments},
+        systems={s.id: s for s in systems},
         sites={s.id: s for s in load_target_sites()},
         capacity={c.segment_id: c for c in load_capacity()},
     )
@@ -127,7 +144,7 @@ def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[dema
     projects = load_projects()
     settings = get_settings()
     key = (id(projects), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
-           settings.model_dump_json(), f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
+           settings.model_dump_json(), f.viewer.sees_nda, f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
     hit = _svc_cache.get(key)
     if hit is not None and hit[0] is projects:
         return hit[1]
@@ -216,7 +233,7 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
         quarters = demand.window(start, end, settings.horizon_quarters)
     except (ValueError, IndexError) as exc:
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
-    net = _network()
+    net = _network(f.viewer)
     svcs = f.services(net)
     groups = demand.aggregate(_records(f, group_by, net, svcs), quarters)
     if group_by == "segment":
@@ -259,7 +276,7 @@ def demand_drilldown(group_by: Grouping, key: str, quarter: str,
         demand.q_index(quarter)
     except (ValueError, IndexError) as exc:
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
-    net = _network()
+    net = _network(f.viewer)
     recs = _records(f, group_by, net, f.services(net))
     per = demand.contributors(recs, key, quarter, mode, f.bands)
     total = {m: sum(e["values"][m] for e in per.values()) for m in demand.METRICS}
@@ -331,7 +348,7 @@ def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[s
                f: Filters = Depends(_filters)):
     settings = get_settings()
     quarters = demand.window(start, end, settings.horizon_quarters)
-    net = _network()
+    net = _network(f.viewer)
     svcs = f.services(net)
     by_reason = demand.aggregate(_records(f, "reason", net, svcs), quarters)
     seg = demand.aggregate(_records(f, "segment", net, svcs), quarters)
@@ -372,7 +389,7 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
     both bases (RouteWise and SegmentWise). Confidential cables show by code name (InfraDev NDA) or as "NDA cable N"."""
     settings = get_settings()
     quarters = demand.window(start, end, settings.horizon_quarters)
-    net = _network()
+    net = _network(f.viewer)
     systems = [s for s in load_systems() if s.id != "TERRESTRIAL"]
     segments = load_segments()
     exposure = demand.cable_exposure(f.services(net), net, quarters[-1], {s.id for s in systems})
@@ -465,7 +482,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     unit gbps/fp converts with design capacity; lit/fibre keeps one kind."""
     f.include_won = won or f.include_won
     settings = get_settings()
-    net = _network()
+    net = _network(f.viewer)
     recs = [r for r in _records(f, group_by, net, f.services(net)) if r.key == key]
     if quarter:
         qi = demand.q_index(quarter)

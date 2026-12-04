@@ -16,7 +16,8 @@
 #   PUT    /api/systems/{system_id}  — patch a cable system.
 #   DELETE /api/systems/{system_id}  — delete a cable system.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import CableSystem, CableSystemUpdate
 from ..data_loader import load_systems, save_systems
 from ..id_utils import normalize_id
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/systems", tags=["systems"])
 
 
 @router.get("", response_model=list[CableSystem])
-def get_systems():
+def get_systems(request: Request):
     """GET /api/systems — list all cable systems.
 
     Params: none.
@@ -33,11 +34,12 @@ def get_systems():
 
     Auth: public read endpoint; no token required.
     """
-    return load_systems()
+    # InfraDev NDA cables are left out for anyone without InfraDev NDA (spec §32).
+    return nda.visible_systems(load_systems(), nda.sees_nda(request))
 
 
 @router.post("", response_model=CableSystem, status_code=201)
-def create_system(system: CableSystem):
+def create_system(system: CableSystem, request: Request):
     """POST /api/systems — create a new cable system.
 
     Params: request body is a CableSystem (id, name, description, optional
@@ -48,6 +50,7 @@ def create_system(system: CableSystem):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    nda.require_nda_to_set(request, system.confidential)
     # Normalise the id before the uniqueness check (same as nodes/segments).
     system = system.model_copy(update={"id": normalize_id(system.id, "system")})
     systems = load_systems()
@@ -59,7 +62,7 @@ def create_system(system: CableSystem):
 
 
 @router.put("/{system_id}", response_model=CableSystem)
-def update_system(system_id: str, updates: CableSystemUpdate):
+def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
     """PUT /api/systems/{system_id} — partially update a cable system.
 
     Params:
@@ -73,6 +76,9 @@ def update_system(system_id: str, updates: CableSystemUpdate):
     systems = load_systems()
     for i, sys in enumerate(systems):
         if sys.id == system_id:
+            # A confidential cable is InfraDev NDA's to see and change; so is making one confidential, or setting its code name.
+            changes = updates.model_dump(exclude_unset=True)
+            nda.require_nda_to_set(request, sys.confidential or bool(changes.get("confidential")) or "code_name" in changes)
             # Merge only supplied fields onto the existing system.
             updated = sys.model_copy(update=updates.model_dump(exclude_unset=True))
             systems[i] = updated

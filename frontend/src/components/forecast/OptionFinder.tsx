@@ -51,7 +51,7 @@ const DIVERSITY: { id: DiversityType; label: string }[] = [
 ]
 
 /** One search: the pair, the diversity, and the solution's own routing constraints (via / avoid, hop caps, objective, date). */
-function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean, routing?: RouteConstraints): RouteRequest {
+function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean, routing?: RouteConstraints, includeNda = false): RouteRequest {
   const r = routing
   return {
     start_node_id: start, end_node_id: end,
@@ -63,7 +63,7 @@ function request(start: string, end: string, diversity: DiversityType, includeTa
     ...(r?.max_terrestrial_hops ? { max_terrestrial_hops: r.max_terrestrial_hops } : {}),
     ...(r?.optimise_for ? { optimise_for: r.optimise_for } : {}),
     ...(r?.service_date ? { service_date: r.service_date } : {}),
-    diversity, include_target_cables: includeTarget,
+    diversity, include_target_cables: includeTarget, ...(includeNda ? { include_nda_cables: true } : {}),
   }
 }
 
@@ -97,7 +97,7 @@ function rank(found: Candidate[]): Candidate[] {
 
 /** Search every pairing (a couple at a time). `onPartial` is told the best-so-far after each pairing, so the
  *  list appears as soon as the first answer is in rather than after the slowest. */
-async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, includeTarget: boolean,
+async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, includeTarget: boolean, includeNda: boolean,
   routing: RouteConstraints | undefined, onPartial: (list: Candidate[]) => void): Promise<Candidate[]> {
   const found: Candidate[] = []
   const queue = [...pairs]
@@ -105,7 +105,7 @@ async function searchPairs(pairs: [string, string][], protectedSolution: boolean
   const worker = async () => {
     for (let pair = queue.shift(); pair; pair = queue.shift()) {
       try {
-        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', includeTarget, routing))
+        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', includeTarget, routing, includeNda))
         const label = `${pair[0]} → ${pair[1]}`
         const got = protectedSolution
           ? res.primary_routes.map((p, i) => ({ primary: p, protect: res.diverse_routes[i] ?? null, pair: label })).filter(c => c.protect)
@@ -127,11 +127,13 @@ function pairsFor(fromNodes: CableNode[], toNodes: CableNode[], only: { from: st
   return a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
 }
 
-export function OptionFinder({ solution, nodes, segments = [], connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
+export function OptionFinder({ solution, nodes, segments = [], canNda = false, connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
   /** The network's segments: which cable systems land where, so a named system picks its landing station. */
   segments?: { start_node_id: string; end_node_id: string; system_id: string }[]
+  /** The viewer holds InfraDev NDA: offer to include InfraDev NDA cables (an option on one makes the deal an NDA deal). */
+  canNda?: boolean
   /** Node ids with at least one cable — route search can only start there. */
   connected: Set<string>
   sites: TargetSite[]
@@ -153,6 +155,7 @@ export function OptionFinder({ solution, nodes, segments = [], connected, sites,
   const routing = solution.routing
   const [diversity, setDiversity] = useState<DiversityType>(initialDiversity(routing))
   const [includeTarget, setIncludeTarget] = useState(!!routing?.include_target_cables)
+  const [includeNda, setIncludeNda] = useState(false)
   const [rerun, setRerun] = useState(0)
   const [choose, setChoose] = useState<{ from: string; to: string } | null>(null)    // "I'll choose the PoPs myself"
   const [ticked, setTicked] = useState<Set<string>>(new Set())
@@ -162,9 +165,9 @@ export function OptionFinder({ solution, nodes, segments = [], connected, sites,
 
   const pairs = useMemo(() => pairsFor(fromNodes, toNodes, choose), [fromNodes, toNodes, choose])
   const ready = !!solution.a_end && !!solution.z_end && pairs.length > 0
-  const key = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, includeTarget, JSON.stringify(routing ?? null), rerun].join('|')
+  const key = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, includeTarget, includeNda, JSON.stringify(routing ?? null), rerun].join('|')
   const { data: results, error: searchError, loading } = useFetch<Candidate[]>(
-    ready ? () => searchPairs(pairs, solution.protected, diversity, includeTarget, routing, list => setPartial({ key, list })) : null, [key])
+    ready ? () => searchPairs(pairs, solution.protected, diversity, includeTarget, includeNda, routing, list => setPartial({ key, list })) : null, [key])
   const shown = results ?? (partial.key === key ? partial.list : [])
   const chosen = shown.filter(c => ticked.has(sameRoute(c)))
 
@@ -196,7 +199,7 @@ export function OptionFinder({ solution, nodes, segments = [], connected, sites,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: `1px dashed ${t.border}` }}>
       <Intro t={t} choose={!!choose} a={Math.min(fromNodes.length, PER_END)} z={Math.min(toNodes.length, PER_END)} />
-      <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} includeTarget={includeTarget} onIncludeTarget={setIncludeTarget} />
+      <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} includeTarget={includeTarget} onIncludeTarget={setIncludeTarget} canNda={canNda} includeNda={includeNda} onIncludeNda={setIncludeNda} />
       <RoutingApplied t={t} routing={routing} lookups={lookups} />
       {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
       {loading && ready && <Note t={t}>Searching {plural(pairs.length, 'pairing')}{shown.length ? ' — best so far below' : ''}…</Note>}
@@ -250,8 +253,9 @@ function Intro({ t, choose, a, z }: { t: T; choose: boolean; a: number; z: numbe
   )
 }
 
-function Options({ t, protectedSolution, diversity, onDiversity, includeTarget, onIncludeTarget }: {
+function Options({ t, protectedSolution, diversity, onDiversity, includeTarget, onIncludeTarget, canNda, includeNda, onIncludeNda }: {
   t: T; protectedSolution: boolean; diversity: DiversityType; onDiversity: (d: DiversityType) => void; includeTarget: boolean; onIncludeTarget: (b: boolean) => void
+  canNda: boolean; includeNda: boolean; onIncludeNda: (b: boolean) => void
 }) {
   return (
     <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -266,6 +270,12 @@ function Options({ t, protectedSolution, diversity, onDiversity, includeTarget, 
         <input type="checkbox" checked={includeTarget} onChange={e => onIncludeTarget(e.target.checked)} />
         Include Prospective Cables (cables we hold no rights on)
       </label>
+      {canNda && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.pink }} title="InfraDev NDA only: an option on a confidential cable makes this deal an NDA deal.">
+          <input type="checkbox" checked={includeNda} onChange={e => onIncludeNda(e.target.checked)} />
+          Include InfraDev NDA cables (makes the deal an NDA deal)
+        </label>
+      )}
     </div>
   )
 }

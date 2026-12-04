@@ -17,7 +17,8 @@
 #   PUT    /api/nodes/{node_id}  — patch a node.
 #   DELETE /api/nodes/{node_id}  — delete a node.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import Node, NodeUpdate
 from ..data_loader import load_nodes, save_nodes
 from ..id_utils import normalize_id
@@ -26,7 +27,7 @@ router = APIRouter(prefix="/nodes", tags=["nodes"])
 
 
 @router.get("", response_model=list[Node])
-def get_nodes():
+def get_nodes(request: Request):
     """GET /api/nodes — list all nodes.
 
     Params: none.
@@ -34,7 +35,8 @@ def get_nodes():
 
     Auth: public read endpoint; no token required.
     """
-    return load_nodes()
+    # Landings of InfraDev NDA cables are left out for anyone without InfraDev NDA (spec §32).
+    return nda.visible_nodes(load_nodes(), nda.sees_nda(request))
 
 
 @router.post("", response_model=Node, status_code=201)

@@ -197,6 +197,8 @@ class Node(BaseModel):
     street_address: Optional[str] = None
     description: Optional[str] = None
     capabilities: Optional[NodeCapabilities] = None
+    # A landing or PoP that belongs to an InfraDev NDA cable (spec §32): hidden from anyone without InfraDev NDA, never routed over for them.
+    confidential: bool = False
     verification_status: VerificationStatus = VerificationStatus.draft
     last_verified_date: Optional[str] = None
     on_net: Optional[str] = None  # 'on_net' | 'off_net'
@@ -476,6 +478,8 @@ class RouteRequest(BaseModel):
     # Demand Forecasting: also route over Prospective Cables (cables we hold no
     # rights on). Off by default so ordinary searches never propose them.
     include_target_cables: bool = False
+    # Also route over InfraDev NDA cables. Honoured only for a viewer who holds InfraDev NDA; ignored for everyone else.
+    include_nda_cables: bool = False
 
     @field_validator("service_date")
     @classmethod
@@ -557,6 +561,7 @@ class NodeUpdate(BaseModel):
     street_address: Optional[str] = None
     description: Optional[str] = None
     capabilities: Optional[NodeCapabilities] = None
+    confidential: Optional[bool] = None
     verification_status: Optional[VerificationStatus] = None
     last_verified_date: Optional[str] = None
     on_net: Optional[str] = None  # 'on_net' | 'off_net'

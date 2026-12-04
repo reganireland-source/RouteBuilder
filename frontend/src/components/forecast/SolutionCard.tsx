@@ -51,6 +51,8 @@ interface Ctx {
   /** Segment id → its full name, for the tooltip on a segment code. */
   segmentNames?: Record<string, string>
   connected: Set<string>
+  /** The viewer holds InfraDev NDA: the Option Finder may include InfraDev NDA cables. */
+  canNda?: boolean
   sites: TargetSite[]
   nodesById: Record<string, CableNode>
   sitesById: Record<string, TargetSite>
@@ -158,7 +160,7 @@ export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx
           <button type="button" onClick={() => setFinding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add circuit option</button>
         )}
         {finding && (
-          <OptionFinder solution={solution} nodes={ctx.nodes} segments={ctx.segments} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById} segmentNames={ctx.segmentNames}
+          <OptionFinder solution={solution} nodes={ctx.nodes} segments={ctx.segments} canNda={ctx.canNda} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById} segmentNames={ctx.segmentNames}
             onCancel={() => setFinding(false)} onAdd={onAddOption}
             onFullSelect={onFullSelect ? target => onFullSelect(solution, target) : undefined} />
         )}

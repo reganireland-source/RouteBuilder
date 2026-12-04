@@ -58,7 +58,7 @@ def export_master(request: Request, format: Literal["xlsx", "csv"] = "xlsx",
         quarters = demand.window(start, end, settings.horizon_quarters)
     except (ValueError, IndexError) as exc:
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
-    net = _network()
+    net = _network(f.viewer)
     bands = [b for b in demand.BANDS if b in f.bands and (b not in ("won", "watchlist") or (b == "won" and f.include_won) or (b == "watchlist" and f.include_watchlist))]
     projects = load_projects()
     inputs = export.Inputs(

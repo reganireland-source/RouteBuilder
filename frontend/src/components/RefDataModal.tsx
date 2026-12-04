@@ -1331,6 +1331,19 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
 
   // ── Systems tab ──────────────────────────────────────────────────────────────
 
+  /** InfraDev NDA cable (spec §32): a confidential project known by a code name. Only InfraDev NDA can set it (the server refuses anyone else);
+   *  its segments and landings should be flagged confidential too so they stay out of sight. */
+  function NdaCableFields({ src, setSrc }: { src: Record<string, unknown>; setSrc: (v: Record<string, unknown>) => void }) {
+    return (
+      <>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }} title="Confidential project: never routed in solutions or shown without InfraDev NDA. Only InfraDev NDA can set this.">
+          <input type="checkbox" checked={!!src.confidential} onChange={e => setSrc({ ...src, confidential: e.target.checked })} /> InfraDev NDA cable
+        </label>
+        {!!src.confidential && <Field label="Code name" k="code_name" src={src} setSrc={setSrc} />}
+      </>
+    )
+  }
+
   // ── Systems tab ── CRUD table for named submarine cables (id, name, margin). ─
   /**
    * Renders the Systems data tab: CRUD for named cable systems (id, name,
@@ -1348,6 +1361,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         <Field label="Description"   k="description" src={editValues} setSrc={setEditValues} />
         <Field label="Margin (1–10)" k="margin"      src={editValues} setSrc={setEditValues} type="number" />
         <RfsFields src={editValues} setSrc={setEditValues} />
+        <NdaCableFields src={editValues} setSrc={setEditValues} />
         <SaveCancel onSave={() => saveEdit(() => api.updateSystem(s.id, editValues as Partial<CableSystem>))} onCancel={() => setEditId(null)} />
       </div>
     )
@@ -1360,6 +1374,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             <Field label="Description"   k="description" src={addValues} setSrc={setAddValues} />
             <Field label="Margin (1–10)" k="margin"      src={addValues} setSrc={setAddValues} type="number" />
             <RfsFields src={addValues} setSrc={setAddValues} />
+            <NdaCableFields src={addValues} setSrc={setAddValues} />
             <SaveCancel onSave={() => saveAdd(() => api.createSystem({ rfs_status: 'in_service', ...addValues } as unknown as CableSystem))} onCancel={() => { setAdding(false); setAddValues({}) }} />
           </div>
         )}

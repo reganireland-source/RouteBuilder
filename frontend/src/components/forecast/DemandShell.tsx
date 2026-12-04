@@ -180,11 +180,12 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const onSiteCreated = useCallback((s: TargetSite) => { setSites(prev => [...prev.filter(x => x.id !== s.id), s]) }, [setSites])
   const ctx = useMemo(() => ({
     nodes, segments, segmentNames: Object.fromEntries(segments.map(s => [s.id, s.name])), sites, onSiteCreated, currency: settings?.currency ?? 'USD',
+    canNda: !!viewer?.roles.includes('infradev_nda'),
     connected: new Set(segments.flatMap(s => [s.start_node_id, s.end_node_id])),
     nodesById: Object.fromEntries(nodes.map(n => [n.id, n])),
     sitesById: Object.fromEntries(sites.map(s => [s.id, s])),
     systemsById: Object.fromEntries(systems.map(s => [s.id, s])),
-  }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency])
+  }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency, viewer])
 
   // What the smart search can suggest besides the deals' own values: cables and places from the network.
   const searchRefs = useMemo<SearchRefs>(() => ({
