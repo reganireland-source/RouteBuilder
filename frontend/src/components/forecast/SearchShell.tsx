@@ -1,0 +1,79 @@
+/**
+ * SearchShell — a progress bar and a small terminal that shows a route search at work.
+ *
+ * The bar is real progress: pairings finished out of pairings to search, eased between answers so it keeps moving while a search is out.
+ * The terminal prints the real events (each pairing dispatched, answered, ranked) in between a fast crawl of the actual subsea and
+ * terrestrial network outwards from the start node — segments relaxed, segments pruned for this tab — so a search feels like what it is:
+ * the network being walked.
+ */
+import { useEffect, useState } from 'react'
+import { useTheme } from '../../theme'
+import { CODE_FONT } from './SegmentChain'
+
+type T = ReturnType<typeof useTheme>
+
+const VISIBLE = 13
+const EVERY = 7            // a real event is printed after every 7 crawl lines
+
+function lineColor(t: T, line: string): string {
+  const c = line[0]
+  if (c === '$') return t.green
+  if (c === '»') return t.blue
+  if (c === '✓') return t.green
+  if (c === '✗') return t.orange
+  if (c === '·') return t.textFaint
+  if (line.startsWith('rank') || line.startsWith('done')) return t.yellow
+  return t.textMuted
+}
+
+/** The bar for one pairing: moves smoothly towards (but never past) the next answer, and starts again when a pairing finishes. */
+function Bar({ t, done, total }: { t: T; done: number; total: number }) {
+  const [ticks, setTicks] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setTicks(n => n + 1), 60)
+    return () => clearInterval(id)
+  }, [])
+  const frac = 0.85 * (1 - Math.exp(-ticks / 45))
+  const value = total > 0 ? Math.min(0.98, (done + frac) / total) : 0
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label="Searching for routes"
+        style={{ flex: 1, height: 8, borderRadius: 4, background: t.bgDeep, border: `1px solid ${t.border}`, overflow: 'hidden' }}>
+        <div style={{ width: '100%', height: '100%', background: `linear-gradient(90deg, ${t.blue}, ${t.green})`, transform: `scaleX(${value})`, transformOrigin: 'left', transition: 'transform 0.12s linear' }} />
+      </div>
+      <span style={{ fontSize: 11.5, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 74, textAlign: 'right' }}>
+        {Math.round(value * 100)}% · {done}/{total}
+      </span>
+    </div>
+  )
+}
+
+export function SearchShell({ events, crawl, done, total }: { events: string[]; crawl: string[]; done: number; total: number }) {
+  const t = useTheme()
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setTick(n => n + 1), 28)
+    return () => clearInterval(id)
+  }, [])
+  const shownEvents = Math.min(events.length, Math.floor(tick / EVERY))
+  const lines: string[] = []
+  for (let i = Math.max(0, tick - VISIBLE * 2); i <= tick; i++) {
+    lines.push(crawl[i % crawl.length])
+    if ((i + 1) % EVERY === 0 && (i + 1) / EVERY <= shownEvents) lines.push(events[(i + 1) / EVERY - 1])
+  }
+  const visible = lines.slice(-VISIBLE)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <Bar key={done} t={t} done={done} total={total} />
+      <div aria-hidden style={{
+        fontFamily: CODE_FONT, fontSize: 11, lineHeight: '15px', height: VISIBLE * 15 + 16, overflow: 'hidden',
+        padding: '8px 10px', borderRadius: 6, background: t.bgDeep, border: `1px solid ${t.border}`,
+      }}>
+        {visible.map((l, i) => (
+          <div key={`${tick}-${i}`} style={{ whiteSpace: 'pre', overflow: 'hidden', textOverflow: 'ellipsis', color: lineColor(t, l), opacity: 0.45 + (0.55 * i) / VISIBLE }}>{l}</div>
+        ))}
+        <span style={{ color: t.green }}>▌</span>
+      </div>
+    </div>
+  )
+}
