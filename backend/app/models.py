@@ -480,6 +480,9 @@ class RouteRequest(BaseModel):
     include_target_cables: bool = False
     # Also route over InfraDev NDA cables. Honoured only for a viewer who holds InfraDev NDA; ignored for everyone else.
     include_nda_cables: bool = False
+    # Demand Forecasting (spec §32): assume a local loop from the landing of a LEASED cable to one of our sites in the same city. Virtual,
+    # never stored and never owned; off by default so the main RouteBuilder search is unchanged.
+    include_assumed_loops: bool = False
 
     @field_validator("service_date")
     @classmethod

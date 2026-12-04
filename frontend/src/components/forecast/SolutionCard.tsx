@@ -28,7 +28,7 @@ import { OptionFinder } from './OptionFinder'
 import type { FullSelectTarget } from './OptionFinder'
 import {
   COMMERCIAL_HINT, COMMERCIAL_LABEL, ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
-  routeSegmentIds, routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
+  routeSegmentIds, routeUsesAssumedLoop, routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
   parsePercent,
 } from './forecastUi'
 
@@ -222,6 +222,7 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
         <div style={{ color: t.textFaint, fontSize: 11 }}>
           {Math.round(route.total_length_km).toLocaleString()} km{solution.protected && protect ? ' · with protect path' : ''}
           {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Prospective Cable</span>}
+          {(routeUsesAssumedLoop(route) || routeUsesAssumedLoop(protect)) && <span style={{ color: t.yellow }} title="A leased cable's landing is not ours: a local loop to our site in that city is assumed, not owned"> · assumes a local loop</span>}
         </div>
         {error && <div style={{ color: t.red, fontSize: 11 }}>⚠ {error}</div>}
       </div>

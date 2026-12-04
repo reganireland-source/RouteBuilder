@@ -11,7 +11,15 @@ type T = ReturnType<typeof useTheme>
 export const CODE_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 /** How a segment code is shown: a terrestrial backhaul is just "JP06", not "TERRESTRIAL_JP06" (display only — the id itself is unchanged). */
-export const shortSegmentId = (id: string): string => id.replace(/^TERRESTRIAL[_-]/i, '')
+export const shortSegmentId = (id: string): string => {
+  if (id.startsWith('LOOP:')) return `loop ${id.slice(5).replace('>', '→')}`          // an assumed local loop (spec §32)
+  return id.replace(/^TERRESTRIAL[_-]/i, '')
+}
+
+const titleOf = (id: string, names?: Record<string, string>): string => {
+  if (id.startsWith('LOOP:')) return `Assumed local loop ${id.slice(5).replace('>', ' → ')} — a leased cable's landing to our site in the same city; not owned`
+  return names?.[id] ?? id
+}
 
 export function SegmentChain({ t, ids, names, protect = false }: { t: T; ids: string[]; names?: Record<string, string>; protect?: boolean }) {
   if (ids.length === 0) return <div style={{ color: t.textFaint, fontSize: 11 }}>no segments</div>
@@ -20,7 +28,7 @@ export function SegmentChain({ t, ids, names, protect = false }: { t: T; ids: st
       {protect && <span style={{ color: t.textFaint }}>protect:</span>}
       {ids.map((id, i) => (
         <span key={`${id}:${i}`} style={{ whiteSpace: 'nowrap' }}>
-          <span title={names?.[id] ?? id}>{shortSegmentId(id)}</span>
+          <span title={titleOf(id, names)}>{shortSegmentId(id)}</span>
           {i < ids.length - 1 && <span aria-hidden style={{ color: t.textFaint, marginLeft: 6 }}>|</span>}
         </span>
       ))}

@@ -51,6 +51,7 @@ from typing import Iterable, Optional
 
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
+from .local_loops import LOOP_SYSTEM, is_loop, loop_ends
 
 BANDS = ("firm", "likely", "speculative", "won", "watchlist")
 ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
@@ -159,6 +160,7 @@ class Service:
     target_cables: list = field(default_factory=list)  # segment ids
     summary_text: str = ""
     provisional: bool = False     # auto-enriched (high confidence), not yet verified
+    loops: list = field(default_factory=list)       # assumed local loops its paths use (spec §32): virtual, never owned
     commercial: str = "lease"        # the solution's: lease (monthly) or iru (paid up front) — spec §31
     price_basis: str = "monthly"     # one_off for an IRU
 
@@ -250,6 +252,7 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                     target_cables=sorted(set(target)),
                     summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · auto" if sol.enrichment == "auto_high" else ""),
                     provisional=sol.enrichment == "auto_high", commercial=sol.commercial,
+                    loops=sorted({sid for _, segs in paths for sid, _, _ in segs if is_loop(sid)}),
                     price_basis="one_off" if sol.commercial == "iru" else "monthly",
                 ))
     return out
@@ -258,6 +261,8 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
 # ── Records (one service's contribution to one group) ────────────────────────
 
 def _kind_of(net: Optional[Network], sid: str) -> str:
+    if is_loop(sid):
+        return "terrestrial"          # an assumed local loop is a terrestrial hop (spec §32)
     seg = net.segments.get(sid) if net else None
     return "terrestrial" if seg is not None and str(getattr(seg.type, "value", seg.type)) == "terrestrial" else "wet"
 
@@ -317,6 +322,11 @@ def service_record(s: Service, net: Network, key: str = "", label: str = "") -> 
     return Record(key, label, s, s.design_t, all_segments(s), net)
 
 
+def loop_label(sid: str) -> str:
+    a, b = loop_ends(sid)
+    return f"Assumed local loop {a} → {b}"
+
+
 def _pair(x: str, y: str) -> tuple[str, str]:
     a, b = sorted([x or "?", y or "?"])
     return f"{a}|{b}", f"{a} ↔ {b}"
@@ -332,7 +342,7 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
             for _, segs in s.paths:
                 for sid, _, _ in segs:
                     seg = net.segments.get(sid)
-                    out.append(Record(sid, seg.name if seg else sid, s, net.design_t(sid), (sid,), net))
+                    out.append(Record(sid, seg.name if seg else (loop_label(sid) if is_loop(sid) else sid), s, net.design_t(sid), (sid,), net))
         elif group_by == "system":
             for _, segs in s.paths:
                 seen = []
@@ -340,8 +350,9 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                     if sys_id not in seen:
                         seen.append(sys_id)
                         sy = net.systems.get(sys_id)
+                        sy_label = "Assumed local loops" if sys_id == LOOP_SYSTEM else (sy.name if sy else sys_id)
                         mine = tuple(x for x, y, _ in segs if y == sys_id)
-                        out.append(Record(sys_id, sy.name if sy else sys_id, s,
+                        out.append(Record(sys_id, sy_label, s,
                                           net.system_design_t(sys_id) or net.design_t(sid), mine, net))
         elif group_by == "city_pair":
             key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")

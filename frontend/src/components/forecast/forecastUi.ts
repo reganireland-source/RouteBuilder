@@ -77,6 +77,13 @@ export function routeSegmentIds(route: Route | null | undefined): string[] {
   return (route?.segments ?? []).map(s => s.segment_id)
 }
 
+/** Assumed local loops (spec §32) are virtual segments with ids "LOOP:A>B": a terrestrial hop we do not own. */
+export const isAssumedLoop = (segmentId: string): boolean => segmentId.startsWith('LOOP:')
+
+export function routeUsesAssumedLoop(route: Route | null | undefined): boolean {
+  return !!route?.segments.some(s => isAssumedLoop(s.segment_id))
+}
+
 export function routeUsesTargetCable(route: Route | null | undefined): boolean {
   return !!route?.segments.some(s => s.ownership === 'target')
 }

@@ -193,3 +193,71 @@ def test_demand_on_a_confidential_cable_is_counted_but_named_only_for_infradev_n
         groups = client.get(f"/api/forecast/demand?group_by={view}&{q}&limit=500", headers=FORECASTING).json()["groups"]
         text = " ".join(g["label"] for g in groups)
         assert "Kestrel" not in text and "Real Secret" not in text and "SG-HK" not in text
+
+
+# ── assumed local loops for leased landings (spec §32) ───────────────────────
+
+def _node(nid, city, owner, kind="landing_station", country="XX"):
+    from app.models import Node
+    return Node(id=nid, name=nid, lat=1.0, lng=1.0, type=kind, country=country, city=city, owner=owner)
+
+
+def _lease_seg(sid, a, b, own="offnet_resell"):
+    from app.models import CableSegment
+    return CableSegment(id=sid, name=sid, system_id="PARTNER", start_node_id=a, end_node_id=b, type="wet", length_km=1000,
+                        reliability=0.99, cost_weight=1, ownership=own)
+
+
+def test_a_leased_cables_partner_landing_gets_a_loop_to_each_of_our_sites_in_that_city():
+    from app.forecast.local_loops import assumed_loops, is_loop, loop_ends
+    nodes = [_node("PCLS", "Jakarta", "Telkom"), _node("FAR", "Elsewhere", "Telkom", country="YY"), _node("OURCLS", "Jakarta", "Telstra"),
+             _node("OURP1", "Jakarta", "Telstra International", "primary_pop"), _node("OURP2", "Jakarta", "Telstra", "secondary_pop"),
+             _node("OUREXT", "Jakarta", "Telstra", "extension_pop"), _node("THEIRS", "Jakarta", "Equinix", "primary_pop")]
+    loops = assumed_loops(nodes, [_lease_seg("s1", "PCLS", "FAR")])
+    assert {s.id for s in loops} == {"LOOP:PCLS>OURCLS", "LOOP:PCLS>OURP1", "LOOP:PCLS>OURP2"}       # our CLS, primary and secondary PoPs only
+    one = loops[0]
+    assert is_loop(one.id) and loop_ends(one.id)[0] == "PCLS" and one.type.value == "terrestrial"
+    assert one.ownership.value == "offnet_resell" and one.system_id == "LOCAL_LOOP"                    # never counted as owned
+    assert all(s.cost_weight > 10 for s in loops)                                                       # dear: real backhaul wins
+
+
+def test_no_loop_without_a_site_of_ours_in_the_city_or_for_landings_that_are_not_a_leased_partners():
+    from app.forecast.local_loops import assumed_loops
+    base = [_node("PCLS", "Jakarta", "Telkom"), _node("FAR", "Elsewhere", "Telkom", country="YY")]
+    assert assumed_loops(base, [_lease_seg("s1", "PCLS", "FAR")]) == []                                  # none of ours there: stays "no presence"
+    ours = [*base, _node("OUR", "Jakarta", "Telstra", "primary_pop")]
+    assert assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="owned")]) == []                     # an owned cable needs no assumption
+    assert assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="consortium")]) == []
+    assert [s.id for s in assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="leasable")])] == ["LOOP:PCLS>OUR"]
+    mine = [_node("MYCLS", "Jakarta", "Telstra"), _node("OUR", "Jakarta", "Telstra", "primary_pop"), _node("FAR", "Elsewhere", "Telkom", country="YY")]
+    assert assumed_loops(mine, [_lease_seg("s1", "MYCLS", "FAR")]) == []                                 # we already own that landing
+
+
+def test_whose_sites_are_ours_is_a_setting_and_an_unstated_owner_is_ours():
+    from app.forecast.local_loops import assumed_loops, is_ours
+    n = _node("N", "Jakarta", "Acme Telecom")
+    assert not is_ours(n, ["Telstra"]) and is_ours(n, ["Telstra", "acme"])
+    assert is_ours(_node("N2", "Jakarta", ""), ["Telstra"])
+    nodes = [_node("PCLS", "Jakarta", "Telkom"), n.model_copy(update={"type": "primary_pop"}), _node("FAR", "E", "Telkom", country="YY")]
+    assert [s.id for s in assumed_loops(nodes, [_lease_seg("s", "PCLS", "FAR")], ["acme"])] == ["LOOP:PCLS>N"]
+
+
+def test_route_search_uses_assumed_loops_only_when_asked_and_a_loop_is_a_terrestrial_hop(client):
+    base = {"start_node_id": "PBAT", "end_node_id": "NSGU"}
+    plain = client.post("/api/routes", json=base).json()
+    assert all(not s["segment_id"].startswith("LOOP:") for r in plain["routes"] for s in r["segments"])
+    asked = client.post("/api/routes", json={**base, "include_assumed_loops": True}).json()
+    loop_routes = [r for r in asked["routes"] if any(s["segment_id"].startswith("LOOP:") for s in r["segments"])]
+    assert loop_routes
+    seg = next(s for s in loop_routes[0]["segments"] if s["segment_id"].startswith("LOOP:"))
+    assert seg["type"] == "terrestrial" and seg["ownership"] == "offnet_resell" and seg["system_id"] == "LOCAL_LOOP"
+
+
+def test_segmentwise_counts_a_loop_as_terrestrial_and_the_demand_views_label_it():
+    from app.forecast.local_loops import LOOP_SYSTEM
+    net = demand.Network(nodes={}, segments={}, systems={}, sites={}, capacity={})
+    svc = NS(opp=NS(id="d"), solution_id="s", option_id="o", gbps=100.0, fp=0.0, quarter=Q, band="firm", reason="serviceable", design_t=None,
+             paths=[("primary", [("LOOP:PCLS>OUR", LOOP_SYSTEM, "offnet_resell")])], a=None, z=None)
+    seg = demand.aggregate(demand.records([svc], "segment", net), [Q])["LOOP:PCLS>OUR"]
+    assert seg["label"] == "Assumed local loop PCLS → OUR" and seg["segment_split"]["terrestrial"]["sw_gbps"] == pytest.approx(100)
+    assert demand.aggregate(demand.records([svc], "system", net), [Q])[LOOP_SYSTEM]["label"] == "Assumed local loops"

@@ -26,7 +26,7 @@ import { inputStyle, iconBtn } from '../fullViewChrome'
 import { SegmentChain } from './SegmentChain'
 import { RoutingChips, hasRouting } from './RoutingChips'
 import type { ChipLookups } from './RoutingChips'
-import { candidateNodes, endpointLabel, nodeSystemsOf, plural, routeSegmentIds, routeSystems, routeUsesTargetCable } from './forecastUi'
+import { candidateNodes, endpointLabel, nodeSystemsOf, plural, routeSegmentIds, routeSystems, routeUsesAssumedLoop, routeUsesTargetCable } from './forecastUi'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -51,7 +51,7 @@ const DIVERSITY: { id: DiversityType; label: string }[] = [
 ]
 
 /** One search: the pair, the diversity, and the solution's own routing constraints (via / avoid, hop caps, objective, date). */
-function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean, routing?: RouteConstraints, includeNda = false): RouteRequest {
+function request(start: string, end: string, diversity: DiversityType, includeTarget: boolean, routing?: RouteConstraints, includeNda = false, assumeLoops = true): RouteRequest {
   const r = routing
   return {
     start_node_id: start, end_node_id: end,
@@ -63,7 +63,7 @@ function request(start: string, end: string, diversity: DiversityType, includeTa
     ...(r?.max_terrestrial_hops ? { max_terrestrial_hops: r.max_terrestrial_hops } : {}),
     ...(r?.optimise_for ? { optimise_for: r.optimise_for } : {}),
     ...(r?.service_date ? { service_date: r.service_date } : {}),
-    diversity, include_target_cables: includeTarget, ...(includeNda ? { include_nda_cables: true } : {}),
+    diversity, include_target_cables: includeTarget, ...(includeNda ? { include_nda_cables: true } : {}), ...(assumeLoops ? { include_assumed_loops: true } : {}),
   }
 }
 
@@ -83,7 +83,9 @@ function coreOf(c: Candidate): string {
 function rank(found: Candidate[]): Candidate[] {
   const seen = new Set<string>()
   const cores = new Set<string>()
-  return [...found].sort((a, b) => a.primary.total_cost - b.primary.total_cost)
+  // A real backhaul always beats an assumed local loop: routes that need fewer assumed loops come first, then the best weighted cost.
+  const loops = (c: Candidate) => Number(routeUsesAssumedLoop(c.primary)) + Number(routeUsesAssumedLoop(c.protect))
+  return [...found].sort((a, b) => loops(a) - loops(b) || a.primary.total_cost - b.primary.total_cost)
     .filter(c => {
       const k = sameRoute(c)
       const core = coreOf(c)
@@ -324,6 +326,7 @@ function ResultRow({ t, n, c, systemsById, segmentNames, busy, showPair, ticked,
   ticked: boolean; onTick: () => void; onAdd: () => void
 }) {
   const target = routeUsesTargetCable(c.primary) || routeUsesTargetCable(c.protect)
+  const loop = routeUsesAssumedLoop(c.primary) || routeUsesAssumedLoop(c.protect)
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: ticked ? t.blue + '18' : t.bgDeep, flexWrap: 'wrap' }}>
       <input type="checkbox" checked={ticked} onChange={onTick} aria-label={`Select route ${n}`} />
@@ -338,6 +341,7 @@ function ResultRow({ t, n, c, systemsById, segmentNames, busy, showPair, ticked,
         {c.protect && <SegmentChain t={t} ids={routeSegmentIds(c.protect)} names={segmentNames} protect />}
       </div>
       {target && <span style={{ fontSize: 11, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>PROSPECTIVE CABLE</span>}
+      {loop && <span title="A leased cable's landing is not ours: a local loop to our site in that city is assumed, not owned" style={{ fontSize: 11, fontWeight: 700, color: t.yellow, border: `1px solid ${t.yellow}88`, borderRadius: 3, padding: '0 5px' }}>ASSUMED LOOP</span>}
       <button type="button" onClick={onAdd} disabled={busy} style={{ ...iconBtn(t, t.green), padding: '4px 10px' }}>Add option</button>
     </div>
   )

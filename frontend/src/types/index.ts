@@ -100,6 +100,8 @@ export type AppMode = 'routebuilder' | 'routemanual' | 'systemviewer' | 'nodefin
  */
 export interface AppConfig {
   on_net_ownership: string[]
+  /** Whose sites are ours for assumed local loops (spec §32): a node whose owner starts with one of these. Default Telstra. */
+  our_owners?: string[]
   maps_provider?: 'osm' | 'google'
 }
 
@@ -294,6 +296,8 @@ export interface RouteRequest {
   include_target_cables?: boolean
   /** Also route over InfraDev NDA cables — honoured by the server only for a viewer who holds InfraDev NDA. */
   include_nda_cables?: boolean
+  /** Forecasting: assume a local loop from a leased cable's partner landing to our site in the same city. Virtual, never owned. */
+  include_assumed_loops?: boolean
 }
 
 /**

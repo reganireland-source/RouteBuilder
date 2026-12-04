@@ -78,6 +78,13 @@ def search_routes(request: RouteRequest, http_request: Request = None):  # type:
     allow_nda = bool(request.include_nda_cables and http_request is not None and viewer_from_request(http_request).sees_nda)
     hidden_systems = None if allow_nda else {s.id for s in load_systems() if s.confidential}
     hidden_nodes = None if allow_nda else {n.id for n in nodes if n.confidential}
+    if request.include_assumed_loops:
+        # Assumed local loops (spec §32): only where we have a site in the landing's city, and never from an NDA landing we may not see.
+        from ..data_loader import load_config
+        from ..forecast.local_loops import DEFAULT_OWNERS, assumed_loops
+        visible_n = [n for n in nodes if allow_nda or not n.confidential]
+        visible_s = [s for s in segments if s.system_id not in (hidden_systems or ())]
+        segments = [*segments, *assumed_loops(visible_n, visible_s, load_config().get("our_owners") or DEFAULT_OWNERS)]
     G = build_graph(
         nodes, segments,
         service_date=request.service_date,

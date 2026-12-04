@@ -429,7 +429,7 @@ LINE_COLS = [
     "A end", "A city", "A country", "Z end", "Z city", "Z country", "City pair", "Country pair",
     "Service type", "Size", "Commercial", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Design capacity per FP (T)", "RouteWise Gbps eq", "RouteWise FP eq",
     "Segments used", "Wet segments", "Terrestrial segments", "SegmentWise Gbps eq", "SegmentWise wet Gbps eq", "SegmentWise terrestrial Gbps eq", "SegmentWise FP eq",
-    "Segments", "Protect segments", "Route km", "Cable systems", "Auto-enriched (unverified)",
+    "Segments", "Protect segments", "Route km", "Cable systems", "Assumed local loops", "Auto-enriched (unverified)",
 ]
 
 
@@ -466,6 +466,7 @@ def _lines(i: Inputs) -> Sheet:
                 "Size": demand._quantity_text(s.sol), "Commercial": s.sol.commercial, "Segments": _chain(primary), "Protect segments": _chain(protect),
                 "Route km": _n((circ.route_snapshot or {}).get("total_length_km")) if circ else None,
                 "Cable systems": _systems_chain([*primary, *protect], i.net),
+                "Assumed local loops": ", ".join(s.loops),
             })
         rows.append([v.get(c, "") for c in LINE_COLS])
     return Sheet("Demand Lines", "raw", [Block(LINE_COLS, rows, note="The raw feed behind every summary tab: one row per circuit option of each counted solution (a solution with no route yet is one row at city-pair level).")], freeze_cols=2)

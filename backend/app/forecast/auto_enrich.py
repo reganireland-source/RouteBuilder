@@ -26,6 +26,7 @@ from fastapi import HTTPException
 
 from ..models import DiversityType, ForecastEndpoint, ForecastSolution, Node, Project, ProjectCircuit, RouteConstraints, RouteRequest
 from . import crm_import, wizard
+from .local_loops import is_loop
 
 HIGH = {"exact", "alias"}
 
@@ -44,6 +45,16 @@ def wet_key(prim, prot=None) -> frozenset:
     routes = [r for r in (prim, prot) if r is not None]
     wet = {s.segment_id for r in routes for s in r.segments if str(getattr(s.type, "value", s.type)) == "wet"}
     return frozenset(wet or {s.segment_id for r in routes for s in r.segments})
+
+
+def _loops_in(prim, prot=None) -> int:
+    return sum(1 for r in (prim, prot) if r is not None for s in r.segments if is_loop(s.segment_id))
+
+
+def _real_backhaul_first(pairs: list) -> list:
+    """A real backhaul always beats an assumed local loop (spec §32): routes that use fewer assumed loops come first, the search's own
+    ranking otherwise."""
+    return sorted(pairs, key=lambda p: _loops_in(*p))
 
 
 def distinct_cores(pairs: list, limit: int) -> list:
@@ -110,7 +121,7 @@ class RouteFinder:
             more = {**extra, "must_avoid_segments": sorted({*extra.get("must_avoid_segments", []), *avoid})}
             req = RouteRequest(start_node_id=start.id, end_node_id=end.id,
                                must_include_systems=sorted({*rc.must_include_systems, *hint}),
-                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, **more)
+                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, include_assumed_loops=True, **more)
             try:
                 return search_routes(req)
             except HTTPException:
@@ -129,7 +140,7 @@ class RouteFinder:
             if found is None:
                 return []
             res, start, end = found
-            pairs = list(zip(res.primary_routes, res.diverse_routes)) if protected else [(r, None) for r in res.routes]
+            pairs = _real_backhaul_first(list(zip(res.primary_routes, res.diverse_routes)) if protected else [(r, None) for r in res.routes])
             chosen = distinct_cores(pairs, limit)
             # Few different wet cores in the answer? Ask again keeping off the wet segments already found, so a genuinely
             # different wet route (not another backhaul round the same one) can surface.
