@@ -11,6 +11,7 @@
  *   Customer · Seller · Architect · Segment · Vertical · Stage    from the deals' own values (with counts)
  *   Cable system · Cable segment                                  from the network
  *   Place                                                         a city or country in the network
+ *   PoP · CLS                                                     a PoP or landing station, by name or node id (deals whose circuits terminate there)
  *   Search everything                                             keep it as free text (the default)
  *
  * Keyboard: ↑ ↓ to move, Enter to pick, Esc to close. The query language (owner:priya, prob>=50 …) still works.
@@ -21,7 +22,7 @@ import { useTheme } from '../../theme'
 import type { Theme } from '../../theme'
 import { KIND_ACCENT } from '../AssetSearch'
 import { inputStyle } from '../fullViewChrome'
-import { cableLabels, titleCase } from './forecastUi'
+import { cableLabels, plural, popLabels, titleCase } from './forecastUi'
 import { SearchRefsContext } from './searchRefs'
 import type { SearchRefs } from './searchRefs'
 
@@ -112,9 +113,19 @@ function fromPlaces(refs: SearchRefs, text: string, picked: string[]): Suggestio
   return [...cities, ...countries]
 }
 
-function fromPops(refs: SearchRefs, text: string, picked: string[]): Suggestion[] {
-  return (refs.pops ?? []).filter(p => has(p.name, text) && !picked.includes(p.name)).slice(0, PER_GROUP)
-    .map(p => ({ key: `pop:${p.name}`, badge: p.kind, label: p.name, sub: [...new Set([p.city, countryName(p.country) ?? p.country].filter(Boolean))].join(', '), apply: { place: [...picked, p.name] } }))
+/** PoPs and landing stations, found by name (first) or node id; picking one filters to the deals whose circuits terminate there. */
+function fromPops(refs: SearchRefs, text: string, picked: string[], facet: FacetValue[] | undefined): Suggestion[] {
+  const free = (refs.pops ?? []).filter(p => !picked.includes(p.id))
+  const byName = free.filter(p => has(p.name, text))
+  const byId = free.filter(p => !byName.includes(p) && has(p.id, text))
+  const counts = new Map((facet ?? []).map(f => [f.value, f.count]))
+  return [...byName, ...byId].slice(0, PER_GROUP).map(p => {
+    popLabels.set(p.id, `${p.id} · ${p.name}`)
+    const where = [...new Set([p.city, countryName(p.country) ?? p.country].filter(Boolean))].join(', ')
+    const deals = counts.get(p.id) ?? 0
+    const dealText = deals > 0 ? plural(deals, 'deal') : ''
+    return { key: `pop:${p.id}`, badge: p.kind, label: p.name, sub: [p.id, where, dealText].filter(Boolean).join(' · '), apply: { pop: [...picked, p.id] } }
+  })
 }
 
 /** `owner:priya`, `-stage:lost` — a field term of the query language, typed on purpose. */
@@ -136,7 +147,7 @@ export function suggestionsFor(text: string, f: DealFilters, facets: Facets, ref
     ...fromFacet('CUSTOMER', 'customer', facets?.customer, q, f.customer),
     ...fromCables(refs, q, f),
     ...fromPlaces(refs, q, f.place),
-    ...fromPops(refs, q, f.place),
+    ...fromPops(refs, q, f.pop, facets?.pop),
     ...(several ? [] : pairs),
     ...fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase),
     ...fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase),

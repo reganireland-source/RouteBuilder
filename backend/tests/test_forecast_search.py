@@ -403,3 +403,46 @@ def test_city_pair_and_country_pair_filters_and_facets(client):
     # The demand views slice by the same pairs (a seller may: a pair names no person).
     view = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "city_pair", "city_pair": "Singapore ↔ Tokyo"})
     assert view.status_code == 200 and [g["label"] for g in view.json()["groups"]] == ["Singapore ↔ Tokyo"]
+
+
+# ── PoP filter and facet (where circuits terminate) ──────────────────────────
+
+def test_pop_filter_and_facet_cover_where_circuits_terminate(client):
+    """Single-ended: the first and last node of each circuit option's route, and a solution end that is a PoP; never a city end."""
+    from tests.test_forecast_phase1 import _a_route, _deal
+    seg, route = _a_route(client)
+    first, last = route["nodes"][0], route["nodes"][-1]
+    middle = route["nodes"][1:-1]
+    deal = _routed_deal(client)                                       # A end is the PoP `first`, Z end is the city Wellington
+    plain = _between(client, INFRADEV, ("Perth", "AU"), ("Singapore", "SG"), name="Cities only", crm_probability=0.5)
+    nda = _deal(client, INFRADEV, name="Secret route", nda=True, customer="Hidden Co", crm_probability=0.5)
+    from tests.test_forecast_phase1 import _option, _solution
+    sid, _ = _solution(client, INFRADEV, nda["id"], a_end={"level": "city", "city": "Sydney", "country": "AU"},
+                       z_end={"level": "city", "city": "Auckland", "country": "NZ"})
+    assert _option(client, INFRADEV, nda["id"], sid, route).status_code == 201
+
+    ids = lambda headers=INFRADEV, **p: sorted(i["id"] for i in _deals(client, headers, **p)["items"])  # noqa: E731
+    assert ids(pop=first) == sorted([deal["id"], nda["id"]]) and ids(pop=last) == sorted([deal["id"], nda["id"]])
+    assert ids(pop=first.lower()) == sorted([deal["id"], nda["id"]])              # ids match whatever the case
+    assert ids(pop=[first, "NOWHERE"]) == sorted([deal["id"], nda["id"]])         # any of them
+    assert ids(pop="NOWHERE") == []
+    for node in middle:                                                           # passing through is not terminating
+        assert ids(pop=node) == []
+    assert plain["id"] not in ids(pop=[first, last])                              # a city-level end resolves to nothing
+
+    facet = {f["value"]: f for f in _deals(client, INFRADEV, facets="true")["facets"]["pop"]}
+    assert facet[first]["count"] == 2 and facet[last]["count"] == 2
+    assert facet[first]["label"].startswith(f"{first} · ")                        # "ID · name"
+    assert set(facet) == {first, last}
+
+    # An NDA deal the viewer may not see in full never matches a PoP and is not counted in the picker.
+    assert ids(FORECASTING, pop=first) == [deal["id"]]
+    assert {f["value"]: f["count"] for f in _deals(client, FORECASTING, facets="true")["facets"]["pop"]}[first] == 1
+
+    # The analytics views take the same slice.
+    def sliced(**p):
+        r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", **p})
+        assert r.status_code == 200, r.text
+        return r.json()["deals"]
+    assert sliced(pop=first) == 2 and sliced(pop="NOWHERE") == 0
+    assert sliced() >= 2

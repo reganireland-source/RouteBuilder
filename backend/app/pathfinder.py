@@ -480,6 +480,7 @@ def find_routes(
     must_avoid_countries: list[str] | None = None,
     must_include_countries: list[str] | None = None,
     country_to_node_ids: "dict[str, set[str]] | None" = None,
+    candidate_pool: int = 1000,
 ) -> RouteResponse:
     """Find up to k constrained routes from `start` to `end`, with optional diverse pairs.
 
@@ -582,7 +583,7 @@ def find_routes(
     # Search a large candidate pool so total_found is meaningful.
     # Use hop-count ordering when optimising for hops so short-hop routes aren't
     # excluded by a distance-first search. Otherwise use distance (length_km).
-    raw_k = 1000
+    raw_k = candidate_pool
     init_weight: str | None = None if optimise_for == "hops" else "length_km"
     if all_waypoints:
         candidates = _apply_waypoints(working_G, start, end, all_waypoints, rules, set(), k)

@@ -4,7 +4,7 @@
  *   headline tiles   demand we count, firm / likely / speculative, how much of the
  *                    book is verified, unmet demand, watchlist upside
  *   demand over time cumulative demand by confidence band
- *   where it lands   top cables, city pairs and customers
+ *   where it lands   top cables, city pairs, PoPs and customers
  *   pipeline health  how far enrichment has got, with the work waiting (click to act)
  *   unmet demand     what we cannot serve, by reason
  *
@@ -24,7 +24,7 @@ import { REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColo
 import type { Series } from './charts'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
-import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, swMetric } from './forecastUi'
+import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, rememberPops, swMetric } from './forecastUi'
 import { BASIS_EXAMPLE, BASIS_NAME, basisColor, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
@@ -33,6 +33,9 @@ import type { DealSearch, EnrichmentLevel } from '../../types'
 
 type T = ReturnType<typeof useTheme>
 const BANDS: DemandBand[] = ['firm', 'likely', 'speculative']
+/** How many 'site' groups to fetch to be sure of 8 PoPs once Target Sites and city ends are set aside. */
+const POP_FETCH = 100
+const isPop = (g: DemandGroup) => g.key.startsWith('pop:')
 const LEVELS: EnrichmentLevel[] = ['verified', 'auto_high', 'auto_low', 'unenriched']
 
 /** Sum a metric over all groups, per quarter, for one band (cumulative). */
@@ -42,7 +45,7 @@ function totalSeries(groups: DemandGroup[], metric: DemandMetric, band: DemandBa
 
 interface Data {
   fp: boolean; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; seesAll: boolean
-  reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>
+  reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>; pops: ReturnType<typeof useFetch<DemandView>>
   customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
   unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
@@ -58,6 +61,8 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
+  // Single-ended PoPs: the 'site' grouping counts a service at each end, and also holds Target Sites and city ends, so ask for more than 8 and keep the PoPs.
+  const pops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'site', limit: POP_FETCH })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
@@ -68,7 +73,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
 }
 
 type Go = (page: 'analytics' | 'queue' | 'pipeline' | 'leads' | 'map') => void
@@ -85,12 +90,19 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
   const d = useDashboardData(viewer, dv)
   const slice = { ...dv.slice, scope: 'all' as const }
   const open = (patch: Partial<DealFilters>) => onShowDeals({ ...slice, status: ['open'], ...patch })
+  const changeSlice = (p: Partial<DealFilters>) => setDv(prev => { const s = { ...prev.slice, ...p }; return { ...prev, slice: s, sliceKey: JSON.stringify(s) } })
+  // Clicking a PoP narrows the whole page to deals whose circuits terminate there (the same chip as picking it in the search box).
+  const slicePop = (g: DemandGroup) => {
+    const id = g.key.slice('pop:'.length)
+    rememberPops([{ value: id, label: g.label }], undefined)
+    if (!dv.slice.pop.includes(id)) changeSlice({ pop: [...dv.slice.pop, id] })
+  }
   const error = d.reasons.error ?? d.pipeline.error
   return (
     <div style={scrollerStyle(narrow)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1500 }}>
         <Toolbar t={t} dv={dv} setDv={setDv} fp={d.fp} />
-        <SliceBar t={t} slice={dv.slice} people={d.seesAll} onChange={p => setDv(prev => { const s = { ...prev.slice, ...p }; return { ...prev, slice: s, sliceKey: JSON.stringify(s) } })} onShow={() => open({})} />
+        <SliceBar t={t} slice={dv.slice} people={d.seesAll} onChange={changeSlice} onShow={() => open({})} />
         {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
         <Tiles t={t} d={d} last={Math.max(0, (d.reasons.data?.quarters.length ?? 1) - 1)} onGo={onGo} onOpen={open} />
         <Attention t={t} d={d} onGo={onGo} onOpen={open} />
@@ -101,6 +113,7 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <Top t={t} title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <Top t={t} title="Top city pairs" hint="Routes customers ask for" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} title="Top PoPs" hint="PoPs where demand terminates (one end of a circuit) — click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} keep={isPop} onPick={slicePop} onMore={() => onGo('analytics')} />
           {d.seesAll && <Top t={t} title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />}
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Unmet t={t} d={d} onGo={onGo} /></div>
         </div>
@@ -261,18 +274,24 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
   )
 }
 
-function Top({ t, title, hint, view, metric, fmt, onMore }: { t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void }) {
+function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick }: {
+  t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void
+  /** Which groups belong in this list (default: all). */
+  keep?: (g: DemandGroup) => boolean
+  /** Makes each row clickable. */
+  onPick?: (g: DemandGroup) => void
+}) {
   // Cumulative demand at the end of the horizon — the same measure as the chart and the tiles.
   const last = Math.max(0, (view?.quarters.length ?? 1) - 1)
   const at = (g: DemandGroup, m: DemandMetric = metric) => (view?.bands ?? []).filter(b => b !== 'won').reduce((s, b) => s + (g.series.cumulative[m][b]?.[last] ?? 0), 0)
-  const rows = (view?.groups ?? []).map(g => ({ g, v: at(g) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v).slice(0, 8)
+  const rows = (view?.groups ?? []).filter(g => !keep || keep(g)).map(g => ({ g, v: at(g) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v).slice(0, 8)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
   return (
     <div style={{ flex: '1 1 300px', minWidth: 0 }}>
       <Panel t={t} title={title} hint={hint} action={<button type="button" onClick={onMore} style={linkBtn(t)}>More in Analytics</button>}>
         {!view && <Empty t={t} loading text="" />}
         {view && rows.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 8 }}>Nothing counted yet.</div>}
-        {rows.map(({ g, v }) => <RankBar key={g.key} t={t} label={g.label} value={fmt(v)} share={v / max} color={basisColor(t, 'route')} sub={`${plural(g.deals, 'deal')} · RouteWise; SegmentWise ${fmt(at(g, swMetric(metric)))}`} />)}
+        {rows.map(({ g, v }) => <RankBar key={g.key} t={t} label={g.label} onClick={onPick && (() => onPick(g))} value={fmt(v)} share={v / max} color={basisColor(t, 'route')} sub={`${plural(g.deals, 'deal')} · RouteWise; SegmentWise ${fmt(at(g, swMetric(metric)))}`} />)}
       </Panel>
     </div>
   )

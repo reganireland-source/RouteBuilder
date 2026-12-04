@@ -96,7 +96,8 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
-  const [parser, setParser] = useState(false)
+  const [parser, setParser] = useState(true)               // the Solution parser is open by default: the quickest way to add a solution
+  const [parserFocus, setParserFocus] = useState(false)      // focus its box when the person opened it themselves
   const [justAdded, setJustAdded] = useState<string | null>(null)   // a solution just created from the parser: circuit generation opens on it
   const [wizard, setWizard] = useState(!!autoWizard && opp.can_edit && !opp.redacted)
   const wizardRef = useRef<HTMLDivElement>(null)
@@ -152,19 +153,11 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
         {editable && unverified.length > 1 && (
           <VerifyAll t={t} count={unverified.length} onVerify={() => sol.verify(unverified.map(s => s.solution_id))} />
         )}
-        {editable && !parser && (
-          <button type="button" onClick={() => setParser(true)} style={iconBtn(t, t.blue)}
-            title="Type a solution in plain words; it is read by the same rule-based engine as the CRM import">✎ Solution parser</button>
-        )}
         {editable && !wizard && (
           <button type="button" onClick={() => setWizard(true)} style={iconBtn(t, t.blue)}
             title="Propose solutions from the CRM text (rule-based)">🧭 Enrichment Wizard</button>
         )}
       </div>
-      {parser && (
-        <SolutionParser ctx={ctx} defaultQuarter={opp.close_quarter ?? null} onClose={() => setParser(false)}
-          onCreate={async b => { const o = await api.addForecastSolution(opp.id, b); onChanged(o); setJustAdded(o.solutions[o.solutions.length - 1]?.solution_id ?? null) }} />
-      )}
       {wizard && <div ref={wizardRef}><EnrichmentWizard opp={opp} ctx={ctx} onClose={() => setWizard(false)} onApplied={o => { onChanged(o); setWizard(false) }} /></div>}
       {opp.solutions.length === 0 && !adding && (
         <div style={{ fontSize: 12, color: t.textFaint }}>No solutions yet. A solution is the end product the customer buys, e.g. "Singapore–Tokyo Protected 100G".</div>
@@ -179,8 +172,22 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
           onVerify={() => sol.verify([s.solution_id])} onViewRoute={onViewRoute}
           onFullSelect={onFullSelect ? (solution, target) => onFullSelect({ oppId: opp.id, dealName: opp.name, solutionId: solution.solution_id, solutionName: solution.name, protected: solution.protected, ...target }) : undefined} />
       ))}
-      {editable && !adding && (
-        <button type="button" onClick={() => setAdding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add solution</button>
+      {/* Adding a solution — every time, not just the first: the Solution parser is open here (type it in plain words), or the form. */}
+      {editable && !adding && parser && (
+        <>
+          <SolutionParser ctx={ctx} defaultQuarter={opp.close_quarter ?? null} focus={parserFocus} onClose={() => setParser(false)}
+            onCreate={async b => { const o = await api.addForecastSolution(opp.id, b); onChanged(o); setJustAdded(o.solutions[o.solutions.length - 1]?.solution_id ?? null) }} />
+          <button type="button" onClick={() => setAdding(true)} style={{ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', alignSelf: 'flex-start', padding: 0 }}>
+            or add a solution with the form instead
+          </button>
+        </>
+      )}
+      {editable && !adding && !parser && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" onClick={() => { setParserFocus(true); setParser(true) }}
+            style={{ ...iconBtn(t, t.blue), padding: '8px 16px', fontSize: 13, fontWeight: 800, background: t.blue + '22' }}>✎ Describe a solution in plain words</button>
+          <button type="button" onClick={() => setAdding(true)} style={iconBtn(t)}>+ Add with the form</button>
+        </div>
       )}
       {adding && (
         <div style={{ padding: 12, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard }}>

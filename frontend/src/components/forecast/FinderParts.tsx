@@ -27,8 +27,8 @@ function tabColor(t: T, tab: FinderTab): string {
 export interface Picked { c: Candidate; tab: FinderTab }
 
 /** The tabs: where to look for routes. A count shows what the search found there, and a badge what is already ticked. */
-export function FinderTabs({ t, tabs, active, counts, ticked, onPick }: {
-  t: T; tabs: FinderTab[]; active: FinderTab; counts: Partial<Record<FinderTab, number>>; ticked: Record<FinderTab, number>; onPick: (tab: FinderTab) => void
+export function FinderTabs({ t, tabs, active, counts, searching, ticked, onPick }: {
+  t: T; tabs: FinderTab[]; active: FinderTab; counts: Partial<Record<FinderTab, number>>; searching: boolean; ticked: Record<FinderTab, number>; onPick: (tab: FinderTab) => void
 }) {
   return (
     <div role="tablist" aria-label="Kinds of cable" style={{ display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: `1px solid ${t.border}`, paddingBottom: 6 }}>
@@ -40,7 +40,7 @@ export function FinderTabs({ t, tabs, active, counts, ticked, onPick }: {
             style={{ padding: '5px 13px', borderRadius: 14, border: `1px solid ${on ? color : t.border}`, background: on ? color + '22' : 'transparent', color: on ? color : t.textMuted,
               fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
             {TAB_LABEL[tab]}
-            {counts[tab] != null && <span style={{ fontWeight: 500, color: t.textFaint }}>{counts[tab]}</span>}
+            {counts[tab] != null ? <span style={{ fontWeight: 500, color: t.textFaint }}>{counts[tab]}</span> : searching && <span aria-label="searching" style={{ fontWeight: 500, color: t.textFaint }}>…</span>}
             {ticked[tab] > 0 && <span style={{ fontSize: 10.5, fontWeight: 800, padding: '0 5px', borderRadius: 8, background: t.green, color: '#04121f' }}>{ticked[tab]} ✓</span>}
           </button>
         )

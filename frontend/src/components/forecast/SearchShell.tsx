@@ -6,7 +6,7 @@
  * terrestrial network outwards from the start node — segments relaxed, segments pruned for this tab — so a search feels like what it is:
  * the network being walked.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTheme } from '../../theme'
 import { CODE_FONT } from './SegmentChain'
 
@@ -26,29 +26,43 @@ function lineColor(t: T, line: string): string {
   return t.textMuted
 }
 
-/** The bar for one pairing: moves smoothly towards (but never past) the next answer, and starts again when a pairing finishes. */
-function Bar({ t, done, total }: { t: T; done: number; total: number }) {
-  const [ticks, setTicks] = useState(0)
+/** The bar: overall progress across every kind of cable. It moves smoothly towards (but never past) the next answer, and never goes backwards. */
+export function SearchBar({ done, total, label }: { done: number; total: number; label?: string }) {
+  const t = useTheme()
+  const [value, setValue] = useState(0)
+  const live = useRef({ done, total, since: 0, ticks: 0 })
   useEffect(() => {
-    const id = setInterval(() => setTicks(n => n + 1), 60)
+    live.current.done = done
+    live.current.total = total
+    live.current.since = live.current.ticks               // an answer came in: ease towards the next one from here
+  }, [done, total])
+  useEffect(() => {
+    const id = setInterval(() => {
+      const l = live.current
+      l.ticks += 1
+      const eased = 0.85 * (1 - Math.exp(-(l.ticks - l.since) / 45))
+      const target = l.total > 0 ? Math.min(0.98, (l.done + eased) / l.total) : 0
+      setValue(v => Math.max(v, target))
+    }, 60)
     return () => clearInterval(id)
   }, [])
-  const frac = 0.85 * (1 - Math.exp(-ticks / 45))
-  const value = total > 0 ? Math.min(0.98, (done + frac) / total) : 0
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label="Searching for routes"
-        style={{ flex: 1, height: 8, borderRadius: 4, background: t.bgDeep, border: `1px solid ${t.border}`, overflow: 'hidden' }}>
-        <div style={{ width: '100%', height: '100%', background: `linear-gradient(90deg, ${t.blue}, ${t.green})`, transform: `scaleX(${value})`, transformOrigin: 'left', transition: 'transform 0.12s linear' }} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {label && <div style={{ fontSize: 11.5, color: t.textFaint }}>{label}</div>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label="Searching for routes"
+          style={{ flex: 1, height: 8, borderRadius: 4, background: t.bgDeep, border: `1px solid ${t.border}`, overflow: 'hidden' }}>
+          <div style={{ width: '100%', height: '100%', background: `linear-gradient(90deg, ${t.blue}, ${t.green})`, transform: `scaleX(${value})`, transformOrigin: 'left', transition: 'transform 0.12s linear' }} />
+        </div>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 74, textAlign: 'right' }}>
+          {Math.round(value * 100)}% · {done}/{total}
+        </span>
       </div>
-      <span style={{ fontSize: 11.5, fontWeight: 700, color: t.text, fontVariantNumeric: 'tabular-nums', minWidth: 74, textAlign: 'right' }}>
-        {Math.round(value * 100)}% · {done}/{total}
-      </span>
     </div>
   )
 }
 
-export function SearchShell({ events, crawl, done, total }: { events: string[]; crawl: string[]; done: number; total: number }) {
+export function SearchShell({ events, crawl, done, total, note }: { events: string[]; crawl: string[]; done: number; total: number; note?: string }) {
   const t = useTheme()
   const [tick, setTick] = useState(0)
   useEffect(() => {
@@ -64,7 +78,7 @@ export function SearchShell({ events, crawl, done, total }: { events: string[]; 
   const visible = lines.slice(-VISIBLE)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Bar key={done} t={t} done={done} total={total} />
+      <SearchBar done={done} total={total} label={note} />
       <div aria-hidden style={{
         fontFamily: CODE_FONT, fontSize: 11, lineHeight: '15px', height: VISIBLE * 15 + 16, overflow: 'hidden',
         padding: '8px 10px', borderRadius: 6, background: t.bgDeep, border: `1px solid ${t.border}`,

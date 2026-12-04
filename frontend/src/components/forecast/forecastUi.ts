@@ -303,8 +303,19 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
-  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [],
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [], pop: [],
 }
+
+/** "SGCH · Singapore Changi" for a PoP's node id, as the facets and the PoP suggestions name them (the bare id until one is known). */
+export const popLabels = new Map<string, string>()
+
+/** Remember the readable name of every PoP the filter bar has been told about, so a PoP chip can show id and name. */
+export function rememberPops(facet: { value: string; label?: string }[] | undefined, refs: { id: string; name: string }[] | undefined): void {
+  for (const n of refs ?? []) popLabels.set(n.id, `${n.id} · ${n.name}`)
+  for (const f of facet ?? []) if (f.label) popLabels.set(f.value, f.label)
+}
+
+export const popLabel = (id: string): string => popLabels.get(id) ?? id
 
 /** Readable names for cable segments / systems picked on the map (ids alone mean nothing on a filter chip). */
 export const cableLabels = new Map<string, string>()
@@ -324,6 +335,7 @@ function appendCables(p: URLSearchParams, f: DealFilters) {
   for (const v of f.place) p.append('place', v)
   for (const v of f.cityPair) p.append('city_pair', v)
   for (const v of f.countryPair) p.append('country_pair', v)
+  for (const v of f.pop) p.append('pop', v)
   for (const v of f.onSegment) p.append('on_segment', v)
   for (const v of f.onSystem) p.append('on_system', v)
 }
@@ -346,7 +358,7 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
 
 /** How many filters (not counting the search box) are active. */
 export function activeFilterCount(f: DealFilters): number {
-  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length + f.place.length + f.cityPair.length + f.countryPair.length
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length + f.place.length + f.cityPair.length + f.countryPair.length + f.pop.length
   return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly, f.watchlist, f.stale].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
 }
 

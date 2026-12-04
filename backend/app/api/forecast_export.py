@@ -38,7 +38,7 @@ def _filters_text(f: Filters) -> str:
     d = f.deal
     parts = []
     for label, val in (("search", d.q), ("seller", d.owner), ("architect", d.architect), ("stage", d.stage), ("segment", d.segment),
-                       ("vertical", d.vertical), ("customer", d.customer), ("place", d.place), ("city pair", d.city_pair), ("country pair", d.country_pair), ("on segment", d.on_segment),
+                       ("vertical", d.vertical), ("customer", d.customer), ("place", d.place), ("city pair", d.city_pair), ("country pair", d.country_pair), ("PoP", d.pop), ("on segment", d.on_segment),
                        ("on system", d.on_system), ("close quarter", d.quarter), ("service", d.service), ("status", d.status)):
         if val:
             parts.append(f"{label}: {', '.join(val) if isinstance(val, list) else val}")

@@ -131,4 +131,5 @@ def search_routes(request: RouteRequest, http_request: Request = None):  # type:
         must_avoid_countries=request.must_avoid_countries,
         must_include_countries=request.must_include_countries,
         country_to_node_ids=dict(country_to_node_ids),
+        candidate_pool=request.candidate_pool or 1000,
     )

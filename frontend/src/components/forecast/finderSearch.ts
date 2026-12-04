@@ -16,9 +16,13 @@ export const TAB_ORDER: FinderTab[] = ['available', 'prospective', 'nda']
 
 export interface Candidate { primary: Route; protect: Route | null; pair: string }
 
-/** At each end, the nearest few nodes are searched (landing stations first); the pairings are capped. */
-export const PER_END = 3
+/** At each end, the nearest few nodes are searched (landing stations first); the pairings are capped. Every pairing is a full route
+ *  search, so the cost is pairings × kinds of cable: two nodes at each end is four pairings, and "Choose the PoPs myself" reaches the rest. */
+export const PER_END = 2
 export const MAX_RESULTS = 8
+/** How many candidate paths one search enumerates before ranking (the route search's default is 1,000). The finder keeps one route per
+ *  distinct wet core, so it does not need a thousand variants of the same backhaul — this is several times faster for the same options. */
+export const CANDIDATE_POOL = 400
 const PARALLEL = 2
 
 /** One search: the pair, the diversity, the tab's cable kinds, and the solution's own routing constraints (via / avoid, hop caps, objective, date). */
@@ -34,7 +38,7 @@ export function request(start: string, end: string, diversity: DiversityType, ta
     ...(r?.max_terrestrial_hops ? { max_terrestrial_hops: r.max_terrestrial_hops } : {}),
     ...(r?.optimise_for ? { optimise_for: r.optimise_for } : {}),
     ...(r?.service_date ? { service_date: r.service_date } : {}),
-    diversity, include_target_cables: tab !== 'available', ...(tab === 'nda' ? { include_nda_cables: true } : {}), include_assumed_loops: true,
+    diversity, candidate_pool: CANDIDATE_POOL, include_target_cables: tab !== 'available', ...(tab === 'nda' ? { include_nda_cables: true } : {}), include_assumed_loops: true,
   }
 }
 
@@ -79,6 +83,8 @@ export function rank(found: Candidate[]): Candidate[] {
 export interface SearchHooks {
   event: (line: string) => void
   progress: (done: number, total: number) => void
+  /** True once the search is no longer wanted (the architect changed the question): no further pairings are started. */
+  cancelled?: () => boolean
 }
 
 const cores = (list: Candidate[]) => new Set(list.map(coreOf)).size
@@ -94,7 +100,7 @@ export async function searchPairs(pairs: [string, string][], protectedSolution: 
   hooks.event(`$ rb-route search --tab ${tab} --pairs ${pairs.length} --diversity ${protectedSolution ? diversity : 'none'} --assume-loops`)
   hooks.progress(0, pairs.length)
   const worker = async (id: number) => {
-    for (let pair = queue.shift(); pair; pair = queue.shift()) {
+    for (let pair = queue.shift(); pair && !hooks.cancelled?.(); pair = queue.shift()) {
       const label = `${pair[0]} → ${pair[1]}`
       hooks.event(`» [w${id}] ${label}  POST /api/routes`)
       const t0 = performance.now()

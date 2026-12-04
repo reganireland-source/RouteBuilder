@@ -10,7 +10,7 @@
  * the solution (verified by you) and the standard circuit generation opens on it with the routing constraints applied;
  * "Edit details first" takes a snapshot into the full form for anything the words cannot say.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { AliasRule, ForecastSolutionInput, ParsedSolution, WizardConfidence } from '../../types'
 import { NO_ROUTING } from '../../types'
@@ -66,9 +66,11 @@ function badge(t: T, c: WizardConfidence | undefined, optional: boolean): { text
   return optional ? { text: 'not stated', color: t.textFaint } : { text: 'needed', color: t.red }
 }
 
-export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose }: {
+export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose, focus = false }: {
   ctx: SolutionFormCtx
   defaultQuarter: string | null
+  /** Put the cursor in the box straight away (when the person opened the parser themselves). */
+  focus?: boolean
   /** Create the (checked) solution; the editor then opens circuit generation on it. */
   onCreate: (body: ForecastSolutionInput) => Promise<void>
   onClose: () => void
@@ -80,6 +82,8 @@ export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose }: {
   const [editing, setEditing] = useState<{ run: number; initial: ForecastSolutionInput } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (focus) box.current?.focus() }, [focus])
 
   // Words people have taught the CRM wizard ("SG3" = this PoP) work here too, if this user may read them.
   const { data: rules } = useFetch<AliasRule[]>(() => api.getAliasRules().catch(() => [] as AliasRule[]), [])
@@ -96,22 +100,22 @@ export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose }: {
     try {
       await onCreate(body)
       setEditing(null)
-      if (proposals.length <= 1) onClose()
+      if (proposals.length <= 1) { setText(''); setCreated([]); setIdx(0) }        // ready for the next solution — the parser stays open
       else setCreated(c => [...c, keyOf(source)])
     } catch (e) { setError(errText(e)) }
     finally { setBusy(false) }
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 8, border: `1px solid ${t.blue}66`, background: t.bgCard }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 8, border: `2px solid ${t.blue}99`, background: t.blue + '0d' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-        <b style={{ fontSize: 14, color: t.text }}>✎ Solution parser</b>
+        <b style={{ fontSize: 15, color: t.text }}>✎ Describe a solution</b>
         <span style={{ fontSize: 11.5, color: t.textFaint, flex: 1, minWidth: 220 }}>
           Type a solution in plain words and it is built as you type — places (city, PoP), size, protection, via / avoid cables, systems, segments and countries. Rule-based: no AI is used.
         </span>
         <button type="button" onClick={onClose} aria-label="Close the solution parser" style={{ ...iconBtn(t), padding: '2px 9px' }}>×</button>
       </div>
-      <textarea value={text} onChange={e => { setText(e.target.value); setIdx(0) }} rows={2} aria-label="Solution in plain words"
+      <textarea ref={box} value={text} onChange={e => { setText(e.target.value); setIdx(0) }} rows={3} aria-label="Solution in plain words"
         placeholder="e.g. Singapore to Tokyo 2 x 100G protected via Guam avoiding Hong Kong, Q3 2027 — one solution per line"
         style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 6, border: `1px solid ${t.border}`, background: t.bgDeep, color: t.text, fontFamily: 'inherit', fontSize: 13, resize: 'vertical' }} />
       {!text.trim() && (

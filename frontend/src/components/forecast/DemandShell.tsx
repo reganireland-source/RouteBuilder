@@ -192,7 +192,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     systems: systems.map(s => ({ id: s.id, name: s.name })),
     segments: segments.map(s => ({ id: s.id, name: s.name, system_id: s.system_id })),
     cities: nodes.filter(n => n.city && n.country).map(n => ({ city: n.city!, country: n.country })),
-    pops: nodes.filter(n => n.type.includes('pop') || n.type === 'landing_station').map(n => ({ name: n.name, city: n.city ?? '', country: n.country, kind: n.type === 'landing_station' ? 'CLS' as const : 'POP' as const })),
+    pops: nodes.filter(n => n.type.includes('pop') || n.type === 'landing_station').map(n => ({ id: n.id, name: n.name, city: n.city ?? '', country: n.country, kind: n.type === 'landing_station' ? 'CLS' as const : 'POP' as const })),
   }), [nodes, segments, systems])
 
   const saveName = (v: string) => {

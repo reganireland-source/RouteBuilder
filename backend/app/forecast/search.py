@@ -204,6 +204,36 @@ def _pairs(n: Project) -> tuple[list[str], list[str]]:
     return list(cities), list(countries)
 
 
+def _pop_ids(n: Project) -> list[str]:
+    """The PoPs / nodes a deal's circuits TERMINATE at, for the PoP filter: the first and last node of each circuit
+    option's primary route, plus any solution end that is a PoP end point (or a Target Site already promoted to a PoP,
+    as the demand views follow it). A city-level end resolves to nothing. Node ids, in first-seen order."""
+    ref = _reference()
+    out: dict[str, None] = {}
+    for c in n.circuits:
+        nodes = (_pick(c.route_snapshot, "nodes") or []) if c.route_snapshot is not None else []
+        for nid in (nodes[0], nodes[-1]) if nodes else ():
+            if nid:
+                out[nid] = None
+    for s in n.solutions:
+        for ep in (s.a_end, s.z_end):
+            if ep is None:
+                continue
+            if ep.level == "pop" and ep.node_id:
+                out[ep.node_id] = None
+            elif ep.level == "target_site":
+                site = ref["sites"].get(ep.target_site_id)
+                if site is not None and site.promoted_to_node_id:
+                    out[site.promoted_to_node_id] = None
+    return list(out)
+
+
+def pop_label(node_id: str) -> str:
+    """"SGCH · Singapore Changi" — a node id with its name, as the demand views label a PoP."""
+    node = _reference()["nodes"].get(node_id)
+    return f"{node_id} · {node.name}" if node is not None and node.name else node_id
+
+
 def _elements(n: Project) -> dict[str, str]:
     """Everything about a deal's solutions and circuits, as lower-case text for
     searching: places (end points and every node on a route), cable systems and
@@ -251,6 +281,7 @@ def _derive(p: Project) -> dict:
     }
     d["segment_ids"], d["system_ids"] = _route_ids(n)
     d["city_pairs"], d["country_pairs"] = _pairs(n)
+    d["pops"] = _pop_ids(n)
     _derived[p.id] = (p, d)
     return d
 
@@ -376,6 +407,7 @@ class Filters:
     place: list[str] = field(default_factory=list)        # a deal end point or route node in any of these cities / countries
     city_pair: list[str] = field(default_factory=list)    # a solution runs between this pair of cities, either way round ("Perth ↔ Singapore")
     country_pair: list[str] = field(default_factory=list) # ... or between this pair of countries ("Australia ↔ Singapore")
+    pop: list[str] = field(default_factory=list)          # a circuit option (or solution end) terminates at any of these PoP / node ids
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -388,14 +420,15 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
         "customer": [p.customer or ""],
         "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""],
+        "pop": d["pops"] or [""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair")
+              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop")
 # Where a deal goes is as restricted as who it is for: an NDA deal the viewer cannot see never matches a pair.
 _DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",
-                   "city_pair", "country_pair"}
+                   "city_pair", "country_pair", "pop"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
@@ -499,7 +532,8 @@ def run(projects: list[Project], viewer: Viewer, f: Filters, *, facets: bool = T
                 for v in _dim_values(p, d)[dim]:
                     c[v] = c.get(v, 0) + 1
             counts[dim] = c
-        out["facets"] = {dim: sorted(({"value": v, "count": n} for v, n in c.items() if v != ""),
+        out["facets"] = {dim: sorted(({"value": v, "count": n, **({"label": pop_label(v)} if dim == "pop" else {})}
+                                      for v, n in c.items() if v != ""),
                                      key=lambda x: (-x["count"], x["value"]))
                          for dim, c in counts.items()}
         out["facet_blank"] = {dim: counts[dim].get("", 0) for dim in FACET_DIMS}

@@ -298,6 +298,7 @@ export interface RouteRequest {
   include_nda_cables?: boolean
   /** Forecasting: assume a local loop from a leased cable's partner landing to our site in the same city. Virtual, never owned. */
   include_assumed_loops?: boolean
+  candidate_pool?: number
 }
 
 /**
@@ -1793,8 +1794,9 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair'
-export interface FacetValue { value: string; count: number }
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop'
+/** `label` is set where the value alone reads badly (a PoP's node id comes with its name: "SGCH · Singapore Changi"). */
+export interface FacetValue { value: string; count: number; label?: string }
 
 /** One row of the deal list: slim (no circuits or route snapshots). An NDA
  *  deal seen without InfraDev NDA arrives with only the open fields. */
@@ -1883,6 +1885,8 @@ export interface DealFilters {
   customer: string[]; place: string[]
   /** The city pair / country pair a solution runs between, either way round ("Perth ↔ Singapore"). */
   cityPair: string[]; countryPair: string[]
+  /** PoPs (node ids) a solution's circuits terminate at — single-ended, not a pair. */
+  pop: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──

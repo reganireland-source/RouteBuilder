@@ -34,7 +34,7 @@ import { PER_END, TAB_ORDER, crawlLines, pairsFor, sameRoute } from './finderSea
 import type { Candidate, FinderTab } from './finderSearch'
 import { RoutingChips, hasRouting } from './RoutingChips'
 import type { ChipLookups } from './RoutingChips'
-import { SearchShell } from './SearchShell'
+import { SearchBar, SearchShell } from './SearchShell'
 import { candidateNodes, endpointLabel, nodeSystemsOf } from './forecastUi'
 import { useFinderSearch } from './useFinderSearch'
 
@@ -92,15 +92,16 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   const pairs = useMemo(() => pairsFor(fromNodes, toNodes, choose), [fromNodes, toNodes, choose])
   const ready = !!solution.a_end && !!solution.z_end && pairs.length > 0
   const base = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, JSON.stringify(routing ?? null), rerun].join('|')
-  const key = `${base}|${tab}`
   const crawl = useMemo(() => crawlLines(pairs[0]?.[0] ?? '', segments, nodesById, systemsById, tab), [pairs, segments, nodesById, systemsById, tab])
 
-  const { shown, loading, error: searchError, run, counts, forget } = useFinderSearch({ ready, key, pairs, protectedSolution: solution.protected, diversity, tab, routing, confidential })
+  const { results, searching, run, forget } = useFinderSearch({ ready, base, pairs, tabs, protectedSolution: solution.protected, diversity, routing, confidential })
+  const current = results[tab]
+  const shown = current?.list ?? null                         // null: this tab's search is not finished yet (it is queued or running)
 
   const pickedList = TAB_ORDER.flatMap(x => Object.values(picked).filter(p => p.tab === x))
   const shares = pct ? pickedList.map(p => pct[sameRoute(p.c)] ?? 0) : evenShares(pickedList.length)
   const tickedPerTab = Object.fromEntries(TAB_ORDER.map(x => [x, pickedList.filter(p => p.tab === x).length])) as Record<FinderTab, number>
-  const countsPerTab = Object.fromEntries(tabs.flatMap(x => (counts[`${base}|${x}`] == null ? [] : [[x, counts[`${base}|${x}`]]]))) as Partial<Record<FinderTab, number>>
+  const countsPerTab = Object.fromEntries(tabs.flatMap(x => (results[x] ? [[x, results[x].list.length]] : []))) as Partial<Record<FinderTab, number>>
 
   if (!solution.a_end || !solution.z_end) return <Note t={t}>Set both end points before adding options.</Note>
 
@@ -124,7 +125,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   }
   const fromLabel = endpointLabel(solution.a_end, nodesById, sitesById)
   const toLabel = endpointLabel(solution.z_end, nodesById, sitesById)
-  const error = searchError ?? addError
+  const error = current?.error ?? addError
   const lookups = { nodesById, systemsById, segmentNames }
 
   return (
@@ -132,10 +133,12 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
       <Intro t={t} choose={!!choose} a={Math.min(fromNodes.length, PER_END)} z={Math.min(toNodes.length, PER_END)} />
       <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} />
       <RoutingApplied t={t} routing={routing} lookups={lookups} />
-      <FinderTabs t={t} tabs={tabs} active={tab} counts={countsPerTab} ticked={tickedPerTab} onPick={setTab} />
+      <FinderTabs t={t} tabs={tabs} active={tab} counts={countsPerTab} searching={searching} ticked={tickedPerTab} onPick={setTab} />
       <div style={{ fontSize: 11.5, color: t.textFaint }}>{TAB_HINT[tab]}</div>
       {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
-      {loading && ready && <SearchShell events={run.key === key ? run.events : []} crawl={crawl} done={run.key === key ? run.done : 0} total={pairs.length} />}
+      {ready && !current && <SearchShell events={run.key === base ? run.events : []} crawl={crawl} done={run.key === base ? run.done : 0} total={run.key === base ? run.total : 0}
+        note={run.tab && run.tab !== tab ? `${TAB_LABEL[run.tab]} cables are being searched first — ${TAB_LABEL[tab]} follows. Switching tabs does not restart anything.` : undefined} />}
+      {ready && current && searching && <SearchBar done={run.key === base ? run.done : 0} total={run.key === base ? run.total : 0} label={`Still searching ${run.tab ? TAB_LABEL[run.tab] : 'the other'} cables in the background`} />}
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
       {shown && shown.length > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>Each option runs over different wet segments. Routes that only change the terrestrial backhaul around the same wet route are shown once.</div>}
       {shown && shown.length === 0 && <NoRoute t={t} tab={tab} protectedSolution={solution.protected} constrained={hasRouting(routing, lookups)} />}
@@ -148,7 +151,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
         onEven={() => setPct(null)}
         onRemove={k => { setPct(null); setPicked(prev => Object.fromEntries(Object.entries(prev).filter(([x]) => x !== k))) }}
         onAdd={() => void addList(pickedList, pct ? shares : null)} />
-      <Footer t={t} canSearch={ready && !loading} onSearchAgain={() => { forget(); setRerun(n => n + 1) }} onClose={onCancel}
+      <Footer t={t} canSearch={ready && !searching} onSearchAgain={() => { forget(); setRerun(n => n + 1) }} onClose={onCancel}
         onFullSelect={onFullSelect ? () => onFullSelect({ from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '', fromLabel, toLabel }) : undefined}
         choosing={!!choose} onToggleChoose={() => setChoose(c => (c ? null : { from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '' }))} />
       {choose && (

@@ -12,14 +12,15 @@
  * applied. People and stage filters are for Forecasting Management only
  * (`people`), matching what the server allows.
  */
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
 import { SmartSearch } from './SmartSearch'
-import { EMPTY_FILTERS, ENRICHMENT, activeFilterCount, cableLabels, filtersActive, titleCase } from './forecastUi'
+import { EMPTY_FILTERS, ENRICHMENT, activeFilterCount, cableLabels, filtersActive, popLabel, rememberPops, titleCase } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
+import { SearchRefsContext } from './searchRefs'
 
 type T = ReturnType<typeof useTheme>
 type Facets = Record<FacetDim, FacetValue[]> | null
@@ -43,6 +44,7 @@ const PICKERS: PickerDef[] = [
   { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
   { dim: 'city_pair', key: 'cityPair', label: 'City pair', tag: 'RB' },
   { dim: 'country_pair', key: 'countryPair', label: 'Country pair', tag: 'RB' },
+  { dim: 'pop', key: 'pop', label: 'PoP', format: popLabel, tag: 'RB' },
   { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },
   { dim: 'vertical', key: 'vertical', label: 'Vertical', tag: 'CRM' },
   { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
@@ -87,6 +89,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
 }) {
   const t = useTheme()
   useLeadCatalogue()                       // labels for the driver / type / evidence filters
+  rememberPops(facets?.pop, useContext(SearchRefsContext).pops)   // names for the PoP picker and its chips
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState(false)

@@ -483,6 +483,9 @@ class RouteRequest(BaseModel):
     # Demand Forecasting (spec §32): assume a local loop from the landing of a LEASED cable to one of our sites in the same city. Virtual,
     # never stored and never owned; off by default so the main RouteBuilder search is unchanged.
     include_assumed_loops: bool = False
+    # How many candidate paths the search enumerates before it ranks them (default: the full 1,000). The Option Finder asks for fewer:
+    # it keeps one route per distinct wet core, so it never needs a thousand variants of the same backhaul.
+    candidate_pool: Optional[int] = Field(None, ge=20, le=1000)
 
     @field_validator("service_date")
     @classmethod
