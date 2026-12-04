@@ -76,7 +76,8 @@ const OWNERSHIP_LABEL: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
-  target:               'Target Cable',
+  leasable:        'Leasable (not contracted)',
+  target:               'Prospective Cable',
 }
 
 /** Look up a cable system's commercial margin by id.

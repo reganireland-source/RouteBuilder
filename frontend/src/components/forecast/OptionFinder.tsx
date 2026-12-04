@@ -9,7 +9,7 @@
  * add them in one go.
  *
  * A protected solution searches with diversity, so each result is a matched primary + protect pair and
- * the option gets both paths (spec BR-07). "Include Target Cables" lets the architect path demand over
+ * the option gets both paths (spec BR-07). "Include Prospective Cables" lets the architect path demand over
  * cables we hold no rights on (BR-11) — off by default, like every other search.
  *
  * FULL SELECT is for a long list or fine control: it hands the solution to RouteBuilder (the full tool),
@@ -237,7 +237,7 @@ function RoutingApplied({ t, routing, lookups }: { t: T; routing: RouteConstrain
 
 function NoRoute({ t, protectedSolution, constrained }: { t: T; protectedSolution: boolean; constrained: boolean }) {
   const why = constrained ? ' that meets this solution’s routing constraints — edit the solution to relax one' : ''
-  return <Note t={t}>No route found between these places{protectedSolution ? ' with a diverse protect path' : ''}{why}. Try “Full select”, or include Target Cables.</Note>
+  return <Note t={t}>No route found between these places{protectedSolution ? ' with a diverse protect path' : ''}{why}. Try “Full select”, or include Prospective Cables.</Note>
 }
 
 function Intro({ t, choose, a, z }: { t: T; choose: boolean; a: number; z: number }) {
@@ -264,7 +264,7 @@ function Options({ t, protectedSolution, diversity, onDiversity, includeTarget, 
       )}
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.textMuted }}>
         <input type="checkbox" checked={includeTarget} onChange={e => onIncludeTarget(e.target.checked)} />
-        Include Target Cables (cables we hold no rights on)
+        Include Prospective Cables (cables we hold no rights on)
       </label>
     </div>
   )
@@ -327,7 +327,7 @@ function ResultRow({ t, n, c, systemsById, segmentNames, busy, showPair, ticked,
         </div>
         {c.protect && <SegmentChain t={t} ids={routeSegmentIds(c.protect)} names={segmentNames} protect />}
       </div>
-      {target && <span style={{ fontSize: 11, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>TARGET CABLE</span>}
+      {target && <span style={{ fontSize: 11, fontWeight: 700, color: t.orange, border: `1px solid ${t.orange}88`, borderRadius: 3, padding: '0 5px' }}>PROSPECTIVE CABLE</span>}
       <button type="button" onClick={onAdd} disabled={busy} style={{ ...iconBtn(t, t.green), padding: '4px 10px' }}>Add option</button>
     </div>
   )

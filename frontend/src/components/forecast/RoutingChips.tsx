@@ -76,7 +76,7 @@ export function routingChips(r: RouteConstraints | undefined, lk: ChipLookups): 
   if (c.max_terrestrial_hops) chips.push({ key: 'land', polarity: 'info', text: `at most ${c.max_terrestrial_hops} terrestrial hop${c.max_terrestrial_hops === 1 ? '' : 's'}`, remove: x => ({ ...x, max_terrestrial_hops: null }) })
   if (c.optimise_for) chips.push({ key: 'objective', polarity: 'info', text: OBJECTIVE[c.optimise_for] ?? c.optimise_for, remove: x => ({ ...x, optimise_for: null }) })
   if (c.service_date) chips.push({ key: 'date', polarity: 'info', text: `in service by ${c.service_date}`, remove: x => ({ ...x, service_date: null }) })
-  if (c.include_target_cables) chips.push({ key: 'target', polarity: 'info', text: 'Target Cables allowed', remove: x => ({ ...x, include_target_cables: false }) })
+  if (c.include_target_cables) chips.push({ key: 'target', polarity: 'info', text: 'Prospective Cables allowed', remove: x => ({ ...x, include_target_cables: false }) })
   return chips
 }
 

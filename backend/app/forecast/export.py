@@ -41,7 +41,7 @@ from .places import country_name
 BAND_LABEL = {"firm": "Firm", "likely": "Likely", "speculative": "Speculative", "won": "Won", "watchlist": "Watchlist"}
 REASON_LABEL = {
     "serviceable": "Serviceable", "unrouted": "No route yet", "no_presence": "No presence (Target Site)",
-    "not_on_system": "Not on our system (Target Cable)",
+    "not_on_system": "Not on our system (Prospective Cable)",
 }
 LEVEL_LABEL = {"verified": "Verified", "auto_high": "Auto · high confidence", "auto_low": "Auto · low confidence", "unenriched": "Unenriched"}
 
@@ -260,7 +260,7 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
         reason_rows.append([REASON_LABEL[key], g["deals"] if g else 0, _n(_total(g, "eq_gbps", bands)) if g else 0.0, _n(_total(g, "eq_fp", bands)) if g else 0.0,
                             _n(_sw(g, None, "sw_eq_gbps")) if g else 0.0])
     reasons = Block(["Serviceability", "Deals", "RouteWise total (Gbps eq)", "RouteWise total (FP eq)", "SegmentWise total (Gbps eq)"], reason_rows, title="Can we serve it today?",
-                    note="Per service: Target Site end → no presence; path over a Target Cable → not on our system; no route yet → no route yet.")
+                    note="Per service: Target Site end → no presence; path over a Prospective Cable → not on our system; no route yet → no route yet.")
 
     cov = demand.coverage(projects, include_won=i.include_won)
     coverage = Block(["Enrichment level", "Deals", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Counted in demand?"], [
@@ -360,7 +360,7 @@ def routing_text(r, net: demand.Network) -> str:
     if r.service_date:
         parts.append(f"in service by {r.service_date}")
     if r.include_target_cables:
-        parts.append("Target Cables allowed")
+        parts.append("Prospective Cables allowed")
     return "; ".join(parts)
 
 
@@ -395,7 +395,7 @@ def _solutions(i: Inputs, counted: set) -> Sheet:
 
 CIRCUIT_COLS = [
     "Deal ID", "Deal", "Solution ID", "Solution", "Circuit ID", "Label", "Share %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Route km",
-    "Latency ms", "Segments", "Segment count", "Protect segments", "Protect km", "Cable systems", "PoPs on route", "Uses a Target Cable", "Serviceability",
+    "Latency ms", "Segments", "Segment count", "Protect segments", "Protect km", "Cable systems", "PoPs on route", "Uses a Prospective Cable", "Serviceability",
 ]
 
 

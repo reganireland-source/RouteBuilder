@@ -60,9 +60,9 @@ export type SegmentType = 'wet' | 'terrestrial'
  * owned outright, IRU (long-term lease), consortium share, integrated lit
  * lease, or off-net resell.
  */
-/** 'target' = Target Cable: no rights held; modelled for demand only and
+/** 'leasable' = Available but not contracted (likely leasable from an existing partner). 'target' = Prospective Cable: no rights held; modelled for demand only and
  *  excluded from route search unless include_target_cables is set. */
-export type Ownership = 'owned' | 'iru' | 'consortium' | 'integrated_lit_lease' | 'offnet_resell' | 'target'
+export type Ownership = 'owned' | 'iru' | 'consortium' | 'integrated_lit_lease' | 'offnet_resell' | 'leasable' | 'target'
 /**
  * Diversity requirement passed to the route search (RouteRequest.diversity).
  * Controls how physically separate the backup path must be from the primary:
@@ -176,6 +176,9 @@ export interface CableSystem {
   consortium_owners?: string[] | null
   /** Demand Forecasting: lit Tbps one fibre pair is designed to carry. */
   design_capacity_per_fp_t?: number | null
+  /** An InfraDev NDA cable (spec §32): confidential, known by `code_name`, always 'no rights held'. */
+  confidential?: boolean
+  code_name?: string | null
 }
 
 /**
@@ -286,7 +289,7 @@ export interface RouteRequest {
    * with "YYYY-Qn" resolving to the last day of that quarter.
    */
   service_date?: string
-  /** Demand Forecasting: also route over Target Cables (cables we hold no
+  /** Demand Forecasting: also route over Prospective Cables (cables we hold no
    *  rights on). Off by default. */
   include_target_cables?: boolean
 }
@@ -1600,7 +1603,7 @@ export interface WizardProposal {
   unresolved?: string[]
 }
 
-/** One thing the parser read: a via / avoid constraint, or a diversity / limit / objective / date / Target Cable setting. */
+/** One thing the parser read: a via / avoid constraint, or a diversity / limit / objective / date / Prospective Cable setting. */
 export interface ReadChip {
   polarity: 'include' | 'avoid' | 'info'
   what: 'node' | 'city' | 'segment' | 'system' | 'country' | 'diversity' | 'limit' | 'objective' | 'date' | 'target' | 'landing'
@@ -1695,6 +1698,41 @@ export interface UnmetView {
   target_cables: UnmetRanking[]
   full_segments: { segment_id: string; label: string; system_id: string | null; free_gbps: number | null; excess_gbps: number[]; max_excess_gbps: number; first_full: string | null }[]
   assumed: { sites: string[]; cables: string[] }
+}
+
+/** The three kinds of cable system (spec §32). A system's type is derived from the rights held on its segments. */
+export type CableType = 'available' | 'prospective' | 'nda'
+export type ExposureKind = 'locked' | 'locked_single' | 'fungible' | 'fungible_late'
+
+export interface CableExposureRow {
+  id: string
+  name: string
+  type: CableType
+  state: 'contracted' | 'leasable' | null
+  label: string
+  mixed: boolean
+  rfs_status: string | null
+  rfs_quarter: string | null
+  deals: number
+  solutions: number
+  /** Demand on options that run over this cable, in every metric (RouteWise and SegmentWise)… */
+  exposed: Record<DemandMetric, number>
+  /** …split: no option avoids it (locked), only one option was modelled, another option exists (fungible), or that other option is late. */
+  locked: Record<DemandMetric, number>
+  locked_single: Record<DemandMetric, number>
+  fungible: Record<DemandMetric, number>
+  fungible_late: Record<DemandMetric, number>
+  /** locked + locked_single: the demand that disappears if the cable is not built (or not ours). */
+  at_risk: Record<DemandMetric, number>
+}
+
+export type CableTypeKey = 'available_contracted' | 'available_leasable' | 'prospective' | 'nda'
+
+export interface CableExposure {
+  quarters: string[]
+  cables: CableExposureRow[]
+  by_type: Record<CableTypeKey, { cables: number; exposed: Record<DemandMetric, number> } & Record<ExposureKind, Record<DemandMetric, number>>>
+  type_labels: Record<CableType, string>
 }
 
 export interface PricePoint {

@@ -40,6 +40,7 @@ import type { Series } from './charts'
 import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtSegTotal, fmtTotal, plural, quarterOptions, swMetric } from './forecastUi'
 import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
 import type { Basis } from './basis'
+import { CablesPanel } from './CablesPanel'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -49,7 +50,7 @@ import type { UnitMode } from './forecastUi'
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
 type T = ReturnType<typeof useTheme>
-type View = 'demand' | 'unmet' | 'map' | 'price'
+type View = 'demand' | 'unmet' | 'cables' | 'map' | 'price'
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP',
@@ -102,7 +103,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
+          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
               style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
               {label}
@@ -112,6 +113,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
           {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} />}
           {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
+          {view === 'cables' && <CablesPanel f={f} />}
           {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
           {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
         </Suspense>
@@ -455,7 +457,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
             </button>
           )}
         </Ranking>
-        <Ranking t={t} title="Target Cables wanted" hint="Cables we hold no rights on. Tick to ask: what if we leased it?" empty="No demand is waiting on a Target Cable.">
+        <Ranking t={t} title="Prospective Cables wanted" hint="Cables we hold no rights on. Tick to ask: what if we leased it?" empty="No demand is waiting on a Prospective Cable.">
           {data.target_cables.map(c => (
             <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, borderBottom: `1px solid ${t.border}` }}>
               <input type="checkbox" aria-label={`Assume we lease ${c.label}`} checked={f.assumeCables.includes(c.id)} onChange={() => set({ assumeCables: toggle(f.assumeCables, c.id) })} style={{ marginLeft: 8 }} />

@@ -33,7 +33,7 @@ const REASON_SLOTS = {
 }
 export const REASON_ORDER = ['serviceable', 'unrouted', 'no_presence', 'not_on_system'] as const
 export const REASON_LABEL: Record<string, string> = {
-  serviceable: 'Serviceable', unrouted: 'No route yet', no_presence: 'No presence (Target Site)', not_on_system: 'Not on our system (Target Cable)',
+  serviceable: 'Serviceable', unrouted: 'No route yet', no_presence: 'No presence (Target Site)', not_on_system: 'Not on our system (Prospective Cable)',
 }
 
 export function isLight(t: T): boolean { return t.themeId === 'light' }

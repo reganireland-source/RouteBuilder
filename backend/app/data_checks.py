@@ -124,7 +124,7 @@ def run_all_checks() -> list[CheckResult]:
     check("Segment cost_weight > 0",       "error", [s.id for s in segments if (s.cost_weight or 0) <= 0])
     valid_types = {"wet", "terrestrial"}
     check("Segment type valid",            "error", [s.id for s in segments if s.type not in valid_types])
-    valid_own = {"owned", "iru", "consortium", "integrated_lit_lease", "offnet_resell"}
+    valid_own = {"owned", "iru", "consortium", "integrated_lit_lease", "offnet_resell", "leasable", "target"}
     check("Segment ownership valid",       "error", [s.id for s in segments if s.ownership not in valid_own])
 
     # ── Capacity numeric sanity ────────────────────────────────────────────────

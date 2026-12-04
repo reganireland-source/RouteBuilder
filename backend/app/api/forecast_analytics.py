@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # forecast_analytics.py — Demand Forecasting Phase 3: views of the forecast
-# (spec §6, ALG-02, ALG-05) plus Target Site / Target Cable promotion (BR-12).
+# (spec §6, ALG-02, ALG-05) plus Target Site / Prospective Cable promotion (BR-12).
 #
 # Route prefix: /api/forecast.
 #
@@ -12,13 +12,15 @@
 #                                      SegmentWise (every segment it uses,
 #                                      what we build and plan), spec §30
 #   GET  /forecast/demand/drilldown    top contributing opportunities
+#   GET  /forecast/cable-exposure      per cable system: its type (Available / Prospective / InfraDev NDA) and the demand exposed
+#                                      to it, split LOCKED (no option avoids it) vs FUNGIBLE (another option exists), spec §32–33
 #   GET  /forecast/unmet               unmet demand by reason, Target Site and
-#                                      Target Cable rankings, full segments;
+#                                      Prospective Cable rankings, full segments;
 #                                      what-if via assume_sites/assume_cables
 #   GET  /forecast/price-curve         demand by customer target price for one
 #                                      route (supply/demand view)
 #   POST /forecast/target-sites/{id}/promote      site → existing PoP
-#   POST /forecast/target-cables/promote          Target Cable → commercial tier
+#   POST /forecast/target-cables/promote          Prospective Cable → commercial tier
 #   GET  /forecast/audit?entity_id=               change history (BR-15)
 #
 # Totals include NDA quantities for everyone (BR-09). Anything naming a deal
@@ -34,7 +36,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import demand, logic, search
+from ..forecast import cable_types, demand, logic, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -352,6 +354,57 @@ def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[s
     return out
 
 
+# ── Cable exposure: locked vs fungible (spec §33) ────────────────────────────
+
+_TYPE_KEYS = ("available_contracted", "available_leasable", "prospective", "nda")
+
+
+def _type_key(kind: dict) -> str:
+    return f"available_{kind['state']}" if kind["type"] == "available" else kind["type"]
+
+
+@router.get("/cable-exposure")
+def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                        f: Filters = Depends(_filters)):
+    """For each cable system the demand runs over: its type, and the exposed demand split into LOCKED (every option with demand uses
+    it — if it is not built, or not ours, that demand has nowhere to go), FUNGIBLE (another option exists) and the two flagged
+    variants — locked because only one option was modelled, and fungible but only onto a cable that is late. Every figure is in
+    both bases (RouteWise and SegmentWise). Confidential cables show by code name (InfraDev NDA) or as "NDA cable N"."""
+    settings = get_settings()
+    quarters = demand.window(start, end, settings.horizon_quarters)
+    net = _network()
+    systems = [s for s in load_systems() if s.id != "TERRESTRIAL"]
+    segments = load_segments()
+    exposure = demand.cable_exposure(f.services(net), net, quarters[-1], {s.id for s in systems})
+    nda_ids = sorted(s.id for s in systems if s.confidential)
+    nda_index = {sid: i + 1 for i, sid in enumerate(nda_ids)}
+    rows = []
+    by_type = {k: {"cables": 0, **{m: {x: 0.0 for x in demand.METRICS} for m in ("exposed", *demand.EXPOSURE_KINDS)}} for k in _TYPE_KEYS}
+    for sy in systems:
+        ex = exposure.get(sy.id)
+        kind = cable_types.system_type(sy, segments)
+        if ex is None:
+            continue
+        hidden = sy.confidential and not f.viewer.sees_nda
+        row = {
+            "id": f"nda-{nda_index[sy.id]}" if hidden else sy.id,
+            "name": cable_types.display_name(sy, f.viewer.sees_nda, nda_index), "type": kind["type"], "state": kind["state"],
+            "label": cable_types.label_of(kind), "mixed": kind["mixed"],
+            "rfs_status": None if hidden else str(getattr(sy.rfs_status, "value", sy.rfs_status)), "rfs_quarter": None if hidden else sy.rfs_quarter,
+            "deals": ex["deals"], "solutions": ex["solutions"],
+            **{k: ex[k] for k in ("exposed", *demand.EXPOSURE_KINDS)},
+            "at_risk": {m: ex["locked"][m] + ex["locked_single"][m] for m in demand.METRICS},
+        }
+        rows.append(row)
+        agg = by_type[_type_key(kind)]
+        agg["cables"] += 1
+        for k in ("exposed", *demand.EXPOSURE_KINDS):
+            for m in demand.METRICS:
+                agg[k][m] += ex[k][m]
+    rows.sort(key=lambda r: (r["exposed"]["eq_gbps"], r["exposed"]["eq_fp"]), reverse=True)
+    return {"quarters": quarters, "cables": rows, "by_type": by_type, "type_labels": cable_types.TYPE_LABEL}
+
+
 # ── Price curve (demand by customer target price) ────────────────────────────
 
 def _unit_price(s: demand.Service, unit: str, design_t: Optional[float]) -> tuple[Optional[float], Optional[str]]:
@@ -489,17 +542,17 @@ class PromoteCableIn(BaseModel):
 
 @router.post("/target-cables/promote")
 def promote_target_cable(body: PromoteCableIn, request: Request):
-    """Leasing terms agreed: the Target Cable's segments move to a commercial
+    """Leasing terms agreed: the Prospective Cable's segments move to a commercial
     tier and join route search. Saved options keep their segment ids, so the
     demand history follows (BR-12)."""
     viewer = viewer_from_request(request)
     require_identity(viewer)
     if FORECASTING not in viewer.roles:
-        raise HTTPException(status_code=403, detail="Only Forecasting Management can promote a Target Cable.")
+        raise HTTPException(status_code=403, detail="Only Forecasting Management can promote a Prospective Cable.")
     segs = [s for s in load_segments() if str(getattr(s.ownership, "value", s.ownership)) == "target"
             and ((body.system_id and s.system_id == body.system_id) or s.id in body.segment_ids)]
     if not segs:
-        raise HTTPException(status_code=404, detail="No Target Cable segments matched.")
+        raise HTTPException(status_code=404, detail="No Prospective Cable segments matched.")
     for s in segs:
         upsert_segment(s.model_copy(update={"ownership": Ownership(body.ownership)}))
     _audit(viewer, "target_cable", body.system_id or ",".join(body.segment_ids),

@@ -219,7 +219,7 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
         {protect && <SegmentChain t={t} ids={routeSegmentIds(protect)} names={ctx.segmentNames} protect />}
         <div style={{ color: t.textFaint, fontSize: 11 }}>
           {Math.round(route.total_length_km).toLocaleString()} km{solution.protected && protect ? ' · with protect path' : ''}
-          {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Target Cable</span>}
+          {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Prospective Cable</span>}
         </div>
         {error && <div style={{ color: t.red, fontSize: 11 }}>⚠ {error}</div>}
       </div>

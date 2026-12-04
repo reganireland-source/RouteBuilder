@@ -429,7 +429,7 @@ class Reader {
 type ListKey = 'must_include_nodes' | 'must_avoid_nodes' | 'must_include_segments' | 'must_avoid_segments' | 'must_include_systems' | 'must_avoid_systems' | 'must_include_countries' | 'must_avoid_countries'
 type Constrain = (polarity: 'include' | 'avoid', what: 'node' | 'city' | 'segment' | 'system' | 'country', ident: string | string[], label: string, matched: string) => void
 
-// ── Technical phrases: diversity, hop limits, objective, Target Cables ───────
+// ── Technical phrases: diversity, hop limits, objective, Prospective Cables ───────
 
 const DIVERSITY_RES: [RegExp, NonNullable<RouteConstraints['diversity']>][] = [
   [/\b(?:wet|submarine|subsea|undersea)[ -]?(?:diverse|diversity|protected|protection|disjoint)\b/, 'wet'],
@@ -444,7 +444,7 @@ const OBJECTIVE_RES: [RegExp, NonNullable<RouteConstraints['optimise_for']>][] =
   [/\b(?:most|max(?:imum)?|highest|largest)\s+(?:available\s+)?capacity\b/, 'capacity'],
   [/\b(?:most|max(?:imum)?)\s+(?:on[- ]?net|owned)\b|\bon[- ]?net\s+(?:first|preferred)\b/, 'ownership'],
 ]
-const TARGET_CABLES_RE = /\b(?:incl(?:ude|uding)?|allow(?:ing)?|with|using|via|plus)\s+target\s+cables?\b/
+const TARGET_CABLES_RE = /\b(?:incl(?:ude|uding)?|allow(?:ing)?|with|using|via|plus)\s+(?:target|prospective)\s+cables?\b/
 
 function technical(text: string): Partial<RouteConstraints> {
   const t = fold(text)
@@ -468,7 +468,7 @@ function technical(text: string): Partial<RouteConstraints> {
   return out
 }
 
-/** The text with those phrases cut out, so "terrestrial" or "via target cables" are not read as a cable system or a cue. */
+/** The text with those phrases cut out, so "terrestrial" or "via prospective cables" are not read as a cable system or a cue. */
 function withoutTechnical(text: string): string {
   let t = fold(text)
   const all = [...DIVERSITY_RES.map(([r]) => r), TERRESTRIAL_DIVERSITY_RE, new RegExp(HOPS_RE.source, 'g'), ...OBJECTIVE_RES.map(([r]) => r), TARGET_CABLES_RE]
@@ -595,7 +595,7 @@ function infoChips(r: RouteConstraints): ReadChip[] {
   if (r.max_terrestrial_hops) info('limit', 'max_terrestrial_hops', `at most ${r.max_terrestrial_hops} terrestrial hop(s)`)
   if (r.optimise_for) info('objective', r.optimise_for, `optimise for ${r.optimise_for}`)
   if (r.service_date) info('date', r.service_date, `in service by ${r.service_date}`)
-  if (r.include_target_cables) info('target', 'include_target_cables', 'Target Cables allowed')
+  if (r.include_target_cables) info('target', 'include_target_cables', 'Prospective Cables allowed')
   return out
 }
 

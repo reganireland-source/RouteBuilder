@@ -1263,7 +1263,8 @@ const OWNERSHIP_LABELS: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
-  target:               'Target Cable',
+  leasable:        'Leasable (not contracted)',
+  target:               'Prospective Cable',
 }
 
 /** One label/value line inside the selection info panel. */

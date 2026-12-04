@@ -40,7 +40,7 @@ function valueAt(g: DemandGroup, bands: string[], metric: 'eq_gbps' | 'eq_fp', q
 }
 
 function headroom(t: T, g: DemandGroup, v: number, fp: boolean): { color: string; note: string } {
-  if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, note: 'no capacity record, or a Target Cable' }
+  if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, note: 'no capacity record, or a Prospective Cable' }
   let demandG = v
   if (fp) demandG = g.design_t ? v * g.design_t * 1000 : 0
   if (demandG > g.free_gbps) return { color: t.red, note: 'over Free capacity' }

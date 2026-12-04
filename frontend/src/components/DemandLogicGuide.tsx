@@ -332,7 +332,7 @@ function BasisDiagram() {
   const xs = [60, 190, 320, 450, 580]
   const names = ['A', 'PoP', 'PoP', 'PoP', 'Z']
   const sell = ['Pipeline and deals', 'City pair · country pair', 'Customer · vertical · seller', 'Price per Gbps']
-  const build = ['Cable segment · cable system', 'Target Cables wanted', 'Owned but full (augment)', 'Map thickness']
+  const build = ['Cable segment · cable system', 'Prospective Cables wanted', 'Owned but full (augment)', 'Map thickness']
   return (
     <Diagram uid="basis" w={1000} h={440} title="A 100 G circuit over two terrestrial and two wet hops is 100 G RouteWise, the end-to-end circuit counted once, and 400 G SegmentWise, 200 G wet plus 200 G terrestrial, the capacity of every segment it uses">
       <Box x={20} y={14} w={640} h={44} title="One circuit: 100 G, A → Z, over 4 segments" lines={[]} color="green" />
@@ -497,7 +497,7 @@ function ServiceDiagram() {
       <Arrow d="M134 148 H166" />
       <Box x={170} y={106} w={170} h={84} title="An end at a Target Site?" lines={['a place with no presence']} color="blue" />
       <Arrow d="M340 148 H372" /><Txt x={356} y={140} size={10.5} anchor="middle" halo>no</Txt>
-      <Box x={376} y={106} w={170} h={84} title="Path over a Target Cable?" lines={['a cable we hold no rights on']} color="blue" />
+      <Box x={376} y={106} w={170} h={84} title="Path over a Prospective Cable?" lines={['a cable we hold no rights on']} color="blue" />
       <Arrow d="M546 148 H578" /><Txt x={562} y={140} size={10.5} anchor="middle" halo>no</Txt>
       <Box x={582} y={106} w={150} h={84} title="Has a route?" lines={['a circuit option exists']} color="blue" />
       <Arrow d="M732 148 H764" /><Txt x={748} y={140} size={10.5} anchor="middle" halo>yes</Txt>
@@ -542,7 +542,7 @@ function SitesDiagram() {
 function CablesDiagram() {
   const t = useTheme()
   return (
-    <Diagram uid="cab" w={1000} h={430} title="How cables move from under discussion, to future (planned, not yet RFS), to in service where we hold rights; a Target Cable is a real cable we hold no rights on and is promoted to a commercial tier; cables retire at end of life">
+    <Diagram uid="cab" w={1000} h={430} title="How cables move from under discussion, to future (planned, not yet RFS), to in service where we hold rights; a Prospective Cable is a real cable we hold no rights on and is promoted to a commercial tier; cables retire at end of life">
       <Txt x={20} y={22} bold size={11} fill={t.textFaint}>LESS REAL  →  MORE REAL</Txt>
       <Box x={14} y={36} w={226} h={170} title="Cable under discussion" lines={['a named project, not yet real', 'landings: fictitious Target Sites', 'demand lines — not solutions', 'partners · # FPs · modelled legs', 'InfraDev NDA flag · Active/Dropped', 'PLANNED — spec §29']} color="pink" dashed size={11} />
       <Arrow d="M240 121 H262" /><Txt x={251} y={108} size={10} anchor="middle" halo>built</Txt>
@@ -552,7 +552,7 @@ function CablesDiagram() {
       <Arrow d="M744 121 H766" /><Txt x={755} y={108} size={10} anchor="middle" halo>EOL</Txt>
       <Box x={770} y={36} w={216} h={170} title="End of life" lines={['status “EOL” + a quarter', 'unusable after that date', 'a segment cannot outlive', 'its cable system, nor go', 'live before it (the system', 'is a floor and a ceiling)']} color="text" size={11} />
 
-      <Box x={266} y={236} w={226} h={150} title="Target Cable" lines={['a REAL cable, no rights', 'lowest tier (below off-net resale)', 'drawn dashed and faint', 'excluded from route search', 'unless you include it', 'demand = “not on our system”']} color="orange" size={11} />
+      <Box x={266} y={236} w={226} h={150} title="Prospective Cable" lines={['a REAL cable, no rights', 'lowest tier (below off-net resale)', 'drawn dashed and faint', 'excluded from route search', 'unless you include it', 'demand = “not on our system”']} color="orange" size={11} />
       <Arrow d="M492 311 H620 V210" color="orange" />
       <Txt x={610} y={284} size={11} fill={t.orange} bold anchor="end">Promote to a</Txt>
       <Txt x={610} y={298} size={11} fill={t.orange} bold anchor="end">commercial tier</Txt>
@@ -560,8 +560,8 @@ function CablesDiagram() {
       <Txt x={610} y={344} size={10.5} fill={t.orange} anchor="end">demand history kept</Txt>
       <Box x={14} y={236} w={226} h={150} title="Becoming real" lines={['a cable under discussion that', 'goes ahead is created in the', 'network model (as a future', 'cable); its demand lines are', 're-pointed by hand — there is', 'no automatic promotion']} color="pink" dashed size={11} />
       <Arrow d="M127 236 V222 H379 V208" color="pink" dashed />
-      <Box x={650} y={236} w={336} h={150} title="Two different questions" lines={['Do we hold rights?  (ownership tier:', 'owned … off-net resale, or target)', 'Is it built yet?  (status: planned or', 'in service, with an RFS quarter)', 'A Target Cable can be built and live and', 'still be one we hold no rights on.']} color="text" align="start" size={11} />
-      <Txt x={500} y={414} size={11.5} anchor="middle" fill={t.textMuted}>Rights and build status are independent — that is why a future cable and a Target Cable are different things.</Txt>
+      <Box x={650} y={236} w={336} h={150} title="Two different questions" lines={['Do we hold rights?  (ownership tier:', 'owned … off-net resale, or target)', 'Is it built yet?  (status: planned or', 'in service, with an RFS quarter)', 'A Prospective Cable can be built and live and', 'still be one we hold no rights on.']} color="text" align="start" size={11} />
+      <Txt x={500} y={414} size={11.5} anchor="middle" fill={t.textMuted}>Rights and build status are independent — that is why a future cable and a Prospective Cable are different things.</Txt>
     </Diagram>
   )
 }
@@ -572,9 +572,30 @@ const TABLE: [string, string, string, string, string][] = [
   ['City end point', 'No — a precision level', 'Ends at a landing station in the city', 'Serviceable if routed', 'Nothing to promote'],
   ['Cable in service (rights held)', 'Yes', 'Takes part', 'Serviceable', 'Already real'],
   ['Future cable (planned, not yet RFS)', 'Yes, with an RFS quarter', 'Offered once built, if you ask for a service date', 'Serviceable once routed', 'Reaches its RFS quarter'],
-  ['Target Cable (no rights)', 'Yes, as a modelled cable', 'Only if you include it', '“Not on our system”', 'Promote to a commercial tier (Forecasting)'],
+  ['Prospective Cable (no rights)', 'Yes, as a modelled cable', 'Only if you include it', '“Not on our system”', 'Promote to a commercial tier (Forecasting)'],
   ['Cable under discussion (planned)', 'No — its own record', 'Never', 'Its own bucket', 'Created by hand as a future cable'],
 ]
+
+// ── 9b. Cable types and locked vs fungible ───────────────────────────────────
+
+function CableTypesDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="ctypes" w={1000} h={470} title="Three kinds of cable system: Available (contracted or leasable), Prospective and InfraDev NDA; and how demand on a cable is locked when no other option exists, or fungible when one does">
+      <Box x={14} y={14} w={316} h={176} title="Available" lines={['we hold rights, or can readily lease', 'Contracted — owned, IRU, consortium,', 'lit lease, off-net resale', 'Leasable — likely from an existing partner,', 'not contracted: no known Free capacity', 'routed in solutions by default']} color="green" size={11} />
+      <Box x={342} y={14} w={316} h={176} title="Prospective" lines={['publicly known: built or being built', 'we hold no capacity and no agreement', 'landings known (Target Sites or a city)', 'off by default in solutions — toggle it in', 'an option on it is badged Prospective', 'formerly “Target Cable”']} color="orange" size={11} />
+      <Box x={670} y={14} w={316} h={176} title="InfraDev NDA" lines={['a confidential project, known by code name', 'always “no rights held”', 'never routed in a solution', 'gathers demand under its code name', 'others see “NDA cable N”', 'becomes Available when we hold rights']} color="pink" size={11} />
+      <Txt x={14} y={216} bold size={12} fill={t.text}>A system’s type is derived from the rights on its segments (a cable with some Prospective segments is Available and flagged mixed).</Txt>
+      <Txt x={14} y={246} bold size={12.5} fill={t.text}>Demand on a cable: locked or fungible?</Txt>
+      <Box x={14} y={262} w={300} h={86} title="One solution, two options" lines={['60% over Prospective cable X', '40% over Available cable Y', 'the customer picks one']} color="blue" size={11.5} />
+      <Arrow d="M316 305 H356" />
+      <Box x={358} y={262} w={300} h={86} title="Fungible" lines={['an option avoids X (option Y)', 'if X is not built, its share moves to Y', 'shown as fungible demand on X']} color="green" size={11.5} />
+      <Box x={670} y={262} w={316} h={86} title="Fungible, late" lines={['the other option is on a cable', 'not ready by the solution’s quarter', 'still a fallback — flagged late']} color="orange" size={11.5} />
+      <Box x={14} y={364} w={472} h={92} title="Locked" lines={['every option with demand uses the cable', 'if it is not built, or not ours, the demand has nowhere to go', 'the headline figure for Prospective and NDA cables:', '“disappears if this is not built”']} color="red" size={11.5} />
+      <Box x={502} y={364} w={484} h={92} title="Only one option modelled" lines={['locked too — but shown apart, because alternatives', 'may simply not have been entered yet', 'adding options turns it into fungible demand']} color="pink" size={11.5} />
+    </Diagram>
+  )
+}
 
 function StatusTable() {
   const t = useTheme()
@@ -658,7 +679,13 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <ServiceDiagram />
       </Section>
 
-      <Section n={9} title="Real, target, future — sites and cables">
+      <Section n={9} title="Three kinds of cable, and locked vs fungible demand">
+        <P>Every cable system is <b>Available</b> (we hold rights, or can readily lease), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). On the <b>Cables</b> tab of Analytics, the demand that runs over each cable is split into <b>locked</b> — no other option exists — and <b>fungible</b> — it can move to another option.</P>
+        <CableTypesDiagram />
+        <Callout kind="orange" title="Read it as risk:">locked demand on a Prospective or InfraDev NDA cable is the demand that disappears if that cable is not built. Fungible demand shows where the book is resilient.</Callout>
+      </Section>
+
+      <Section n={10} title="Real, target, future — sites and cables">
         <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
         <SitesDiagram />
         <CablesDiagram />

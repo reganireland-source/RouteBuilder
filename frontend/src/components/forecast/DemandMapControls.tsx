@@ -82,7 +82,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
           title="Guesses and rumours kept off the firm forecast">+ Watchlist</button>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {swatch(t.blue, 'within Free')}{swatch(t.orange, 'over half of Free')}{swatch(t.red, 'over Free')}{swatch(t.textFaint, 'unknown / Target Cable')}
+        {swatch(t.blue, 'within Free')}{swatch(t.orange, 'over half of Free')}{swatch(t.red, 'over Free')}{swatch(t.textFaint, 'unknown / Prospective Cable')}
         {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
       {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}

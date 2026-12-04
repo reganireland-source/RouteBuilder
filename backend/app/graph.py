@@ -110,7 +110,7 @@ def build_graph(
       same shape RouteRequest carries). None — the default — means no filtering
       whatsoever, so every existing caller and client is unaffected.
 
-    Target Cables (ownership "target": cables we hold no rights on, Demand
+    Prospective Cables (ownership "target": cables we hold no rights on, Demand
     Forecasting) are left out unless `include_target_cables` is True, so no
     ordinary search can propose a route we cannot sell (spec BR-11). Demand
     modelling turns them on explicitly.

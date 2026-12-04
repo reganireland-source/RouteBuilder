@@ -77,7 +77,10 @@ class Ownership(str, Enum):
     consortium = "consortium"
     integrated_lit_lease = "integrated_lit_lease"
     offnet_resell = "offnet_resell"
-    # Demand Forecasting: a cable we hold no rights on. Modelled so demand can
+    # Demand Forecasting (spec §32): a cable we hold no contract on but could likely lease from an existing partner if required.
+    # Available — routed by default — but not contracted, and with no known Free capacity.
+    leasable = "leasable"
+    # Demand Forecasting: a cable we hold no rights on (shown as a PROSPECTIVE cable). Modelled so demand can
     # be pathed over it ("we would need capacity on X"), but excluded from
     # route search unless a request explicitly includes it (graph.build_graph).
     # Promoted to a commercial tier once terms are agreed.
@@ -260,6 +263,10 @@ class CableSystem(BaseModel):
     # (Tbps). Lets fibre-pair / spectrum demand and lit demand be expressed in
     # one unit (spec §8.9). A segment may override it.
     design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
+    # An InfraDev NDA cable (spec §32): a confidential project known by a code name. Never routed over in a solution, never shown
+    # to anyone without InfraDev NDA by its real name or detail; it gathers demand under its code name. Always "no rights held".
+    confidential: bool = False
+    code_name: Optional[str] = None
 
     @model_validator(mode="after")
     def _rfs_consistent(self):
@@ -466,7 +473,7 @@ class RouteRequest(BaseModel):
     # Resolution rules live in app/rfs.py; the filter is applied in
     # graph.build_graph so unavailable segments never enter the search graph.
     service_date: Optional[str] = None
-    # Demand Forecasting: also route over Target Cables (cables we hold no
+    # Demand Forecasting: also route over Prospective Cables (cables we hold no
     # rights on). Off by default so ordinary searches never propose them.
     include_target_cables: bool = False
 
@@ -588,6 +595,8 @@ class CableSystemUpdate(BaseModel):
     fiber_pair_count: Optional[int] = Field(default=None, ge=0)
     consortium_owners: Optional[list[str]] = None
     design_capacity_per_fp_t: Optional[float] = Field(default=None, gt=0)
+    confidential: Optional[bool] = None
+    code_name: Optional[str] = None
 
 class SegmentCapacityUpdate(BaseModel):
     """Partial update for SegmentCapacity. The Free + Reserved <= Total rule
@@ -836,7 +845,7 @@ class ForecastEndpoint(BaseModel):
 class RouteConstraints(BaseModel):
     """The technical routing a solution must respect — the same constraint types RouteBuilder's route search takes
     (nodes, segments, systems, countries: each include or avoid), a diversity mode, hop caps, an objective, a
-    service date and whether Target Cables may be used. Read from text by the Solution Parser and the CRM wizard,
+    service date and whether Prospective Cables may be used. Read from text by the Solution Parser and the CRM wizard,
     stored on the solution, and applied whenever circuit options are generated for it. All empty = unconstrained."""
     must_include_nodes: list[str] = []
     must_avoid_nodes: list[str] = []

@@ -17,7 +17,8 @@ export const OWNERSHIP_OPTS: { value: Ownership; label: string }[] = [
   { value: 'iru', label: 'IRU' },
   { value: 'integrated_lit_lease', label: 'Integrated Lit Lease' },
   { value: 'offnet_resell', label: 'Offnet Resell' },
-  { value: 'target', label: 'Target Cable (no rights)' },
+  { value: 'leasable', label: 'Leasable (not contracted)' },
+  { value: 'target', label: 'Prospective Cable (no rights)' },
 ]
 
 /** Shared themed input/label CSS for this module's plain form fields —

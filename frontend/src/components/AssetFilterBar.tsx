@@ -34,7 +34,7 @@
  * breakpoint) just remounts and re-reads the same stored selection.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CableNode, CableSegment, CableSystem, SegmentCapacity, NodeType, Ownership, OnNet, AssetFilterMatch } from '../types'
+import type { CableNode, CableSegment, CableSystem, CableTypeKey, SegmentCapacity, NodeType, Ownership, OnNet, AssetFilterMatch } from '../types'
 import type { AssetHit } from '../utils/assetSearch'
 import {
   type AssetFilterSelection, type AssetKindFilter,
@@ -58,14 +58,23 @@ const NODE_TYPE_OPTS: NodeType[] = [
   'landing_station', 'primary_pop', 'secondary_pop', 'extension_pop', 'branching_unit', 'off_net',
 ]
 
-const OWNERSHIP_OPTS: Ownership[] = ['owned', 'consortium', 'iru', 'integrated_lit_lease', 'offnet_resell', 'target']
+const CABLE_TYPE_OPTS: CableTypeKey[] = ['available_contracted', 'available_leasable', 'prospective', 'nda']
+const CABLE_TYPE_LABEL: Record<CableTypeKey, string> = {
+  available_contracted: 'Available · Contracted',
+  available_leasable: 'Available · Leasable',
+  prospective: 'Prospective',
+  nda: 'InfraDev NDA',
+}
+
+const OWNERSHIP_OPTS: Ownership[] = ['owned', 'consortium', 'iru', 'integrated_lit_lease', 'offnet_resell', 'leasable', 'target']
 const OWNERSHIP_LABEL: Record<Ownership, string> = {
   owned: 'Owned',
   consortium: 'Consortium',
   iru: 'IRU',
   integrated_lit_lease: 'Integrated Lit Lease',
   offnet_resell: 'Offnet Resell',
-  target: 'Target Cable',
+  leasable: 'Leasable (not contracted)',
+  target: 'Prospective Cable',
 }
 
 /** Preset thresholds for the "available capacity below X%" filter — a slider
@@ -96,7 +105,7 @@ const COUNTRY_NAMES: Record<string, string> = {
 }
 
 /** Which category dropdown (if any) is currently open. Only one at a time. */
-type Category = 'kinds' | 'onNet' | 'nodeTypes' | 'ownerships' | 'facilityOwners' | 'countries'
+type Category = 'kinds' | 'onNet' | 'nodeTypes' | 'cableTypes' | 'ownerships' | 'facilityOwners' | 'countries'
 
 /** The localStorage-serializable shape of AssetFilterSelection: identical
  *  fields, but each Set<T> becomes a plain array (JSON has no Set type) —
@@ -106,6 +115,7 @@ interface StoredSelection {
   nodeTypes: NodeType[]
   onNet: OnNet[]
   ownerships: Ownership[]
+  cableTypes: CableTypeKey[]
   facilityOwners: string[]
   countries: string[]
   capacityBelowPct: number | null
@@ -126,6 +136,7 @@ function loadSelection(): AssetFilterSelection {
       nodeTypes: new Set(parsed.nodeTypes ?? []),
       onNet: new Set(parsed.onNet ?? []),
       ownerships: new Set(parsed.ownerships ?? []),
+      cableTypes: new Set(parsed.cableTypes ?? []),
       facilityOwners: new Set(parsed.facilityOwners ?? []),
       countries: new Set(parsed.countries ?? []),
       capacityBelowPct: parsed.capacityBelowPct ?? null,
@@ -142,7 +153,7 @@ function saveSelection(sel: AssetFilterSelection) {
   try {
     const stored: StoredSelection = {
       kinds: [...sel.kinds], nodeTypes: [...sel.nodeTypes], onNet: [...sel.onNet],
-      ownerships: [...sel.ownerships], facilityOwners: [...sel.facilityOwners], countries: [...sel.countries],
+      ownerships: [...sel.ownerships], cableTypes: [...sel.cableTypes], facilityOwners: [...sel.facilityOwners], countries: [...sel.countries],
       capacityBelowPct: sel.capacityBelowPct,
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
@@ -377,6 +388,7 @@ export function AssetFilterBar({ nodes, segments, systems, capacity, onNetOwners
   const onNetSet = useMemo(() => new Set(onNetOwnership), [onNetOwnership])
   const facilityOwners = useMemo(() => distinctFacilityOwners(nodes), [nodes])
   const countries = useMemo(() => distinctCountries(nodes), [nodes])
+  const confidentialSystems = useMemo(() => new Set(systems.filter(s => s.confidential).map(s => s.id)), [systems])
 
   // The actual filter evaluation: with nothing selected in any category, the
   // filter is inactive and matches everything (empty id sets + active:false
@@ -391,18 +403,19 @@ export function AssetFilterBar({ nodes, segments, systems, capacity, onNetOwners
     return {
       active: true,
       nodeIds: new Set(nodes.filter(n => nodeMatchesFilter(n, sel)).map(n => n.id)),
-      segmentIds: new Set(segments.filter(s => segmentMatchesFilter(s, sel, nodesById, onNetSet, capacityById)).map(s => s.id)),
+      segmentIds: new Set(segments.filter(s => segmentMatchesFilter(s, sel, nodesById, onNetSet, capacityById, confidentialSystems)).map(s => s.id)),
     }
-  }, [sel, nodes, segments, nodesById, onNetSet, capacityById])
+  }, [sel, nodes, segments, nodesById, onNetSet, capacityById, confidentialSystems])
 
   useEffect(() => { onFilterChange(match) }, [match, onFilterChange])
 
-  const activeCount = sel.kinds.size + sel.nodeTypes.size + sel.onNet.size + sel.ownerships.size
+  const activeCount = sel.kinds.size + sel.nodeTypes.size + sel.onNet.size + sel.ownerships.size + sel.cableTypes.size
     + sel.facilityOwners.size + sel.countries.size + (sel.capacityBelowPct !== null ? 1 : 0)
 
   function toggleKind(v: AssetKindFilter)   { setSel(s => ({ ...s, kinds: toggleInSet(s.kinds, v) })) }
   function toggleNodeType(v: NodeType)      { setSel(s => ({ ...s, nodeTypes: toggleInSet(s.nodeTypes, v) })) }
   function toggleOnNet(v: OnNet)            { setSel(s => ({ ...s, onNet: toggleInSet(s.onNet, v) })) }
+  function toggleCableType(v: CableTypeKey) { setSel(s => ({ ...s, cableTypes: toggleInSet(s.cableTypes, v) })) }
   function toggleOwnership(v: Ownership)    { setSel(s => ({ ...s, ownerships: toggleInSet(s.ownerships, v) })) }
   function toggleFacilityOwner(v: string)   { setSel(s => ({ ...s, facilityOwners: toggleInSet(s.facilityOwners, v) })) }
   function toggleCountry(v: string)         { setSel(s => ({ ...s, countries: toggleInSet(s.countries, v) })) }
@@ -450,6 +463,12 @@ export function AssetFilterBar({ nodes, segments, systems, capacity, onNetOwners
               options={NODE_TYPE_OPTS} optionLabel={v => NODE_TYPE_LABEL[v] ?? v}
               selected={sel.nodeTypes} onToggle={toggleNodeType}
               isOpen={openCategory === 'nodeTypes'} onOpenChange={o => openOnly('nodeTypes', o)}
+            />
+            <FilterDropdown
+              label="Cable Type" hint="Available (contracted or leasable), Prospective (no rights of ours) or InfraDev NDA — by the rights held on each segment"
+              options={CABLE_TYPE_OPTS} optionLabel={v => CABLE_TYPE_LABEL[v]}
+              selected={sel.cableTypes} onToggle={toggleCableType}
+              isOpen={openCategory === 'cableTypes'} onOpenChange={o => openOnly('cableTypes', o)}
             />
             <FilterDropdown
               label="Ownership" hint="Segment's commercial ownership model (owned, IRU, consortium, ...)"

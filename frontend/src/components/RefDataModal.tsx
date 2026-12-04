@@ -641,7 +641,8 @@ const OWNERSHIP_LABEL: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
-  target:               'Target Cable',
+  leasable:        'Leasable (not contracted)',
+  target:               'Prospective Cable',
 }
 
 const DEFAULT_ONNET = ['owned', 'consortium', 'iru']
@@ -999,7 +1000,8 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
     { value: 'iru',                  label: 'IRU' },
     { value: 'integrated_lit_lease', label: 'Integrated Lit Lease' },
     { value: 'offnet_resell',        label: 'Offnet Resell' },
-    { value: 'target',               label: 'Target Cable (no rights)' },
+    { value: 'leasable',        label: 'Leasable (not contracted)' },
+    { value: 'target',               label: 'Prospective Cable (no rights)' },
   ]
   const systemOpts  = systems.map(s => ({ value: s.id, label: `${s.id} — ${s.name}` }))
 
@@ -2829,8 +2831,9 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
       { value: 'iru',                  label: 'IRU' },
       { value: 'integrated_lit_lease', label: 'Integrated Lit Lease' },
       { value: 'offnet_resell',        label: 'Offnet Resell' },
-      { value: 'target',               label: 'Target Cable (no rights)' },
-    { value: 'target',               label: 'Target Cable (no rights)' },
+      { value: 'leasable',        label: 'Leasable (not contracted)' },
+      { value: 'target',               label: 'Prospective Cable (no rights)' },
+    { value: 'target',               label: 'Prospective Cable (no rights)' },
     ]
     return (
       <div style={{ padding: '20px 24px', maxWidth: 480 }}>

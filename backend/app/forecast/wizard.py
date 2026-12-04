@@ -282,7 +282,7 @@ OBJECTIVE_RES = [
     (re.compile(r"\b(?:most|max(?:imum)?|highest|largest)\s+(?:available\s+)?capacity\b"), "capacity"),
     (re.compile(r"\b(?:most|max(?:imum)?)\s+(?:on[- ]?net|owned)\b|\bon[- ]?net\s+(?:first|preferred)\b"), "ownership"),
 ]
-TARGET_CABLES_RE = re.compile(r"\b(?:incl(?:ude|uding)?|allow(?:ing)?|with|using|via|plus)\s+target\s+cables?\b")
+TARGET_CABLES_RE = re.compile(r"\b(?:incl(?:ude|uding)?|allow(?:ing)?|with|using|via|plus)\s+(?:target|prospective)\s+cables?\b")
 
 
 def stream(text: str) -> list[str]:
@@ -334,8 +334,8 @@ def _technical(text: str) -> dict:
 
 
 def _without_technical(text: str) -> str:
-    """The text with the diversity / hop-limit / objective / Target Cable phrases cut out, so their words ("terrestrial",
-    "via target cables") are not mistaken for cable systems or via cues."""
+    """The text with the diversity / hop-limit / objective / Prospective Cable phrases cut out, so their words ("terrestrial",
+    "via prospective cables") are not mistaken for cable systems or via cues."""
     t = fold(text)
     for rx in [*(r for r, _ in DIVERSITY_RES), TERRESTRIAL_DIVERSITY_RE, HOPS_RE, *(r for r, _ in OBJECTIVE_RES), TARGET_CABLES_RE]:
         t = rx.sub(" ; ", t)
@@ -619,7 +619,7 @@ def _info_chips(r: dict) -> list[dict]:
     if r.get("service_date"):
         out.append({"polarity": "info", "what": "date", "id": r["service_date"], "label": f"in service by {r['service_date']}", "matched": ""})
     if r.get("include_target_cables"):
-        out.append({"polarity": "info", "what": "target", "id": "include_target_cables", "label": "Target Cables allowed", "matched": ""})
+        out.append({"polarity": "info", "what": "target", "id": "include_target_cables", "label": "Prospective Cables allowed", "matched": ""})
     return out
 
 

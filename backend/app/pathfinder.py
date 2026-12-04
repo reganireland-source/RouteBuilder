@@ -127,7 +127,7 @@ from .models import (
 # ranking candidates by average ownership — never as a hard filter.
 _OWNERSHIP_SCORE: dict[str, int] = {
     "owned": 3, "iru": 3, "consortium": 2,
-    "integrated_lit_lease": 1, "offnet_resell": 0,
+    "integrated_lit_lease": 1, "offnet_resell": 0, "leasable": 0,
 }
 
 # Maps an optimise_for value from the API to a single-dimension sort over the

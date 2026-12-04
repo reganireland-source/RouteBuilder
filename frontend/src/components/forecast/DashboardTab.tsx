@@ -17,7 +17,7 @@
  */
 import { Kpi } from './Kpi'
 import { api } from '../../api/client'
-import type { DealFilters, DemandBand, DemandGroup, DemandMetric, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
+import type { CableExposure, DealFilters, DemandBand, DemandGroup, DemandMetric, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
 import { useTheme } from '../../theme'
 import { scrollerStyle } from '../fullViewChrome'
 import { REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, BAND_LABEL } from './charts'
@@ -43,7 +43,7 @@ function totalSeries(groups: DemandGroup[], metric: DemandMetric, band: DemandBa
 interface Data {
   fp: boolean; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; seesAll: boolean
   reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>
-  customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>
+  customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
   unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
 }
@@ -60,6 +60,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
+  const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
   const pipeline = useFetch<PipelineResult>(() => api.getPipeline(dealQuery(slice, { group_by: 'segment' })), [dv.sliceKey])
   const leads = useFetch<LeadAnalytics>(() => api.getLeadAnalytics(dealQuery(slice)), [dv.sliceKey])
   const deals = useFetch<DealSearch>(() => api.searchDeals(dealQuery(slice, { limit: 1 })), [dv.sliceKey])
@@ -67,7 +68,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, customers, unmet, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
 }
 
 type Go = (page: 'analytics' | 'queue' | 'pipeline' | 'leads' | 'map') => void
@@ -136,6 +137,7 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
   const wl = d.leads.data?.watchlist.deals ?? 0
   const split = d.reasons.data?.overall_split
   const unit = d.fp ? 'fp' : 'gbps'
+  const atRisk = (d.exposure.data?.cables ?? []).filter(c => c.type !== 'available').reduce((s, c) => s + c.at_risk[d.metric], 0)
   const segSplit = split ? splitText(split, unit) : undefined
   const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
   return (
@@ -150,6 +152,8 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
       <Tile t={t} label="Verified" value={pt ? pct(pt.verified_share) : '…'} tone={enrichmentColor(t, 'verified')}
         sub={pt ? `${plural(pt.not_complete, 'deal')} not complete` : undefined} onClick={() => onGo('pipeline')} />
       <Tile t={t} label="Unmet · RouteWise" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub={unmetSub} onClick={() => onGo('map')} />
+      <Tile t={t} label="Locked to a cable we don't have" value={d.exposure.data ? d.fmt(atRisk) : '…'} tone={t.red}
+        sub="disappears if a Prospective or InfraDev NDA cable is not built" onClick={() => onGo('analytics')} />
       {wl > 0 && <Tile t={t} label="Watchlist upside" value={plural(wl, 'lead')} tone={t.textFaint} sub="kept out of the firm forecast" onClick={() => onOpen({ watchlist: 'yes' })} />}
     </div>
   )

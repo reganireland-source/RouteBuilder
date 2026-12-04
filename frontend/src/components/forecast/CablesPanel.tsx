@@ -1,0 +1,154 @@
+/**
+ * CablesPanel — the cable view of the forecast: what kind of cable each demand rides on, and how locked or fungible it is.
+ *
+ * Three kinds of cable system (spec §32): AVAILABLE (we hold rights, or can readily lease — contracted or leasable), PROSPECTIVE
+ * (publicly known, no rights or agreement of ours) and INFRADEV NDA (confidential, shown by code name). For each cable the demand
+ * that runs over it is EXPOSED to it, in both bases (RouteWise and SegmentWise), and split (spec §33):
+ *   locked           no option of the solution avoids the cable — if it is not built, or not ours, that demand has nowhere to go
+ *   only one option  locked too, but only one option was modelled — alternatives may simply not have been entered
+ *   fungible         another option exists, so the demand can move to it
+ *   fungible, late   another option exists, but on a cable that is not ready in time
+ */
+import { useState } from 'react'
+import { api } from '../../api/client'
+import type { CableExposure, CableExposureRow, CableType, CableTypeKey, DemandMetric, ExposureKind } from '../../types'
+import { useTheme } from '../../theme'
+import { BasisLine } from './basis'
+import { demandQuery } from './demandView'
+import type { DemandViewFilters as Filters } from './demandView'
+import { fmtSegTotal, fmtTotal } from './forecastUi'
+import type { UnitMode } from './forecastUi'
+import { useFetch } from './useFetch'
+
+type T = ReturnType<typeof useTheme>
+
+const KINDS: { kind: ExposureKind; label: string; hint: string }[] = [
+  { kind: 'locked', label: 'Locked', hint: 'No option avoids this cable' },
+  { kind: 'locked_single', label: 'Only one option modelled', hint: 'Locked, but alternatives may not have been entered' },
+  { kind: 'fungible', label: 'Fungible', hint: 'Another option exists' },
+  { kind: 'fungible_late', label: 'Fungible, late', hint: 'The other option is on a cable that is not ready in time' },
+]
+
+const TYPE_KEYS: { key: CableTypeKey; label: string }[] = [
+  { key: 'available_contracted', label: 'Available · Contracted' },
+  { key: 'available_leasable', label: 'Available · Leasable' },
+  { key: 'prospective', label: 'Prospective' },
+  { key: 'nda', label: 'InfraDev NDA' },
+]
+
+function kindColor(t: T, k: ExposureKind): string {
+  if (k === 'locked') return t.red
+  if (k === 'locked_single') return t.orange
+  if (k === 'fungible') return t.green
+  return t.yellow
+}
+
+function typeColor(t: T, key: CableTypeKey): string {
+  if (key === 'available_contracted') return t.green
+  if (key === 'available_leasable') return t.yellow
+  if (key === 'prospective') return t.orange
+  return t.pink
+}
+
+const keyOf = (c: CableExposureRow): CableTypeKey => (c.type === 'available' ? (`available_${c.state}` as CableTypeKey) : c.type)
+
+/** The metric a bar is sized by: everything as capacity, or as fibre pairs. */
+const sizeMetric = (unit: UnitMode): DemandMetric => (unit === 'fp' ? 'eq_fp' : 'eq_gbps')
+
+function Badge({ color, children, title }: { color: string; children: React.ReactNode; title?: string }) {
+  return <span title={title} style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color, border: `1px solid ${color}77`, background: color + '18', whiteSpace: 'nowrap' }}>{children}</span>
+}
+
+function TypeCards({ t, data, unit }: { t: T; data: CableExposure; unit: UnitMode }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
+      {TYPE_KEYS.map(({ key, label }) => {
+        const g = data.by_type[key]
+        const risk = { ...g.locked }
+        for (const m of Object.keys(risk) as DemandMetric[]) risk[m] += g.locked_single[m]
+        return (
+          <div key={key} style={{ padding: 10, borderRadius: 8, border: `1px solid ${typeColor(t, key)}88`, background: t.bgCard }}>
+            <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: typeColor(t, key) }}>{label}</div>
+            <div style={{ fontSize: 11, color: t.textFaint }}>{g.cables} cable{g.cables === 1 ? '' : 's'} carrying demand</div>
+            <div style={{ fontSize: 12.5, color: t.text, marginTop: 4 }}><BasisLine t={t} totals={g.exposed} unit={unit} /></div>
+            <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 4 }}>
+              Locked {fmtTotal(risk, unit)} · fungible {fmtTotal({ eq_gbps: g.fungible.eq_gbps + g.fungible_late.eq_gbps, eq_fp: g.fungible.eq_fp + g.fungible_late.eq_fp, gbps: g.fungible.gbps + g.fungible_late.gbps, fp: g.fungible.fp + g.fungible_late.fp }, unit)}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function SplitBar({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode }) {
+  const m = sizeMetric(unit)
+  const total = c.exposed[m] || 1e-9
+  return (
+    <div role="img" aria-label={KINDS.map(k => `${k.label} ${Math.round((c[k.kind][m] / total) * 100)}%`).join(', ')}
+      style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', background: t.bgDeep }}>
+      {KINDS.filter(k => c[k.kind][m] > 1e-9).map(k => <div key={k.kind} title={`${k.label}: ${fmtTotal(c[k.kind], unit)}`} style={{ flex: c[k.kind][m], background: kindColor(t, k.kind) }} />)}
+    </div>
+  )
+}
+
+function rfsText(c: CableExposureRow): string {
+  if (c.rfs_status === 'planned' && c.rfs_quarter) return `ready ${c.rfs_quarter}`
+  return ''
+}
+
+function CableRow({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode }) {
+  const key = keyOf(c)
+  const atRisk = c.type !== 'available'
+  const rfs = rfsText(c)
+  return (
+    <div style={{ padding: '9px 12px', borderBottom: `1px solid ${t.border}`, display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 13, color: t.text }}>{c.name}</b>
+        <Badge color={typeColor(t, key)} title={c.label}>{c.label.toUpperCase()}</Badge>
+        {c.mixed && <Badge color={t.orange} title="We hold rights on some segments of this cable but not others">MIXED</Badge>}
+        {rfs && <span style={{ fontSize: 11, color: t.textFaint }}>{rfs}</span>}
+        <span style={{ marginLeft: 'auto', fontSize: 11, color: t.textFaint }}>{c.solutions} solution{c.solutions === 1 ? '' : 's'} · {c.deals} deal{c.deals === 1 ? '' : 's'}</span>
+      </div>
+      <div style={{ fontSize: 12.5, color: t.text }}><BasisLine t={t} totals={c.exposed} unit={unit} /></div>
+      <SplitBar t={t} c={c} unit={unit} />
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11.5, color: t.textMuted }}>
+        {KINDS.filter(k => c[k.kind].eq_gbps + c[k.kind].eq_fp > 1e-9).map(k => (
+          <span key={k.kind} title={k.hint}><span aria-hidden style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: kindColor(t, k.kind), marginRight: 4 }} />{k.label} {fmtTotal(c[k.kind], unit)}</span>
+        ))}
+      </div>
+      {atRisk && (
+        <div style={{ fontSize: 12, color: t.red, fontWeight: 700 }}>Disappears if this is not built: {fmtTotal(c.at_risk, unit)} <span style={{ fontWeight: 500, color: t.textFaint }}>(SegmentWise {fmtSegTotal(c.at_risk, unit)})</span></div>
+      )}
+    </div>
+  )
+}
+
+export function CablesPanel({ f }: { f: Filters }) {
+  const t = useTheme()
+  const [type, setType] = useState<'all' | CableType>('all')
+  const { data, error, loading } = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(f, {})),
+    [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  if (error) return <div style={{ fontSize: 12.5, color: t.red, padding: '14px 4px' }}>⚠ {error}</div>
+  if (!data) return <div style={{ fontSize: 12.5, color: t.textFaint, padding: '14px 4px' }}>{loading ? 'Loading…' : 'No data.'}</div>
+  const rows = data.cables.filter(c => type === 'all' || c.type === type)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ fontSize: 12, color: t.textMuted }}>
+        Each cable with the demand that runs over it. <b>Locked</b> demand has no other option: if the cable is not built, or not ours, it has nowhere to go.
+        <b> Fungible</b> demand has another option to move to. A cable that is only a fallback but not ready in time is flagged late.
+      </div>
+      <TypeCards t={t} data={data} unit={f.unit} />
+      <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        {([['all', 'All cables'], ['available', 'Available'], ['prospective', 'Prospective'], ['nda', 'InfraDev NDA']] as ['all' | CableType, string][]).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={type === id} onClick={() => setType(id)}
+            style={{ padding: '4px 12px', borderRadius: 14, border: `1px solid ${type === id ? t.blue : t.border}`, background: type === id ? t.blue + '22' : 'transparent', color: type === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>{label}</button>
+        ))}
+      </div>
+      <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
+        {rows.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint, padding: 14 }}>No demand runs over a cable of this kind in this window.</div>}
+        {rows.map(c => <CableRow key={c.id} t={t} c={c} unit={f.unit} />)}
+      </div>
+    </div>
+  )
+}

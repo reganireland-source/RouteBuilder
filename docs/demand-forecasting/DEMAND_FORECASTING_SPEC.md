@@ -24,7 +24,7 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 — Foundations | Data model, manual and pre-opportunity entry, Target Sites, Target Cables, personas, NDA redaction | **Built** (v0.2) — see §17 |
+| 1 — Foundations | Data model, manual and pre-opportunity entry, Target Sites, Prospective Cables, personas, NDA redaction | **Built** (v0.2) — see §17 |
 | 2 — Import and wizard | Weekly CRM snapshot import, enrichment levels, Enrichment Wizard, alias rules, pre-opp ↔ CRM merge | **Built** (v0.3) — see §18 |
 | 3 — Analytics | Demand lines, time-series views, unmet demand, Top Target Sites, demand map, drill-down, price curve | **Built** (v0.3) — see §19 |
 | 4 — Linked deals | Linked Groups with channel shares, what-if (pop out / lease a cable) views | **Built** (v0.3) — see §20 |
@@ -43,9 +43,10 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 1.14 | 2026-12-04 | **Cable types** — Available (contracted / leasable), Prospective (formerly Target Cable) and InfraDev NDA (§32) — and **locked vs fungible demand** per cable (§33). |
 | 1.13 | 2026-12-04 | **Lease or IRU on every solution** (§31): a lease by default, toggled to an IRU (paid up front); service types are named Dark / Spectrum / Lit. |
 | 1.12 | 2026-12-04 | **RouteWise and SegmentWise** demand reported side by side everywhere (§30); **a city ends at a CLS**, and a named cable takes each end to its landing station (§28.23); circuit options differ in their **wet segments**, not just backhaul (§28.24); search suggests city / country pairs from several words. |
-| 1.11 | 2026-12-04 | **Solution Parser** (live, no AI) with **technical routing constraints** — via / avoid for PoPs, cities, systems, segments and countries, diversity types, hop limits, objective, Target Cables, service date — stored on the solution and applied to circuit generation, the CRM wizard and the export (§28.21); **TSABuddy rebuilt** on the same engine, live as you type, no LLM (§28.22). |
+| 1.11 | 2026-12-04 | **Solution Parser** (live, no AI) with **technical routing constraints** — via / avoid for PoPs, cities, systems, segments and countries, diversity types, hop limits, objective, Prospective Cables, service date — stored on the solution and applied to circuit generation, the CRM wizard and the export (§28.21); **TSABuddy rebuilt** on the same engine, live as you type, no LLM (§28.22). |
 | 1.10 | 2026-12-03 | **Renamed RouteDemand → RouteForecaster**, the suite's original name, to match RouteBuilder's nomenclature: product name, page title, header, portal card, guide, export file names. The page moves to `/forecaster.html` (the old `/demand.html` redirects, keeping the `#page`); internal file and identifier names (`DemandShell`, `src/demand/`, `rb.demandState` …) are unchanged. Earlier changelog rows keep the new name for readability. |
 | 1.9 | 2026-12-03 | **Guide page 11 "Demand Logic"** (§28.20): diagrams of the pipeline, CRM → enrichment, pre-opportunity types, weighting, aggregation / disaggregation, serviceability, and real / target / future / under-discussion sites and cables; reachable from RouteForecaster. |
 | 1.8 | 2026-12-03 | **Cables Under Discussion** requirements agreed in interview (§29) — not yet built. |
@@ -109,7 +110,7 @@ revenue forecasting (money comes later), replacing the CRM.
 | **Path** | A RouteBuilder route: an ordered list of segments between two end points. |
 | **End point** | A solution end, at one of three precision levels: PoP/site, Target Site, or City. |
 | **Target Site** | A location where we have no presence but see demand. Has a temporary code `TGT-<CC>-<CITY>-<NNN>`. |
-| **Target Cable** | A cable system on which we hold no rights (lowest ownership tier, below Offnet Resell). |
+| **Prospective Cable** | A cable system on which we hold no rights (lowest ownership tier, below Offnet Resell). |
 | **Option share** | Chance that a given circuit option is the one the customer chooses. Shares within a solution total ≤ 100%. |
 | **Channel share** | For linked deals, the share of a common need expected to be won through a given deal (direct or a partner). |
 | **Linked Group** | A set of deals (direct and indirect) that represent the same underlying customer need. |
@@ -120,6 +121,8 @@ revenue forecasting (money comes later), replacing the CRM.
 | **Confidence band** | Firm / likely / speculative grouping of weighted demand by overall probability. |
 | **Unmet demand** | Demand we cannot serve: *no presence*, *not on that system*, or *owned but full*. |
 | **NDA deal** | A deal whose customer and deal detail is restricted to InfraDev NDA users; its quantities still count everywhere. |
+| **Available / Prospective / InfraDev NDA cable** | The three kinds of cable system (§32). Available: we hold rights or can readily lease (contracted or leasable). Prospective: publicly known, no rights of ours (formerly *Target Cable*). InfraDev NDA: confidential, shown by code name. |
+| **Locked / fungible demand** | Demand on a cable is *locked* when no option of the solution avoids it, *fungible* when one does (§33). |
 | **Lease / IRU** | A solution's commercial construct (§31). A **lease** (the default) is paid monthly; an **IRU** — indefeasible right of use — is paid up front, once. |
 | **Free / Reserved / Used** | Segment capacity split (existing RouteBuilder feature): Total = Free + Reserved + Used. Forecasts compare demand with **Free**. |
 
@@ -138,8 +141,8 @@ fallback until the groups exist. A person may hold several roles.
 | Edit NDA deals | ✘ | ✘ | ✔ |
 | Create pre-opportunities | ✔ | ✔ | ✔ |
 | Create / edit Target Sites | ✔ | ✔ | ✔ |
-| Create Target Cables | Solution architects | ✔ | ✔ |
-| Promote Target Cable to a commercial tier | ✘ | ✔ | ✘ |
+| Create Prospective Cables | Solution architects | ✔ | ✔ |
+| Promote Prospective Cable to a commercial tier | ✘ | ✔ | ✘ |
 | Promote Target Site to a PoP | ✘ | ✔ | ✘ |
 | Run the weekly CRM import | ✘ | ✔ | ✘ |
 | Create / edit Linked Groups | ✘ | ✔ | ✔ (NDA deals) |
@@ -171,8 +174,8 @@ Target Sites are kept as tombstones so codes are never reused. In-app role recor
 | BR-08 | Within linked deals, channel shares of solutions representing the same need must total ≤ 100%. Default: 100% to the direct deal, 0% to indirect deals. |
 | BR-09 | NDA customer and deal detail must be removed **by the server** before data reaches a user without InfraDev NDA. NDA quantities must still be included in all totals. |
 | BR-10 | Target Sites never take part in route search. |
-| BR-11 | Target Cable segments are excluded from route search unless the user explicitly includes them (demand modelling). |
-| BR-12 | Promoting a Target Cable to a commercial tier, or a Target Site to a PoP, preserves all demand history attached to it. |
+| BR-11 | Prospective Cable segments are excluded from route search unless the user explicitly includes them (demand modelling). |
+| BR-12 | Promoting a Prospective Cable to a commercial tier, or a Target Site to a PoP, preserves all demand history attached to it. |
 | BR-13 | A City end point is a valid, complete end point. Its route terminates at a cable landing station in that city; metro tail demand is out of scope and not flagged. |
 | BR-14 | Won deals are reported as won. They do not change capacity, Reserved or Used. |
 | BR-15 | Changes to probability overrides, shares, paths, NDA status and links are audit-logged (who, when, before, after). |
@@ -524,22 +527,22 @@ full-screen workspace (`frontend/src/components/forecast/`):
   NDA (InfraDev only), solutions with end-point picker (PoP / Target Site / City,
   inline Target Site creation), bandwidth, quantity, protected, lease/IRU, RFS,
   solution probability; circuit options found with route search (protected =
-  diverse primary + protect pair; "Include Target Cables" toggle), editable shares
+  diverse primary + protect pair; "Include Prospective Cables" toggle), editable shares
   with reset to even, weighted demand per option. NDA deals seen without InfraDev
   show read-only quantities.
 - **Target Sites** tab: list with nearest on-net PoP, create with live duplicate
   warning, delete.
-- Target Cables are drawn dotted and faint on the map; "Target Cable (no rights)" is
+- Prospective Cables are drawn dotted and faint on the map; "Prospective Cable (no rights)" is
   an ownership option everywhere ownership is edited.
 - Not yet built: Target Site markers on the map and promotion (Phase 3/4), roles
   screen, Enrichment queue, Linked Groups, Import.
 
 **Planned overall:**
 - **Forecast workspace** (new top-level tab): My deals, Enrichment queue, All deals (Forecasting/InfraDev), Target Sites, Linked Groups, Import.
-- **Opportunity editor**: header (CRM vs override probability, NDA toggle, status), solutions list, per solution the options with share sliders that enforce ≤ 100%, path picker reusing route search with "include Target Cables" toggle.
+- **Opportunity editor**: header (CRM vs override probability, NDA toggle, status), solutions list, per solution the options with share sliders that enforce ≤ 100%, path picker reusing route search with "include Prospective Cables" toggle.
 - **End-point picker**: PoP / Target Site / City search; inline "Create Target Site" with duplicate warning and nearest-PoP distance.
 - **Analytics**: view selector (§6), filters, charts, demand map layer, drill-down panel.
-- **Map**: Target Sites in a distinct marker style; Target Cables drawn dashed/faint unless modelling.
+- **Map**: Target Sites in a distinct marker style; Prospective Cables drawn dashed/faint unless modelling.
 
 ## 13. Security [Designed]
 
@@ -556,7 +559,7 @@ full-screen workspace (`frontend/src/components/forecast/`):
 - T1.3 A protected option requires two paths; demand lines are emitted on both (BR-07).
 - T1.4 A user without InfraDev NDA receives no customer/name/notes for NDA deals from any endpoint (ALG-11), while totals include their quantities.
 - T1.5 Target Site creation generates a correct code and warns about a site within 2 km (ALG-07, ALG-08).
-- T1.6 Route search excludes Target Cable segments by default and includes them when asked (BR-11).
+- T1.6 Route search excludes Prospective Cable segments by default and includes them when asked (BR-11).
 - T1.7 Existing Projects migrate with no loss of circuits or route snapshots (ALG-10).
 
 ### Phase 2
@@ -583,7 +586,7 @@ full-screen workspace (`frontend/src/components/forecast/`):
 | Q2 | NDA quantities on a segment with a single deal reveal its size to Forecasting | Accept (Forecasting sees quantities by design) |
 | Q3 | "20 of 50 realistic" — reduce quantity or probability? | Keep quantity, lower solution probability |
 | Q4 | Confidence band thresholds | Firm ≥ 75%, likely 40–74%, speculative < 40% |
-| Q5 | Who creates Target Cables | Architects and Forecasting; promotion by Forecasting only |
+| Q5 | Who creates Prospective Cables | Architects and Forecasting; promotion by Forecasting only |
 
 ## 16. Risks [Designed]
 
@@ -605,7 +608,7 @@ full-screen workspace (`frontend/src/components/forecast/`):
 | API | `backend/app/api/forecast.py` |
 | NDA protection of the existing Projects API | `backend/app/api/projects.py` → `_nda_hidden`, `_guard`; forecast fields preserved on circuit save |
 | Storage (JSONB tables `target_sites`, `forecast_roles` (key `username`), `forecast_audit`) | `backend/app/db.py`, `backend/app/data_loader.py` |
-| Target Cables excluded from search | `backend/app/graph.py` → `build_graph(include_target_cables=False)` |
+| Prospective Cables excluded from search | `backend/app/graph.py` → `build_graph(include_target_cables=False)` |
 | Frontend workspace | `frontend/src/components/forecast/*` |
 | Identity headers on every request | `frontend/src/api/client.ts` → `setForecastIdentity` (`X-Forecast-User` URL-encoded, `X-Forecast-View-As`) |
 | Tests | `backend/tests/test_forecast_phase1.py` |
@@ -730,28 +733,28 @@ Groupings: `system` (once per path per system), `segment` (full demand on every 
 cumulative = running sum of new.
 
 **Reason (serviceability), per service:** an end at an unpromoted Target Site → `no_presence`;
-a path over a Target Cable segment → `not_on_system`; no options → `unrouted`; else `serviceable`.
+a path over a Prospective Cable segment → `not_on_system`; no options → `unrouted`; else `serviceable`.
 Separately, per segment and quarter, cumulative demand (as capacity, excluding won) above the segment's
 Free capacity is "owned but full" (`excess_gbps`; `first_full` quarter).
 **What-if:** `assume_sites` treats those Target Sites as popped out, `assume_cables` (system or segment ids)
-treats those Target Cables as leased; the response also returns the baseline for comparison.
+treats those Prospective Cables as leased; the response also returns the baseline for comparison.
 
 ### 19.2 Endpoints
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/demand` | `group_by`, `from`, `to`, `bands`, `include_won`, `service_type`, `commercial`, `source`, `assume_*`; returns groups with series, totals, coverage, overall |
 | GET | `/demand/drilldown` | Top contributing opportunities for one group and quarter; NDA deals shown as "NDA deal · quantities"; deals the viewer may not see roll into `others` |
-| GET | `/unmet` | By-reason series; Target Site and Target Cable rankings; owned-but-full segments; what-if |
+| GET | `/unmet` | By-reason series; Target Site and Prospective Cable rankings; owned-but-full segments; what-if |
 | GET | `/price-curve` | See §21.3 |
 | POST | `/target-sites/{id}/promote` | Site → existing PoP (Forecasting/InfraDev). Demand at the site resolves to the PoP from then on (BR-24) |
-| POST | `/target-cables/promote` | Target Cable segments → a commercial tier (Forecasting). Saved paths keep their segment ids, so history follows |
+| POST | `/target-cables/promote` | Prospective Cable segments → a commercial tier (Forecasting). Saved paths keep their segment ids, so history follows |
 | GET | `/audit` | Change history (BR-15); NDA deals' events hidden without InfraDev NDA |
 
 Totals include NDA quantities for everyone (BR-09). `customer` grouping and the audit log are Forecasting/InfraDev only.
 
 ### 19.3 Views (frontend)
 **Demand** (ranked list + stacked-by-confidence quarters chart; click a quarter for the top 10 deals; segment free-capacity
-line and FULL flag), **Unmet demand** (reason cards and chart, Top Target Sites and Target Cables with what-if tickboxes,
+line and FULL flag), **Unmet demand** (reason cards and chart, Top Target Sites and Prospective Cables with what-if tickboxes,
 owned-but-full list), **Map** (segment thickness = demand, colour = headroom against Free, Target Site circles, quarter
 slider; lines follow segment ocean waypoints and unwrap at the antimeridian), **Price** (§21.3). Every chart has a hover
 tooltip and "Show as table". Filters: units, cumulative / new, quarter range, service type, lease / IRU, bands, include won.
@@ -797,9 +800,9 @@ Revenue/business cases beyond this remain future work.
 Code: `backend/app/forecast/sample_data.py`, `backend/app/api/forecast_sample.py`, Settings → "Simulated demand" (InfraDev NDA only).
 Everything is fictional (invented customers for BFSI, manufacturing, technology, carrier, OTT, hyperscaler and multinational sectors).
 `POST /forecast/sample-data` starts a **background job** (about 90 s: a route search per corridor) and the page polls `GET /forecast/sample-data`.
-It creates: 6 Target Sites (`created_by = sample-data`); a planned Target Cable (`SIM-TGT-JAVA`, Jakarta–Perth); design capacity per FP on systems with none; alias rules;
+It creates: 6 Target Sites (`created_by = sample-data`); a planned Prospective Cable (`SIM-TGT-JAVA`, Jakarta–Perth); design capacity per FP on systems with none; alias rules;
 ~53 CRM opportunities imported **through the real import** from a generated week-1 snapshot (including won, lost, NDA, line-item RFP, dark fibre, spectrum, text-only, vague);
-13 manual pre-opportunities with routed options (simplex, protected, dark fibre, spectrum, Target Site and Target Cable demand, override with reason, NDA, a merge candidate);
+13 manual pre-opportunities with routed options (simplex, protected, dark fibre, spectrum, Target Site and Prospective Cable demand, override with reason, NDA, a merge candidate);
 a linked RFP group (direct + two partner bids); simulated architects have verified about a third.
 `GET /forecast/sample-data/crm-snapshot?week=2` downloads next week's file (changed probabilities, won/lost, 3 dropped, 3 new, 1 explicit merge) to try the import diff.
 `DELETE` removes everything tagged (`sim-` ids, opportunity ids `0068s…SIM`, `SIM-` segments/systems, the sample Target Sites) and resets design capacities it set.
@@ -823,7 +826,7 @@ Not for production: remove it before real data is loaded.
 T2.1 re-import never changes enrichment · T2.2 absent / reappeared · T2.3 wizard readings, taught aliases · T2.4 pre-opportunity and CRM count once ·
 enrichment levels (only verified + high count; low and unenriched excluded; verify needs completion; never overwrite verified) ·
 T3.1 reconciliation · T3.2 cumulative = running sum of new · T3.3 drill-down totals, NDA redaction · T3.4 unmet reasons ·
-owned-but-full · Target Cable and Target Site promotion · customer view restricted · price curve ordering and supply ·
+owned-but-full · Prospective Cable and Target Site promotion · customer view restricted · price curve ordering and supply ·
 T4.1 channel shares over 100% rejected · T4.2 linked RFP counts once · fibre/spectrum weighting and design-capacity conversion ·
 sample data load, week-2 import, clean removal.
 
@@ -1064,7 +1067,7 @@ Code: `frontend/forecaster.html`, `src/demand/main.tsx` and `DemandApp.tsx` (ent
 
 ### 28.2 Pages
 1. **Dashboard** (BR-47) — the forecast at a glance, narrowed by the same slice (segment, vertical, seller…) as Analytics: headline tiles (counted demand, firm, likely, speculative — cumulative to the end of the horizon, all on one measure — verified %, unmet demand, watchlist upside); a *Needs attention* strip (ready to verify, not counted yet, incomplete and closing soon, stale leads — each opens the matching deals); cumulative demand over time by confidence band; pipeline health (the four enrichment levels, demand waiting on verification); top cables, city pairs and customers; unmet demand by reason. Every figure is the server's arithmetic, the same as Analytics, and respects who is looking. Tiles and rows click through.
-2. **Map** (BR-43) — RouteBuilder's own map component drawing **demand instead of routes**: each cable segment that carries demand, thicker with more demand and coloured by headroom against its Free capacity (blue within Free, orange over half, red over, grey unknown/Target Cable, dashed for a Target Cable); unmet demand at Target Sites as green circles; and the deal last opened, with its end points, dashed A–Z legs and routed options (a deal under NDA the viewer cannot see is not drawn). A control card on the map carries the quarter slider, unit, bands and a watchlist toggle. Click a cable for the deals behind it.
+2. **Map** (BR-43) — RouteBuilder's own map component drawing **demand instead of routes**: each cable segment that carries demand, thicker with more demand and coloured by headroom against its Free capacity (blue within Free, orange over half, red over, grey unknown/Prospective Cable, dashed for a Prospective Cable); unmet demand at Target Sites as green circles; and the deal last opened, with its end points, dashed A–Z legs and routed options (a deal under NDA the viewer cannot see is not drawn). A control card on the map carries the quarter slider, unit, bands and a watchlist toggle. Click a cable for the deals behind it.
 3. **Analytics** — demand over time, unmet demand with what-if, price curves (§19); the Map sub-tab is absent here because the Map is a page of its own.
 4. **Deals** — §28.5 and §28.6. 5. **Enrichment queue**, **Pipeline**, **Linked deals**, **Signals & intel**, **Target Sites**, **CRM import**, **Settings** — as in §18–§27.
 
@@ -1112,7 +1115,7 @@ Any other place a percentage is still typed (option shares, channel shares, band
 Code: `forecast/ProbabilitySlider.tsx` (and its styles in `public/rb-global.css`), `parsePercent` / `percentOk` in `forecast/forecastUi.ts`.
 
 ### 28.14 Adding circuit options: quick select and full select (BR-53)
-**Quick select (the default).** *+ Add circuit option* never asks for a PoP. The solution's two ends say where it starts and ends: a PoP is itself; a **city** (or a Target Site) stands for **all the nodes there** — the finder takes the nearest few at each end (landing stations first, up to three per end), runs RouteBuilder's own route search for every pairing (a protected solution searches with diversity, so each result is a primary + protect pair), **merges** the answers, drops duplicates (same route from the same ends) and **ranks them by the weighted cost RouteBuilder sorts by — its default weighting — best first** (up to 8). Results appear **as each pairing answers** (the best so far straight away), each showing the cable systems, length, latency and which node pair it came from. **Tick** any number and *Add n selected routes*, or *Add option* on one; Target Cables stay out unless included (BR-11). *Search again* reruns it. *Choose the PoPs myself* is the old one-pair way, kept behind a link.
+**Quick select (the default).** *+ Add circuit option* never asks for a PoP. The solution's two ends say where it starts and ends: a PoP is itself; a **city** (or a Target Site) stands for **all the nodes there** — the finder takes the nearest few at each end (landing stations first, up to three per end), runs RouteBuilder's own route search for every pairing (a protected solution searches with diversity, so each result is a primary + protect pair), **merges** the answers, drops duplicates (same route from the same ends) and **ranks them by the weighted cost RouteBuilder sorts by — its default weighting — best first** (up to 8). Results appear **as each pairing answers** (the best so far straight away), each showing the cable systems, length, latency and which node pair it came from. **Tick** any number and *Add n selected routes*, or *Add option* on one; Prospective Cables stay out unless included (BR-11). *Search again* reruns it. *Choose the PoPs myself* is the old one-pair way, kept behind a link.
 **Full select** — for a long list or fine control. *Full select in RouteBuilder ↗* saves where you are, writes the solution to `sessionStorage` (`rb.addToSolution`: deal, solution, whether it is protected, the two ends, the way back) and opens RouteBuilder with the **search form prefilled with the solution's two ends**. A bar at the bottom says *Adding circuits to <solution> (<deal>)* and counts the routes **ticked** in the results (the ordinary tick on each result); **Add n selected to solution** stores each as a circuit option on that solution through the same API (`POST …/solutions/{id}/options`), then returns to RouteForecaster with the page, the open deal and its filters restored (§28.7). **← Back to RouteForecaster** cancels. A protected solution accepts only primary routes of a diverse search (each carries its matched protect path); the bar says so when nothing qualifies. RouteBuilder needs no other knowledge of forecasting: the bar and the note are the whole coupling.
 Code: `forecast/OptionFinder.tsx`, `components/AddToSolutionBar.tsx`, `utils/demandHandoff.ts`; the note is written by `demand/DemandApp.tsx` and read at start-up by `App.tsx`.
 
@@ -1159,7 +1162,7 @@ The in-app guide gains **page 11, "Demand Logic"** (`DemandLogicGuide.tsx`), a d
 ### 28.21 The Solution Parser and the rule-based reading engine (BR-60)
 **Solution parser** (✎ in the deal's Solutions header): type a solution in plain words — *"Singapore to Tokyo 2 x 100G protected IRU Q3 2027 via Guam avoiding Hong Kong, no Russia, lowest latency"* — and the **solution is built as you type**: it is read in the browser on every keystroke (no request), and a live card shows what was read (each thing with how sure the reading was: ✓ read / ≈ check / assumed / not stated / needed), the routing constraints as chips, what is still missing, and **Create solution and find circuits** once both ends and a size are known. Create makes the solution *verified by you*; the standard circuit generation (§28.14 quick select) then opens on it with the routing constraints applied. *Edit details first* snapshots the reading into the full solution form. One solution per line (or `;`); several lines become tabs.
 
-**What it reads** — the engine is the CRM import's (`wizard.py`, ALG-09), extended: *places* at every level (PoP id or name, city, common abbreviations, Target Sites, user-taught aliases; a country only as a constraint — "Singapore to Japan" asks you to name a city); *cable systems and segments*; and **technical constraints** with cues — `via / through / over / using / including` include, `avoid / without / excluding / not via / no <place>` avoid, applying to a list ("avoid China and Russia") — for PoPs, cities (a *via* city means its best-connected landing station; an *avoided* city means every node in it), systems, segments and countries; **diversity** types (wet, node, terrestrial at origin / destination / both, or plain "protected"); **hop limits** ("max 2 wet hops"); **objective** (lowest latency, shortest, fewest hops, most capacity, most on-net); **Target Cables allowed**; **RFS quarter** (which also sets "in service by" for route search); price; IRU / lease; term; "no protection" means unprotected.
+**What it reads** — the engine is the CRM import's (`wizard.py`, ALG-09), extended: *places* at every level (PoP id or name, city, common abbreviations, Target Sites, user-taught aliases; a country only as a constraint — "Singapore to Japan" asks you to name a city); *cable systems and segments*; and **technical constraints** with cues — `via / through / over / using / including` include, `avoid / without / excluding / not via / no <place>` avoid, applying to a list ("avoid China and Russia") — for PoPs, cities (a *via* city means its best-connected landing station; an *avoided* city means every node in it), systems, segments and countries; **diversity** types (wet, node, terrestrial at origin / destination / both, or plain "protected"); **hop limits** ("max 2 wet hops"); **objective** (lowest latency, shortest, fewest hops, most capacity, most on-net); **Prospective Cables allowed**; **RFS quarter** (which also sets "in service by" for route search); price; IRU / lease; term; "no protection" means unprotected.
 
 **Stored and applied.** The constraints are stored on the solution as `routing` (`RouteConstraints`: the same fields RouteBuilder's route search takes) and applied wherever circuit options are generated for it — quick select, the Enrichment Wizard and automatic enrichment alike — shown as chips on the card, the form and the finder, removable one by one, and exported (Solutions tab, "Routing constraints"). An edit from a form that does not carry routing leaves it unchanged. The **CRM import and Enrichment Wizard read the same constraints** from line items, deal text and the path column.
 
@@ -1189,7 +1192,7 @@ Circuit options are alternatives the customer chooses between, so two that run o
 Captured in an interview with the product owner. The purpose is to **capture potential demand for cables that are being discussed but are not yet real**, so that demand can be weighed before a build decision.
 
 ### 29.1 What it is
-A **Cable Under Discussion** (CUD) is a *named project* for a possible new cable. It is a different thing from a **future cable** (a named cable that is under construction but not yet RFS — those stay in the network model as cable systems with an RFS date) and from a **Target Cable** (a real cable we hold no rights on). A CUD has no RFS-grade facts: its landing positions are not known exactly, so they are **fictitious Target Sites** (the existing Target Site mechanism), and it may be flagged **InfraDev NDA**.
+A **Cable Under Discussion** (CUD) is a *named project* for a possible new cable. It is a different thing from a **future cable** (a named cable that is under construction but not yet RFS — those stay in the network model as cable systems with an RFS date) and from a **Prospective Cable** (a real cable we hold no rights on). A CUD has no RFS-grade facts: its landing positions are not known exactly, so they are **fictitious Target Sites** (the existing Target Site mechanism), and it may be flagged **InfraDev NDA**.
 
 ### 29.2 The cable record (decided)
 - **Identity**: project name, short code, status **Active / Dropped** (simple on-off), optional target RFS quarter, notes.
@@ -1242,12 +1245,12 @@ demand forecast reports both and names them — one is never quoted, summed or r
 - Scope of a group's SegmentWise: a **segment** row is that segment alone (there RouteWise and SegmentWise are the same figure — which is why the rows of a
   segment list add up to SegmentWise, never to RouteWise); a **cable system** row is that system's segments on the paths (RouteWise is the circuits that use
   the system, once each); **city pair, country pair, site, customer, vertical, seller, architect, reason** rows use the service's whole footprint. A
-  **Target Cable** shows what is needed *on that cable*. The **PoP** summary is RouteWise only (a PoP has no segments of its own).
+  **Prospective Cable** shows what is needed *on that cable*. The **PoP** summary is RouteWise only (a PoP has no segments of its own).
 
 **Where it shows.**
 - **API** — `GET /forecast/demand` returns every metric in both bases per group, `segment_split` (wet / terrestrial SegmentWise) per group, and
   `overall`, `overall_split`, `unrouted` for the whole forecast; `basis=route|segment` chooses which basis ranks the groups. The drill-down, unmet view and
-  its Target Site / Target Cable rankings carry both.
+  its Target Site / Prospective Cable rankings carry both.
 - **Dashboard** — separate RouteWise and SegmentWise tiles (with the wet / terrestrial split), band tiles that show both, and one chart per basis.
 - **Analytics** — a headline pair above the list, a **Rank by RouteWise / SegmentWise** switch, both numbers on every row and in the drill-down, and a chart
   per basis (a single chart for a segment, where they coincide). The map's line thickness is labelled SegmentWise; deal and solution figures are labelled
@@ -1266,3 +1269,33 @@ Every **solution** carries a commercial construct: a **Lease** (the default) or 
 - **Reporting.** The Analytics and Dashboard "IRU / Lease" filter, the demand lines, the Solutions and Demand Lines export tabs (and a Commercial column on the Deals tab) and the deal search (words: iru, indefeasible, lease, monthly) all use the solution's construct.
 - **Service types are named Dark / Spectrum / Lit** everywhere they are shown (stored values are unchanged).
 
+## 32. Cable types: Available, Prospective, InfraDev NDA [Built v1]
+
+Agreed with the product owner (2026-12-04). Every cable system is exactly one of three kinds:
+
+| Kind | Meaning | In solutions | Demand attaches by |
+|---|---|---|---|
+| **Available** | We own or lease it, or can readily lease it from an existing partner. Two states: **contracted** (owned, IRU, consortium, lit lease, off-net resale) and **leasable** (likely available if required; not contracted, no known Free capacity) | Routed by default | Routed solutions |
+| **Prospective** | A publicly known project, built or being built, on which we hold no capacity and have no agreement. Landings are known (Target Sites) or at least the city. Formerly *Target Cable* | **Off by default; toggled in** per solution, and the option is badged Prospective | Routed solutions once toggled in |
+| **InfraDev NDA** | A confidential project known by a code name, usually with city-only landings. Always "no rights held" | **Never** appears in a solution's routes for anyone without InfraDev NDA | Options added by InfraDev NDA; everyone else sees an anonymous "NDA cable N" |
+
+**Rules.**
+- **Derived from segments.** Rights are held per segment (ownership tier: owned / IRU / consortium / lit lease / off-net resale → contracted; **leasable**; **target** → prospective). A system's kind is derived: InfraDev NDA if the system is flagged *confidential*; else Available if any segment is Available (contracted if any is contracted, else leasable), with its Prospective segments flagged **mixed**; else Prospective. (`forecast/cable_types.py`.)
+- **Build status is a separate axis.** RFS and end-of-life never change the kind: a built, in-service cable on which we hold nothing is Prospective.
+- **NDA is "no rights held".** When we sign for a confidential cable it becomes Available (its demand is re-pointed); it does not stay NDA.
+- **One cable record.** The three kinds share the cable-system record (`confidential` flag and `code_name` for NDA cables; the *leasable* and *target* ownership tiers on segments), so demand, segments and SegmentWise logic are shared; only visibility and default routing differ.
+- **Naming.** "Target Cable" is now **Prospective Cable** everywhere on screen and in exports (stored value `target` unchanged; typed "target cables" is still understood). **Target Site** keeps its name.
+- **Not built in v1 (next iterations):** assumed local loops for leased landings (a virtual "assumed" terrestrial segment from the partner's CLS to our PoP in the same city, never counted as owned; no PoP in the city → demand stays "no presence"); removing NDA cables from every admin bulk tool (KML, CSV export); contracted / leasable splits in the demand reports; automatic promotion on signing.
+
+## 33. Locked vs fungible demand [Built v1]
+
+A solution's circuit options are alternatives; the customer picks one (shares total at most 100%). For a cable X, a solution's demand that runs over X is **exposed** to X:
+
+- **Locked** — no option with demand avoids X. If X is not built, or not ours, the demand has nowhere to go.
+- **Only one option modelled** — locked too, but the solution has a single option; shown apart because alternatives may never have been entered.
+- **Fungible** — an option that avoids X exists; the exposed share would move to it (shares give the expected split).
+- **Fungible, late** — the only fallbacks run over a Prospective cable that is not ready (RFS) by the solution's quarter. They still count as fallbacks but are flagged.
+
+Zero-demand options are not fallbacks. Each solution is judged on its own options. Every figure is in both bases (RouteWise: the circuits once; SegmentWise: only the segments on that cable). For a Prospective or InfraDev NDA cable the headline is **disappears if this is not built** = locked + only-one-option.
+
+**Where.** `GET /forecast/cable-exposure` (per cable: kind, state, mixed, RFS, deals, solutions, exposed / locked / locked_single / fungible / fungible_late / at_risk); the **Cables** tab of Analytics (kind cards, a filter by kind, a split bar per cable); a Dashboard tile *Locked to a cable we don't have*; the guide's Demand Logic page, section 9.

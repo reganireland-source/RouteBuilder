@@ -9,7 +9,7 @@
  *                             blue    within half of Free
  *                             orange  over half of Free
  *                             red     over Free — augmentation needed
- *                             grey    no capacity record, or a Target Cable
+ *                             grey    no capacity record, or a Prospective Cable
  *   Target Site circles     unmet demand into a place we are not present
  *
  * Lines are straight node-to-node (the map is a planning view, not the cable
@@ -62,7 +62,7 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
   const fmt = (v: number) => (unit === 'fp' ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
 
   const colourOf = (g: DemandGroup, v: number): { color: string; label: string } => {
-    if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, label: 'no capacity record / Target Cable' }
+    if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, label: 'no capacity record / Prospective Cable' }
     let demandG = v
     if (unit === 'fp') demandG = g.design_t ? v * g.design_t * 1000 : 0
     if (demandG > g.free_gbps) return { color: t.red, label: 'over Free capacity' }
@@ -79,7 +79,7 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
         </label>
         <Legend t={t} items={[
           { key: 'a', label: 'within Free', color: t.blue }, { key: 'b', label: 'over half of Free', color: t.orange },
-          { key: 'c', label: 'over Free', color: t.red }, { key: 'd', label: 'unknown / Target Cable', color: t.textFaint },
+          { key: 'c', label: 'over Free', color: t.red }, { key: 'd', label: 'unknown / Prospective Cable', color: t.textFaint },
           { key: 'e', label: 'Target Site demand', color: t.green },
         ]} />
       </div>

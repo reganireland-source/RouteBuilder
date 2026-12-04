@@ -39,11 +39,11 @@
 # reported separately as "unconverted".
 #
 # Serviceability (ALG-05), per service: an end at a Target Site → no
-# presence; a path over a Target Cable → not on system; no path yet →
+# presence; a path over a Prospective Cable → not on system; no path yet →
 # unrouted; else serviceable. Per segment and quarter, cumulative demand
 # (as capacity) above the segment's Free capacity is "owned but full".
 # What-if: assume_sites / assume_cables treat those Target Sites as popped
-# out and those Target Cables (by system or segment id) as bought.
+# out and those Prospective Cables (by system or segment id) as bought.
 # ─────────────────────────────────────────────────────────────────────────────
 from dataclasses import dataclass, field
 from datetime import date
@@ -477,3 +477,61 @@ def coverage(projects: Iterable[Project], include_won: bool = False) -> dict:
     total = sum(v["deals"] for v in levels.values())
     return {"levels": levels, "deals": total, "counted": counted, "excluded_low": excluded,
             "verified_share": (levels["verified"]["deals"] / total) if total else None}
+
+
+# ── Locked vs fungible demand (spec §33) ─────────────────────────────────────
+#
+# A solution's circuit options are alternatives; the customer picks one. For a cable X, the demand of a solution that runs over X is
+# EXPOSED to X. It is LOCKED to X when no option with demand avoids X (if X is not built, or not ours, that demand has nowhere to go),
+# and FUNGIBLE when an option that avoids X exists (the share moves to it). A fallback that only exists on a Prospective cable that
+# is not ready by the solution's quarter counts, but is flagged LATE (the customer would wait). A solution with a single option is
+# locked, shown apart as "only one option modelled" — the cause may be that alternatives were never entered.
+
+EXPOSURE_KINDS = ("locked", "locked_single", "fungible", "fungible_late")
+
+
+def _systems_of(svc: Service) -> set:
+    return {sys_id for _, segs in svc.paths for _, sys_id, _ in segs}
+
+
+def _late(svc: Service, ready: dict) -> bool:
+    """The option relies on a cable that is not ready (RFS) by the quarter the solution is needed."""
+    need = q_index(svc.quarter)
+    return any(ready.get(s) is not None and ready[s] > need for s in _systems_of(svc))
+
+
+def cable_exposure(svcs: list[Service], net: Network, last_quarter: str, cable_ids: Optional[set] = None) -> dict:
+    """Per cable system: its exposed demand split into locked / locked_single / fungible / fungible_late, each a metric dict
+    (RouteWise and SegmentWise, see METRICS), plus how many solutions and deals are involved."""
+    last = q_index(last_quarter)
+    ready = {sid: (q_index(sy.rfs_quarter) if getattr(sy, "rfs_quarter", None) and str(getattr(sy.rfs_status, "value", sy.rfs_status)) == "planned" else None)
+             for sid, sy in net.systems.items()}
+    by_solution: dict = {}
+    for s in svcs:
+        if q_index(s.quarter) > last or not s.paths or (s.gbps + s.fp) <= 0:
+            continue
+        by_solution.setdefault((s.opp.id, s.solution_id), []).append(s)
+    out: dict = {}
+    for options in by_solution.values():
+        for sid in {x for o in options for x in _systems_of(o)}:
+            if cable_ids is not None and sid not in cable_ids:
+                continue
+            using = [o for o in options if sid in _systems_of(o)]
+            others = [o for o in options if sid not in _systems_of(o)]
+            if not others:
+                kind = "locked_single" if len(options) == 1 else "locked"
+            else:
+                kind = "fungible" if any(not _late(o, ready) for o in others) else "fungible_late"
+            row = out.setdefault(sid, {"deals": set(), "solutions": 0, "exposed": {m: 0.0 for m in METRICS},
+                                       **{k: {m: 0.0 for m in METRICS} for k in EXPOSURE_KINDS}})
+            row["deals"].add(using[0].opp.id)
+            row["solutions"] += 1
+            for o in using:
+                mine = tuple(seg for _, segs in o.paths for seg, sy, _ in segs if sy == sid)
+                vals = Record(sid, sid, o, o.design_t, mine, net).values()
+                for m, v in vals.items():
+                    row["exposed"][m] += v
+                    row[kind][m] += v
+    for row in out.values():
+        row["deals"] = len(row["deals"])
+    return out

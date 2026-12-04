@@ -7,7 +7,7 @@
 #
 # Loading creates, all tagged so they can be removed in one go:
 #   * Target Sites (created_by "sample-data") for greenfield data-centre campuses
-#   * a planned Target Cable (system/segments with ids "SIM-…", ownership target)
+#   * a planned Prospective Cable (system/segments with ids "SIM-…", ownership target)
 #   * design capacity per fibre pair on systems that have none
 #   * ~45 CRM opportunities, applied through the REAL import pipeline from a
 #     generated Salesforce-style snapshot (week 1) — auto-enrichment, absent
@@ -586,14 +586,14 @@ def _add_network(note: list[str]) -> None:
     a, b = _pick_node("Jakarta", "ID", nodes, connected), _pick_node("Perth", "AU", nodes, connected)
     if a and b and not any(s.id == "SIM-TGT-JKT-PER" for s in segments):
         upsert_system(CableSystem(id="SIM-TGT-JAVA", name="Java-Australia Express (planned, no rights)",
-                                  description="Simulated planned cable we hold no rights on — a Target Cable.",
+                                  description="Simulated planned cable we hold no rights on — a Prospective Cable.",
                                   design_capacity_per_fp_t=24.0))
         km = haversine_km(a.lat, a.lng, b.lat, b.lng) * 1.25
         upsert_segment(CableSegment(id="SIM-TGT-JKT-PER", name="Java-Australia Express Jakarta-Perth", system_id="SIM-TGT-JAVA",
                                     start_node_id=a.id, end_node_id=b.id, type="wet", length_km=round(km), reliability=0.9995,
                                     cost_weight=1, ownership=Ownership.target, latency=round(km / 200, 2)))
     else:
-        note.append("Target Cable not created (Jakarta or Perth has no cable landing).")
+        note.append("Prospective Cable not created (Jakarta or Perth has no cable landing).")
 
 
 def _add_sites(note: list[str]) -> dict[str, TargetSite]:
@@ -828,7 +828,7 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
             if s["target"]:
                 found = [o for o in found if any(seg.get("ownership") == "target" for seg in o["route_snapshot"].get("segments", []))]
                 if not found:
-                    note.append(f"'{sp['name']}': no route over the planned Target Cable was found.")
+                    note.append(f"'{sp['name']}': no route over the planned Prospective Cable was found.")
             for k, opt in enumerate(found[:s["options"]]):
                 share = s["shares"][k] if s["shares"] and k < len(s["shares"]) else None
                 circuits.append(ProjectCircuit(
@@ -966,7 +966,7 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     today = today or date.today()
     say = progress or (lambda stage, finder=None: None)
     notes: list[str] = []
-    say("Adding Target Sites, the planned Target Cable and design capacities")
+    say("Adding Target Sites, the planned Prospective Cable and design capacities")
     _add_network(notes)
     sites = _add_sites(notes)
     nodes = load_nodes()

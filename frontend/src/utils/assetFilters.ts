@@ -15,7 +15,7 @@
  * when testing the other kind, rather than forcing a match/no-match either
  * way.
  */
-import type { CableNode, CableSegment, NodeType, Ownership, OnNet, SegmentCapacity } from '../types'
+import type { CableNode, CableSegment, CableTypeKey, NodeType, Ownership, OnNet, SegmentCapacity } from '../types'
 import { isNodeOnNet, isSegmentOnNet } from './onNet'
 
 export type AssetKindFilter = 'node' | 'segment'
@@ -32,6 +32,8 @@ export interface AssetFilterSelection {
   nodeTypes: Set<NodeType>
   onNet: Set<OnNet>
   ownerships: Set<Ownership>
+  /** The kind of cable (spec §32): Available · Contracted / Leasable, Prospective, InfraDev NDA. Segment-only, like ownership. */
+  cableTypes: Set<CableTypeKey>
   facilityOwners: Set<string>
   countries: Set<string>
   /** Segments whose available capacity, as a % of total, is below this
@@ -47,6 +49,7 @@ export function emptyAssetFilterSelection(): AssetFilterSelection {
     nodeTypes: new Set(),
     onNet: new Set(),
     ownerships: new Set(),
+    cableTypes: new Set(),
     facilityOwners: new Set(),
     countries: new Set(),
     capacityBelowPct: null,
@@ -58,7 +61,7 @@ export function emptyAssetFilterSelection(): AssetFilterSelection {
  *  non-matching assets on the map at all. */
 export function isAssetFilterActive(sel: AssetFilterSelection): boolean {
   return sel.kinds.size > 0 || sel.nodeTypes.size > 0 || sel.onNet.size > 0
-    || sel.ownerships.size > 0 || sel.facilityOwners.size > 0 || sel.countries.size > 0
+    || sel.ownerships.size > 0 || sel.cableTypes.size > 0 || sel.facilityOwners.size > 0 || sel.countries.size > 0
     || sel.capacityBelowPct !== null
 }
 
@@ -103,15 +106,25 @@ function segmentCapacityOk(seg: CableSegment, sel: AssetFilterSelection, capacit
  * `nodesById`/`onNetOwnership`/`capacityById` are lookups the caller already
  * has, passed in rather than recomputed per segment.
  */
+/** The kind of cable a segment is, by the rights held on it: a confidential system is InfraDev NDA; a `target` segment is Prospective; a
+ *  `leasable` one is Available but not contracted; everything else we own or lease is Available · Contracted. */
+export function cableTypeOf(seg: CableSegment, confidentialSystems: ReadonlySet<string>): CableTypeKey {
+  if (confidentialSystems.has(seg.system_id)) return 'nda'
+  if (seg.ownership === 'target') return 'prospective'
+  return seg.ownership === 'leasable' ? 'available_leasable' : 'available_contracted'
+}
+
 export function segmentMatchesFilter(
   seg: CableSegment,
   sel: AssetFilterSelection,
   nodesById: Record<string, CableNode>,
   onNetOwnership: ReadonlySet<string>,
   capacityById: Record<string, SegmentCapacity>,
+  confidentialSystems: ReadonlySet<string> = new Set(),
 ): boolean {
   return (sel.kinds.size === 0 || sel.kinds.has('segment'))
     && (sel.ownerships.size === 0 || sel.ownerships.has(seg.ownership))
+    && (sel.cableTypes.size === 0 || sel.cableTypes.has(cableTypeOf(seg, confidentialSystems)))
     && segmentOnNetOk(seg, sel, onNetOwnership)
     && segmentCountryOk(seg, sel, nodesById)
     && segmentCapacityOk(seg, sel, capacityById)

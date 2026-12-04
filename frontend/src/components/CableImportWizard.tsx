@@ -242,7 +242,7 @@ function landingAsNode(row: LandingDraft, nodes: CableNode[]): CableNode | undef
 
 const OWNERSHIP_LABEL: Record<Ownership, string> = {
   owned: 'Owned', consortium: 'Consortium', iru: 'IRU',
-  integrated_lit_lease: 'Integrated Lit Lease', offnet_resell: 'Offnet Resell', target: 'Target Cable (no rights)',
+  integrated_lit_lease: 'Integrated Lit Lease', offnet_resell: 'Offnet Resell', leasable: 'Leasable (not contracted)', target: 'Prospective Cable (no rights)',
 }
 
 function fieldStyle(t: Theme): React.CSSProperties {

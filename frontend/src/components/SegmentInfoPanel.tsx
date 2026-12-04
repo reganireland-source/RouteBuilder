@@ -53,7 +53,8 @@ const OWNERSHIP_LABEL: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
-  target:               'Target Cable (no rights)',
+  leasable:        'Leasable (not contracted)',
+  target:               'Prospective Cable (no rights)',
 }
 
 /** "SGCS1 — Singapore", or just the code when the name adds nothing. */
