@@ -874,7 +874,9 @@ class ForecastSolution(BaseModel):
     spectrum_fraction: Optional[float] = Field(default=None, gt=0, le=1)
     quantity: int = Field(default=1, ge=1)
     protected: bool = False
-    commercial: Literal["lease", "iru", "unknown"] = "unknown"
+    # The solution's commercial construct (spec §31): a LEASE is paid monthly (the default); an IRU — indefeasible right of use — is paid
+    # up front. It belongs to the solution, not the deal: a deal can hold both, though most hold one kind.
+    commercial: Literal["lease", "iru"] = "lease"
     rfs_quarter: Optional[str] = None
     probability: float = Field(default=1.0, ge=0, le=1)
     # Technical routing constraints (via / avoid, diversity, hop caps …) applied when circuit options are generated.
@@ -887,7 +889,7 @@ class ForecastSolution(BaseModel):
     # monthly (lease/MRC) or one-off (IRU/NRC). Feed the price–demand curves.
     target_price: Optional[float] = Field(default=None, ge=0)
     win_price: Optional[float] = Field(default=None, ge=0)
-    price_basis: Literal["monthly", "one_off"] = "monthly"
+    price_basis: Literal["monthly", "one_off"] = "monthly"      # follows `commercial`: an IRU is paid once, up front; a lease monthly
     # Phase 4: an indirect solution that is the same need as a direct
     # solution elsewhere — "<opportunity id>/<solution id>" (ALG-04).
     duplicates_solution: Optional[str] = None
@@ -896,6 +898,18 @@ class ForecastSolution(BaseModel):
     # how sure the reading was. Only verified and auto_high count.
     enrichment: Literal["verified", "auto_high", "auto_low"] = "verified"
     auto_confidence: dict[str, str] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _commercial_and_price_basis(cls, data):
+        """A lease or an IRU, never "not known": a solution saved before the choice existed (or read with no word on it) is a lease — unless it
+        was priced one-off, which is how an IRU was said. The price basis always follows the commercial construct."""
+        if isinstance(data, dict):
+            commercial = data.get("commercial")
+            if commercial not in ("lease", "iru"):
+                commercial = "iru" if data.get("price_basis") == "one_off" else "lease"
+            data = {**data, "commercial": commercial, "price_basis": "one_off" if commercial == "iru" else "monthly"}
+        return data
     auto_source: Optional[str] = None
     verified_by: Optional[str] = None
     verified_at: Optional[str] = None

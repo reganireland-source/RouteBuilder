@@ -379,7 +379,8 @@ class SolutionIn(BaseModel):
     spectrum_fraction: Optional[float] = Field(default=None, gt=0, le=1)
     quantity: int = Field(default=1, ge=1)
     protected: bool = False
-    commercial: Literal["lease", "iru", "unknown"] = "unknown"
+    commercial: Literal["lease", "iru"] = "lease"      # a lease (monthly, the default) or an IRU (indefeasible right of use, paid up front)
+    _commercial = field_validator("commercial", mode="before")(classmethod(lambda cls, v: "lease" if v in (None, "unknown") else v))
     rfs_quarter: Optional[str] = None
     probability: float = Field(default=1.0, ge=0, le=1)
     routing: RouteConstraints = RouteConstraints()    # technical constraints for circuit generation (omitted = unchanged on edit)
@@ -446,7 +447,7 @@ def update_solution(project_id: str, sid: str, body: SolutionIn, request: Reques
     _audit(viewer, "solution", f"{p.id}/{sid}", [(f, getattr(old, f), getattr(new, f))
                                                  for f in ("probability", "channel_share", "protected", "quantity",
                                                            "bandwidth_gbps", "service_type", "spectrum_fraction",
-                                                           "target_price", "win_price", "routing")])
+                                                           "target_price", "win_price", "routing", "commercial")])
     return _out(saved, viewer)
 
 

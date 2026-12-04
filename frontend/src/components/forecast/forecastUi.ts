@@ -209,6 +209,16 @@ export function fmtTotal(v: Totals, unit: UnitMode): string {
   return fmtFp(v.eq_fp ?? 0) + rest
 }
 
+export type Commercial = 'lease' | 'iru'
+export const COMMERCIAL_LABEL: Record<Commercial, string> = { lease: 'Lease', iru: 'IRU' }
+export const COMMERCIAL_HINT: Record<Commercial, string> = {
+  lease: 'Lease — paid monthly.',
+  iru: 'IRU — indefeasible right of use: the customer pays up front (one-off).',
+}
+/** What a parser reading with no word on it means: a lease. */
+export const commercialOf = (v: Commercial | 'unknown'): Commercial => (v === 'iru' ? 'iru' : 'lease')
+export const SERVICE_LABEL: Record<string, string> = { fibre: 'Dark', spectrum: 'Spectrum', lit: 'Lit' }
+
 /** A SegmentWise total in the chosen unit. No "cannot convert" note: each segment converts with its own design capacity. */
 export function fmtSegTotal(v: Totals, unit: UnitMode): string {
   if (unit === 'separate') return fmtDemand(v.sw_gbps ?? 0, v.sw_fp ?? 0)

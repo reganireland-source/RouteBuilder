@@ -153,8 +153,8 @@ function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
       {sel(f.mode, v => set({ mode: v as Mode }), [['cumulative', 'Cumulative'], ['new', 'New each quarter']], 'Mode')}
       {sel(f.from, v => set({ from: v }), [['', 'This quarter'], ...qs.map(q => [q, `From ${q}`] as [string, string])], 'From quarter')}
       {sel(f.to, v => set({ to: v }), [['', 'Default horizon'], ...qs.map(q => [q, `To ${q}`] as [string, string])], 'To quarter')}
-      {sel(f.serviceType, v => set({ serviceType: v as Filters['serviceType'] }), [['', 'Lit + fibre + spectrum'], ['lit', 'Lit only'], ['fibre', 'Dark fibre only'], ['spectrum', 'Spectrum only']], 'Service')}
-      {sel(f.commercial, v => set({ commercial: v as Filters['commercial'] }), [['', 'Lease + IRU'], ['lease', 'Lease'], ['iru', 'IRU']], 'Commercial')}
+      {sel(f.serviceType, v => set({ serviceType: v as Filters['serviceType'] }), [['', 'Dark + Spectrum + Lit'], ['fibre', 'Dark'], ['spectrum', 'Spectrum'], ['lit', 'Lit']], 'Service')}
+      {sel(f.commercial, v => set({ commercial: v as Filters['commercial'] }), [['', 'IRU + Lease'], ['iru', 'IRU'], ['lease', 'Lease']], 'Commercial')}
       <span style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
         {(['firm', 'likely', 'speculative'] as DemandBand[]).map(b => (
           <label key={b} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

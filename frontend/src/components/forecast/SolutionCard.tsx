@@ -27,7 +27,7 @@ import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
 import type { FullSelectTarget } from './OptionFinder'
 import {
-  ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
+  COMMERCIAL_HINT, COMMERCIAL_LABEL, ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
   routeSegmentIds, routeUsesTargetCable, solutionSize, spectrumLabel, weightedWorking,
   parsePercent,
 } from './forecastUi'
@@ -39,7 +39,7 @@ const BANDWIDTHS = [1, 10, 100, 400, 800, 1000]
 export function blankSolution(): ForecastSolutionInput {
   return {
     name: '', a_end: null, z_end: null, service_type: 'lit', bandwidth_gbps: 100, spectrum_fraction: null, quantity: 1,
-    protected: false, commercial: 'unknown', rfs_quarter: null, probability: 1, channel: 'direct', channel_partner: null,
+    protected: false, commercial: 'lease', rfs_quarter: null, probability: 1, channel: 'direct', channel_partner: null,
     channel_share: 1, target_price: null, win_price: null, price_basis: 'monthly',
   }
 }
@@ -173,12 +173,15 @@ function channelFact(s: ForecastSolution): string | null {
   return 'indirect' + via + ' · channel ' + pct(s.channel_share)
 }
 
+/** The price basis follows the commercial construct: an IRU is paid once, up front; a lease monthly. */
+const basisOf = (c: ForecastSolutionInput['commercial']): ForecastSolutionInput['price_basis'] => (c === 'iru' ? 'one_off' : 'monthly')
+
 function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency: string }) {
-  const per = s.price_basis === 'one_off' ? ' one-off' : '/mo'
+  const per = s.commercial === 'iru' ? ' one-off' : '/mo'
   const facts = [
     solutionSize(s),
     s.protected ? 'protected' : 'unprotected',
-    s.commercial === 'unknown' ? null : s.commercial.toUpperCase(),
+    COMMERCIAL_LABEL[s.commercial],
     s.rfs_quarter ? `RFS ${s.rfs_quarter}` : 'RFS not set',
     `solution ${pct(s.probability)}`,
     s.target_price != null ? `target ${fmtMoney(s.target_price, currency)}${per}` : null,
@@ -259,12 +262,12 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
 
   async function save() {
     setSaving(true); setError(null)
-    try { await onSave({ ...d, name: d.name.trim() || autoName(d, ctx) }) }
+    try { await onSave({ ...d, price_basis: basisOf(d.commercial), name: d.name.trim() || autoName(d, ctx) }) }
     catch (e) { setError(errText(e)) }
     finally { setSaving(false) }
   }
   // Editing an existing solution saves itself (constant saving); adding a new one still waits for "Add".
-  const auto = useAutosave({ value: d, canSave: autosave, save: v => onSave({ ...v, name: v.name.trim() || autoName(v, ctx) }) })
+  const auto = useAutosave({ value: d, canSave: autosave, save: v => onSave({ ...v, price_basis: basisOf(v.commercial), name: v.name.trim() || autoName(v, ctx) }) })
   async function done() {
     if (autosave) await auto.saveNow()
     onCancel()
@@ -280,7 +283,7 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
         <Labelled t={t} label="Name"><input value={d.name} placeholder={autoName(d, ctx)} onChange={e => setD({ ...d, name: e.target.value })} style={inputStyle(t)} /></Labelled>
         <Labelled t={t} label="What is sold">
           <select value={d.service_type} onChange={e => setD(withServiceType(d, e.target.value as ForecastSolutionInput['service_type']))} style={inputStyle(t)}>
-            <option value="lit">Lit capacity</option><option value="fibre">Dark fibre pair</option><option value="spectrum">Spectrum</option>
+            <option value="lit">Lit</option><option value="fibre">Dark</option><option value="spectrum">Spectrum</option>
           </select>
         </Labelled>
         {d.service_type === 'lit' && (
@@ -307,8 +310,9 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
         </Labelled>
         <Labelled t={t} label="Commercial">
           <select value={d.commercial} onChange={e => setD({ ...d, commercial: e.target.value as ForecastSolutionInput['commercial'] })} style={inputStyle(t)}>
-            <option value="unknown">Not known</option><option value="lease">Lease</option><option value="iru">IRU</option>
+            <option value="lease">Lease</option><option value="iru">IRU</option>
           </select>
+          <span style={{ fontSize: 11, color: t.textFaint }}>{COMMERCIAL_HINT[d.commercial]}</span>
         </Labelled>
         <Labelled t={t} label="Solution probability">
           <ProbabilitySlider value={d.probability} label="Solution probability" chips={false} onChange={v => setD({ ...d, probability: v ?? 1 })} />
@@ -322,9 +326,7 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
           <input inputMode="decimal" value={d.win_price ?? ''} placeholder="once agreed" onChange={e => setD({ ...d, win_price: money(e.target.value) })} style={inputStyle(t)} />
         </Labelled>
         <Labelled t={t} label="Price is">
-          <select value={d.price_basis} onChange={e => setD({ ...d, price_basis: e.target.value as ForecastSolutionInput['price_basis'] })} style={inputStyle(t)}>
-            <option value="monthly">Monthly (lease / MRC)</option><option value="one_off">One-off (IRU / NRC)</option>
-          </select>
+          <span style={{ fontSize: 12.5, color: t.text, padding: '6px 0' }}>{d.commercial === 'iru' ? 'One-off, paid up front (IRU)' : 'Monthly (lease)'}</span>
         </Labelled>
       </div>
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }}>

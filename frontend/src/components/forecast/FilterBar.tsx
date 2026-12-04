@@ -25,7 +25,7 @@ type T = ReturnType<typeof useTheme>
 type Facets = Record<FacetDim, FacetValue[]> | null
 
 const SOURCE_LABEL: Record<string, string> = { crm: 'CRM', pre_opportunity: 'Pre-opportunity' }
-const SERVICE_LABEL: Record<string, string> = { lit: 'Lit capacity', fibre: 'Dark fibre', spectrum: 'Spectrum' }
+const SERVICE_LABEL: Record<string, string> = { fibre: 'Dark', spectrum: 'Spectrum', lit: 'Lit' }
 const STATUS_LABEL: Record<string, string> = { open: 'Open', won: 'Won', lost: 'Lost', absent: 'Absent from CRM', merged: 'Merged', retired: 'Retired' }
 const LEVEL_FORMAT = (v: string) => (v in ENRICHMENT ? `${ENRICHMENT[v as keyof typeof ENRICHMENT].icon} ${ENRICHMENT[v as keyof typeof ENRICHMENT].label}` : v)
 

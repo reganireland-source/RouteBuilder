@@ -110,7 +110,7 @@ class Filters:
         return [s for s in svcs
                 if (ids is None or s.opp.id in ids)
                 and (not self.service_types or s.sol.service_type in self.service_types)
-                and (not self.commercial or s.sol.commercial in self.commercial)
+                and (not self.commercial or s.commercial in self.commercial)
                 and s.band in self.bands]
 
 
@@ -426,7 +426,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     for options in by_solution.values():
         rs = list(options.values())
         r = rs[0]
-        if r.svc.sol.price_basis != basis:
+        if r.svc.price_basis != basis:
             continue
         if unit in ("lit", "fibre") and (r.svc.sol.service_type == "lit") != (unit == "lit"):
             continue

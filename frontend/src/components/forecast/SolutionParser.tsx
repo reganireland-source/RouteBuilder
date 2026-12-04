@@ -17,7 +17,7 @@ import { NO_ROUTING } from '../../types'
 import { useTheme } from '../../theme'
 import { Gazetteer, parseSolutionLines } from '../../utils/solutionText'
 import { iconBtn } from '../fullViewChrome'
-import { errText, fmtGbps } from './forecastUi'
+import { COMMERCIAL_LABEL, commercialOf, errText, fmtGbps } from './forecastUi'
 import { RoutingChips } from './RoutingChips'
 import { blankSolution, SolutionForm } from './SolutionCard'
 import type { SolutionFormCtx } from './SolutionCard'
@@ -36,7 +36,7 @@ function toInput(p: ParsedSolution): ForecastSolutionInput {
   return {
     ...blankSolution(), name: p.name, a_end: p.a_end.endpoint, z_end: p.z_end.endpoint, service_type: p.service_type,
     bandwidth_gbps: p.bandwidth_gbps, spectrum_fraction: p.spectrum_fraction, quantity: p.quantity,
-    protected: p.protected, commercial: p.commercial, rfs_quarter: p.rfs_quarter, target_price: p.target_price,
+    protected: p.protected, commercial: commercialOf(p.commercial), rfs_quarter: p.rfs_quarter, target_price: p.target_price,
     routing: { ...NO_ROUTING, ...p.routing },
   }
 }
@@ -195,7 +195,7 @@ function ReadSummary({ t, p }: { t: T; p: ParsedSolution }) {
     { label: 'Size', value: sizeText(p), conf: p.confidence.size },
     { label: 'Quantity', value: String(p.quantity), conf: p.confidence.quantity, optional: true },
     { label: 'Protection', value: protectionText(p), conf: p.confidence.protected, optional: true },
-    { label: 'Commercial', value: p.commercial === 'unknown' ? 'not stated' : p.commercial.toUpperCase(), conf: p.confidence.commercial, optional: true },
+    { label: 'Commercial', value: p.commercial === 'unknown' ? 'Lease (the default — not stated)' : COMMERCIAL_LABEL[p.commercial], conf: p.confidence.commercial, optional: true },
     { label: 'RFS', value: p.rfs_quarter ?? 'not stated', conf: p.confidence.rfs_quarter, optional: true, note: p.confidence.rfs_quarter === 'guessed' ? 'the deal’s close quarter' : undefined },
   ]
   if (p.target_price != null) rows.push({ label: 'Target price', value: String(p.target_price), conf: 'exact' })

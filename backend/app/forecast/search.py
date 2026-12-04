@@ -144,7 +144,8 @@ def _service_text(s) -> str:
     kind = {"lit": "lit capacity", "fibre": "dark fibre fiber", "spectrum": "spectrum"}.get(s.service_type, s.service_type)
     gb = f" {s.bandwidth_gbps:g}g {s.bandwidth_gbps:g} gbps" if s.bandwidth_gbps else ""
     prot = " protected" if s.protected else ""
-    return f"{kind}{gb}{prot} {s.commercial} {s.channel} {s.channel_partner or ''} {s.rfs_quarter or ''}"
+    words = "iru indefeasible right of use up front" if s.commercial == "iru" else "lease monthly"
+    return f"{kind}{gb}{prot} {words} {s.channel} {s.channel_partner or ''} {s.rfs_quarter or ''}"
 
 
 def _pick(o, key: str):
@@ -243,6 +244,7 @@ def _derive(p: Project) -> dict:
         "level": logic.enrichment_status(n), "routing": logic.routing_status(n),
         "solutions": [s.name for s in n.solutions],
         "services": sorted({s.service_type for s in n.solutions}),
+        "commercials": sorted({s.commercial for s in n.solutions}),
         "protected": any(s.protected for s in n.solutions),
         "options": len(n.circuits),
         "elements": _elements(n), "ref_key": key,
@@ -301,7 +303,7 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         "source": p.source, "status": p.status, "in_forecast": p.in_forecast, "close_quarter": p.close_quarter,
         "probability": d["prob"], "weighted_gbps": d["gbps"], "weighted_fp": d["fp"],
         "enrichment_status": d["level"], "routing_status": d["routing"], "solution_count": len(d["solutions"]),
-        "service_types": d["services"], "protected": d["protected"], "updated_at": p.updated_at,
+        "service_types": d["services"], "commercials": d["commercials"], "protected": d["protected"], "updated_at": p.updated_at,
         "can_edit": logic.can_edit(p, viewer) and not hidden,
         "crm_probability": None if hidden else p.crm_probability,
         "probability_override": None if hidden else p.probability_override,

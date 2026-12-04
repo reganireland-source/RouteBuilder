@@ -43,6 +43,7 @@ paths listed under them as the reference implementation.
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-01 | First version from the agreed design. |
+| 1.13 | 2026-12-04 | **Lease or IRU on every solution** (§31): a lease by default, toggled to an IRU (paid up front); service types are named Dark / Spectrum / Lit. |
 | 1.12 | 2026-12-04 | **RouteWise and SegmentWise** demand reported side by side everywhere (§30); **a city ends at a CLS**, and a named cable takes each end to its landing station (§28.23); circuit options differ in their **wet segments**, not just backhaul (§28.24); search suggests city / country pairs from several words. |
 | 1.11 | 2026-12-04 | **Solution Parser** (live, no AI) with **technical routing constraints** — via / avoid for PoPs, cities, systems, segments and countries, diversity types, hop limits, objective, Target Cables, service date — stored on the solution and applied to circuit generation, the CRM wizard and the export (§28.21); **TSABuddy rebuilt** on the same engine, live as you type, no LLM (§28.22). |
 | 1.10 | 2026-12-03 | **Renamed RouteDemand → RouteForecaster**, the suite's original name, to match RouteBuilder's nomenclature: product name, page title, header, portal card, guide, export file names. The page moves to `/forecaster.html` (the old `/demand.html` redirects, keeping the `#page`); internal file and identifier names (`DemandShell`, `src/demand/`, `rb.demandState` …) are unchanged. Earlier changelog rows keep the new name for readability. |
@@ -119,6 +120,7 @@ revenue forecasting (money comes later), replacing the CRM.
 | **Confidence band** | Firm / likely / speculative grouping of weighted demand by overall probability. |
 | **Unmet demand** | Demand we cannot serve: *no presence*, *not on that system*, or *owned but full*. |
 | **NDA deal** | A deal whose customer and deal detail is restricted to InfraDev NDA users; its quantities still count everywhere. |
+| **Lease / IRU** | A solution's commercial construct (§31). A **lease** (the default) is paid monthly; an **IRU** — indefeasible right of use — is paid up front, once. |
 | **Free / Reserved / Used** | Segment capacity split (existing RouteBuilder feature): Total = Free + Reserved + Used. Forecasts compare demand with **Free**. |
 
 ## 3. Personas and permissions [Built]
@@ -1254,3 +1256,13 @@ demand forecast reports both and names them — one is never quoted, summed or r
   each; Overview has both headline blocks and both quarter tables; Demand Lines has segments used, wet / terrestrial counts and the SegmentWise figures;
   the Read me defines both terms.
 - **Guide** — the Demand Logic page, section 5, with a diagram of the 100G example.
+
+## 31. Commercial construct: Lease or IRU [Built]
+
+Every **solution** carries a commercial construct: a **Lease** (the default) or an **IRU** — an indefeasible right of use. A lease is paid monthly; an IRU is paid **up front**, once. It is at the solution level, not the deal's: a deal can hold both, although most hold only one kind (the deal list marks a deal that holds an IRU, or both).
+
+- **Two values only.** There is no "not known": a solution read or saved with no word on it is a lease (the Enrichment Wizard and Solution Parser say "Lease (the default — not stated)"), and an older solution that was priced one-off is an IRU. The CRM reading still recognises "IRU" and "lease" in text.
+- **The price basis follows it.** An IRU's prices (target, win) are one-off; a lease's are monthly per circuit. The solution form shows the basis rather than asking for it, and the price curve (Analytics → Price) keeps the two apart (monthly prices for leases, one-off for IRUs).
+- **Reporting.** The Analytics and Dashboard "IRU / Lease" filter, the demand lines, the Solutions and Demand Lines export tabs (and a Commercial column on the Deals tab) and the deal search (words: iru, indefeasible, lease, monthly) all use the solution's construct.
+- **Service types are named Dark / Spectrum / Lit** everywhere they are shown (stored values are unchanged).
+

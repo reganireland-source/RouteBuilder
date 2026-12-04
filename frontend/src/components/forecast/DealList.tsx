@@ -231,6 +231,12 @@ function Flags({ t, d }: { t: T; d: DealRow }) {
   return (
     <>
       {d.nda && <span title="Under NDA">🔒</span>}
+      {d.commercials?.includes('iru') && (
+        <span title={d.commercials.includes('lease') ? 'Holds both an IRU and a lease' : 'IRU — indefeasible right of use, paid up front'}
+          style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color: t.orange, border: `1px solid ${t.orange}66`, background: t.orange + '1a' }}>
+          {d.commercials.includes('lease') ? 'IRU + LEASE' : 'IRU'}
+        </span>
+      )}
       {(d.lead_type || d.watchlist || d.stale) && <LeadBadges t={t} type={d.lead_type} evidence={d.evidence} watchlist={d.watchlist} stale={d.stale} compact />}
     </>
   )

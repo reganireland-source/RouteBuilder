@@ -274,7 +274,7 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
 DEAL_COLS = [
     "Deal ID", "Code", "Name", "Source", "Status", "In forecast", "Counted level", "Routing", "NDA", "Customer", "Segment (CRM)",
     "Vertical", "Seller", "Solution architect", "Stage", "Commit status", "Close quarter", "CRM probability %", "Override %",
-    "Probability used %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Solutions", "Circuit options", "Service types", "Protected",
+    "Probability used %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Solutions", "Circuit options", "Service types", "Commercial", "Protected",
     "Linked group", "Lead family", "Lead type", "Evidence", "Decision date", "Need-by date", "Heard on", "Date basis", "Competitors",
     "Watchlist", "Stale", "Created", "Updated", "Notes",
 ]
@@ -292,7 +292,7 @@ def _deals(i: Inputs) -> Sheet:
             "Counted level": LEVEL_LABEL.get(r["enrichment_status"], ""), "Routing": r["routing_status"], "NDA": _yn(p.nda),
             "Close quarter": p.close_quarter or "", "Probability used %": _pct(r["probability"]), "RouteWise weighted (Gbps)": _n(r["weighted_gbps"]),
             "RouteWise weighted (FP)": _n(r["weighted_fp"]), "Solutions": r["solution_count"], "Circuit options": d["options"],
-            "Service types": ", ".join(r["service_types"]), "Protected": _yn(r["protected"]), "Watchlist": _yn(r["watchlist"]),
+            "Service types": ", ".join(r["service_types"]), "Commercial": " + ".join(c.upper() if c == "iru" else c.title() for c in r["commercials"]), "Protected": _yn(r["protected"]), "Watchlist": _yn(r["watchlist"]),
             "Stale": _yn(r["stale"]), "Updated": r["updated_at"] or "",
         }
         if r["redacted"]:       # an NDA deal this viewer may not see in full: quantities only

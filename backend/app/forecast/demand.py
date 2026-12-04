@@ -159,6 +159,8 @@ class Service:
     target_cables: list = field(default_factory=list)  # segment ids
     summary_text: str = ""
     provisional: bool = False     # auto-enriched (high confidence), not yet verified
+    commercial: str = "lease"        # the solution's: lease (monthly) or iru (paid up front) — spec §31
+    price_basis: str = "monthly"     # one_off for an IRU
 
 
 def _quarter_of(iso: Optional[str]) -> Optional[str]:
@@ -247,7 +249,8 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                     reason=reason, a=a, z=z, paths=paths, design_t=min(designs) if designs else None,
                     target_cables=sorted(set(target)),
                     summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · auto" if sol.enrichment == "auto_high" else ""),
-                    provisional=sol.enrichment == "auto_high",
+                    provisional=sol.enrichment == "auto_high", commercial=sol.commercial,
+                    price_basis="one_off" if sol.commercial == "iru" else "monthly",
                 ))
     return out
 

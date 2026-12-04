@@ -22,7 +22,7 @@ import { inputStyle, iconBtn } from '../fullViewChrome'
 import { RoutingChips } from './RoutingChips'
 import { EndpointPicker } from './EndpointPicker'
 import type { SolutionCard } from './SolutionCard'
-import { SPECTRUM_FRACTIONS, errText, fmtGbps, plural, quarterOptions } from './forecastUi'
+import { SPECTRUM_FRACTIONS, commercialOf, errText, fmtGbps, plural, quarterOptions } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
@@ -37,7 +37,7 @@ interface Draft {
   spectrum_fraction: number | null
   quantity: number
   protected: boolean
-  commercial: 'lease' | 'iru' | 'unknown'
+  commercial: 'lease' | 'iru'
   rfs_quarter: string | null
   target_price: number | null
   options: boolean[]
@@ -65,7 +65,7 @@ function draftOf(p: WizardProposal): Draft {
     keep: !!(p.a_end.endpoint && p.z_end.endpoint), name: p.name,
     a_end: p.a_end.endpoint, z_end: p.z_end.endpoint, service_type: p.service_type,
     bandwidth_gbps: p.bandwidth_gbps, spectrum_fraction: p.spectrum_fraction, quantity: p.quantity,
-    protected: p.protected, commercial: p.commercial, rfs_quarter: p.rfs_quarter, target_price: p.target_price,
+    protected: p.protected, commercial: commercialOf(p.commercial), rfs_quarter: p.rfs_quarter, target_price: p.target_price,
     options: p.options.map(() => true), teachA: false, teachZ: false,
   }
 }
@@ -218,7 +218,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         <label style={label}><span>What is sold <Conf t={t} c={p.confidence.service_type} /></span>
           <select value={d.service_type} onChange={e => onChange({ service_type: e.target.value as ForecastServiceType })} style={inputStyle(t)}>
-            <option value="lit">Lit capacity</option><option value="fibre">Dark fibre pair</option><option value="spectrum">Spectrum</option>
+            <option value="lit">Lit</option><option value="fibre">Dark</option><option value="spectrum">Spectrum</option>
           </select>
         </label>
         {d.service_type === 'lit' && (
@@ -239,7 +239,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
         </label>
         <label style={label}><span>Commercial <Conf t={t} c={p.confidence.commercial} /></span>
           <select value={d.commercial} onChange={e => onChange({ commercial: e.target.value as Draft['commercial'] })} style={inputStyle(t)}>
-            <option value="unknown">Not known</option><option value="lease">Lease</option><option value="iru">IRU</option>
+            <option value="lease">Lease</option><option value="iru">IRU</option>
           </select>
         </label>
         <label style={label}><span>RFS <Conf t={t} c={p.confidence.rfs_quarter} /></span>

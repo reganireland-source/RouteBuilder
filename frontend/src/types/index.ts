@@ -1367,7 +1367,8 @@ export interface ForecastSolution {
   spectrum_fraction?: number | null
   quantity: number
   protected: boolean
-  commercial: 'lease' | 'iru' | 'unknown'
+  /** A lease is paid monthly (the default); an IRU — indefeasible right of use — is paid up front. */
+  commercial: 'lease' | 'iru'
   rfs_quarter: string | null
   probability: number
   channel: 'direct' | 'indirect'
@@ -1755,6 +1756,8 @@ export interface FacetValue { value: string; count: number }
  *  deal seen without InfraDev NDA arrives with only the open fields. */
 export interface DealRow {
   id: string
+  /** The commercial constructs of the deal's solutions: 'lease' and / or 'iru' (a deal can hold both). */
+  commercials?: ('lease' | 'iru')[]
   redacted: boolean
   nda: boolean
   name: string

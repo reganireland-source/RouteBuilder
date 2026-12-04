@@ -498,3 +498,53 @@ def test_auto_enrich_on_request_respects_verified(client):
     assert r.status_code == 409                                         # never overwrite a verified deal
     tally = client.post("/api/forecast/auto-enrich", headers=INFRADEV, json={}).json()
     assert tally["kept_verified"] == 1
+
+
+# ── Commercial construct on the solution: lease (default) or IRU (spec §31) ──
+
+def _only_solution(client, deal, headers=SALES_A):
+    return client.get(f"/api/forecast/opportunities/{deal['id']}", headers=headers).json()["solutions"][0]
+
+
+def test_a_solution_is_a_lease_unless_toggled_to_an_iru_and_an_iru_is_paid_up_front(client):
+    deal, _, _ = _routed_deal(client, SALES_A)
+    sol = _only_solution(client, deal)
+    assert sol["commercial"] == "lease" and sol["price_basis"] == "monthly"
+    q = "from=2027-Q1&to=2027-Q4"
+    iru_view = lambda: client.get(f"/api/forecast/demand?group_by=reason&commercial=iru&{q}", headers=INFRADEV).json()["overall"]["gbps"]  # noqa: E731
+    lease_view = lambda: client.get(f"/api/forecast/demand?group_by=reason&commercial=lease&{q}", headers=INFRADEV).json()["overall"]["gbps"]  # noqa: E731
+    assert lease_view() == pytest.approx(100) and iru_view() == 0
+    body = {k: sol[k] for k in ("name", "a_end", "z_end", "service_type", "bandwidth_gbps", "quantity", "protected", "rfs_quarter", "probability")}
+    r = client.put(f"/api/forecast/opportunities/{deal['id']}/solutions/{sol['solution_id']}", headers=SALES_A, json={**body, "commercial": "iru"})
+    assert r.status_code == 200, r.text
+    sol = _only_solution(client, deal)
+    assert sol["commercial"] == "iru" and sol["price_basis"] == "one_off"          # the basis follows the construct
+    assert lease_view() == 0 and iru_view() == pytest.approx(100)
+    bad = client.put(f"/api/forecast/opportunities/{deal['id']}/solutions/{sol['solution_id']}", headers=SALES_A, json={**body, "commercial": "rental"})
+    assert bad.status_code == 422
+
+
+def test_a_deal_can_hold_a_lease_and_an_iru_and_the_list_says_so(client):
+    deal, _, route = _routed_deal(client, SALES_A)
+    sid2, _ = _solution(client, SALES_A, deal["id"], bandwidth_gbps=10, rfs_quarter="2027-Q1", commercial="iru")
+    assert _option(client, SALES_A, deal["id"], sid2, route).status_code == 201
+    got = client.get(f"/api/forecast/opportunities/{deal['id']}", headers=SALES_A).json()
+    assert sorted(s["commercial"] for s in got["solutions"]) == ["iru", "lease"]
+    row = next(r for r in client.get("/api/forecast/deals?scope=all", headers=INFRADEV).json()["items"] if r["id"] == deal["id"])
+    assert row["commercials"] == ["iru", "lease"]
+
+
+def test_old_solutions_with_no_commercial_are_leases_and_one_off_priced_ones_are_irus():
+    from app.models import ForecastSolution
+    assert ForecastSolution(solution_id="a", name="a", commercial="unknown").commercial == "lease"
+    assert ForecastSolution(solution_id="a", name="a", commercial="unknown", price_basis="one_off").commercial == "iru"
+    assert ForecastSolution(solution_id="a", name="a", commercial="lease", price_basis="one_off").price_basis == "monthly"
+
+
+def test_iru_and_lease_are_searchable_words(client):
+    deal, _, _ = _routed_deal(client, SALES_A)
+    sol = _only_solution(client, deal)
+    body = {k: sol[k] for k in ("name", "a_end", "z_end", "service_type", "bandwidth_gbps", "quantity", "protected", "rfs_quarter", "probability")}
+    client.put(f"/api/forecast/opportunities/{deal['id']}/solutions/{sol['solution_id']}", headers=SALES_A, json={**body, "commercial": "iru"})
+    by = lambda q: [r["id"] for r in client.get("/api/forecast/deals", headers=INFRADEV, params={"q": q, "scope": "all"}).json()["items"]]  # noqa: E731
+    assert by("indefeasible") == [deal["id"]] and by("monthly") == []
