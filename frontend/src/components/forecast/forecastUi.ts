@@ -151,6 +151,52 @@ function cityCandidates(ep: ForecastEndpoint, nodes: CableNode[], connected: Set
   return [...best, ...own.filter(n => !best.some(b => b.id === n.id))].slice(0, MAX_CANDIDATES)
 }
 
+// ── What the Option Finder searches, stage by stage ──────────────────────────
+
+/** The nodes an end point offers at each depth of the Option Finder's search. A city pair is a question about subsea cable, so the
+ *  first stage is landing station to landing station with no terrestrial at all; the second adds the city's primary PoP (and so the
+ *  backhaul to it); the third is every candidate node. A PoP or Target Site end has no landing station to start from. */
+export interface EndStages { subsea: CableNode[]; backhaul: CableNode[]; deep: CableNode[] }
+
+const STAGE_LANDINGS = 4          // landing stations offered per end in the subsea-only stage
+const METRO_KM = 150              // a city with no landing station of its own: those within this distance count as its landings (Tokyo Bay)
+const POP_RANK: Partial<Record<CableNode['type'], number>> = { primary_pop: 0, secondary_pop: 1, extension_pop: 2 }
+
+export function endStages(ep: ForecastEndpoint | null | undefined, nodes: CableNode[], sitesById: Record<string, TargetSite>, connected: Set<string>,
+  systems: string[] = [], nodeSystems: Map<string, Set<string>> = new Map()): EndStages {
+  const deep = candidateNodes(ep, nodes, sitesById, connected, systems, nodeSystems)
+  if (!ep || ep.level !== 'city') return { subsea: [], backhaul: deep.slice(0, 2), deep }
+  const subsea = cityLandings(ep, nodes, connected, new Set(systems), nodeSystems).slice(0, STAGE_LANDINGS)
+  const pop = primaryPopOf(ep, nodes, connected)
+  return { subsea, backhaul: pop && !subsea.some(n => n.id === pop.id) ? [...subsea, pop] : subsea, deep }
+}
+
+/** A city's landing stations: its own, else those around it (a few nearest in the country when none is near). Named cable systems first. */
+function cityLandings(ep: ForecastEndpoint, nodes: CableNode[], connected: Set<string>, systems: Set<string>, nodeSystems: Map<string, Set<string>>): CableNode[] {
+  const overlap = (n: CableNode) => [...(nodeSystems.get(n.id) ?? [])].filter(x => systems.has(x)).length
+  const onSystems = (pool: CableNode[]) => (systems.size ? pool.filter(n => overlap(n) > 0).sort((a, b) => overlap(b) - overlap(a)) : [])
+  const inCity = nodes.filter(n => (n.city ?? '').toLowerCase() === (ep.city ?? '').toLowerCase() && (!ep.country || n.country === ep.country))
+  const own = inCity.filter(n => connected.has(n.id) && n.type === 'landing_station')
+  if (onSystems(own).length) return onSystems(own)
+  if (own.length) return own
+  if (!inCity.length) return []
+  const lat = inCity.reduce((t, n) => t + n.lat, 0) / inCity.length
+  const lng = inCity.reduce((t, n) => t + n.lng, 0) / inCity.length
+  const near = nearbyConnected(nodes, connected, inCity[0].country, lat, lng).filter(n => n.type === 'landing_station')
+  const metro = near.filter(n => distKm(lat, lng, n.lat, n.lng) <= METRO_KM)
+  const named = onSystems(near)
+  if (named.length) return named
+  return metro.length >= 2 ? metro : near
+}
+
+/** The city's primary PoP: our best connected PoP there (primary, then secondary, then extension). */
+function primaryPopOf(ep: ForecastEndpoint, nodes: CableNode[], connected: Set<string>): CableNode | null {
+  const city = (ep.city ?? '').toLowerCase()
+  const ours = nodes.filter(n => connected.has(n.id) && (n.city ?? '').toLowerCase() === city && (!ep.country || n.country === ep.country)
+    && n.on_net !== 'off_net' && POP_RANK[n.type] != null)
+  return ours.sort((a, b) => (POP_RANK[a.type] ?? 9) - (POP_RANK[b.type] ?? 9))[0] ?? null
+}
+
 /** Distinct cities that have at least one node, for the city picker. */
 export function cityList(nodes: CableNode[]): { city: string; country: string }[] {
   const seen = new Map<string, { city: string; country: string }>()

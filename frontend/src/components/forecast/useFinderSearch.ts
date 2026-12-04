@@ -1,53 +1,64 @@
 /**
- * useFinderSearch — runs the Option Finder's search for ALL the kinds of cable at once, in the background, in one go.
+ * useFinderSearch — runs the Option Finder's search for ALL the kinds of cable at once, in the background, in stages.
  *
- * Available, Prospective and InfraDev NDA are searched one after another under one progress bar; each tab's list appears as soon as its
- * search is done. Switching tabs never starts, stops or restarts anything — a tab is only a view of what has been (or is being) found.
- * A new question (other nodes, protection, routing, "Search again") cancels the old search and starts one for the new question.
+ * The cheapest stage (landing stations only, subsea) runs for Available, Prospective and InfraDev NDA first, so every tab has options
+ * within moments; the next stage (the primary PoP and its backhaul) then adds routes the first could not see, after the ones already
+ * offered. Switching tabs never starts, stops or restarts anything — a tab is only a view of what has been (or is being) found. A new
+ * question (other nodes, protection, routing, "Search again") cancels the old search and starts one for the new question; asking to
+ * search deeper keeps everything found and adds a stage.
  */
 import { useRef, useState } from 'react'
 import type { DiversityType, RouteConstraints } from '../../types'
-import { searchPairs } from './finderSearch'
-import type { Candidate, FinderTab } from './finderSearch'
+import { mergeStage, searchPairs } from './finderSearch'
+import type { Candidate, FinderTab, StageId, StagePlan } from './finderSearch'
 import { errText } from './forecastUi'
 import { useFetch } from './useFetch'
 
-export interface Run { key: string; events: string[]; done: number; total: number; tab: FinderTab | null }
-export interface TabResult { list: Candidate[]; error: string | null }
+export interface Run { key: string; events: string[]; done: number; total: number; tab: FinderTab | null; stage: StageId | null }
+/** What one tab has found; `stages` is how many of the planned stages have answered for it. */
+export interface TabResult { list: Candidate[]; error: string | null; stages: number }
 export type Results = Partial<Record<FinderTab, TabResult>>
 
+interface Job { st: StagePlan; si: number; tab: FinderTab }
+
 export function useFinderSearch(args: {
-  ready: boolean; base: string; pairs: [string, string][]; tabs: FinderTab[]; protectedSolution: boolean; diversity: DiversityType
+  ready: boolean; base: string; stages: StagePlan[]; deep: boolean; tabs: FinderTab[]; protectedSolution: boolean; diversity: DiversityType
   routing: RouteConstraints | undefined; confidential: ReadonlySet<string>
 }): { results: Results; searching: boolean; run: Run; forget: () => void } {
-  const { ready, base, pairs, tabs, protectedSolution, diversity, routing, confidential } = args
+  const { ready, base, stages, deep, tabs, protectedSolution, diversity, routing, confidential } = args
   const memory = useRef(new Map<string, Results>())            // what each question has found so far (survives cancelling and returning)
-  const active = useRef('')                                    // the question being searched; any other is cancelled
+  const active = useRef(0)                                     // the search being run (a counter): any older one is cancelled — also React's double start in development
   const [view, setView] = useState<Record<string, Results>>({})
-  const [run, setRun] = useState<Run>({ key: '', events: [], done: 0, total: 0, tab: null })
+  const [run, setRun] = useState<Run>({ key: '', events: [], done: 0, total: 0, tab: null, stage: null })
   const { loading } = useFetch<true>(ready ? async () => {
-    active.current = base
+    const me = ++active.current
+    const plan = stages.filter(s => deep || s.id !== 'deep')
     const have = memory.current.get(base) ?? {}
-    const todo = tabs.filter(x => !have[x])
-    const total = pairs.length * todo.length
-    setRun({ key: base, events: [], done: 0, total, tab: todo[0] ?? null })
-    for (const [i, tab] of todo.entries()) {
-      const offset = i * pairs.length
+    const jobs: Job[] = plan.flatMap((st, si) => tabs.filter(tab => (have[tab]?.stages ?? 0) <= si).map(tab => ({ st, si, tab })))   // stage by stage, every tab each
+    setRun({ key: base, events: [], done: 0, total: jobs.reduce((n, j) => n + j.st.pairs.length, 0), tab: jobs[0]?.tab ?? null, stage: jobs[0]?.st.id ?? null })
+    let offset = 0
+    for (const { st, si, tab } of jobs) {
       const mine = (f: (r: Run) => Run) => setRun(r => (r.key === base ? f(r) : r))
+      const at = offset
       const hooks = {
-        event: (line: string) => mine(r => ({ ...r, tab, events: [...r.events, line].slice(-60) })),
-        progress: (done: number) => mine(r => ({ ...r, tab, done: offset + done })),
-        cancelled: () => active.current !== base,
+        event: (line: string) => mine(r => ({ ...r, tab, stage: st.id, events: [...r.events, line].slice(-60) })),
+        progress: (done: number) => mine(r => ({ ...r, tab, stage: st.id, done: at + done })),
+        cancelled: () => active.current !== me,
       }
-      let result: TabResult
-      try { result = { list: await searchPairs(pairs, protectedSolution, diversity, tab, routing, confidential, hooks), error: null } }
-      catch (e) { result = { list: [], error: errText(e) } }
-      if (active.current !== base) break                       // cancelled part-way: this tab is incomplete, so it is not kept
+      offset += st.pairs.length
+      let found: Candidate[] = []
+      let error: string | null = null
+      try { found = await searchPairs(st.pairs, protectedSolution, diversity, tab, st.id === 'subsea', routing, confidential, hooks) }
+      catch (e) { error = errText(e) }
+      if (active.current !== me) break                      // cancelled part-way: this stage is incomplete, so it is not kept
+      const prev = memory.current.get(base)?.[tab]
+      const list = mergeStage(prev?.list ?? [], found)
+      const result: TabResult = { list, error: list.length ? null : error, stages: si + 1 }
       memory.current.set(base, { ...memory.current.get(base), [tab]: result })
       setView(v => ({ ...v, [base]: { ...v[base], [tab]: result } }))
     }
     return true
-  } : null, [base])
+  } : null, [base, deep])
   const forget = () => { memory.current.clear(); setView({}) }
   return { results: view[base] ?? {}, searching: loading, run, forget }
 }

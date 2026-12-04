@@ -486,6 +486,9 @@ class RouteRequest(BaseModel):
     # How many candidate paths the search enumerates before it ranks them (default: the full 1,000). The Option Finder asks for fewer:
     # it keeps one route per distinct wet core, so it never needs a thousand variants of the same backhaul.
     candidate_pool: Optional[int] = Field(None, ge=20, le=1000)
+    # Subsea only: leave every terrestrial segment (assumed local loops included) out of the search. Landing station to landing station,
+    # the question for a city pair ("which wet cores connect them"), is answered in a fraction of the time — no backhaul variants.
+    subsea_only: bool = False
 
     @field_validator("service_date")
     @classmethod

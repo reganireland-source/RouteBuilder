@@ -30,13 +30,14 @@ import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { FinderTabs, FinderTray, ResultRow, TAB_HINT, TAB_LABEL, evenShares, toOption } from './FinderParts'
 import type { Picked } from './FinderParts'
-import { PER_END, TAB_ORDER, crawlLines, pairsFor, sameRoute } from './finderSearch'
+import { STAGE_LABEL, TAB_ORDER, crawlLines, describePlan, sameRoute, stagePlans } from './finderSearch'
 import type { Candidate, FinderTab } from './finderSearch'
 import { RoutingChips, hasRouting } from './RoutingChips'
 import type { ChipLookups } from './RoutingChips'
 import { SearchBar, SearchShell } from './SearchShell'
-import { candidateNodes, endpointLabel, nodeSystemsOf } from './forecastUi'
+import { endStages, endpointLabel, nodeSystemsOf } from './forecastUi'
 import { useFinderSearch } from './useFinderSearch'
+import type { Run } from './useFinderSearch'
 
 type T = ReturnType<typeof useTheme>
 
@@ -76,25 +77,28 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   const named = solution.routing?.must_include_systems
   const landings = useMemo(() => nodeSystemsOf(segments), [segments])
   const confidential = useMemo(() => new Set(Object.values(systemsById).filter(s => s.confidential).map(s => s.id)), [systemsById])
-  const fromNodes = useMemo(() => candidateNodes(solution.a_end, nodes, sitesById, connected, named, landings), [solution.a_end, nodes, sitesById, connected, named, landings])
-  const toNodes = useMemo(() => candidateNodes(solution.z_end, nodes, sitesById, connected, named, landings), [solution.z_end, nodes, sitesById, connected, named, landings])
+  const fromStages = useMemo(() => endStages(solution.a_end, nodes, sitesById, connected, named, landings), [solution.a_end, nodes, sitesById, connected, named, landings])
+  const toStages = useMemo(() => endStages(solution.z_end, nodes, sitesById, connected, named, landings), [solution.z_end, nodes, sitesById, connected, named, landings])
+  const fromNodes = fromStages.deep
+  const toNodes = toStages.deep
   const routing = solution.routing
   const tabs = TAB_ORDER.filter(x => x !== 'nda' || canNda)
   const [diversity, setDiversity] = useState<DiversityType>(initialDiversity(routing))
   const [tab, setTab] = useState<FinderTab>('available')
   const [rerun, setRerun] = useState(0)
+  const [deep, setDeep] = useState(false)                                              // "Search deeper": the third stage
   const [choose, setChoose] = useState<{ from: string; to: string } | null>(null)    // "I'll choose the PoPs myself"
   const [picked, setPicked] = useState<Record<string, Picked>>({})
   const [pct, setPct] = useState<Record<string, number> | null>(null)                 // null = shared evenly; set once the architect types a percentage
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
 
-  const pairs = useMemo(() => pairsFor(fromNodes, toNodes, choose), [fromNodes, toNodes, choose])
-  const ready = !!solution.a_end && !!solution.z_end && pairs.length > 0
-  const base = [pairs.map(p => p.join('>')).join(','), solution.protected, diversity, JSON.stringify(routing ?? null), rerun].join('|')
-  const crawl = useMemo(() => crawlLines(pairs[0]?.[0] ?? '', segments, nodesById, systemsById, tab), [pairs, segments, nodesById, systemsById, tab])
+  const stages = useMemo(() => stagePlans(fromStages, toStages, choose), [fromStages, toStages, choose])
+  const ready = !!solution.a_end && !!solution.z_end && stages.length > 0
+  const { base, pairCount, hasDeep } = describePlan(stages, solution.protected, diversity, routing, rerun)
+  const crawl = useMemo(() => crawlLines(stages[0]?.pairs[0]?.[0] ?? '', segments, nodesById, systemsById, tab), [stages, segments, nodesById, systemsById, tab])
 
-  const { results, searching, run, forget } = useFinderSearch({ ready, base, pairs, tabs, protectedSolution: solution.protected, diversity, routing, confidential })
+  const { results, searching, run, forget } = useFinderSearch({ ready, base, stages, deep, tabs, protectedSolution: solution.protected, diversity, routing, confidential })
   const current = results[tab]
   const shown = current?.list ?? null                         // null: this tab's search is not finished yet (it is queued or running)
 
@@ -130,20 +134,18 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: `1px dashed ${t.border}` }}>
-      <Intro t={t} choose={!!choose} a={Math.min(fromNodes.length, PER_END)} z={Math.min(toNodes.length, PER_END)} />
+      <Intro t={t} choose={!!choose} subsea={stages[0]?.id === 'subsea'} />
       <Options t={t} protectedSolution={solution.protected} diversity={diversity} onDiversity={setDiversity} />
       <RoutingApplied t={t} routing={routing} lookups={lookups} />
       <FinderTabs t={t} tabs={tabs} active={tab} counts={countsPerTab} searching={searching} ticked={tickedPerTab} onPick={setTab} />
       <div style={{ fontSize: 11.5, color: t.textFaint }}>{TAB_HINT[tab]}</div>
       {!ready && <Note t={t}>No node with a cable at {fromNodes.length === 0 ? 'the first' : 'the other'} end point — choose another place.</Note>}
-      {ready && !current && <SearchShell events={run.key === base ? run.events : []} crawl={crawl} done={run.key === base ? run.done : 0} total={run.key === base ? run.total : 0}
-        note={run.tab && run.tab !== tab ? `${TAB_LABEL[run.tab]} cables are being searched first — ${TAB_LABEL[tab]} follows. Switching tabs does not restart anything.` : undefined} />}
-      {ready && current && searching && <SearchBar done={run.key === base ? run.done : 0} total={run.key === base ? run.total : 0} label={`Still searching ${run.tab ? TAB_LABEL[run.tab] : 'the other'} cables in the background`} />}
+      {ready && <SearchStatus run={run} base={base} tab={tab} crawl={crawl} found={!!current} searching={searching} />}
       {error && <div style={{ fontSize: 11, color: t.red }}>⚠ {error}</div>}
       {shown && shown.length > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>Each option runs over different wet segments. Routes that only change the terrestrial backhaul around the same wet route are shown once.</div>}
       {shown && shown.length === 0 && <NoRoute t={t} tab={tab} protectedSolution={solution.protected} constrained={hasRouting(routing, lookups)} />}
       {shown?.map((c, i) => (
-        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} tab={tab} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairs.length > 1}
+        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} tab={tab} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairCount > 1}
           ticked={!!picked[sameRoute(c)]} onTick={() => toggle(c)} onAdd={() => void addList([{ c, tab }], null)} />
       ))}
       <FinderTray t={t} picked={pickedList} shares={shares} manual={!!pct} busy={adding}
@@ -153,6 +155,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
         onAdd={() => void addList(pickedList, pct ? shares : null)} />
       <Footer t={t} canSearch={ready && !searching} onSearchAgain={() => { forget(); setRerun(n => n + 1) }} onClose={onCancel}
         onFullSelect={onFullSelect ? () => onFullSelect({ from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '', fromLabel, toLabel }) : undefined}
+        onDeeper={hasDeep && !deep ? () => setDeep(true) : undefined}
         choosing={!!choose} onToggleChoose={() => setChoose(c => (c ? null : { from: fromNodes[0]?.id ?? '', to: toNodes[0]?.id ?? '' }))} />
       {choose && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
@@ -184,12 +187,29 @@ function NoRoute({ t, tab, protectedSolution, constrained }: { t: T; tab: Finder
   return <Note t={t}>No route found between these places{where}{protectedSolution ? ' with a diverse protect path' : ''}{why}. Try another tab, or “Full select”.</Note>
 }
 
-function Intro({ t, choose, a, z }: { t: T; choose: boolean; a: number; z: number }) {
+/** The search at work: the progress bar and terminal while this tab has nothing yet, then a slim bar while later stages keep looking. */
+function SearchStatus({ run, base, tab, crawl, found, searching }: { run: Run; base: string; tab: FinderTab; crawl: string[]; found: boolean; searching: boolean }) {
+  const mine = run.key === base
+  const done = mine ? run.done : 0
+  const total = mine ? run.total : 0
+  if (!found) {
+    const elsewhere = run.tab && run.tab !== tab
+    const note = elsewhere ? `${TAB_LABEL[run.tab as FinderTab]} cables are being searched first — ${TAB_LABEL[tab]} follows. Switching tabs does not restart anything.` : undefined
+    return <SearchShell events={mine ? run.events : []} crawl={crawl} done={done} total={total} note={note} />
+  }
+  if (!searching) return null
+  const where = run.stage ? STAGE_LABEL[run.stage] : 'next stage'
+  return <SearchBar done={done} total={total} label={`Looking for more — ${where}, ${run.tab ? TAB_LABEL[run.tab] : 'other'} cables. Anything new is added at the end of the list.`} />
+}
+
+function Intro({ t, choose, subsea }: { t: T; choose: boolean; subsea: boolean }) {
   if (choose) return <div style={{ fontSize: 12, color: t.textMuted }}>Searching the one pair of nodes you chose.</div>
-  const side = (n: number) => (n === 1 ? '1 node' : `the nearest ${n} nodes`)
   return (
     <div style={{ fontSize: 12, color: t.textMuted }}>
-      Searching <b style={{ color: t.text }}>{side(a)}</b> at one end and <b style={{ color: t.text }}>{side(z)}</b> at the other, and ranking the routes by RouteBuilder's default weighting — best first. Tick the ones you want on any tab, then give each its percentage.
+      {subsea
+        ? <>Searching <b style={{ color: t.text }}>landing station to landing station</b> first — subsea only, so a city pair is answered by its wet routes — then adding the city’s <b style={{ color: t.text }}>primary PoP</b> and its backhaul.</>
+        : <>Searching the nodes at each end.</>}
+      {' '}Routes are ranked by RouteBuilder’s default weighting, best first. Tick the ones you want on any tab, then give each its percentage.
     </div>
   )
 }
@@ -207,13 +227,14 @@ function Options({ t, protectedSolution, diversity, onDiversity }: { t: T; prote
   )
 }
 
-function Footer({ t, canSearch, choosing, onSearchAgain, onFullSelect, onToggleChoose, onClose }: {
+function Footer({ t, canSearch, choosing, onSearchAgain, onDeeper, onFullSelect, onToggleChoose, onClose }: {
   t: T; canSearch: boolean; choosing: boolean
-  onSearchAgain: () => void; onFullSelect?: () => void; onToggleChoose: () => void; onClose: () => void
+  onSearchAgain: () => void; onDeeper?: () => void; onFullSelect?: () => void; onToggleChoose: () => void; onClose: () => void
 }) {
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       <button type="button" onClick={onSearchAgain} disabled={!canSearch} style={iconBtn(t)}>Search again</button>
+      {onDeeper && <button type="button" onClick={onDeeper} disabled={!canSearch} title="Also search the other nodes at each end — slower" style={iconBtn(t)}>Search deeper</button>}
       {onFullSelect && <button type="button" onClick={onFullSelect} title="A long list, or fine control: pick routes in RouteBuilder, then come back" style={iconBtn(t, t.blue)}>Full select in RouteBuilder ↗</button>}
       <button type="button" onClick={onToggleChoose} style={{ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' }}>
         {choosing ? 'Search all the nodes instead' : 'Choose the PoPs myself'}

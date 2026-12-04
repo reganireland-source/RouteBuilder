@@ -10,23 +10,34 @@
 import { api } from '../../api/client'
 import type { CableNode, CableSegment, CableSystem, DiversityType, Route, RouteConstraints, RouteRequest } from '../../types'
 import { routeUsesAssumedLoop } from './forecastUi'
+import type { EndStages } from './forecastUi'
 
 export type FinderTab = 'available' | 'prospective' | 'nda'
 export const TAB_ORDER: FinderTab[] = ['available', 'prospective', 'nda']
 
 export interface Candidate { primary: Route; protect: Route | null; pair: string }
 
-/** At each end, the nearest few nodes are searched (landing stations first); the pairings are capped. Every pairing is a full route
- *  search, so the cost is pairings × kinds of cable: two nodes at each end is four pairings, and "Choose the PoPs myself" reaches the rest. */
-export const PER_END = 2
+/** The search runs in stages, cheapest first, and each stage only adds what the earlier ones did not find (spec §32):
+ *  subsea   — landing station to landing station with no terrestrial at all: which wet cores connect the two cities (about a second);
+ *  backhaul — adds the city's primary PoP, so routes that need a terrestrial backhaul to it are found;
+ *  deep     — every candidate node at each end, on request ("Search deeper"). */
+export type StageId = 'subsea' | 'backhaul' | 'deep'
+export interface StagePlan { id: StageId; pairs: [string, string][] }
+export const STAGE_LABEL: Record<StageId, string> = {
+  subsea: 'landing stations only, subsea', backhaul: 'adding the primary PoP and its backhaul', deep: 'more nodes at each end',
+}
 export const MAX_RESULTS = 8
+const MORE_RESULTS = 4              // later stages may add up to this many more, each over a wet core not yet offered
+const DEEP_PER_END = 4
 /** How many candidate paths one search enumerates before ranking (the route search's default is 1,000). The finder keeps one route per
  *  distinct wet core, so it does not need a thousand variants of the same backhaul — this is several times faster for the same options. */
 export const CANDIDATE_POOL = 400
+/** The subsea-only stage is cheap (no backhaul variants), so it enumerates the full pool: a cable that is only a little longer is not missed. */
+const SUBSEA_POOL = 1000
 const PARALLEL = 2
 
 /** One search: the pair, the diversity, the tab's cable kinds, and the solution's own routing constraints (via / avoid, hop caps, objective, date). */
-export function request(start: string, end: string, diversity: DiversityType, tab: FinderTab, routing?: RouteConstraints): RouteRequest {
+export function request(start: string, end: string, diversity: DiversityType, tab: FinderTab, routing?: RouteConstraints, subsea = false): RouteRequest {
   const r = routing
   return {
     start_node_id: start, end_node_id: end,
@@ -38,7 +49,8 @@ export function request(start: string, end: string, diversity: DiversityType, ta
     ...(r?.max_terrestrial_hops ? { max_terrestrial_hops: r.max_terrestrial_hops } : {}),
     ...(r?.optimise_for ? { optimise_for: r.optimise_for } : {}),
     ...(r?.service_date ? { service_date: r.service_date } : {}),
-    diversity, candidate_pool: CANDIDATE_POOL, include_target_cables: tab !== 'available', ...(tab === 'nda' ? { include_nda_cables: true } : {}), include_assumed_loops: true,
+    diversity, candidate_pool: subsea ? SUBSEA_POOL : CANDIDATE_POOL, include_target_cables: tab !== 'available', ...(tab === 'nda' ? { include_nda_cables: true } : {}),
+    ...(subsea ? { subsea_only: true, include_assumed_loops: false } : { include_assumed_loops: true }),
   }
 }
 
@@ -90,14 +102,14 @@ export interface SearchHooks {
 const cores = (list: Candidate[]) => new Set(list.map(coreOf)).size
 
 /** Search every pairing (a couple at a time) for one tab. Nothing is shown until the whole search is done, so the list never reshuffles. */
-export async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, tab: FinderTab,
+export async function searchPairs(pairs: [string, string][], protectedSolution: boolean, diversity: DiversityType, tab: FinderTab, subsea: boolean,
   routing: RouteConstraints | undefined, confidentialSystems: ReadonlySet<string>, hooks: SearchHooks): Promise<Candidate[]> {
   const found: Candidate[] = []
   const queue = [...pairs]
   const started = performance.now()
   let done = 0
   let lastError: unknown = null
-  hooks.event(`$ rb-route search --tab ${tab} --pairs ${pairs.length} --diversity ${protectedSolution ? diversity : 'none'} --assume-loops`)
+  hooks.event(`$ rb-route search --tab ${tab} --pairs ${pairs.length} --diversity ${protectedSolution ? diversity : 'none'} ${subsea ? '--subsea-only' : '--assume-loops'}`)
   hooks.progress(0, pairs.length)
   const worker = async (id: number) => {
     for (let pair = queue.shift(); pair && !hooks.cancelled?.(); pair = queue.shift()) {
@@ -105,7 +117,7 @@ export async function searchPairs(pairs: [string, string][], protectedSolution: 
       hooks.event(`» [w${id}] ${label}  POST /api/routes`)
       const t0 = performance.now()
       try {
-        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', tab, routing))
+        const res = await api.searchRoutes(request(pair[0], pair[1], protectedSolution ? diversity : 'none', tab, routing, subsea))
         const got = protectedSolution
           ? res.primary_routes.map((p, i) => ({ primary: p, protect: res.diverse_routes[i] ?? null, pair: label })).filter(c => c.protect)
           : res.routes.map(r => ({ primary: r, protect: null, pair: label }))
@@ -128,11 +140,38 @@ export async function searchPairs(pairs: [string, string][], protectedSolution: 
   return rank(mine)
 }
 
-/** The pairings to search: nearest few nodes at each end — landing stations first, so the likeliest pairings answer first. */
-export function pairsFor(fromNodes: CableNode[], toNodes: CableNode[], only: { from: string; to: string } | null): [string, string][] {
-  const a = only ? fromNodes.filter(n => n.id === only.from) : fromNodes.slice(0, PER_END)
-  const z = only ? toNodes.filter(n => n.id === only.to) : toNodes.slice(0, PER_END)
-  return a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
+const crossPairs = (a: CableNode[], z: CableNode[]) => a.flatMap(x => z.filter(y => y.id !== x.id).map(y => [x.id, y.id] as [string, string]))
+
+/** The stages to run: each pairing is searched once, in the first stage that has it. A chosen pair is one full search. */
+export function stagePlans(from: EndStages, to: EndStages, only: { from: string; to: string } | null): StagePlan[] {
+  if (only) return [{ id: 'backhaul', pairs: [[only.from, only.to]] }]
+  const seen = new Set<string>()
+  const fresh = (a: CableNode[], z: CableNode[]) => crossPairs(a, z).filter(([x, y]) => !seen.has(`${x}>${y}`) && !!seen.add(`${x}>${y}`))
+  const plans: StagePlan[] = [
+    { id: 'subsea', pairs: fresh(from.subsea, to.subsea) },
+    { id: 'backhaul', pairs: fresh(from.backhaul, to.backhaul) },
+    { id: 'deep', pairs: fresh(from.deep.slice(0, DEEP_PER_END), to.deep.slice(0, DEEP_PER_END)) },
+  ]
+  return plans.filter(p => p.pairs.length > 0)
+}
+
+/** What identifies a question (the search is restarted only when this changes), how many pairings it holds and whether it can go deeper. */
+export function describePlan(stages: StagePlan[], protectedSolution: boolean, diversity: DiversityType, routing: RouteConstraints | undefined, rerun: number):
+  { base: string; pairCount: number; hasDeep: boolean } {
+  const early = stages.filter(x => x.id !== 'deep').map(x => `${x.id}:${x.pairs.map(p => p.join('>')).join(',')}`).join(';')
+  return {
+    base: [early, protectedSolution, diversity, JSON.stringify(routing ?? null), rerun].join('|'),
+    pairCount: stages.reduce((n, x) => n + x.pairs.length, 0),
+    hasDeep: stages.some(x => x.id === 'deep'),
+  }
+}
+
+/** Add a later stage's routes after the ones already offered — only over wet cores not yet offered, so the list grows without reshuffling. */
+export function mergeStage(prev: Candidate[], found: Candidate[]): Candidate[] {
+  if (prev.length === 0) return found
+  const cores = new Set(prev.map(coreOf))
+  const keys = new Set(prev.map(sameRoute))
+  return [...prev, ...found.filter(c => !cores.has(coreOf(c)) && !keys.has(sameRoute(c)))].slice(0, MAX_RESULTS + MORE_RESULTS)
 }
 
 // ── The crawl ────────────────────────────────────────────────────────────────

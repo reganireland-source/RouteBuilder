@@ -1324,3 +1324,13 @@ Agreed with the product owner (2026-12-04). There is **one** consolidated set of
 **Slice bar and search.** The slice bar has a **PoP** chip (tag RB) beside City pair and Country pair, and its filter chips read "PoP: SGCH · Singapore Changi". In the smart search the **POP** and **CLS** suggestions (matched by name or node id, ranked after places as before, with the deal count where known) now apply this `pop` filter instead of a free-text place, so picking one becomes a PoP chip.
 
 **Top PoPs (Dashboard).** The bottom row of the Dashboard gains a **Top PoPs** panel beside Top cables, Top city pairs and Top customers. It uses the `site` grouping (each service counted once at each of its two ends) and keeps only `pop:` keys, so Target Sites and city ends are set aside; it asks for more than eight groups so that eight PoPs remain. Each row shows "ID · name", RouteWise demand and SegmentWise in the sub-line, like the other lists. Clicking a row adds that PoP to the Dashboard slice (a PoP chip), narrowing the whole page. Analytics already offers the same ranking as the group-by *Into a site / PoP*; no separate PoP-only grouping was added.
+
+### Option Finder: staged search (§32 addendum)
+
+A city pair is a question about subsea cable, so the Option Finder does not search every node at each end. It searches in stages, cheapest first, for all three tabs at once (one background job; switching tabs never restarts it), and each stage only *adds* routes over wet cores not yet offered, at the end of the list, so the list never reshuffles:
+
+1. **Subsea** — landing station to landing station, no terrestrial at all (`subsea_only` on `POST /api/routes`; assumed loops are left out too). A city with no landing station of its own uses those within 150 km (Tokyo → the landings around Tokyo Bay), else the nearest few in the country; up to 4 per end.
+2. **Backhaul** — adds the city's primary on-net PoP (primary, then secondary, then extension) at each end, so routes that need a terrestrial backhaul to it are found.
+3. **Deeper** (on request, "Search deeper") — up to 4 candidate nodes per end.
+
+A PoP or Target Site end has no landing station to start from: its search is stage 2 directly. "Choose the PoPs myself" is one full search of that pair. Stages 2–3 use `candidate_pool=400` (the default of 1,000 enumerated paths is mostly backhaul variants of the same wet core); stage 1 uses the full pool because it is cheap. Progress is one bar across every stage and tab and never goes backwards.
