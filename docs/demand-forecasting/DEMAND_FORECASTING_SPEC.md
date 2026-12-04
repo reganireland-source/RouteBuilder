@@ -1258,7 +1258,7 @@ demand forecast reports both and names them — one is never quoted, summed or r
 - **Master Export** — every summary tab has `RouteWise …` columns and `SegmentWise total / wet / terrestrial` columns and a cumulative-by-quarter set for
   each; Overview has both headline blocks and both quarter tables; Demand Lines has segments used, wet / terrestrial counts and the SegmentWise figures;
   the Read me defines both terms.
-- **Guide** — the Demand Logic page, section 5, with a diagram of the 100G example.
+- **Guide** — the Demand Logic page, section 6, with a diagram of the 100G example.
 
 ## 31. Commercial construct: Lease or IRU [Built]
 
@@ -1300,4 +1300,19 @@ A solution's circuit options are alternatives; the customer picks one (shares to
 
 Zero-demand options are not fallbacks. Each solution is judged on its own options. Every figure is in both bases (RouteWise: the circuits once; SegmentWise: only the segments on that cable). For a Prospective or InfraDev NDA cable the headline is **disappears if this is not built** = locked + only-one-option.
 
-**Where.** `GET /forecast/cable-exposure` (per cable: kind, state, mixed, RFS, deals, solutions, exposed / locked / locked_single / fungible / fungible_late / at_risk); the **Cables** tab of Analytics (kind cards, a filter by kind, a split bar per cable); a Dashboard tile *Locked to a cable we don't have*; the guide's Demand Logic page, section 9.
+**Where.** `GET /forecast/cable-exposure` (per cable: kind, state, mixed, RFS, deals, solutions, exposed / locked / locked_single / fungible / fungible_late / at_risk); the **Cables** tab of Analytics (kind cards, a filter by kind, a split bar per cable); a Dashboard tile *Locked to a cable we don't have*; the guide's Demand Logic page, section 10.
+
+## 34. One demand signal, four questions [Built]
+
+Agreed with the product owner (2026-12-04). There is **one** consolidated set of demand signals — every deal's weighted demand, with its probability, landed on real cables (§28, §30). It is used to answer four questions; **1–3 guide supply-side decisions**:
+
+| # | Question | Guides | Basis | Served today by |
+|---|---|---|---|---|
+| 1 | Where is our specific demand on our **current network**? | AOP (annual operating plan) investment in the capacity we hold | SegmentWise | Analytics segment / system views; Unmet demand → Owned but full; augmentation list |
+| 2 | Where do we have **pools of similar demand**? | The Offnet Supercell team taking down targeted bulk leases | RouteWise | Analytics city-pair / country-pair slices. **Planned:** a dedicated pools view |
+| 3 | Where is our **general route demand**? | New InfraDev cable acquisitions | RouteWise | Analytics → Cables (locked vs fungible, "disappears if this is not built", §33); Unmet demand → Prospective Cables wanted; demand on Prospective and InfraDev NDA cables |
+| 4 | What is the **shape and size of the demand trajectory**, and does it match industry aggregates? | A credibility check on the whole signal (not a supply decision) | Both | Dashboard; Analytics trend by confidence band. **Planned:** comparison with external industry totals |
+
+**The interlinking principle.** Decisions 1–3 are not mutually exclusive. Buying a new cable (3) changes the demand that still needs our current assets (1); taking down a bulk lease (2) serves demand that could have been served by existing capacity (1) or by a new cable (3); one deal can sit on an owned-but-full segment, in a lease pool and on a Prospective cable option at once. Supply and demand are interlinked, so there must be **one consolidated view of demand and its probability, not a separate forecast per decision** — otherwise the same demand is counted, and invested against, more than once. Every view, slice and export therefore reads the same demand lines; a new question is a new cut of that signal, never a new forecast.
+
+**Guide.** The Demand Logic page, section 2 (a flow diagram of the four questions and a Venn diagram of the three overlapping supply decisions inside the question-4 frame).

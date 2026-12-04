@@ -3,13 +3,16 @@
  *
  * A diagram-first explanation of how RouteForecaster works:
  *   1  the whole pipeline, source to screen
- *   2  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
- *   3  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
- *   4  from a deal to weighted demand (probabilities, option shares, bands, units)
- *   5  aggregation (one service counted at every level; quarters)
- *   6  disaggregation (from a total back to the deal, solution, circuit and segments)
- *   7  "can we serve it today?" (the serviceability decision)
- *   8  real, target, future and under-discussion sites and cables
+ *   2  one set of demand signals, four questions (three supply-side decisions that overlap)
+ *   3  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
+ *   4  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
+ *   5  from a deal to weighted demand (probabilities, option shares, bands, units)
+ *   6  RouteWise and SegmentWise (what you sell, what you build and plan)
+ *   7  aggregation (one service counted at every level; quarters)
+ *   8  disaggregation (from a total back to the deal, solution, circuit and segments)
+ *   9  "can we serve it today?" (the serviceability decision)
+ *  10  three kinds of cable, and locked vs fungible demand
+ *  11  real, target, future and under-discussion sites and cables
  *
  * Everything is static SVG / HTML: the guide's print path renders every page at once, off-screen,
  * so nothing here may depend on hover or a click. Diagrams take their colours from the theme.
@@ -156,6 +159,96 @@ function PipelineDiagram() {
       <Arrow d="M479 394 V422" />
       <Box x={140} y={426} w={720} h={36} title="Dashboard · Analytics · Map · Master export" lines={[]} color="green" />
       <Txt x={500} y={480} size={11} anchor="middle">every view reads the same demand lines, so they always agree</Txt>
+    </Diagram>
+  )
+}
+
+// ── 1b. One set of demand signals, four questions ────────────────────────────
+
+const QUESTIONS: { y: number; color: Tone; title: string; tag: string; lines: string[] }[] = [
+  { y: 14, color: 'blue', title: '1 · Where is our specific demand on our current network?', tag: 'SUPPLY · AOP', lines: [
+    'Guides better AOP (annual operating plan) investment in the capacity we hold.',
+    'SegmentWise demand on the segments and systems we own or lease; “owned but full”; the augmentation list.',
+    'Today: Analytics (segment and system views) and Unmet demand → Owned but full.'] },
+  { y: 116, color: 'green', title: '2 · Where do we have pools of similar demand?', tag: 'SUPPLY · OFFNET', lines: [
+    'Guides the Offnet Supercell team to take down targeted bulk leases.',
+    'Clusters of similar city-pair and route demand that one bulk lease could serve.',
+    'Today: the Analytics city-pair and country-pair slices. A dedicated view is planned.'] },
+  { y: 218, color: 'orange', title: '3 · Where is our general route demand?', tag: 'SUPPLY · INFRADEV', lines: [
+    'Anchors investment in new InfraDev cable acquisitions.',
+    'RouteWise demand on city and country pairs, including demand on Prospective and InfraDev NDA cables,',
+    'and demand locked to a cable we do not have.',
+    'Today: Analytics → Cables (locked vs fungible); Unmet demand → Prospective Cables wanted.'] },
+  { y: 320, color: 'pink', title: '4 · What is the shape and size of our demand trajectory?', tag: 'BENCHMARK', lines: [
+    'Demand over time by confidence band, checked against external industry totals.',
+    'Not a supply decision: it tests whether the whole picture is believable.',
+    'Today: Dashboard and the Analytics trend by band. Planned: comparison with industry aggregates.'] },
+]
+
+function FourQuestionsDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="fq" w={1000} h={456} title="One consolidated set of demand signals answers four questions: where our demand is on the current network, where pools of similar demand are, where general route demand is, and the shape and size of the demand trajectory; the first three guide supply-side decisions">
+      <Box x={20} y={139} w={230} h={150} title="One demand signal" lines={['every deal’s weighted demand,', 'with its probability,', 'landed on real cables', '(city pair until routed)', 'RouteWise and SegmentWise', 'by quarter and band']} color="blue" size={11} />
+      <Arrow d="M250 214 H270" head={false} /><Arrow d="M270 61 V367" head={false} />
+      {QUESTIONS.map(q => (
+        <g key={q.y}>
+          <Arrow d={`M270 ${q.y + 47} H288`} />
+          <Box x={292} y={q.y} w={688} h={94} title={q.title} lines={q.lines} color={q.color} align="start" size={11.5} />
+          <Pill x={830} y={q.y + 8} w={140} h={22} label={q.tag} color={q.color} />
+        </g>
+      ))}
+      <Txt x={500} y={444} size={11.5} anchor="middle" fill={t.textMuted}>Questions 1–3 guide supply-side decisions; question 4 checks the whole signal. All four read the same demand lines.</Txt>
+    </Diagram>
+  )
+}
+
+const VENN_CIRCLES: { cx: number; cy: number; color: Tone; n: string; lines: string[]; lx: number; ly: number }[] = [
+  { cx: 215, cy: 215, color: 'blue', n: '1', lines: ['Current', 'network'], lx: 165, ly: 205 },
+  { cx: 385, cy: 215, color: 'orange', n: '3', lines: ['New InfraDev', 'cable routes'], lx: 435, ly: 205 },
+  { cx: 300, cy: 340, color: 'green', n: '2', lines: ['Pools of', 'similar demand'], lx: 300, ly: 395 },
+]
+
+const VENN_OVERLAPS: { cx: number; cy: number; w: number; label: string }[] = [
+  { cx: 300, cy: 160, w: 46, label: '1+3' },
+  { cx: 212, cy: 298, w: 46, label: '1+2' },
+  { cx: 388, cy: 298, w: 46, label: '2+3' },
+  { cx: 300, cy: 258, w: 58, label: '1+2+3' },
+]
+
+const VENN_EXAMPLES: { y: number; title: string; lines: string[] }[] = [
+  { y: 44, title: '1 + 3 · New cable vs current network', lines: [
+    'A new cable moves demand off our current routes:', 'a new Perth–Tokyo cable takes 40 G off a full', 'segment we had planned to augment. Buy it, and', 'the AOP augmentation need shrinks.'] },
+  { y: 150, title: '1 + 2 · Bulk lease vs current network', lines: [
+    'A bulk lease serves demand existing capacity', 'could have served: leasing Singapore–Hong Kong', 'while our own segment there sits part-empty', 'counts the same demand twice.'] },
+  { y: 256, title: '2 + 3 · Bulk lease vs new cable', lines: [
+    'One pool of demand can be met by either: a bulk', 'lease on the route weakens the case for the cable', 'that would carry it — and a new cable makes the', 'lease redundant.'] },
+  { y: 362, title: '1 + 2 + 3 · All three at once', lines: [
+    'One Sydney–Singapore deal can sit on an owned-but-', 'full segment, in a lease pool and on a Prospective', 'cable option at the same time. Count it once, and', 'say how it is shared between the answers.'] },
+]
+
+function SupplyVennDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="venn" w={1000} h={560} title="Three overlapping circles for the supply decisions: current network, bulk lease pools and new cable routes, sitting on one consolidated demand signal inside the frame of question 4, the whole demand trajectory; examples show what each overlap means">
+      <rect x={10} y={10} width={980} height={540} rx={12} fill="none" stroke={tone(t, 'text')} strokeWidth={1.5} strokeDasharray="7 5" />
+      <Txt x={24} y={32} bold size={12} fill={t.text}>4 · The frame: shape and size of the whole trajectory, tested against industry aggregates</Txt>
+      {VENN_CIRCLES.map(c => (
+        <circle key={c.n} cx={c.cx} cy={c.cy} r={135} fill={tone(t, c.color) + '26'} stroke={tone(t, c.color)} strokeWidth={1.8} />
+      ))}
+      {VENN_CIRCLES.map(c => (
+        <g key={c.n}>
+          <Txt x={c.lx} y={c.ly} size={22} bold fill={t.text} anchor="middle">{c.n}</Txt>
+          {c.lines.map((l, i) => <Txt key={l} x={c.lx} y={c.ly + 18 + i * 14} size={11} anchor="middle" fill={t.text}>{l}</Txt>)}
+        </g>
+      ))}
+      {VENN_OVERLAPS.map(o => <Pill key={o.label} x={o.cx - o.w / 2} y={o.cy - 11} w={o.w} h={22} label={o.label} color="pink" />)}
+      <Arrow d="M300 486 V477" />
+      <Box x={20} y={486} w={580} h={56} title="One consolidated demand signal" lines={['every deal, weighted by probability, on real cables']} color="blue" size={11} />
+      {VENN_EXAMPLES.map(e => <Box key={e.title} x={620} y={e.y} w={360} h={96} title={e.title} lines={e.lines} color="pink" align="start" size={11} />)}
+      <Txt x={620} y={488} size={11.5}>The circles overlap because the same weighted demand</Txt>
+      <Txt x={620} y={504} size={11.5}>can be met by any of the three supply answers — so it</Txt>
+      <Txt x={620} y={520} size={11.5}>has to be counted once, in one place.</Txt>
     </Diagram>
   )
 }
@@ -637,55 +730,65 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout title="Remember:">a solution with no route yet is not lost — it counts at the city pair between its ends, and moves onto real segments as soon as a circuit option is added.</Callout>
       </Section>
 
-      <Section n={2} title="CRM → enrichment">
+      <Section n={2} title="One set of demand signals, four questions">
+        <P>Everything in section 1 ends in one place: a single, consolidated set of demand signals — every deal’s weighted demand, with its probability, landed on real cables. That one set is used to answer <b>four questions</b>. The first three guide <b>supply-side</b> decisions (where to invest, lease or buy); the fourth checks that the whole picture is credible.</P>
+        <FourQuestionsDiagram />
+        <P>Which basis to read follows the question: you sell RouteWise and you build and plan SegmentWise (section 6). Question 1 reads mostly SegmentWise — how loaded is this segment? Questions 2 and 3 read RouteWise — how much do customers want to go between these places?</P>
+        <Callout kind="orange" title="Be clear about what is built:">questions 1 and 3 are served directly today — Analytics → Cables (per-cable exposure, locked vs fungible demand and “disappears if this is not built”), Unmet demand (Prospective Cables wanted, Owned but full) and the Dashboard. Question 2 (pools of similar demand) and the industry comparison in question 4 do not yet have a dedicated view: today the Analytics slices serve them, and the dedicated views are <b>planned</b>.</Callout>
+        <P>The three supply decisions are not separate choices. They overlap, because the same demand can be met in more than one way.</P>
+        <SupplyVennDiagram />
+        <Callout kind="pink" title="One view, not one forecast per decision:">supply and demand are all interlinked. Buying a new cable (3) changes the demand that still needs our current assets (1); taking down a new bulk lease (2) serves demand that could have been served by existing capacity (1) or by a new cable (3). If each decision had its own forecast, the same demand would be counted — and invested against — more than once. So there is one consolidated view of demand and its probability, and every question is a different cut of it.</Callout>
+      </Section>
+
+      <Section n={3} title="CRM → enrichment">
         <P>The CRM is the source of truth for who and when; RouteBuilder is the source of truth for what is bought and where it runs. A weekly import refreshes the first and never touches the second.</P>
         <ImportDiagram />
         <P>CRM text is rarely precise enough to use as-is, so each deal is <b>enriched</b> into solutions. Only enriched, trustworthy readings count towards demand.</P>
         <LadderDiagram />
       </Section>
 
-      <Section n={3} title="Pre-opportunity types">
+      <Section n={4} title="Pre-opportunity types">
         <P>Demand is visible long before it is in the CRM. A hand-entered signal is described along independent dimensions — what drives it, how sure we are, how certain the date is — rather than one “type”.</P>
         <FamiliesDiagram />
         <SignalFlowDiagram />
         <Callout kind="orange" title="Watchlist:">weak or speculative signals and rumour-grade evidence stay visible but out of the firm forecast, and can be included on purpose as upside.</Callout>
       </Section>
 
-      <Section n={4} title="From a deal to weighted demand">
+      <Section n={5} title="From a deal to weighted demand">
         <P>Every demand line is weighted by how likely it is. The same figure is split across circuit options, banded by confidence, and kept in the unit the customer buys.</P>
         <WeightDiagram />
       </Section>
 
-      <Section n={5} title="Two numbers: RouteWise and SegmentWise">
+      <Section n={6} title="Two numbers: RouteWise and SegmentWise">
         <P>Every demand figure comes in two bases that are never merged. <b>RouteWise</b> is the capacity of the end-to-end circuit, counted once — it is what you <i>sell</i>. <b>SegmentWise</b> is the capacity of every segment the circuit uses, summed (wet and terrestrial shown apart) — it is what you <i>build and plan</i>.</P>
         <BasisDiagram />
         <Callout title="Where you see them:">the Dashboard tiles, the Analytics rankings and charts, the drill-down, unmet demand, the map and the Master Export all name both. Rank the Analytics list by either with the <b>Rank by</b> switch; on a single segment the two figures are the same, which is why the segment rows add up to SegmentWise, never to RouteWise.</Callout>
       </Section>
 
-      <Section n={6} title="How it aggregates">
+      <Section n={7} title="How it aggregates">
         <P>One service is counted differently at each level. Segment, cable-system and PoP levels measure <i>load</i> (the service uses all of them); pair and country levels measure <i>volume</i> (the service counts once).</P>
         <AggregateDiagram />
         <P>Demand is also laid out in time, by the quarter each solution is needed.</P>
         <QuartersDiagram />
       </Section>
 
-      <Section n={7} title="How it disaggregates">
+      <Section n={8} title="How it disaggregates">
         <P>Nothing is a dead end. Every number opens to the lines behind it, and the same slice can be applied to every page.</P>
         <DrillDiagram />
       </Section>
 
-      <Section n={8} title="Can we serve it today?">
+      <Section n={9} title="Can we serve it today?">
         <P>Each service is classed by three questions asked in order. Everything that is not serviceable is unmet demand.</P>
         <ServiceDiagram />
       </Section>
 
-      <Section n={9} title="Three kinds of cable, and locked vs fungible demand">
+      <Section n={10} title="Three kinds of cable, and locked vs fungible demand">
         <P>Every cable system is <b>Available</b> (we hold rights, or can readily lease), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). On the <b>Cables</b> tab of Analytics, the demand that runs over each cable is split into <b>locked</b> — no other option exists — and <b>fungible</b> — it can move to another option.</P>
         <CableTypesDiagram />
         <Callout kind="orange" title="Read it as risk:">locked demand on a Prospective or InfraDev NDA cable is the demand that disappears if that cable is not built. Fungible demand shows where the book is resilient.</Callout>
       </Section>
 
-      <Section n={10} title="Real, target, future — sites and cables">
+      <Section n={11} title="Real, target, future — sites and cables">
         <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
         <SitesDiagram />
         <CablesDiagram />
