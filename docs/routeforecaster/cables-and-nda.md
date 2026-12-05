@@ -150,7 +150,7 @@ Without the flag the hidden systems are passed to `build_graph(exclude_systems=â
 
 **Code names.** `code_name` is how everyone with InfraDev NDA refers to the cable; the NDA Cables page requires one ("it is how everyone else will see the demand on it"). Everyone else sees "NDA cable N" and cannot learn the code name, the real name, the partners, the landings or the legs.
 
-**InfraDev NDA Cables page** (`frontend/src/components/forecast/NdaCablesTab.tsx`; rail entry "InfraDev NDA Cables", shown only to InfraDev NDA viewers; a viewer without it who reaches the page sees "InfraDev NDA cables are only for people with InfraDev NDA"). It lists the confidential cables and lets InfraDev NDA create, edit and delete them, like Target Sites:
+**InfraDev NDA Cables page** (`frontend/src/components/forecast/NdaCablesTab.tsx`; rail entry "InfraDev NDA Cables", shown only to InfraDev NDA viewers; a viewer without it who reaches the page sees "InfraDev NDA cables are only for people with InfraDev NDA"). It lists the confidential cables and lets InfraDev NDA delete them, flag their landings confidential, and **create or edit them in the Cable Wizard** ("+ New InfraDev NDA cable" opens a blank wizard; "Edit" opens a Cable Review of that cable, prefilled â€” [`../platform/cable-wizard.md`](../platform/cable-wizard.md)); the fields and rules below are the wizard's step 1:
 
 | Field | Rule (client validation) |
 |---|---|

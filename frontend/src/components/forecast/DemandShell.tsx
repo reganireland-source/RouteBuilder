@@ -446,7 +446,7 @@ function PageBody(p: {
     case 'linked': return <LinkedTab key={key} />
     case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
     case 'sites': return <SitesTab t={t} phone={false} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
-    case 'nda': return <NdaCablesTab t={t} phone={false} viewer={viewer} />
+    case 'nda': return <NdaCablesTab t={t} phone={false} viewer={viewer} onNetworkChanged={p.onNetworkChanged} />
     case 'cables': return <CableWizard key={key} variant="page" onPublished={() => p.onNetworkChanged?.()} />
     case 'export': return <ExportTab key={key} viewer={viewer} />
     case 'import': return <ImportTab key={key} viewer={viewer} />
