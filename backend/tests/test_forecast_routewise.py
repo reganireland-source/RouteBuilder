@@ -133,3 +133,17 @@ def test_the_unmet_view_keeps_both_bases(client):
     out = client.get(f"/api/forecast/unmet?from={Q}&to=2027-Q4", headers=INFRADEV).json()
     served = out["by_reason"]["serviceable"]["total"]
     assert served["gbps"] == pytest.approx(100) and served["sw_gbps"] >= served["gbps"]
+
+
+# ── a deal row names the cable systems the deal drives ───────────────────────
+
+def test_a_deal_row_lists_its_top_cable_systems_wet_ones_first(client):
+    deal, seg, route = _routed_deal(client, SALES_A)
+    segs = {s["id"]: s for s in json.loads((client.data_dir / "segments.json").read_text())}
+    wet = {s["system_id"] for s in route["segments"] if segs[s["segment_id"]]["type"] == "wet"}
+    rows = client.get("/api/forecast/deals?page_size=200", headers=INFRADEV).json()["items"]
+    row = next(r for r in rows if r["id"] == deal["id"])
+    got = row["top_systems"]
+    assert 1 <= len(got) <= 3 and {g["id"] for g in got} <= wet                   # wet systems only, at most three
+    assert all(g["name"] and g["circuits"] > 0 for g in got)
+    assert row["solution_count"] >= 1

@@ -38,6 +38,7 @@ from datetime import date as _date
 
 from ..data_loader import load_nodes, load_segments, load_systems, load_target_sites
 from ..models import ForecastEndpoint, Project
+from .local_loops import LOOP_SYSTEM
 from . import lead_taxonomy as lead
 from .places import country_name, country_text
 from . import logic
@@ -168,6 +169,33 @@ def _route_ids(n: Project) -> tuple[frozenset, frozenset]:
     return frozenset(segs), frozenset(systems)
 
 
+TOP_SYSTEMS = 3
+
+
+def _top_systems(n: Project) -> list[tuple[str, float]]:
+    """The cable systems a deal's circuit options run over, most-used first: (system id, circuits through it). A solution's circuits are
+    split over its options by their shares, so a system on every option carries the whole quantity and one on a minority option a part.
+    Wet systems only — backhaul is on nearly every route and says nothing — falling back to the terrestrial ones for an all-land deal.
+    The assumed local loop is never a system the deal drives."""
+    wet: dict[str, float] = {}
+    land: dict[str, float] = {}
+    for sol in n.solutions:
+        shares = logic.effective_shares(n, sol.solution_id)
+        for c in logic.options_of(n, sol.solution_id):
+            weight = sol.quantity * shares.get(c.circuit_id, 0.0)
+            used: dict[str, bool] = {}
+            for snap in (c.route_snapshot, c.protect_route_snapshot):
+                for rs in (_pick(snap, "segments") or []) if snap is not None else []:
+                    sys_id = _pick(rs, "system_id")
+                    if sys_id and sys_id != LOOP_SYSTEM:
+                        used[sys_id] = used.get(sys_id, False) or str(getattr(_pick(rs, "type"), "value", _pick(rs, "type"))) == "wet"
+            for sys_id, is_wet in used.items():
+                bucket = wet if is_wet else land
+                bucket[sys_id] = bucket.get(sys_id, 0.0) + weight
+    pool = wet or land
+    return sorted(pool.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_SYSTEMS]
+
+
 def _end_place(ref: dict, ep) -> tuple[str, str]:
     """(city, country) of a solution end, as the demand views read it (forecast/demand.resolve_end)."""
     if ep is None:
@@ -282,6 +310,7 @@ def _derive(p: Project) -> dict:
     d["segment_ids"], d["system_ids"] = _route_ids(n)
     d["city_pairs"], d["country_pairs"] = _pairs(n)
     d["pops"] = _pop_ids(n)
+    d["top_systems"] = _top_systems(n)
     _derived[p.id] = (p, d)
     return d
 
@@ -325,6 +354,19 @@ def _hidden(p: Project, viewer: Viewer) -> bool:
     return p.nda and not viewer.sees_nda
 
 
+def _system_badges(top: list[tuple[str, float]], viewer: Viewer) -> list[dict]:
+    """The deal's top systems as the list shows them: id, name and the share of the deal's circuits they carry. An InfraDev NDA cable
+    is named only to a viewer who may see it."""
+    systems = _reference()["systems"]
+    out = []
+    for sys_id, weight in top:
+        sy = systems.get(sys_id)
+        if sy is not None and sy.confidential and not viewer.sees_nda:
+            continue
+        out.append({"id": sys_id, "name": sy.name if sy is not None else sys_id, "circuits": round(weight, 2)})
+    return out
+
+
 def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
     """A slim list row (no circuits, no route snapshots) as this viewer may see it."""
     d = _derive(p)
@@ -352,6 +394,7 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         "lead_family": p.lead_family, "lead_type": p.lead_type, "evidence": p.evidence,
         "decision_date": p.decision_date, "days_idle": days_idle(p),
         "headline": first + (f" +{more} more" if more > 0 else ""),
+        "top_systems": _system_badges(d["top_systems"], viewer),
     }
 
 

@@ -1800,6 +1800,9 @@ export interface FacetValue { value: string; count: number; label?: string }
 
 /** One row of the deal list: slim (no circuits or route snapshots). An NDA
  *  deal seen without InfraDev NDA arrives with only the open fields. */
+/** A cable system a deal drives: its id, name and how many of the deal's circuits go over it. */
+export interface DealSystem { id: string; name: string; circuits: number }
+
 export interface DealRow {
   id: string
   /** The commercial constructs of the deal's solutions: 'lease' and / or 'iru' (a deal can hold both). */
@@ -1818,6 +1821,8 @@ export interface DealRow {
   enrichment_status: EnrichmentLevel
   routing_status: 'none' | 'partial' | 'complete'
   solution_count: number
+  /** The (up to three) cable systems the deal's circuit options use most; empty until it has routed options. */
+  top_systems?: DealSystem[]
   service_types: ForecastServiceType[]
   protected: boolean
   updated_at?: string | null

@@ -1334,3 +1334,7 @@ A city pair is a question about subsea cable, so the Option Finder does not sear
 3. **Deeper** (on request, "Search deeper") — up to 4 candidate nodes per end.
 
 A PoP or Target Site end has no landing station to start from: its search is stage 2 directly. "Choose the PoPs myself" is one full search of that pair. Stages 2–3 use `candidate_pool=400` (the default of 1,000 enumerated paths is mostly backhaul variants of the same wet core); stage 1 uses the full pool because it is cheap. Progress is one bar across every stage and tab and never goes backwards.
+
+### Deal list: # Solutions and Top systems
+
+Each deal row carries `solution_count` and `top_systems` (up to three `{id, name, circuits}`), shown as the **# Sol.** and **Top systems** columns (and on the compact row). A system's weight is the circuits that go over it: each solution's quantity split over its options by their shares, counted once per option whether it is on the primary or the protect path. Only wet systems count (backhaul is on nearly every route and says nothing); an all-terrestrial deal falls back to its terrestrial systems; the assumed local loop never counts. A badge shows the system's name when short, else its code (SXNEXT for Southern Cross NEXT); the tooltip has the full name and the circuit count. An InfraDev NDA cable is named only to a viewer who may see it, and an NDA deal's row is redacted as before (no systems).

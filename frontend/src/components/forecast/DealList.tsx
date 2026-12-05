@@ -21,7 +21,8 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { LeadBadges } from './LeadFields'
 import { ProbabilitySlider } from './ProbabilitySlider'
-import { ENRICHMENT, enrichmentColor, fmtDemand, pct, quarterOptions, titleCase } from './forecastUi'
+import { SystemBadges } from './SystemBadges'
+import { ENRICHMENT, enrichmentColor, fmtDemand, pct, plural, quarterOptions, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 export type Patch = ForecastOpportunityInput
@@ -30,11 +31,12 @@ export type Patch = ForecastOpportunityInput
 const TABLE_MIN = 1200
 const STEPS = [0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 95, 100]
 
-const COLUMNS = '20px minmax(200px,2.2fr) minmax(130px,1.4fr) minmax(120px,1.1fr) 100px 92px 76px 92px 214px 40px'
+const COLUMNS = '20px minmax(200px,2.2fr) minmax(130px,1.4fr) minmax(120px,1.1fr) 100px 92px 76px 62px minmax(120px,1fr) 92px 214px 40px'
 const HEADERS: { label: string; sort?: string; align?: 'right'; from?: 'CRM' | 'RB' }[] = [
   { label: '' }, { label: 'Deal', sort: 'name', from: 'CRM' }, { label: 'Customer', sort: 'customer', from: 'CRM' },
   { label: 'Seller · architect', sort: 'owner', from: 'CRM' }, { label: 'Stage', sort: 'stage', from: 'CRM' },
   { label: 'Close', sort: 'close', from: 'CRM' }, { label: 'Prob.', sort: 'probability', align: 'right', from: 'CRM' },
+  { label: '# Sol.', align: 'right', from: 'RB' }, { label: 'Top systems', from: 'RB' },
   { label: 'Demand', sort: 'demand', align: 'right', from: 'RB' }, { label: 'Enrichment', sort: 'level', from: 'RB' }, { label: 'In', from: 'RB' },
 ]
 
@@ -276,6 +278,10 @@ function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; nar
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: 16, minHeight: 0 }}>
         <LevelCell t={t} d={d} a={a} />
         <span style={{ fontSize: 11, color: t.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[d.stage, d.headline].filter(Boolean).join(' · ')}</span>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
+          <span title="Solutions in the deal" style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{plural(d.solution_count, 'solution')}</span>
+          {!!d.top_systems?.length && <SystemBadges systems={d.top_systems} />}
+        </span>
       </div>
       {override && <OverrideEditor t={t} d={d} a={a} onClose={() => setOverride(false)} />}
     </div>
@@ -308,6 +314,8 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
         <div role="cell" style={cell}>{d.stage ?? '—'}<div style={sub}>{d.commit_status ?? ''}</div></div>
         <div role="cell"><CloseCell t={t} d={d} a={a} /></div>
         <div role="cell" style={{ textAlign: 'right' }}><ProbCell t={t} d={d} a={a} onOverride={() => setOverride(o => !o)} /></div>
+        <div role="cell" title="Solutions in the deal" style={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.solution_count || '—'}</div>
+        <div role="cell" style={cell}><SystemBadges systems={d.top_systems} /></div>
         <div role="cell" style={{ ...cell, textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: lvl.counts ? 'none' : 'line-through', color: lvl.counts ? t.text : t.textFaint }}
           title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}>{fmtDemand(d.weighted_gbps, d.weighted_fp)}</div>
         <div role="cell"><LevelCell t={t} d={d} a={a} /></div>
