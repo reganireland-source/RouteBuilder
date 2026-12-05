@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { WizardDoc } from '../../types'
 import { addBranch, applyEstimate, confirmEstimates, isChainSegment, linkPairs, missingPairs, patchSegment, removeSegment, type NetIndex } from '../../utils/cableWizard'
+import { CableSketch } from './CableSketch'
 import { SegmentRow } from './SegmentRow'
 import type { StepProps } from './StepCable'
 import { Notice, Section, SelectField, useWizStyles, type Opt } from './wizardUi'
@@ -63,6 +64,7 @@ export function StepSegments({ doc, update, issues, net }: StepProps & { net: Ne
         {branching && <BranchForm doc={doc} onAdd={(a, b) => update(d => addBranch(d, a, b, net))} onClose={() => setBranching(false)} />}
         {strays > 0 && <Notice tone="info">{strays} segment{strays === 1 ? ' is' : 's are'} marked <b>branch</b>: not between neighbouring landings. Remove any that are left over from re-ordering the landings.</Notice>}
         {doc.segments.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>No segments. Go back and add at least two landings.</div>}
+        <CableSketch doc={doc} />
       </Section>
       <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
         {doc.segments.map((s, i) => (

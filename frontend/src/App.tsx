@@ -791,10 +791,19 @@ export default function App() {
   // own graph from the same rules (backend/app/rfs.py), so sending it the date
   // is enough and sending a pre-filtered list would be redundant.
   const systemsById = useMemo(() => Object.fromEntries(systems.map(sy => [sy.id, sy])), [systems])
-  const visibleSegments = useMemo(
-    () => filterSegmentsInService(segments, systemsById, serviceDate),
-    [segments, systemsById, serviceDate],
-  )
+  // A cable or segment the user went looking for (Asset Search → highlighted system, picked segment) is drawn
+  // whatever its dates say: a planned or Prospective cable would otherwise be found by search and then be
+  // invisible on the "Current" map. Everything else still follows the chosen date.
+  const visibleSegments = useMemo(() => {
+    const inService = filterSegmentsInService(segments, systemsById, serviceDate)
+    if (!serviceDate) return inService
+    const wantedSystems = new Set(selectedSystems.map(x => x.systemId))
+    const wantedSegments = new Set(pickedAssets.filter(a => a.kind === 'segment').map(a => a.id))
+    if (wantedSystems.size === 0 && wantedSegments.size === 0) return inService
+    const shown = new Set(inService.map(x => x.id))
+    const sought = segments.filter(x => !shown.has(x.id) && (wantedSystems.has(x.system_id) || wantedSegments.has(x.id)))
+    return sought.length ? [...inService, ...sought] : inService
+  }, [segments, systemsById, serviceDate, selectedSystems, pickedAssets])
   const { setHoveredSegmentId } = useSegmentHover()
 
   /** Fit the map to a box, bumping the key so the same box twice still moves. */

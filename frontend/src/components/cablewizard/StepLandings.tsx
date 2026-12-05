@@ -7,6 +7,7 @@ import type { CableNode, WizardNode } from '../../types'
 import { NODE_TYPE_LABEL } from '../../mapGeometry'
 import { addLanding, moveLanding, nodeFromExisting, removeLanding, replaceNode, searchNodes, type NetIndex } from '../../utils/cableWizard'
 import { CODE_FONT } from '../forecast/SegmentChain'
+import { CableSketch } from './CableSketch'
 import { NewLandingForm } from './NewLandingForm'
 import type { StepProps } from './StepCable'
 import { Notice, Section, Tag, useWizStyles } from './wizardUi'
@@ -96,6 +97,7 @@ export function StepLandings({ doc, update, nodes, net }: Props) {
           ))}
         </ol>
         <div role="status" aria-live="polite" style={{ fontSize: 11, color: t.textFaint, minHeight: 14 }}>{note}</div>
+        <CableSketch doc={doc} />
       </Section>
     </div>
   )

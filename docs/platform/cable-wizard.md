@@ -111,6 +111,9 @@ Code: `frontend/src/components/cablewizard/` (`CableWizard`, `WizardSession`, `S
 
 **Gating in the browser** (`precheck`, `stepProblem`): Next is disabled while the current step has a blocking problem and a later step in the stepper cannot be reached until all earlier steps are clean. These are conveniences; the server re-checks everything.
 
+### 4.x The sketch (Landings and Segments steps)
+A rough picture of the cable so it can be seen to make sense — landings as dots, segments as lines, no map tiles (`frontend/src/components/cablewizard/CableSketch.tsx`; geometry in `frontend/src/utils/cableSketch.ts`). Equirectangular layout scaled by cos(latitude); longitudes are unwrapped when the cable crosses the date line, so a trans-Pacific cable is drawn the short way. **Line colour** = rights (green contracted, yellow leasable, orange Prospective, pink InfraDev NDA); **style** = medium (solid wet, dashed terrestrial); landings in cable order not yet joined by segments are drawn as faint dotted links. **Red** marks something to check: a landing no segment touches, or a segment whose stated length is below 0.9× or above 2.5× the great-circle distance between its ends (the label shows the ratio, e.g. `900 km ⚠ ×0.1`). Dots: circle = landing station, diamond = branching unit, square = PoP; filled = already in the network, ringed = new. The sketch is advisory — it never blocks a step.
+
 ## 5. Checks
 
 `backend/app/cable_wizard.py` (`check`) returns `{errors: [Issue], warnings: [Issue]}`; `Issue = {step, field, ref, message}`; `step` ∈ `cable`, `landings`, `segments`, `review`. Errors **block** publishing; warnings never do. After the explicit rules, if there are no errors the real models are built as a safety net (`build`), and any validation failure becomes an error "The cable cannot be saved as it stands: …" (step `review`). `<…>` marks values filled in.
