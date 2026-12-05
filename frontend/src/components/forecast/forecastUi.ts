@@ -158,7 +158,7 @@ function cityCandidates(ep: ForecastEndpoint, nodes: CableNode[], connected: Set
  *  backhaul to it); the third is every candidate node. A PoP or Target Site end has no landing station to start from. */
 export interface EndStages { subsea: CableNode[]; backhaul: CableNode[]; deep: CableNode[] }
 
-const STAGE_LANDINGS = 4          // landing stations offered per end in the subsea-only stage
+const STAGE_LANDINGS = 6          // landing stations offered per end in the subsea-only stage: enough for a whole metro (Greater Tokyo has six within 115 km)
 const METRO_KM = 150              // a city with no landing station of its own: those within this distance count as its landings (Tokyo Bay)
 const POP_RANK: Partial<Record<CableNode['type'], number>> = { primary_pop: 0, secondary_pop: 1, extension_pop: 2 }
 

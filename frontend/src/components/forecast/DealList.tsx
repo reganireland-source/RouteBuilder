@@ -29,13 +29,15 @@ export type Patch = ForecastOpportunityInput
 
 /** Width at which the list switches from two-line rows to a table. */
 const TABLE_MIN = 1200
+/** A Pick's own border (1) and left padding (5): the text sits this far in from the cell's edge. */
+const FLUSH = 6
 const STEPS = [0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 95, 100]
 
 const COLUMNS = '20px minmax(200px,2.2fr) minmax(130px,1.4fr) minmax(120px,1.1fr) 100px 92px 76px 62px minmax(120px,1fr) 92px 214px 40px'
 const HEADERS: { label: string; sort?: string; align?: 'right'; from?: 'CRM' | 'RB' }[] = [
   { label: '' }, { label: 'Deal', sort: 'name', from: 'CRM' }, { label: 'Customer', sort: 'customer', from: 'CRM' },
   { label: 'Seller · architect', sort: 'owner', from: 'CRM' }, { label: 'Stage', sort: 'stage', from: 'CRM' },
-  { label: 'Close', sort: 'close', from: 'CRM' }, { label: 'Prob.', sort: 'probability', align: 'right', from: 'CRM' },
+  { label: 'Close', sort: 'close', from: 'CRM' }, { label: 'Prob.', sort: 'probability', from: 'CRM' },
   { label: '# Sol.', align: 'right', from: 'RB' }, { label: 'Top systems', from: 'RB' },
   { label: 'Demand', sort: 'demand', align: 'right', from: 'RB' }, { label: 'Enrichment', sort: 'level', from: 'RB' }, { label: 'In', from: 'RB' },
 ]
@@ -112,12 +114,19 @@ function Row({ t, d, a, table, narrow }: { t: T; d: DealRow; a: ListActions; tab
 }
 
 function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: (typeof HEADERS)[number]; active: boolean; dir: 'asc' | 'desc'; onSort: (k: string) => void }) {
-  if (!h.sort) return <div role="columnheader" style={{ fontSize: 11, fontWeight: 800, color: t.textFaint }}>{h.label}{h.from && <span style={{ fontSize: 11, color: t.green }}> RB</span>}</div>
+  if (!h.sort) {
+    // Not sortable: drawn exactly like a sortable header (same case, spacing and padding) so the row of headings sits on one line.
+    return (
+      <div role="columnheader" style={{ textAlign: h.align ?? 'left', padding: '5px 0', fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: t.textFaint }}>
+        {h.label}{h.from && <span style={{ marginLeft: 4, fontSize: 11, fontWeight: 800, color: h.from === 'RB' ? t.green : t.textFaint }}>{h.from}</span>}
+      </div>
+    )
+  }
   let aria: 'ascending' | 'descending' | 'none' = 'none'
   if (active) aria = dir === 'asc' ? 'ascending' : 'descending'
   return (
     <div role="columnheader" aria-sort={aria} style={{ textAlign: h.align ?? 'left' }}>
-      <button type="button" onClick={() => onSort(h.sort!)} style={{ background: 'none', border: 'none', padding: '5px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: active ? t.blue : t.textFaint }}>
+      <button type="button" onClick={() => onSort(h.sort!)} style={{ background: 'none', border: 'none', padding: '5px 0', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'inherit', fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: active ? t.blue : t.textFaint }}>
         {h.label}{active && (dir === 'asc' ? ' ▲' : ' ▼')}
         {h.from && <span aria-label={h.from === 'CRM' ? 'from the CRM' : 'RouteBuilder'} style={{ marginLeft: 4, fontSize: 11, fontWeight: 800, color: h.from === 'RB' ? t.green : t.textFaint }}>{h.from}</span>}
       </button>
@@ -129,14 +138,16 @@ function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: (typeof HEADERS)[n
 const still = { onClick: (e: React.SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: React.KeyboardEvent) => e.stopPropagation() }
 
 /** A little dropdown that reads as plain text until you point at it. */
-function Pick({ t, value, options, onChange, label, disabled, width, title }: {
+function Pick({ t, value, options, onChange, label, disabled, width, title, flush }: {
   t: T; value: string; options: [string, string][]; onChange: (v: string) => void; label: string; disabled?: boolean; width?: number; title?: string
+  /** In a table column: pull the control left by its own border and padding so its text lines up with the plain text above and below it. */
+  flush?: boolean
 }) {
   const [hot, setHot] = useState(false)
   const shown = options.find(([v]) => v === value)?.[1] ?? value
   if (disabled) return <span title={title} style={{ fontSize: 12, color: t.text, whiteSpace: 'nowrap' }}>{shown || <span style={{ color: t.textFaint }}>—</span>}</span>
   return (
-    <span {...still} title={title ?? `Change ${label.toLowerCase()}`} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', width }}
+    <span {...still} title={title ?? `Change ${label.toLowerCase()}`} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', width: flush && width ? width + FLUSH : width, marginLeft: flush ? -FLUSH : undefined }}
       onMouseEnter={() => setHot(true)} onMouseLeave={() => setHot(false)}>
       <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} onFocus={() => setHot(true)} onBlur={() => setHot(false)}
         style={{ appearance: 'none', WebkitAppearance: 'none', font: 'inherit', fontSize: 12, color: t.text, background: hot ? t.bgDeep : 'transparent', cursor: 'pointer',
@@ -148,19 +159,19 @@ function Pick({ t, value, options, onChange, label, disabled, width, title }: {
   )
 }
 
-function CloseCell({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
+function CloseCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; flush?: boolean }) {
   const can = editRules(d).close
   const opts: [string, string][] = [['', 'Not set'], ...[...new Set([d.close_quarter, ...quarterOptions()].filter(Boolean) as string[])].map(q => [q, q] as [string, string])]
-  return <Pick t={t} label="Close quarter" value={d.close_quarter ?? ''} options={opts} disabled={!can} width={92}
+  return <Pick t={t} label="Close quarter" value={d.close_quarter ?? ''} options={opts} disabled={!can} width={92} flush={flush}
     title={can ? undefined : 'From the CRM — change it there'} onChange={v => a.onEdit(d.id, { close_quarter: v || null }, { close_quarter: v || null })} />
 }
 
-function ProbCell({ t, d, a, onOverride }: { t: T; d: DealRow; a: ListActions; onOverride: () => void }) {
+function ProbCell({ t, d, a, onOverride, flush }: { t: T; d: DealRow; a: ListActions; onOverride: () => void; flush?: boolean }) {
   const r = editRules(d)
   const pctVal = Math.round(d.probability * 100)
   if (r.probDirect) {
     const opts = [...new Set([...STEPS, pctVal])].sort((x, y) => x - y).map(n => [String(n), `${n}%`] as [string, string])
-    return <Pick t={t} label="Probability" value={String(pctVal)} options={opts} width={72}
+    return <Pick t={t} label="Probability" value={String(pctVal)} options={opts} width={72} flush={flush}
       onChange={v => a.onEdit(d.id, { crm_probability: Number(v) / 100 }, { probability: Number(v) / 100, crm_probability: Number(v) / 100 })} />
   }
   const overridden = d.probability_override != null
@@ -169,17 +180,17 @@ function ProbCell({ t, d, a, onOverride }: { t: T; d: DealRow; a: ListActions; o
   return (
     <button type="button" {...still} onClick={e => { e.stopPropagation(); onOverride() }}
       title={overridden ? `Overridden (the CRM says ${pct(d.crm_probability)}). Click to change.` : `The CRM says ${pct(d.crm_probability)}. Click to override it with a reason.`}
-      style={{ font: 'inherit', fontSize: 12, color: overridden ? t.orange : t.text, background: 'none', border: `1px dashed ${t.border}`, borderRadius: 6, padding: '3px 7px', minHeight: 24, cursor: 'pointer' }}>
+      style={{ font: 'inherit', fontSize: 12, color: overridden ? t.orange : t.text, background: 'none', border: `1px dashed ${t.border}`, borderRadius: 6, padding: '3px 7px', minHeight: 24, cursor: 'pointer', marginLeft: flush ? -8 : undefined }}>
       {text} <span aria-hidden style={{ fontSize: 11, color: t.textFaint }}>▾</span>
     </button>
   )
 }
 
-function ArchitectCell({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
+function ArchitectCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; flush?: boolean }) {
   const can = editRules(d).architect
   const names = [...new Set([d.architect ?? '', ...a.architects])].filter(Boolean)
   const opts: [string, string][] = [['', 'No architect'], ...names.map(n => [n, titleCase(n)] as [string, string])]
-  return <Pick t={t} label="Solution architect" value={d.architect ?? ''} options={opts} disabled={!can} width={140}
+  return <Pick t={t} label="Solution architect" value={d.architect ?? ''} options={opts} disabled={!can} width={140} flush={flush}
     title={can ? undefined : 'From the CRM — change it there'} onChange={v => a.onEdit(d.id, { solution_architect: v || null }, { architect: v || null })} />
 }
 
@@ -310,10 +321,10 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
           </div>
         </div>
         <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}</div></div>
-        <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : '—'}<div><ArchitectCell t={t} d={d} a={a} /></div></div>
+        <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : '—'}<div><ArchitectCell t={t} d={d} a={a} flush /></div></div>
         <div role="cell" style={cell}>{d.stage ?? '—'}<div style={sub}>{d.commit_status ?? ''}</div></div>
-        <div role="cell"><CloseCell t={t} d={d} a={a} /></div>
-        <div role="cell" style={{ textAlign: 'right' }}><ProbCell t={t} d={d} a={a} onOverride={() => setOverride(o => !o)} /></div>
+        <div role="cell"><CloseCell t={t} d={d} a={a} flush /></div>
+        <div role="cell"><ProbCell t={t} d={d} a={a} onOverride={() => setOverride(o => !o)} flush /></div>
         <div role="cell" title="Solutions in the deal" style={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.solution_count || '—'}</div>
         <div role="cell" style={cell}><SystemBadges systems={d.top_systems} /></div>
         <div role="cell" style={{ ...cell, textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: lvl.counts ? 'none' : 'line-through', color: lvl.counts ? t.text : t.textFaint }}

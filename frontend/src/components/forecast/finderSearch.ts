@@ -29,6 +29,8 @@ export const STAGE_LABEL: Record<StageId, string> = {
 export const MAX_RESULTS = 8
 const MORE_RESULTS = 4              // later stages may add up to this many more, each over a wet core not yet offered
 const DEEP_PER_END = 4
+/** An option longer than this many times the shortest one found is a detour (wet hops out and back), not a different way of doing the job. */
+export const DETOUR = 1.6
 /** How many candidate paths one search enumerates before ranking (the route search's default is 1,000). The finder keeps one route per
  *  distinct wet core, so it does not need a thousand variants of the same backhaul — this is several times faster for the same options. */
 export const CANDIDATE_POOL = 400
@@ -79,7 +81,9 @@ export function rank(found: Candidate[]): Candidate[] {
   const cores = new Set<string>()
   // A real backhaul always beats an assumed local loop: routes that need fewer assumed loops come first, then the best weighted cost.
   const loops = (c: Candidate) => Number(routeUsesAssumedLoop(c.primary)) + Number(routeUsesAssumedLoop(c.protect))
+  const best = found.length ? Math.min(...found.map(c => c.primary.total_length_km)) : 0
   return [...found].sort((a, b) => loops(a) - loops(b) || a.primary.total_cost - b.primary.total_cost)
+    .filter(c => c.primary.total_length_km <= best * DETOUR)
     .filter(c => {
       const k = sameRoute(c)
       const core = coreOf(c)
@@ -171,7 +175,8 @@ export function mergeStage(prev: Candidate[], found: Candidate[]): Candidate[] {
   if (prev.length === 0) return found
   const cores = new Set(prev.map(coreOf))
   const keys = new Set(prev.map(sameRoute))
-  return [...prev, ...found.filter(c => !cores.has(coreOf(c)) && !keys.has(sameRoute(c)))].slice(0, MAX_RESULTS + MORE_RESULTS)
+  const best = Math.min(...[...prev, ...found].map(c => c.primary.total_length_km))
+  return [...prev, ...found.filter(c => !cores.has(coreOf(c)) && !keys.has(sameRoute(c)) && c.primary.total_length_km <= best * DETOUR)].slice(0, MAX_RESULTS + MORE_RESULTS)
 }
 
 // ── The crawl ────────────────────────────────────────────────────────────────
