@@ -1,5 +1,5 @@
 /**
- * CableWizard — build a new cable from scratch, or review an existing one: 1 Cable → 2 Landings → 3 Segments → 4 Review.
+ * CableWizard — build a new cable from scratch, or review an existing one: 1 Cable → 2 Nodes → 3 Segments → 4 Review.
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md ("Cable Wizard"); API: backend app/api/cable_wizard.py.
  *
  * One component, two presentations (`variant`):

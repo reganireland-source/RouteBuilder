@@ -39,7 +39,7 @@ function IssueGroup({ title, tone, issues, onJump, checklist }: { title: string;
 
 function Published({ doc, result, onDone }: { doc: WizardDoc; result: PublishResult; onDone: () => void }) {
   const { t, btn } = useWizStyles()
-  const rows: [string, string[]][] = [['Landings created', result.created_nodes], ['Landings updated', result.updated_nodes], ['Segments created', result.created_segments], ['Segments updated', result.updated_segments]]
+  const rows: [string, string[]][] = [['Nodes created', result.created_nodes], ['Nodes updated', result.updated_nodes], ['Segments created', result.created_segments], ['Segments updated', result.updated_segments]]
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 960 }}>
       <Notice tone="ok"><b>{doc.mode === 'review' ? 'Review saved' : 'Published'}: {result.system.name || result.system.id}</b>. The network lists are refreshed.</Notice>
@@ -93,7 +93,7 @@ export function StepReview({ doc, update, check, failure, publishing, result, lo
             style={{ ...btn(blocked ? undefined : t.green), opacity: blocked ? 0.55 : 1 }}>{publishLabel}</button>
           {blocked && <span role="status" style={{ fontSize: 12, color: t.textMuted }}>{blocked}</span>}
         </div>
-        <div style={{ fontSize: 11.5, color: t.textFaint }}>Publishing writes the cable, its new landings and its segments in one step. The server re-checks first and writes nothing if anything fails.</div>
+        <div style={{ fontSize: 11.5, color: t.textFaint }}>Publishing writes the cable, its new nodes and its segments in one step. The server re-checks first and writes nothing if anything fails.</div>
       </Section>
     </div>
   )

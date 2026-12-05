@@ -69,7 +69,7 @@ export function StepCable({ doc, update, issues, canNda }: StepProps & { canNda:
           </div>
         )}
         {sys.cable_type !== 'contracted' && <div style={{ fontSize: 12, color: t.textMuted }}>Segments start with <b style={{ color: t.text }}>{OWNERSHIP_LABEL[sys.default_ownership]}</b>; you can override it per segment.</div>}
-        {sys.cable_type === 'nda' && <Notice tone="info">An InfraDev NDA cable and its new landings are hidden from everyone without InfraDev NDA. Nobody else sees the draft.</Notice>}
+        {sys.cable_type === 'nda' && <Notice tone="info">An InfraDev NDA cable and its new nodes are hidden from everyone without InfraDev NDA. Nobody else sees the draft.</Notice>}
       </Section>
       <Section title="Identity">
         <div style={FORM_GRID}>

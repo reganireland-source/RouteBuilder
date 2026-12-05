@@ -54,7 +54,7 @@ export function StepSegments({ doc, update, issues, net }: StepProps & { net: Ne
       <Section title={`Segments · ${doc.segments.length}`} aside={
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {estimated > 0 && <button type="button" data-autofocus onClick={() => update(confirmEstimates)} style={btn(t.orange)}>Confirm all estimates ({estimated})</button>}
-          {missing.length > 0 && <button type="button" onClick={() => update(d => linkPairs(d, missingPairs(d), net))} style={btn(t.blue)}>Join missing landings ({missing.length})</button>}
+          {missing.length > 0 && <button type="button" onClick={() => update(d => linkPairs(d, missingPairs(d), net))} style={btn(t.blue)}>Join missing nodes ({missing.length})</button>}
           {!branching && doc.nodes.length > 1 && <button type="button" onClick={() => setBranching(true)} style={btn()}>+ Add a branch</button>}
         </div>
       }>

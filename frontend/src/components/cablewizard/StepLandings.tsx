@@ -77,7 +77,7 @@ export function StepLandings({ doc, update, nodes, net }: Props) {
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 960 }}>
-      <Section title="Find a landing">
+      <Section title="Find a node">
         <div style={{ position: 'relative' }}>
           <label htmlFor="cw-landing-search" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Search existing nodes by id, name or city</label>
           <input id="cw-landing-search" data-autofocus type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search nodes by id, name or city — e.g. SYD, Auckland" autoComplete="off" style={input} />
@@ -87,9 +87,9 @@ export function StepLandings({ doc, update, nodes, net }: Props) {
         {!form && <NewLandingButton onClick={() => setForm({ edit: null })} />}
       </Section>
       {form && <NewLandingForm key={form.edit?.ref ?? 'new'} doc={doc} nodes={nodes} net={net} initial={form.edit} onSave={save} onUseExisting={addExisting} onCancel={() => setForm(null)} />}
-      <Section title={`Landings in cable order · ${doc.nodes.length}`}>
-        {doc.system.cable_type === 'nda' && <Notice tone="info">New landings on an InfraDev NDA cable are confidential. Existing nodes you pick keep their own visibility: a visible one is flagged when you review.</Notice>}
-        {doc.nodes.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>None yet. Search above, or create a landing. List them in the order the cable runs; each pair is joined by a segment.</div>}
+      <Section title={`Nodes in cable order · ${doc.nodes.length}`}>
+        {doc.system.cable_type === 'nda' && <Notice tone="info">New nodes on an InfraDev NDA cable are confidential. Existing nodes you pick keep their own visibility: a visible one is flagged when you review.</Notice>}
+        {doc.nodes.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>None yet. Search above, or add a new landing or branch node. List them in the order the cable runs; each pair is joined by a segment.</div>}
         <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
           {doc.nodes.map((n, i) => (
             <Landing key={n.ref} node={n} index={i} last={i === doc.nodes.length - 1} onMove={d => move(i, d)} onEdit={() => setForm({ edit: n })}
@@ -105,5 +105,5 @@ export function StepLandings({ doc, update, nodes, net }: Props) {
 
 function NewLandingButton({ onClick }: { onClick: () => void }) {
   const { t, btn } = useWizStyles()
-  return <button type="button" onClick={onClick} style={{ ...btn(t.green), alignSelf: 'flex-start' }}>+ Create a new landing</button>
+  return <button type="button" onClick={onClick} style={{ ...btn(t.green), alignSelf: 'flex-start' }}>+ New landing or branch node</button>
 }

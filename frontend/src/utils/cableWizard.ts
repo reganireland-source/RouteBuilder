@@ -16,7 +16,7 @@ import { distKm, ID_MAX, type NetIndex } from './cableWizardChecks'
 export * from './cableWizardChecks'
 
 export const STEPS: { id: WizardStepId; label: string }[] = [
-  { id: 'cable', label: 'Cable' }, { id: 'landings', label: 'Landings' }, { id: 'segments', label: 'Segments' }, { id: 'review', label: 'Review' },
+  { id: 'cable', label: 'Cable' }, { id: 'landings', label: 'Nodes' }, { id: 'segments', label: 'Segments' }, { id: 'review', label: 'Review' },
 ]
 export const stepIndex = (s: WizardStepId): number => STEPS.findIndex(x => x.id === s)
 

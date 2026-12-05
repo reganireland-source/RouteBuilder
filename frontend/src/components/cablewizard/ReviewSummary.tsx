@@ -43,7 +43,7 @@ export function CableFacts({ doc }: { doc: WizardDoc }) {
 export function LandingList({ doc }: { doc: WizardDoc }) {
   const { t } = useWizStyles()
   return (
-    <Section title={`Landings · ${doc.nodes.length}`}>
+    <Section title={`Nodes · ${doc.nodes.length}`}>
       <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
         {doc.nodes.map((n, i) => (
           <li key={n.ref} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', fontSize: 12.5, color: t.text }}>

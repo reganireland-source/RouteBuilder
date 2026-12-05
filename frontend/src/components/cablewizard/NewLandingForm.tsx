@@ -53,9 +53,9 @@ export function NewLandingForm({ doc, nodes, net, initial, onSave, onUseExisting
     lat, lng, owner: f.owner.trim(), on_net: f.on_net || null, confidential: nda || f.confidential, description: initial?.description ?? null,
   })
   return (
-    <form onSubmit={e => { e.preventDefault(); if (!problem) save() }} aria-label={initial ? 'Edit landing' : 'Create a new landing'}
+    <form onSubmit={e => { e.preventDefault(); if (!problem) save() }} aria-label={initial ? 'Edit node' : 'New landing or branch node'}
       style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 8, border: `1px solid ${t.green}88`, background: t.bgCard }}>
-      <div style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{initial ? `Edit ${initial.id}` : 'Create a new landing'}</div>
+      <div style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{initial ? `Edit ${initial.id}` : 'New landing or branch node'}</div>
       <div style={FORM_GRID}>
         <Field label="Name *" value={f.name} onChange={v => set({ name: v })} placeholder="Sydney Landing Station" autoFocus />
         <SelectField label="Type" value={f.type} options={NEW_NODE_TYPES} onChange={v => set({ type: v })} />
@@ -67,7 +67,7 @@ export function NewLandingForm({ doc, nodes, net, initial, onSave, onUseExisting
         <Field label="Owner" value={f.owner} onChange={v => set({ owner: v })} placeholder="Telstra" />
         <SelectField label="On-net" value={f.on_net} options={ON_NET} onChange={v => set({ on_net: v })} />
         <Check label="Confidential (InfraDev NDA)" checked={nda || f.confidential} disabled={nda} onChange={v => set({ confidential: v })}
-          hint={nda ? 'Locked on: this is an NDA cable, so its new landings are hidden too.' : 'Hide this landing from everyone without InfraDev NDA.'} />
+          hint={nda ? 'Locked on: this is an NDA cable, so its new nodes are hidden too.' : 'Hide this node from everyone without InfraDev NDA.'} />
       </div>
       {dups.length > 0 && (
         <Notice tone="warn">
@@ -82,7 +82,7 @@ export function NewLandingForm({ doc, nodes, net, initial, onSave, onUseExisting
       )}
       {problem && f.name && <div role="status" style={{ fontSize: 12, color: t.textFaint }}>{problem}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="submit" disabled={!!problem} style={{ ...btn(problem ? undefined : t.green), opacity: problem ? 0.5 : 1 }}>{initial ? 'Save landing' : 'Add landing'}</button>
+        <button type="submit" disabled={!!problem} style={{ ...btn(problem ? undefined : t.green), opacity: problem ? 0.5 : 1 }}>{initial ? 'Save node' : 'Add node'}</button>
         <button type="button" onClick={onCancel} style={btn()}>Cancel</button>
       </div>
     </form>

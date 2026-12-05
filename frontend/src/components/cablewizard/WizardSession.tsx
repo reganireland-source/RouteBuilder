@@ -35,7 +35,7 @@ function useServerCheck(doc: WizardDoc, active: boolean): CheckState {
   return { data, error, loading }
 }
 
-const NEXT_LABEL: Record<WizardStepId, string> = { cable: 'Next: Landings', landings: 'Next: Segments', segments: 'Next: Review', review: '' }
+const NEXT_LABEL: Record<WizardStepId, string> = { cable: 'Next: Nodes', landings: 'Next: Segments', segments: 'Next: Review', review: '' }
 
 /** Publish the stored draft: save it first, then publish; a 422 becomes `failure` (the server's issues), success becomes `result`. */
 function usePublish(sync: DraftSync, onPublished: (r: PublishResult) => void) {

@@ -166,7 +166,7 @@ As built. Page behaviour is in [`ui-and-pages.md`](ui-and-pages.md).
 3. **Map** for where the network fills first; **Master Export** for everything in one file.
 
 ### 8. Build or review a cable (InfraDev / reference-data editors)
-1. **Cable Wizard**: Cable → Landings → Segments → Review, saved as a draft outside the network, published in one write (BR-76); or **Cable Review** on a live cable ending in *Mark verified* (BR-77). See [`../platform/cable-wizard.md`](../platform/cable-wizard.md).
+1. **Cable Wizard**: Cable → Nodes → Segments → Review, saved as a draft outside the network, published in one write (BR-76); or **Cable Review** on a live cable ending in *Mark verified* (BR-77). See [`../platform/cable-wizard.md`](../platform/cable-wizard.md).
 
 ---
 
