@@ -85,8 +85,9 @@ Three personas, defined in `backend/app/forecast/access.py` and tabulated in [`.
 | **Intel** | `MarketIntel.nda` | not listed | everything |
 | **Cable draft** | `is_nda_doc` | not listed; 404 | everything |
 | **Option on a confidential cable** | derived from the path | 403 for anyone without InfraDev NDA; when InfraDev NDA adds one, **the deal becomes an NDA deal** (`_nda_option_guard`) | |
+| **Circuit saved into a Project with a route on a confidential cable** | derived from the primary or protect route snapshot (`nda.snapshots_use_nda_cable`: the segments' `system_id`, or their `segment_id` looked up in the stored segments) | 403 for anyone without InfraDev NDA; when InfraDev NDA saves one into a project that is not NDA, **the project is flagged `nda = true`** (`_nda_route_guard`, as `_nda_option_guard` does for options) | |
 
-A confidential cable is "no rights held" and is never offered as a route to anyone without InfraDev NDA; with InfraDev NDA it is routed only on request (`include_nda_cables`, which also switches on Prospective cables — [`core-changes.md`](core-changes.md#3-graph-and-route-search)).
+A confidential cable is "no rights held" and is never offered as a route to anyone without InfraDev NDA; with InfraDev NDA it is routed only on request (`include_nda_cables`, which also switches on Prospective cables — [`core-changes.md`](core-changes.md#3-graph-and-route-search)). Every segment of a confidential cable therefore carries ownership **`target`** (BR-79): any other value is refused, not rewritten (422 on segment create / update, a blocking error in the Cable Wizard check, a row error in bulk segments validate and a failed row in import).
 
 ### 3.2 The redaction function
 
@@ -108,11 +109,11 @@ The list rows (`forecast/search.py` `build_row`, `_hidden`) apply the same idea:
 | Layer | Mechanism | Code |
 |---|---|---|
 | Network lists | `visible_systems`, `visible_segments`, `visible_nodes`, `visible_capacity` filter by `sees_nda(request)` | `backend/app/nda.py`; `api/systems.py`, `segments.py`, `nodes.py`, `capacity.py` |
-| Network writes | `require_nda_to_set(request, wants_confidential)` → 403 "Only InfraDev NDA can create or change an InfraDev NDA cable." | nodes (create / update), systems (create; update when confidential, making confidential, or any `code_name`), segments (create / update / delete when on a confidential cable, or moving onto one) |
+| Network writes | `require_nda_to_set(request, wants_confidential)` → 403 "Only InfraDev NDA can create or change an InfraDev NDA cable." where the record is visible and only the change is NDA-only; **`require_visible(request, hidden, detail)` → 404** (the detail an unknown id gets) where the **target record is itself hidden**; `merge_validated` re-runs the model validators on `PUT` (422); `nda_ownership_error` → 422 for a segment of a confidential cable that is not `target` | nodes (create / update 403; `DELETE` of a confidential landing 404), systems (create; update when confidential, making confidential, or any `code_name`: 403; `DELETE` of a confidential cable 404), segments (create / update / delete when on a confidential cable, or moving onto one: 403; ownership not `target`: 422), capacity (create / update / delete on a segment of a confidential cable: 404) |
 | Route search | `hidden_systems`, `hidden_nodes` excluded from `build_graph(exclude_systems, exclude_nodes)` unless `include_nda_cables` **and** `viewer.sees_nda`; assumed loops are built only from visible nodes and segments | `backend/app/api/routes.py`, `graph.py` |
-| Bulk CSV | exports use the `visible_*` functions; `_NdaScope` refuses (403) any row naming a confidential record or making one; `full_replace` never deletes what the viewer cannot see | `backend/app/api/bulk.py` |
-| Cable Wizard | drafts filtered by `is_nda_doc`; NDA drafts 404 / 403; checks refuse NDA type, confidential landings and code names | `backend/app/api/cable_wizard.py`, `cable_wizard.py` |
-| Projects | `_nda_hidden` filters the list; `_guard` 404s by-id writes; creating an NDA project needs InfraDev NDA | `backend/app/api/projects.py` |
+| Bulk CSV | exports use the `visible_*` functions; `_NdaScope` refuses (403) any row naming a confidential record or making one; `full_replace` never deletes what the viewer cannot see; a segments row on a confidential cable whose ownership is not `target` is a row error in validate and a failed row in import (status `partial`, for every viewer: `_nda_ownership_problem`) | `backend/app/api/bulk.py` |
+| Cable Wizard | drafts filtered by `is_nda_doc`; NDA drafts 404 / 403; checks refuse NDA type, confidential landings and code names, and a segment of an NDA cable whose ownership (its own, else the cable's default) is not `target` (blocking error on `ownership`) | `backend/app/api/cable_wizard.py`, `cable_wizard.py` |
+| Projects | `_nda_hidden` filters the list; `_guard` 404s by-id writes; creating an NDA project needs InfraDev NDA; **`_nda_route_guard`** (`nda.snapshots_use_nda_cable`) → 403 for a viewer without InfraDev NDA who saves a route over a confidential cable (create project with circuits, add / update circuit; primary or protect snapshot) and flags the project `nda` when InfraDev NDA does | `backend/app/api/projects.py` |
 | Forecast views | `_network(viewer)` anonymises cable, leg and landing **names** for the demand engine; `display_name`; opaque ids in `cable-exposure`; hidden deals roll into "others" in drill-down; filters on restricted dimensions never match a hidden deal | `backend/app/api/forecast_analytics.py`, `forecast/search.py`, `forecast/cable_types.py` |
 | Caches | the demand-services cache key includes **`viewer.sees_nda`**, so a result built for an NDA viewer never serves anyone else | `_services_cached` |
 | Exports | master export built by the same engine; raw tabs omit deals the viewer may not see; audit logged | `backend/app/forecast/export.py` |
@@ -124,6 +125,14 @@ The list rows (`forecast/search.py` `build_row`, `_hidden`) apply the same idea:
 
 `nda.require_nda_to_set(request, wants_confidential)` raises 403 when `wants_confidential` is true and the caller lacks InfraDev NDA. Callers compute `wants_confidential` as "the **existing** record is confidential **or** the request would make one (or sets a code name)", so that a non-NDA caller can neither touch an existing confidential record nor create one.
 
+Three more helpers in `nda.py` (2026-12-05):
+
+- **`require_visible(request, hidden, detail)`** is for a write whose **target record is itself confidential** (delete of a cable or landing, any capacity write on a confidential cable's segment): a viewer without InfraDev NDA gets **404 with the detail an unknown id gets**, because the GET lists already leave the record out and a 403 would confirm that it exists. Use `require_nda_to_set` (403) where the record is visible and only the change is NDA-only (a route saved into a project the viewer can read). No request (a direct Python call) means no InfraDev NDA.
+- **`snapshots_use_nda_cable(snapshots)`** says whether any route snapshot runs over a confidential cable, judged on each segment's `system_id` **and** on its `segment_id` against the stored segments (so a snapshot that omits or alters the system id still counts); ids are compared stripped and upper-cased. The Projects API and, by the same rule, the forecast option guard use it.
+- **`nda_ownership_error(ownership, what)`** returns the message for a segment of a confidential cable whose ownership is not `target`, else `None`; callers turn it into a 422, a wizard error or a bulk row error. It is a validation error, never a silent rewrite.
+
+`id_utils.merge_validated(model_cls, existing, changes)` is the shared piece behind the other write fix: `PUT` on nodes, segments and systems builds the record it would store (existing + the explicitly supplied fields), runs it back through the model so the validators apply, and answers 422 naming the field and the rule if the combination is one `POST` would refuse (e.g. `rfs_status` `planned` with no quarter). `model_copy(update=...)` skipped them.
+
 ## Endpoint families and their NDA behaviour
 
 "Hidden" means as if it did not exist. **Gap** rows are explained under [Known gaps](#known-gaps).
@@ -131,19 +140,19 @@ The list rows (`forecast/search.py` `build_row`, `_hidden`) apply the same idea:
 | Family | Endpoint(s) | NDA behaviour (without InfraDev NDA) |
 |---|---|---|
 | Systems | `GET /api/systems` | confidential cables left out |
-| | `POST` / `PUT /api/systems` | 403 to create or change a confidential cable, make one, or set a code name |
-| | **`DELETE /api/systems/{id}`** | **no check (Gap G2)** |
+| | `POST` / `PUT /api/systems` | 403 to create or change a confidential cable, make one, or set a code name; `PUT` re-validates the merged record (422) |
+| | `DELETE /api/systems/{id}` | **404** for a confidential cable (the answer for an unknown id) |
 | Segments | `GET /api/segments` | segments of confidential cables left out |
-| | `POST` / `PUT` / `DELETE` | 403 on a segment of a confidential cable, or moving one onto it |
+| | `POST` / `PUT` / `DELETE` | 403 on a segment of a confidential cable, or moving one onto it; **422** when a segment of a confidential cable is not ownership `target` |
 | Nodes | `GET /api/nodes` | confidential landings left out |
-| | `POST` / `PUT` | 403 to create or change a confidential landing, or make one |
-| | **`DELETE /api/nodes/{id}`** | **no check (G2)** |
+| | `POST` / `PUT` | 403 to create or change a confidential landing, or make one; `PUT` re-validates (422) |
+| | `DELETE /api/nodes/{id}` | **404** for a confidential landing |
 | Capacity | `GET /api/capacity` | rows of hidden segments left out |
-| | **`POST` / `PUT` / `DELETE /api/capacity`** | **no check (G2)** |
+| | `POST` / `PUT` / `DELETE /api/capacity` | **404** on a segment of a confidential cable. *Open (G9):* `POST` accepts any unknown `segment_id` with 201, so a hidden segment answers 404 and an unknown one 201 |
 | Route search | `POST /api/routes` | hidden cables and landings never in the graph; `include_nda_cables` ignored |
-| City pairs | **`GET /api/city-pairs/cities`, `POST /api/city-pairs/search`** | **not filtered (G7)** — built from `load_nodes` / `load_segments` directly |
+| City pairs | **`GET /api/city-pairs/cities`, `POST /api/city-pairs/search`** | **not NDA-filtered (G7)** — built from `load_nodes` / `load_segments` directly; `search` always drops Prospective (`target`) segments (BR-11), which is what keeps a confidential cable's `target` segments out of it |
 | Projects | `GET /api/projects` and by-id | NDA projects left out / 404; `POST` NDA project 403 |
-| | circuit add / update | **no NDA-cable check (G8)** |
+| | `POST /api/projects` with circuits, circuit add / update | **403** for a route over a confidential cable (primary or protect snapshot, by `system_id` or `segment_id`); InfraDev NDA saving one flags the project NDA |
 | Bulk | `GET /api/bulk/export/*`, `POST /api/bulk/validate/*`, `POST /api/bulk/import/*` | exports leave out hidden records; validate / import refuse hidden or confidential rows with 403; `full_replace` spares hidden rows |
 | Cable Wizard | `/api/cable-wizard/*` | NDA drafts hidden (404) and unsavable (403); NDA cable and landings refused by `check`; `from-system` 404 for a hidden cable |
 | Outages, notes, rules | **`GET /api/outages`, `/api/solution-notes`, `/api/rules`** | **not filtered (G7)** |
@@ -171,14 +180,28 @@ Work completed with the Cable Wizard (commit `b0e5b0a`), on top of the first NDA
 | New columns round trip | the lifecycle, design-capacity, fibre-pair, consortium, `confidential` and `code_name` columns; absent columns leave stored values alone | `test_systems_csv_round_trips_the_lifecycle_and_design_columns`, `test_an_old_csv_without_the_new_columns_leaves_the_stored_values_alone`, `test_segments_csv_round_trips_lifecycle_and_design_capacity`, `test_nodes_csv_round_trips_confidential_for_infradev_nda` |
 | Wizard drafts | NDA drafts invisible, unsavable, unpublishable without InfraDev NDA | `test_cable_wizard.py` (`test_an_nda_draft_is_invisible_to_everyone_without_infradev_nda`, `test_an_nda_cable_publishes_only_with_infradev_nda_and_stays_hidden`) |
 
+A second pass (2026-12-05) closed the write-side gaps G2 and G8 and the Prospective half of G7, and added the target-ownership rule. Tests are in `test_nda_write_guards.py` (14 cases) unless stated:
+
+| Area | What was closed | Test |
+|---|---|---|
+| Deleting hidden records (G2) | `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` on a confidential target answer **404** with the same detail as an unknown id for a viewer without InfraDev NDA; nothing changes; InfraDev NDA and public records unaffected | `test_a_viewer_without_nda_cannot_delete_a_confidential_system_or_landing_and_gets_404`, `test_infradev_nda_can_still_delete_them_and_everyone_can_delete_public_records` |
+| Capacity writes (G2) | create / update / delete on a segment of a confidential cable → **404** for a viewer without InfraDev NDA (ids stripped and upper-cased; same detail as a segment with no row) | `test_capacity_writes_on_a_confidential_segment_are_404_for_a_viewer_without_nda_and_change_nothing`, `test_infradev_nda_can_still_write_capacity_of_a_confidential_segment_and_everyone_can_write_a_public_one` |
+| Routes saved into Projects (G8) | create / update circuit, and create-project-with-circuits, with a route over a confidential cable (primary or protect, by `system_id` or `segment_id`) → **403** without InfraDev NDA; with InfraDev NDA the project is flagged `nda = true` | `test_a_viewer_without_nda_cannot_save_a_route_over_a_confidential_cable_into_a_project` (two cases), `test_infradev_nda_can_save_such_a_route_and_the_project_then_becomes_an_nda_deal` |
+| `PUT` re-validates | `PUT` on nodes, segments and systems validates the merged record (`merge_validated`): 422 naming the field | `test_put_on_a_segment_system_or_node_rejects_a_merged_record_the_model_would_refuse` |
+| Confidential cable = `target` | a segment of a confidential cable with any other ownership: 422 on segment create / update (also when moving a segment onto the cable), a blocking wizard error on `ownership`, a bulk segments row error (validate) and failed row (import, status `partial`); never rewritten. `test_nda_hardening.py` now creates its NDA segment with `target` | `test_a_segment_of_a_confidential_cable_must_be_target_on_create_and_update`, `test_the_cable_wizard_blocks_an_nda_segment_that_is_not_target`, `test_bulk_segments_validate_and_import_refuse_a_non_target_segment_on_a_confidential_cable` |
+| City-pair search (part of G7) | `POST /api/city-pairs/search` drops `target` segments, always (no include flag) | `test_city_pair_search_leaves_out_prospective_cables_the_way_route_search_does` |
+| Ownership ranking | `pathfinder._ownership_score` reads the enum value (owned / iru 3, consortium 2, integrated_lit_lease 1, leasable 0.5, offnet_resell 0, target −1); ranking only. Not a security item; it shipped with these | `test_ownership_score_reads_the_enum_value_and_orders_every_tier`, `test_optimising_for_ownership_prefers_the_owned_route_over_the_shorter_off_net_one` |
+
 ## Known gaps
+
+**Closed 2026-12-05:** G2 and G8, and the Prospective-cable part of G7 (see [Hardening done](#hardening-done)); their rows stay so the ids keep their meaning. **Open and new:** G14, the rest of G7, and the capacity-create oracle under G9.
 
 **Reported by the backend work (re-verified in the code):**
 
 | # | Gap | Effect | Fix |
 |---|---|---|---|
 | **G1** | The Bulk export download is a synthetic anchor click (`BulkImportPanel.tsx` `handleDownload`, `api.bulkExportUrl`); an anchor cannot send `X-Admin-Token` or the bearer token | in admin-key mode the export is always the **non-NDA** view (safe but wrong); in SSO mode a bare navigation carries no token, so the download is refused or anonymous — either way the NDA CSV cannot be downloaded in the browser | fetch with headers and save the blob (as the master export already does, `client.ts` ~line 607) |
-| **G2** | `capacity.py` create / update / delete, `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` have **no NDA check** | a caller with the admin gate but no InfraDev NDA (an SSO app admin; or anyone in `ALLOW_OPEN_WRITES` dev mode) can change or delete a hidden cable's capacity, or delete a hidden system or landing, if they know the id; the 204 / 404 also confirms existence. The InfraDev NDA Cables page itself deletes through `DELETE /api/systems` | add `require_nda_to_set` on the existing record, as segments do |
+| **G2** *(closed 2026-12-05)* | `capacity.py` create / update / delete, `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` had **no NDA check** | a caller with the admin gate but no InfraDev NDA (an SSO app admin; or anyone in `ALLOW_OPEN_WRITES` dev mode) could change or delete a hidden cable's capacity, or delete a hidden system or landing, if they knew the id; the 204 / 404 also confirmed existence. The InfraDev NDA Cables page itself deletes through `DELETE /api/systems` | **done:** `nda.require_visible` on the target record → 404, the same answer as an unknown id (capacity: see the open oracle in G9) |
 | **G3** | A hidden confidential landing on a **public** cable reads as an unknown end in Cable Review for a viewer without InfraDev NDA | the review is blocked with "unknown start / end landing" errors the viewer cannot fix; harmless but confusing | name the state explicitly |
 | **G4** | Seed segment ids are mixed-case (11 of 322; `TERRESTRIAL_PH02a`) | the wizard's upper-cased lookups miss them; a review would create duplicates | normalise the seed; compare ids case-insensitively |
 
@@ -188,13 +211,14 @@ Work completed with the Cable Wizard (commit `b0e5b0a`), on top of the first NDA
 |---|---|---|---|
 | **G5** | **Redacted deals still carry end points, routing constraints and `auto_confidence`** (3.2); list rows also keep `solution_count`, service type, commercial, `protected`, `weighted_*`, close quarter | a Forecasting user can tell *where* an NDA deal runs and what it asks for; spec ALG-11 said "quantities only" | **a product decision** — [11](#11-decisions-needed) |
 | **G6** | **Real ids of NDA cables leak through the forecast views.** Names are anonymised but ids are not: `/forecast/demand` group `key` is the real system / segment id (e.g. `PROJKESTREL`, `PROJKESTREL-SG-HK`) beside the label "NDA cable 1"; `/forecast/unmet` carries real ids; a **redacted deal's route snapshots hold the real `segment_id` and `system_id`** (verified: a Forecasting viewer received `PROJKESTREL`). `cable-exposure` is the exception (`nda-N`) | the cable's real id is a name in practice | give NDA cables opaque ids in every non-NDA response (the `nda-N` scheme), rewrite snapshots on redaction, or generate NDA cable ids that carry no meaning |
-| **G7** | **Unfiltered endpoints**: `/api/city-pairs/cities` and `/search` (code read: they build from `load_nodes` / `load_segments` / `load_systems` and also include Prospective cables), `/api/outages`, `/api/solution-notes`, `/api/rules`, `/api/kml/*`, `/api/health/checks` (verified: the integrity findings named the hidden cable), `/api/health` counts | a viewer without InfraDev NDA can learn that hidden cables, segments or landings exist, and their ids, geometry, outages and notes | filter by `visible_*` in each, or restrict them to admins |
-| **G8** | `POST` / `PUT /api/projects/{id}/circuits` has no NDA-cable check (only the forecast option endpoints make the deal NDA) | a route over a hidden cable saved into a normal project is visible to everyone who can read that project | run `_uses_nda_cable` there too |
-| **G9** | **Existence oracles**: bulk validate / import answer 403 naming the row when an id is confidential ("is an InfraDev NDA system"); `409 already exists` on creating an id that is hidden; the wizard's id-clash errors use the full network | an attacker with the admin gate can probe for hidden ids | accept for admins; otherwise answer as for a missing record |
+| **G7** | **Unfiltered endpoints**: `/api/city-pairs/cities` and `/search` (code read: they build from `load_nodes` / `load_segments` / `load_systems` with no NDA filter; since 2026-12-05 `/search` no longer offers Prospective `target` segments, which the segments of a confidential cable are, but `/cities` still lists confidential landings and a confidential cable made so after the fact with non-`target` segments (G14) would still be offered), `/api/outages`, `/api/solution-notes`, `/api/rules`, `/api/kml/*`, `/api/health/checks` (verified: the integrity findings named the hidden cable), `/api/health` counts | a viewer without InfraDev NDA can learn that hidden cables, segments or landings exist, and their ids, geometry, outages and notes | filter by `visible_*` in each, or restrict them to admins |
+| **G8** *(closed 2026-12-05)* | `POST` / `PUT /api/projects/{id}/circuits` (and create-project-with-circuits) had no NDA-cable check (only the forecast option endpoints made the deal NDA) | a route over a hidden cable saved into a normal project was visible to everyone who can read that project | **done:** `_nda_route_guard` (`nda.snapshots_use_nda_cable`): 403 without InfraDev NDA; with it the project is flagged `nda` |
+| **G9** | **Existence oracles**: bulk validate / import answer 403 naming the row when an id is confidential ("is an InfraDev NDA system"); `409 already exists` on creating an id that is hidden; the wizard's id-clash errors use the full network; **`POST /api/capacity` accepts any unknown `segment_id` with 201**, while a segment of a confidential cable answers 404 for a viewer without InfraDev NDA (since 2026-12-05), so the two answers tell them apart | an attacker with the admin gate can probe for hidden ids | accept for admins; otherwise answer as for a missing record (for capacity: require the segment to exist, 404 for both) |
 | **G10** | The opaque-id salt falls back to a **constant** when neither `FORECAST_REDACTION_SALT` nor `ADMIN_KEY` is set (SSO deployments with no admin key) | opaque ids become guessable from a deal id | require the salt in SSO mode |
 | **G11** | `include_nda_cables` also switches on Prospective cables (`include_target_cables = request.include_target_cables or allow_nda`, `routes.py`) | an NDA viewer asking for NDA cables gets every Prospective cable too | decouple |
 | **G12** | Admin-key mode: the shared key is also InfraDev NDA; `ALLOW_OPEN_WRITES=true` makes **every caller** hold all three personas, reads included, and nothing prevents setting it in production (BACKLOG 4.4) | no separation at all | SSO only; fail startup if both a deployed `DATABASE_URL` and `ALLOW_OPEN_WRITES` are set |
 | **G13** | The page "Cable wizard" is offered to Forecasting but its writes need the admin gate (2.2) | confusing 403s in SSO mode | align the nav with the gate, or give Forecasting a scoped write permission |
+| **G14** | **A cable can be made confidential while it still has non-`target` segments.** `PUT /api/systems/{id}` with `confidential: true` and a bulk systems import that sets `confidential` check the caller's NDA but not the cable's segments (the `target` rule of BR-79 is enforced on the segment side only) | the cable keeps `owned` / `iru` … segments, which rank and count as held rights when InfraDev NDA routes over it, and `/api/city-pairs/search` still offers it; every later segment write that changes its ownership or cable is 422 until the value is `target`, and a Cable Review shows a blocking ownership error on each such segment | refuse (422) making a cable confidential while any of its segments is not `target`, naming them (reuse `nda_ownership_error`), in `PUT /api/systems` and the bulk systems import; or offer to set them to `target` explicitly |
 
 ## 7. Threat notes
 
@@ -217,29 +241,29 @@ Work completed with the Cable Wizard (commit `b0e5b0a`), on top of the first NDA
 |---|---|
 | Persona and NDA basics | `test_forecast_phase1.py` (`test_nda_detail_never_reaches_anyone_without_infradev`, `test_only_infradev_can_flag_a_deal_nda`, `test_view_as_only_removes_roles`, `test_sales_edits_own_deals_only_and_forecasting_edits_all`, `test_sales_writes_need_a_name_but_not_the_admin_key`) |
 | Cables and NDA | `test_forecast_cables.py` (`test_only_infradev_nda_can_make_a_confidential_cable`, `test_the_public_network_lists_leave_out_a_confidential_cable_for_anyone_without_infradev_nda`, `test_a_confidential_cable_is_never_routed_over_unless_infradev_nda_asks`, `test_an_option_on_a_confidential_cable_is_infradev_nda_only_and_makes_the_deal_an_nda_deal`, `test_demand_on_a_confidential_cable_is_counted_but_named_only_for_infradev_nda`, `test_a_confidential_cable_shows_its_code_name_only_to_infradev_nda`, `test_only_infradev_nda_can_make_or_change_a_confidential_landing`) |
-| Hardening | `test_nda_hardening.py` (section 5) |
+| Hardening | `test_nda_hardening.py` (section 5), `test_nda_write_guards.py` (14 cases: 404 deletes and capacity writes, route-in-Project guard, `PUT` re-validation, the `target` rule in segments, wizard and bulk, ownership ranking, city-pair Prospective exclusion) |
 | Search, export, queue, leads | `test_forecast_search.py`, `test_forecast_export.py`, `test_forecast_leads.py`, `test_forecast_phase2_4.py` (BR-09 rows in [`../routeforecaster/business-rules.md`](../routeforecaster/business-rules.md)) |
 | Wizard | `test_cable_wizard.py` (draft visibility, NDA publish, guards) |
 | SSO | `test_oidc.py`, `test_okta_auth.py`, `test_entra_auth.py` |
-| **Not tested** | G1, G2 (capacity and node / system deletes), G3, G6, G7, G8, G10, G11 |
+| **Not tested** | G1, G3, G6, G7, G10, G11, G14, and the capacity-create oracle in G9 (G2 and G8 are covered by `test_nda_write_guards.py`) |
 
 ## 9. Code map
 
 | Concern | Path (`symbol`) |
 |---|---|
 | Personas, viewer | `backend/app/forecast/access.py` (`Viewer`, `viewer_from_request`, `require_identity`, `require_role`) |
-| Visibility helpers | `backend/app/nda.py` (`sees_nda`, `visible_*`, `hidden_system_ids`, `require_nda_to_set`) |
+| Visibility helpers | `backend/app/nda.py` (`sees_nda`, `visible_*`, `hidden_system_ids`, `require_nda_to_set`, `require_visible`, `snapshots_use_nda_cable`, `nda_ownership_error`); `backend/app/id_utils.py` (`merge_validated`) |
 | Redaction and ownership | `backend/app/forecast/logic.py` (`redact`, `present`, `can_view`, `can_edit`, `owns`, `_opaque`, `_NDA_OPPORTUNITY_FIELDS`, `_NDA_SOLUTION_FIELDS`) |
 | Row redaction | `backend/app/forecast/search.py` (`build_row`, `_hidden`, `_system_badges`) |
 | View anonymisation | `backend/app/api/forecast_analytics.py` (`_network`, `cable_exposure_view`, `_deal_label`); `backend/app/forecast/cable_types.py` (`display_name`) |
 | Guards | `backend/app/main.py` (`auth_guard`, `_persona_gated`, `_sso_auth_check`) |
 | Bulk | `backend/app/api/bulk.py` (`_NdaScope`, `_refuse_nda_rows`, `_refuse_nda_system_cells`) |
-| Option guard | `backend/app/api/forecast.py` (`_nda_option_guard`, `_uses_nda_cable`) |
+| Option and route guards | `backend/app/api/forecast.py` (`_nda_option_guard`, `_uses_nda_cable`); `backend/app/api/projects.py` (`_nda_route_guard`) |
 | Frontend | `frontend/src/api/client.ts` (`authHeaders`, `forecastHeaders`); `components/forecast/NdaCablesTab.tsx`; `components/forecast/DemandShell.tsx` (`navFor`) |
 
 ## 10. Rebuild notes
 
-- Reuse the **function boundary**: `viewer`, `visible_*`, `redact`, `require_nda_to_set`; call them from every handler and make a **linter-checkable rule** that no handler returns network records without going through them (the gaps G2, G7 and G8 are all handlers that forgot).
+- Reuse the **function boundary**: `viewer`, `visible_*`, `redact`, `require_nda_to_set`, `require_visible`; call them from every handler and make a **linter-checkable rule** that no handler returns network records without going through them (the gaps G2 and G8, now closed, and G7 were all handlers that forgot).
 - Enforce NDA in **one query layer** if the rebuild has one (row-level security or a view that already excludes confidential rows), rather than per handler.
 - Decide the opaque-id scheme once and apply it to *every* output that names a cable, segment, landing or deal (G6).
 - Keep the cache key rule: viewer NDA flag plus data version.

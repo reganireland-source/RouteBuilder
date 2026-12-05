@@ -33,15 +33,22 @@ and [`docs/platform/core-changes.md`](docs/platform/core-changes.md)):
     write; **NDA hardening** of the bulk CSV tools and segment writes; bulk CSV
     gained the lifecycle, design-capacity and NDA columns; the Reference Data
     editor shows and edits the forecast cable properties.
+  * **NDA write guards** (2026-12-05): deleting a confidential cable or landing
+    and every capacity write on a confidential cable's segment answer 404 to a
+    viewer without InfraDev NDA; a route over a confidential cable saved into a
+    Project is 403 (and flags the project `nda` when InfraDev NDA saves it);
+    `PUT` re-validates the merged record; every segment of a confidential cable
+    must be ownership `target` (API, wizard, bulk); the pathfinder's ownership
+    ranking works; city-pair search leaves out Prospective cables.
   * **Documentation restructure**: `docs/README.md` map, `docs/platform/` and
     `docs/routeforecaster/` (rebuild-oriented), original spec archived.
 
 **Known gaps, 2026-12-05** (the full list, with fixes, is section 5):
-the security gaps G1–G13 in [`docs/platform/security-and-nda.md`](docs/platform/security-and-nda.md#known-gaps)
-(capacity and system / node deletes have no NDA check; the NDA cable's real ids
+the security gaps G1–G14 in [`docs/platform/security-and-nda.md`](docs/platform/security-and-nda.md#known-gaps)
+(the NDA cable's real ids
 leak through forecast views; several endpoints are not NDA-filtered; the bulk
 download cannot send identity headers; a redacted deal still shows end points,
-routing constraints and `auto_confidence`); plus the deferred items in 5.2.
+routing constraints and `auto_confidence`); plus the deferred items in 5.2. G2 and G8 were closed on 2026-12-05; G14 is new.
 
 **Status 2026-09-15 (later).** Segment Full View shipped, and with it the
 shared `fullViewChrome.tsx` both Full Views now draw their shell from. The
@@ -260,14 +267,17 @@ admin write guard entirely.
 | # | Gap | Severity |
 |---|---|---|
 | G1 | The Bulk export download is an anchor click that sends no identity headers: in admin-key mode it always exports the non-NDA view | medium (wrong data, not a leak) |
-| G2 | No NDA check on capacity create / update / delete, `DELETE /api/systems/{id}`, `DELETE /api/nodes/{id}` (the NDA Cables page deletes through the system endpoint) | high |
+| G2 | ~~No NDA check on capacity create / update / delete, `DELETE /api/systems/{id}`, `DELETE /api/nodes/{id}`~~ **Closed 2026-12-05**: all answer 404 for a hidden target without InfraDev NDA (the capacity-create oracle remains, G9) | closed |
 | G3 | A confidential landing on a public cable reads as an "unknown end" in Cable Review for a viewer without InfraDev NDA | low |
 | G4 | Seed segment ids are mixed-case (11 of 322, `TERRESTRIAL_PH02a`); the wizard upper-cases ids, so a review would create duplicates | medium |
 | G5 | **Decision needed:** redacted NDA deals still carry end points, routing constraints, `auto_confidence` and the two route snapshots | decision |
 | G6 | Real ids of NDA cables appear in forecast views (demand group `key`, `/forecast/unmet`, a redacted deal's route snapshots) beside anonymised names | high |
-| G7 | Not NDA-filtered: `/api/city-pairs/*`, `/api/outages`, `/api/solution-notes`, `/api/rules`, `/api/kml/*`, `/api/health/checks` | high |
-| G8 | `/api/projects/{id}/circuits` does not stop a route over an NDA cable being saved into a normal project | medium |
-| G9–G13 | existence oracles in bulk 403s; constant fallback redaction salt; `include_nda_cables` also enables Prospective cables; `ALLOW_OPEN_WRITES` in a deployed environment (see 4.4); the Cable wizard page is offered to Forecasting who cannot save | low–medium |
+| G7 | Not NDA-filtered: `/api/city-pairs/*` (`/search` now drops Prospective `target` segments, always; `/cities` and the rest of the endpoint are open), `/api/outages`, `/api/solution-notes`, `/api/rules`, `/api/kml/*`, `/api/health/checks` | high |
+| G8 | ~~`/api/projects/{id}/circuits` does not stop a route over an NDA cable being saved into a normal project~~ **Closed 2026-12-05**: 403 without InfraDev NDA; with it the project is flagged `nda` | closed |
+| G9–G13 | existence oracles in bulk 403s **and `POST /api/capacity` accepting an unknown `segment_id` with 201 while a hidden one answers 404**; constant fallback redaction salt; `include_nda_cables` also enables Prospective cables; `ALLOW_OPEN_WRITES` in a deployed environment (see 4.4); the Cable wizard page is offered to Forecasting who cannot save | low–medium |
+| G14 | An existing cable can be made confidential (`PUT /api/systems`, bulk systems import) while it still has non-`target` segments; the `target` rule is enforced on the segment side only | medium |
+
+**Closed 2026-12-05:** G2 and G8; the Prospective half of G7; and two items formerly in 5.2 — validators on `PUT` (`merge_validated`) and the inert ownership ranking dimension (`_ownership_score` by enum value). Tests: `backend/tests/test_nda_write_guards.py`.
 
 ### 5.2 Deferred product work
 
@@ -298,12 +308,6 @@ admin write guard entirely.
     providers go with it.
   * **Per-process caches and sample-data job status** assume one backend worker
     (`docs/platform/architecture.md`, limitations).
-  * **Validators on `PUT`.** `PUT /api/nodes|segments|systems` merges with
-    `model_copy`, so the RFS / EOL quarter rule can be broken; only capacity
-    re-validates.
-  * **Ownership ranking dimension is inert.** `pathfinder._OWNERSHIP_SCORE` is
-    looked up with `str(enum)` (`"Ownership.owned"`), so every tier scores 0
-    (pre-existing; fix by comparing `.value`).
   * **Cable Import Wizard writes `offnet_resell`** (routable by default) rather
     than offering Prospective; point it at the Cable Wizard or add a type
     choice.

@@ -105,17 +105,17 @@ Only the properties the forecaster **added or depends on** are described in full
 
 `Ownership` is a per-segment value. Seven tiers, from most to least held; **the commercial meaning is what a rebuild must preserve** (the labels are in `frontend/src/components/formFields.tsx`, `OWNERSHIP_OPTS`).
 
-| Value | Label in the UI | Commercial meaning | Cable kind it makes | In route search by default | Intended ranking score (`pathfinder._OWNERSHIP_SCORE`) | "On-net" by default (`on_net_ownership`) |
+| Value | Label in the UI | Commercial meaning | Cable kind it makes | In route search by default | Ranking score (`pathfinder._OWNERSHIP_SCORE`) | "On-net" by default (`on_net_ownership`) |
 |---|---|---|---|---|---|---|
 | `owned` | Owned | we own the fibre / capacity outright | Available · contracted | yes | 3 | yes |
 | `iru` | IRU | indefeasible right of use: a long-term right behaving like ownership | Available · contracted | yes | 3 | yes |
 | `consortium` | Consortium | we hold a share as a consortium member | Available · contracted | yes | 2 | yes |
 | `integrated_lit_lease` | Integrated Lit Lease | a managed (lit) lease from another carrier | Available · contracted | yes | 1 | no |
 | `offnet_resell` | Offnet Resell | capacity resold from another operator's network | Available · contracted | yes | 0 | no |
-| **`leasable`** (added) | Leasable (not contracted) | **no contract**, but we could likely lease it from an existing partner if required; no known Free capacity | Available · leasable | **yes** | 0 | no |
-| **`target`** (added) | Prospective Cable (no rights) | **no rights held**: a publicly known project (built or planned) we have no agreement on. Shown dotted and faint on the map. Promoted to a commercial tier by Forecasting ([`../routeforecaster/api.md`](../routeforecaster/api.md): `POST /forecast/target-cables/promote`) | Prospective (or Available *mixed*) | **no** — only with `include_target_cables` | not in the table (falls back to 0) | no |
+| **`leasable`** (added) | Leasable (not contracted) | **no contract**, but we could likely lease it from an existing partner if required; no known Free capacity | Available · leasable | **yes** | 0.5 | no |
+| **`target`** (added) | Prospective Cable (no rights) | **no rights held**: a publicly known project (built or planned) we have no agreement on. Shown dotted and faint on the map. Promoted to a commercial tier by Forecasting ([`../routeforecaster/api.md`](../routeforecaster/api.md): `POST /forecast/target-cables/promote`) | Prospective (or Available *mixed*) | **no** — only with `include_target_cables` | −1 | no |
 
-**Ranking-score caveat (pre-existing, found while verifying).** `pathfinder.py` looks the score up with `_OWNERSHIP_SCORE.get(str(s.ownership), 0)`; for this `str`-enum `str()` yields `"Ownership.owned"`, not `"owned"`, so on the Python 3.12 the POC runs on **every tier scores 0** and the ownership dimension of ranking (`optimise_for=ownership`, the multi-dimension pooling) is inert. The `leasable: 0` entry the forecaster added to the table is therefore documentation only. A rebuild should compare on `.value`.
+**Ranking score (fixed 2026-12-05).** `pathfinder._ownership_score` looks the score up by the enum **value** (`getattr(ownership, "value", ownership)`) and `_OWNERSHIP_SCORE` lists every tier as in the table. It used to call `_OWNERSHIP_SCORE.get(str(s.ownership), 0)`; for this `str`-enum `str()` yields `"Ownership.owned"`, not `"owned"`, so on the Python 3.12 the POC runs on every tier scored 0 and the ownership dimension of ranking (`optimise_for=ownership`, the multi-dimension pooling) was inert. The score is for ranking only; it never filters a route. Regression tests: `test_nda_write_guards.py` (`test_ownership_score_reads_the_enum_value_and_orders_every_tier`, `test_optimising_for_ownership_prefers_the_owned_route_over_the_shorter_off_net_one`) — keep them in a rebuild.
 
 `target` is the **stored** value; "Target Cable" survives only in stored data and typed text. The three **leased** tiers (`integrated_lit_lease`, `offnet_resell`, `leasable`) are those whose partner landings get an **assumed local loop** (`forecast/local_loops.py`, `LEASED`). An **InfraDev NDA** cable is not an ownership value: it is `CableSystem.confidential`; the wizard writes its segments as `target`.
 
@@ -158,7 +158,7 @@ The wizard suggests node ids as three letters of the city plus a digit (`SYD1`; 
 | Effective EOL of a segment | the **earlier** of its own and its system's (the system is a ceiling) |
 | In route search | `RouteRequest.service_date` drops segments not yet built or already retired on that day; `None` = no filtering |
 | In the forecast | `rfs_quarter` of a Prospective cable decides "fungible, late" (BR-70); a deal option's `service_date` constraint is set from the RFS quarter's end |
-| Consistency | models reject a quarter that disagrees with the status (R5). **`PUT` does not re-run the validators** (it merges with `model_copy`), so the editors check client-side (`utils/refData.ts` `lifecycleError`); bulk import and the wizard re-run them |
+| Consistency | models reject a quarter that disagrees with the status (R5). **`PUT` on nodes, segments and systems re-runs the validators** on the merged record (`id_utils.merge_validated`, 422 naming the field; since 2026-12-05, before that it merged with `model_copy` and skipped them), and the editors also check client-side (`utils/refData.ts` `lifecycleError`); bulk import and the wizard re-run them too |
 
 **RFS / EOL are not the cable kind** (R3): a cable planned for 2029 with `owned` segments is still *Available · contracted*; the forecaster treats the date separately.
 
@@ -173,7 +173,7 @@ The wizard suggests node ids as three letters of the city plus a digit (`SYD1`; 
 | **Cable Wizard publish** | new records are written `draft`; with the **"Mark nodes and segments verified"** box ticked (always ticked at the start of a Cable Review), every landing and segment the publish writes becomes `verified` with `last_verified_date = today` (BR-77) |
 | Cable Import Wizard | creates records as `draft` |
 
-The review checklist (the wizard's `review` warnings) lists every landing and segment of the cable still not `verified` ([`cable-wizard.md`](cable-wizard.md#checks)).
+The review checklist (the wizard's `review` warnings) lists every landing and segment of the cable still not `verified` ([`cable-wizard.md`](cable-wizard.md#5-checks)).
 
 ### 4.5 NDA visibility, in one paragraph
 
@@ -205,7 +205,7 @@ Five ways to change reference data, plus two data-hygiene tools. **Pick the smal
 
 - **Two phases.** `validate` is a dry run returning a diff (added / modified / unchanged / deleted) and writes nothing; `import` re-parses the file and writes, reporting any failed row (`status: "partial"`). Modes: `upsert`, `add_only`, `full_replace` (the only one that deletes).
 - **Optional columns.** A column **absent** from the file leaves the stored value alone (an old export round-trips untouched); a column **present and blank** clears a nullable field (quarters, fibre pairs, design capacity, consortium, code name) and leaves a status or flag at its stored value. Unlisted model fields survive (`_merged` goes through the model constructor so validators run).
-- **NDA filtering** ([`security-and-nda.md`](security-and-nda.md#hardening-done)). For a viewer without InfraDev NDA: every export leaves out confidential systems, their segments, confidential nodes and their capacity rows; an import or validate that names, creates, changes or points a segment at a confidential record, sets `confidential` or a changed `code_name`, answers **403** and writes nothing; `full_replace` never deletes what the viewer cannot see. InfraDev NDA bulk-edits them normally.
+- **NDA filtering** ([`security-and-nda.md`](security-and-nda.md#hardening-done)). For a viewer without InfraDev NDA: every export leaves out confidential systems, their segments, confidential nodes and their capacity rows; an import or validate that names, creates, changes or points a segment at a confidential record, sets `confidential` or a changed `code_name`, answers **403** and writes nothing; `full_replace` never deletes what the viewer cannot see. For everyone, a segments row on a confidential cable whose ownership is not `target` is a validation error (validate) and a failed row (import, status `partial`). InfraDev NDA bulk-edits them normally.
 - **Known gap: the download button** (`BulkImportPanel.tsx` `handleDownload`) navigates by an anchor click, which cannot carry headers, so in admin-key mode the export is always the **non-NDA** view; SSO is unaffected only if the session cookie / token is sent, which a bare anchor does not do either — see [`security-and-nda.md`](security-and-nda.md#known-gaps).
 
 ## 6. API
@@ -213,9 +213,9 @@ Five ways to change reference data, plus two data-hygiene tools. **Pick the smal
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/nodes`, `/api/segments`, `/api/systems`, `/api/capacity` | open reads, NDA-filtered |
-| POST | same, body = the full model | admin gate; id normalised and uniqueness-checked; 409 if it exists; 403 for an NDA record without InfraDev NDA (capacity: **no NDA check**) |
-| PUT | `/api/nodes/{id}`, `/segments/{id}`, `/systems/{id}`, `/capacity/{segment_id}` | partial update (`exclude_unset` merge, **validators not re-run** except capacity); 404; 403 when it touches an NDA record or sets `confidential` / `code_name` |
-| DELETE | same | 204 / 404; **segments** check NDA; **nodes, systems and capacity do not** |
+| POST | same, body = the full model | admin gate; id normalised and uniqueness-checked; 409 if it exists; 403 for an NDA record without InfraDev NDA; a segment of a confidential cable must have ownership `target` (422); capacity: 404 on a confidential cable's segment, **but an unknown `segment_id` is accepted with 201** (G9) |
+| PUT | `/api/nodes/{id}`, `/segments/{id}`, `/systems/{id}`, `/capacity/{segment_id}` | partial update (`exclude_unset` merge, **validators re-run on the merged record**, 422); 404; 403 when it touches an NDA record or sets `confidential` / `code_name`; 422 when a segment of a confidential cable would not be `target`; capacity: 404 on a confidential cable's segment |
+| DELETE | same | 204 / 404; **segments** 403 on a confidential cable's segment; **nodes and systems**: 404 for a confidential record (same answer as an unknown id) without InfraDev NDA; **capacity**: 404 on a confidential cable's segment |
 | GET / PUT | `/api/config` | `on_net_ownership`, `maps_provider`, `our_owners`, `ship_tracking` ([`architecture.md`](architecture.md#10-configuration)) |
 | GET | `/api/health/checks` | integrity checks (dangling references etc.) — not NDA-filtered |
 | `*` | `/api/bulk/*`, `/api/cable-wizard/*`, `/api/kml/*`, `/api/outages*`, `/api/rules*`, `/api/solution-notes*` | see sections 5 and [`cable-wizard.md`](cable-wizard.md) |
@@ -241,6 +241,7 @@ Per-endpoint NDA behaviour: [`security-and-nda.md`](security-and-nda.md#endpoint
 | Area | Tests (`backend/tests/`) |
 |---|---|
 | Cable type derivation, loops, NDA lists | `test_forecast_cables.py` (`test_a_systems_type_is_derived_from_the_rights_on_its_segments`, `test_the_public_network_lists_leave_out_a_confidential_cable_for_anyone_without_infradev_nda`, `test_only_infradev_nda_can_make_a_confidential_cable`, `test_only_infradev_nda_can_make_or_change_a_confidential_landing`, `test_whose_sites_are_ours_is_a_setting_and_an_unstated_owner_is_ours`) |
+| NDA write guards, `PUT` re-validation, target rule, ranking score | `test_nda_write_guards.py` (14 cases) |
 | Bulk CSV columns and NDA | `test_nda_hardening.py` (`test_systems_csv_round_trips_the_lifecycle_and_design_columns`, `test_an_old_csv_without_the_new_columns_leaves_the_stored_values_alone`, `test_bad_lifecycle_cells_are_validation_errors_and_failed_rows`, `test_segments_csv_round_trips_lifecycle_and_design_capacity`, `test_nodes_csv_round_trips_confidential_for_infradev_nda`) |
 | Core, unchanged | `test_rfs.py`, `test_eol.py`, `test_id_rules.py`, `test_cable_system_fields.py`, `test_reserved_capacity.py`, `test_bulk_preserves_fields.py`, `test_data_integrity.py` |
 | Client helpers | none automated for `utils/refData.ts` (UI logic); `npm run test:wizard` covers the wizard helpers |
@@ -249,15 +250,14 @@ Per-endpoint NDA behaviour: [`security-and-nda.md`](security-and-nda.md#endpoint
 
 - A rebuild **must** keep: the seven ownership values with the meanings above (the forecaster's cable types are derived from them); `Node.confidential`, `System.confidential` + `code_name`; `design_capacity_per_fp_t` on system and segment; `fiber_pair_count`, `consortium_owners`; RFS / EOL on both. Anything that lets Free capacity be read per segment is also required (BR-21 views).
 - Keep the **derived** cable kind derived. A stored kind would drift from the segments and from promotion (BR-12: promoting a Prospective cable changes segment `ownership`, nothing else).
-- Make `PUT` re-run the model validators (the POC does not; the quarter rule and the capacity rule can be broken through `PUT /segments`).
-- Put **NDA checks on every write path** (capacity create / update / delete, `DELETE` of systems and nodes) — [`security-and-nda.md`](security-and-nda.md#known-gaps).
+- Make `PUT` re-run the model validators on the merged record (the POC does since 2026-12-05: `merge_validated`; before, the quarter rule could be broken through `PUT /segments`).
+- Put **NDA checks on every write path** — the POC now does on capacity create / update / delete and on `DELETE` of systems and nodes (404 for a hidden target, `require_visible`), and refuses a non-`target` segment on a confidential cable; the open items are G9 (capacity create of an unknown segment) and G14 (making a cable with non-`target` segments confidential) — [`security-and-nda.md`](security-and-nda.md#known-gaps).
 - Normalise ids the same way everywhere, including path ids of systems, and **fix the mixed-case seed segment ids** before relying on case-insensitive lookups.
 - Seed data: `backend/data/*.json` seeds a fresh database, then migrations run (`db.py`); keep the JSON in step after a data migration (`dump_postgres_to_json.py` or `POST /api/health/admin/dump-to-json`).
 
 ## 10. Limitations
 
-- Validators are not re-run on `PUT` for nodes, segments and systems (only capacity re-validates); bulk and the wizard do.
-- `DELETE /api/systems/{id}`, `DELETE /api/nodes/{id}` and the capacity create / update / delete have **no NDA check** (the NDA Cables tab itself deletes through `DELETE /api/systems`).
+- `POST /api/capacity` accepts any unknown `segment_id` (201), while a hidden segment answers 404 for a viewer without InfraDev NDA: an existence oracle (G9). Making an existing cable confidential while it has non-`target` segments is not refused (G14).
 - Deleting a node or system does not cascade; dangling references are only reported by `/api/health/checks`.
 - Seed segment ids are mixed-case; `normalize_id` upper-cases, so path ids of those segments must be sent exactly as stored for `PUT` / `DELETE` to find them, and a case-insensitive clash test (the wizard's) is stricter than the editors.
 - The Cable Import Wizard creates every segment as `offnet_resell` (Available · contracted), not `target`: a cable imported there is **routable by default**. Prospective or NDA cables should be built in the Cable Wizard.

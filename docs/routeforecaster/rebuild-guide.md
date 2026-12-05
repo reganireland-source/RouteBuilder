@@ -38,10 +38,12 @@ Answer these in writing; each changes how a step below is done.
 | D1 | What may a **redacted NDA deal** reveal to Forecasting viewers? (a) quantities only, (b) quantities + city-level end points + anonymised path, (c) as the POC (end points, routing constraints, auto-confidence, real-id route snapshots) | (b) with opaque ids; drop `routing`/`auto_confidence` | ALG-11, BR-09, [`../platform/security-and-nda.md`](../platform/security-and-nda.md) §11 |
 | D2 | May a **real NDA cable id** appear in any response to a non-NDA viewer (group keys, `system_id` fields, snapshots)? | Never — opaque ids everywhere, as `cable-exposure` already does | every demand view |
 | D3 | Who may use the Cable Wizard and bulk tools: admin only, or a scoped Forecasting permission for **public** cables? | Scoped permission; NDA cables stay InfraDev NDA | wizard, bulk |
-| D4 | Are the endpoints the POC leaves unfiltered (city-pairs, outages, solution notes, rules, KML, health checks) in NDA scope? | Filter or restrict all of them | platform |
+| D4 | Are the endpoints the POC leaves unfiltered (city-pairs — apart from dropping Prospective cables —, outages, solution notes, rules, KML, health checks) in NDA scope? | Filter or restrict all of them | platform |
 | D5 | Does the admin key imply InfraDev NDA? | No — separate groups | identity mapping |
 | D6 | Are wizard drafts per author? | Author-owned, with a Forecasting/InfraDev override | wizard |
 | D7 | Which sites are "ours" for assumed local loops (`our_owners`)? | A reference-data setting with an owner | BR-72 loops |
+
+**Settled in the POC (2026-12-05) — no decision needed, keep the behaviour:** `DELETE` of a confidential cable or landing and every capacity write on a confidential cable's segment answer **404** (the answer for an unknown id) to a viewer without InfraDev NDA; a **Project** circuit (add, update, or create-project-with-circuits) whose primary or protect route runs over a confidential cable — matched by `system_id` *or* by `segment_id` against the stored segments — is **403** without InfraDev NDA, and when InfraDev NDA saves one into a project that is not NDA the project is flagged `nda` (as for a forecast option); every segment of a confidential cable carries ownership `target` (BR-79). Still open: making an existing cable confidential while it has non-`target` segments, and the capacity-create existence oracle ([`../platform/security-and-nda.md`](../platform/security-and-nda.md#known-gaps) G14, G9).
 
 ---
 
@@ -51,7 +53,7 @@ Each step lists what to build, the documents that specify it, and **the test tha
 
 | Step | Build | Specified in | Exit test |
 |---|---|---|---|
-| **0. Core changes** | Apply [`../platform/core-changes.md`](../platform/core-changes.md) §13 in order: models, storage, graph flags, id rules, `nda.py` visibility, route-search options, outage reader, bulk columns | core-changes, reference-data | existing RouteBuilder suite still green; `test_route_subsea_only.py`, `test_nda_hardening.py` (core parts) |
+| **0. Core changes** | Apply [`../platform/core-changes.md`](../platform/core-changes.md) §13 in order: models, storage, graph flags, id rules, `nda.py` visibility, route-search options, outage reader, bulk columns | core-changes, reference-data | existing RouteBuilder suite still green; `test_route_subsea_only.py`, `test_nda_hardening.py` (core parts), `test_nda_write_guards.py` |
 | **1. Identity and visibility** | Personas, `sees_nda`, `require_nda_to_set`, admin guard, redaction helper | security-and-nda, BR-02…09 | `test_forecast_phase1.py` (personas, NDA, redaction) |
 | **2. Forecast data model** | Opportunity (project extension), Solution, Circuit option, EndPoint, Target Site, Linked Group, lazy migration `normalise` | data-model, ALG-10 | `test_forecast_phase1.py` (CRUD, shares, migration) |
 | **3. Demand engine** | Records/services in memory, demand lines, timing (rfs → need-by → close → now), serviceability and reasons, weighting, option shares, channel shares; **RouteWise and SegmentWise** metric families; units Dark/Spectrum/Lit, design capacity per FP, price curve | algorithms (ALG-01…05), demand-views, BR-64/65 | `test_forecast_routewise.py`, `test_forecast_phase2_4.py` (analytics parts) |
@@ -60,7 +62,7 @@ Each step lists what to build, the documents that specify it, and **the test tha
 | **6. Text engines and parsers** | The rule engine **twice** — server and browser — held together by the golden fixture; Solution Parser (live), Enrichment Wizard, TSABuddy on the same engine; the rule-based Outage Parser | option-finder-and-parsers, ALG-09, BR-60/61 | `test_forecast_text_engines.py`, `test_forecast_solution_parser.py`, `npm run test:parser`, `test_outage_reader.py` |
 | **7. Option Finder** | Three tabs searched in one background job; staged search (subsea CLS→CLS, then primary PoP and backhaul, then deeper); merge by wet core; progress bar; percentage tray; hand-off to RouteBuilder and the way back | option-finder-and-parsers, BR-53/62/63/73 | browser test (§4.3) + `test_route_subsea_only.py` |
 | **8. Master Export** | Summary and raw tabs, XLSX and CSV-zip | demand-views, BR-58 | `test_forecast_export.py` |
-| **9. Cable Wizard** | Draft store, `check`, `estimate`, atomic `publish` with snapshot/restore, review from a live cable; the four-step UI; the three launch points; NDA bulk hardening | cable-wizard | `test_cable_wizard.py`, `test_nda_hardening.py`, `npm run test:wizard`, browser flow (§4.3) |
+| **9. Cable Wizard** | Draft store, `check`, `estimate`, atomic `publish` with snapshot/restore, review from a live cable; the four-step UI; the three launch points; NDA bulk hardening | cable-wizard | `test_cable_wizard.py`, `test_nda_hardening.py`, `test_nda_write_guards.py` (wizard and bulk `target` rule), `npm run test:wizard`, browser flow (§4.3) |
 | **10. Application** | Shell, pages, search with badges, constant saving, return-to-place, usability floor, in-app guides | ui-and-pages, BR-43…59 | accessibility pass (§4.3) |
 | **11. Hardening** | Close the gaps in [`../platform/security-and-nda.md`](../platform/security-and-nda.md) §10–11 per decisions D1–D6 | security-and-nda | a new test per gap (§4.2) |
 
@@ -85,6 +87,7 @@ Steps 3–5 can be built in parallel by different people once step 2 exists; ste
 | `test_outage_reader.py` | column mapping, segment matching, header false positives, day-first dates |
 | `test_route_subsea_only.py` | `subsea_only` leaves no terrestrial segment |
 | `test_cable_wizard.py` (42), `test_nda_hardening.py` (11) | wizard checks/estimate/drafts/publish/review; bulk and segment NDA hardening |
+| `test_nda_write_guards.py` (14) | 404 deletes and capacity writes on hidden records, the route-over-NDA-cable guard on Projects (403 / project becomes NDA), `PUT` re-validation, the `target` rule for a confidential cable's segments (API, wizard, bulk), the ownership ranking score, city pairs leave out Prospective cables |
 | `frontend/scripts/test-cable-wizard.mjs` | wizard pure helpers (estimate, chain, local pre-check) |
 
 ### 4.2 New tests the POC does not have (write these in the rebuild)
@@ -93,7 +96,8 @@ Steps 3–5 can be built in parallel by different people once step 2 exists; ste
 - **Redacted deal shape** per decision D1.
 - **Wizard publish is atomic** under an injected failure on each of the three writes.
 - **Seed id case**: a review of a cable whose ids are mixed-case updates, never duplicates (known POC drift).
-- **Ownership ranking**: the pathfinder's ownership score really uses the enum value (POC bug: `str(enum)` gives `Ownership.owned`, scoring every tier 0).
+- **Ownership ranking (fixed in the POC; keep it as a regression test)**: the pathfinder's ownership score must use the enum value — the POC bug was `str(enum)` giving `Ownership.owned`, scoring every tier 0. Port `test_ownership_score_reads_the_enum_value_and_orders_every_tier` and `test_optimising_for_ownership_prefers_the_owned_route_over_the_shorter_off_net_one` from `test_nda_write_guards.py`: every tier is in the table, and `optimise_for=ownership` picks the owned route over a shorter off-net one.
+- **NDA write guards on Projects**: save a route over a confidential cable (primary, protect; by `system_id`, by `segment_id` alone) as Forecasting → 403, nothing stored; as InfraDev NDA → 201 and the project is `nda`. Add the same case to the endpoint-family × persona matrix above.
 - **Performance**: route-search budget per stage on the enterprise network — the POC figures (≈2.2 s per full pair; `candidate_pool=400` and a subsea-only first stage ≈ 5–9× faster) are recorded measurements from the POC network, not guarantees. Re-measure.
 
 ### 4.3 Browser checks (do these on the finished UI)

@@ -281,7 +281,7 @@ The archived spec §29 (agreed 2026-12-03, never built) proposed a separate **Ca
 | Exposure through the API | `test_the_exposure_view_reports_a_single_option_deal_as_locked_with_the_cables_type` |
 | Only InfraDev NDA creates / changes; lists leave it out; never routed unless asked by InfraDev NDA; option makes the deal NDA; demand counted but named only for InfraDev NDA; confidential landings | `test_only_infradev_nda_can_make_a_confidential_cable`, `test_the_public_network_lists_leave_out_a_confidential_cable_for_anyone_without_infradev_nda`, `test_a_confidential_cable_is_never_routed_over_unless_infradev_nda_asks`, `test_an_option_on_a_confidential_cable_is_infradev_nda_only_and_makes_the_deal_an_nda_deal`, `test_demand_on_a_confidential_cable_is_counted_but_named_only_for_infradev_nda`, `test_only_infradev_nda_can_make_or_change_a_confidential_landing` |
 | Assumed loops | the three loop tests in §4.4, `test_route_search_uses_assumed_loops_only_when_asked_and_a_loop_is_a_terrestrial_hop`, `test_segmentwise_counts_a_loop_as_terrestrial_and_the_demand_views_label_it` |
-| Bulk tools and segment writes | `backend/tests/test_nda_hardening.py` (exports leave NDA out, non-NDA cannot make or change a confidential row in bulk, round trip spares what they cannot see, segment writes) |
+| Bulk tools and segment writes | `backend/tests/test_nda_hardening.py` (exports leave NDA out, non-NDA cannot make or change a confidential row in bulk, round trip spares what they cannot see, segment writes); `backend/tests/test_nda_write_guards.py` (404 deletes and capacity writes, route-in-Project guard, `target` rule for a confidential cable's segments) |
 | `subsea_only` | `backend/tests/test_route_subsea_only.py` |
 
 ---

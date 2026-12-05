@@ -155,6 +155,7 @@ Code: `frontend/src/components/cablewizard/` (`CableWizard`, `WizardSession`, `S
 | segments | Segment '<id>': design capacity must be greater than 0. | `design_capacity_per_fp_t` |
 | segments | Segment '<id>': each waypoint must be a valid lat,lng pair. | `waypoints` |
 | segments | Segment '<id>': (the RFS / EOL quarter messages as for the cable) | quarter fields |
+| segments | Segment '<id>' of an InfraDev NDA cable must have ownership 'target' (no rights held): an InfraDev NDA cable is never a contracted or leasable right. Got '<value>'. *(NDA cable only: the segment's own ownership, else the cable's default; the value is reported, never rewritten)* | `ownership` |
 | segments | The segments do not form one connected cable (<n> separate pieces: <lists>). Add the segment that joins them. | — |
 | review | The cable cannot be saved as it stands: <model error>. *(safety net)* | — |
 
@@ -225,7 +226,7 @@ Zero distance gives length 0 (and therefore a "needs a length greater than 0" er
 |---|---|
 | Entry | `GET /api/cable-wizard/from-system/{id}` builds the document from the live cable; `POST /api/cable-wizard/review/{id}` starts, or **reopens**, the single review draft for that cable (the newest visible `review` draft for the id), seeded from the body's document or from the live cable. UI: Reference Data → Systems → **Review**, or the wizard's start page |
 | `from_system` | cable type from `cable_types.system_type` (`nda`, `prospective`, else the state `contracted` / `leasable`); **default ownership** = the **most common** ownership among the segments that is coherent with the type (first of the most common wins a tie), else the type's default; segments equal to that default are written with `ownership: null` (inherit); landings = every distinct end node of the cable's segments the viewer may see, in segment order, as `existing: true`; `verify` false |
-| Default ownership rule (coherence) | contracted → one of the five contracted rights; leasable → `leasable`; prospective and NDA → `target` |
+| Default ownership rule (coherence) | contracted → one of the five contracted rights; leasable → `leasable`; prospective and NDA → `target`. A segment of an **NDA** cable with any other ownership is a **blocking** error ([5.1](#51-errors); BR-79), so a review of a cable that was made confidential after the fact (G14) lists each such segment until it is set to `target` |
 | UI | the session passes `verify: true`, so **Mark verified** is ticked by default; the header reads "Cable Review · <name>"; the warnings are shown as a **checklist** with tick boxes |
 | What review may do | edit the cable, edit its landings' fields (written onto the stored node, including `owner` and `confidential`), edit its segments, **add** landings and segments. It **never deletes** a landing, segment or system (`commit` only replaces and appends) |
 | What it checks extra | [5.2](#52-warnings) `review` rows; a segment id belonging to another cable is an error |
@@ -234,7 +235,7 @@ Zero distance gives length 0 (and therefore a "needs a length greater than 0" er
 
 ## 10. API
 
-Prefix `/api/cable-wizard`, router `backend/app/api/cable_wizard.py`. **Auth:** the POST / PUT / DELETE endpoints sit behind the admin guard like every reference-data write (`POST /estimate` and `POST /check` included); the two GET lists are open and NDA-narrowed. In SSO mode the viewer is the session; in admin-key mode the NDA decision comes from `X-Admin-Token` (see [`security-and-nda.md`](security-and-nda.md#identity-and-personas)). The contract as first written is in the archive; as built:
+Prefix `/api/cable-wizard`, router `backend/app/api/cable_wizard.py`. **Auth:** the POST / PUT / DELETE endpoints sit behind the admin guard like every reference-data write (`POST /estimate` and `POST /check` included); the two GET lists are open and NDA-narrowed. In SSO mode the viewer is the session; in admin-key mode the NDA decision comes from `X-Admin-Token` (see [`security-and-nda.md`](security-and-nda.md#2-identity-and-personas)). The contract as first written is in the archive; as built:
 
 | Method | Path | Body | Response | Errors |
 |---|---|---|---|---|
@@ -284,6 +285,8 @@ All three lazy-load the component. The wizard fetches nodes, segments, systems a
 - Review: `test_from_system_builds_a_review_document`, `test_from_system_is_a_404_for_a_confidential_cable_the_viewer_may_not_see`, `test_review_round_trip_updates_the_live_cable`, `test_review_without_verify_leaves_verification_alone`, `test_review_warns_about_unverified_records_and_missing_rights`, `test_review_of_a_cable_that_is_not_there_is_an_error`, `test_a_review_segment_may_not_steal_another_cables_segment_id`
 - Guards and models: `test_wizard_writes_are_behind_the_admin_guard_and_reads_are_open`, `test_models_still_agree_with_the_wizard_defaults`
 
+`backend/tests/test_nda_write_guards.py` (`test_the_cable_wizard_blocks_an_nda_segment_that_is_not_target`): an NDA cable whose segments inherit `target` has no errors; a segment with `owned` is one blocking error on `ownership` naming the segment, the value and `target`; the same through `POST /check`; publish of such a draft is a 422 and writes nothing.
+
 Browser logic, `frontend/scripts/test-cable-wizard.mjs` (`npm run test:wizard`, bundles `utils/cableWizard.ts` with esbuild): estimate factors; default ownership follows the cable type; the chain of ids `<SYSTEM>-<A>-<B>`; reorder and remove keep the chain joined; numbers (editing confirms, re-shaping re-estimates); cable changes carry through (type, NDA, id rename, lifecycle); node-id suggestion; `precheck` blocking rules; disconnected chain and clashing ids; search and duplicates; coordinates and waypoints; partial drafts open with every field present. No automated test covers the React components.
 
 ## 14. Limitations
@@ -291,7 +294,7 @@ Browser logic, `frontend/scripts/test-cable-wizard.mjs` (`npm run test:wizard`, 
 Gaps found while building and re-verified against the code for this document.
 
 1. **Anchor-click export in admin-key mode.** Reference Data → Bulk **download** is a synthetic anchor click (`BulkImportPanel.tsx` `handleDownload`), which cannot send `X-Admin-Token`; in admin-key mode it therefore always exports the **non-NDA** view even for the key holder. (An NDA cable you just built will be missing from the CSV.)
-2. **No NDA check in the capacity writes** (`POST /capacity`, `PUT` / `DELETE /capacity/{segment_id}`) **nor in `DELETE /api/systems/{id}` or `DELETE /api/nodes/{id}`.** A caller with the admin gate but without InfraDev NDA can create, change or remove the capacity of a hidden cable's segment, or delete a hidden system or landing, if they know the id (the response also reveals whether it existed). The wizard itself is not affected.
+2. **NDA checks on the capacity writes and on `DELETE` of systems and nodes (closed 2026-12-05).** `POST /capacity`, `PUT` / `DELETE /capacity/{segment_id}`, `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` now answer **404** (the answer for an unknown id) for a hidden cable's segment, system or landing when the caller lacks InfraDev NDA ([`security-and-nda.md`](security-and-nda.md#hardening-done)). Still open: `POST /capacity` accepts an unknown `segment_id` with 201, so a hidden segment and an unknown one answer differently (G9). The wizard itself was never affected.
 3. **A hidden confidential landing on a public cable reads as an unknown end.** For a viewer without InfraDev NDA, `Reference.node()` returns nothing for a confidential landing, so in a **review** of a public cable that has one the landing is missing from the landing list and its segments show "unknown start / end landing" errors. Such a viewer cannot fix it, and cannot publish that review.
 4. **Seed segment ids are mixed-case** (11 of 322, e.g. `TERRESTRIAL_PH02a`, all in system `TERRESTRIAL`). The wizard upper-cases ids before every lookup, so a stored mixed-case id is never found: a new segment whose upper-cased id equals one is **not** detected as a clash, and a **review** of a cable that owns one would **create an upper-cased duplicate** instead of updating it (verified by running `from_system('TERRESTRIAL')` then `build`: 11 new segments `TERRESTRIAL_PH02A`…, 175 updated). Reviewing `TERRESTRIAL` is in practice blocked first by the connectivity error (a 20-piece "cable"), but any other cable given a mixed-case segment id would hit the duplicate.
 5. **The draft list is shared**, not per author (summaries show the author). Anyone who can see a draft can edit, publish or delete it; the only author check is none.
@@ -300,6 +303,7 @@ Gaps found while building and re-verified against the code for this document.
 8. **Server validators vs UI defaults.** The UI defaults a new contracted cable to IRU and a blank cable to Prospective / planned; the server does not default the contracted right.
 9. Review never deletes, and there is no "unpublish": removing a cable is done in Reference Data (and does not cascade).
 10. The `GET` endpoints are open; they leak nothing but NDA-visible drafts, but the wizard's `POST /check` and `/estimate` need the admin gate, so a Sales user in SSO mode cannot use the page (it is hidden from them in the forecaster).
+11. **Making an existing cable confidential is not blocked while it has non-`target` segments** (G14, `PUT /api/systems` and the bulk systems import). The wizard check and a Cable Review then report a blocking `ownership` error on each such segment, which is how to find them; only InfraDev NDA can fix them.
 
 ## 15. Rebuild notes
 
@@ -308,5 +312,5 @@ Gaps found while building and re-verified against the code for this document.
 - Prefer a **real transaction** across the three tables over snapshot-and-restore; if the enterprise store cannot, keep the snapshot.
 - Decide whether drafts are per author (recommended: author-only plus Forecasting / InfraDev override) — the POC shares them.
 - Make a hidden landing an explicit, named state in review ("a confidential landing you cannot see") rather than an unknown end.
-- Fix the gaps in [14](#14-limitations) items 1–3 before go-live; they are security-relevant ([`security-and-nda.md`](security-and-nda.md#known-gaps)).
+- Fix the gaps in [14](#14-limitations) items 1 and 3 before go-live (item 2 is closed in the POC); they are security-relevant ([`security-and-nda.md`](security-and-nda.md#known-gaps)).
 - The numbers in [6](#6-estimate-formulas) are product decisions (interview), not physics; keep them configurable if the enterprise network has a better source.

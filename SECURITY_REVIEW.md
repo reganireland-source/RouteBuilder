@@ -216,18 +216,26 @@ new surface:
 | **Persona authorisation** | writes under `/api/forecast/` skip the admin-only gate and authorise per persona (Sales, Forecasting Management, InfraDev NDA) inside the handlers; SSO mode still requires a session. In the default admin-key mode the caller's name is self-declared (advisory) and the key holder holds all three personas | `backend/app/forecast/access.py`, `main.py` (`_persona_gated`) |
 | **InfraDev NDA regime** | confidential cables, landings, deals, intel and wizard drafts hidden server-side; redaction of deals; opaque ids; anonymised cable names; caches keyed on the viewer's NDA flag | `docs/platform/security-and-nda.md` |
 | **Cable Wizard** | `/api/cable-wizard/*`: drafts stored server-side, checks, one all-or-nothing publish with snapshot restore, review of live cables; behind the admin gate | `docs/platform/cable-wizard.md` |
-| **Bulk CSV tools** | export / validate / import for nodes, segments, systems, capacity, coverage, now with lifecycle, design-capacity and NDA columns; hardened so a viewer without InfraDev NDA cannot read, create or change confidential rows | `backend/app/api/bulk.py` |
+| **Bulk CSV tools** | export / validate / import for nodes, segments, systems, capacity, coverage, now with lifecycle, design-capacity and NDA columns; hardened so a viewer without InfraDev NDA cannot read, create or change confidential rows; a segment of a confidential cable must be ownership `target` | `backend/app/api/bulk.py` |
+| **NDA write guards** (second hardening pass, 2026-12-05) | for a viewer without InfraDev NDA: `DELETE` of a confidential system or node and every capacity write on a confidential cable's segment answer **404** (as an unknown id; a 403 would confirm existence); a route over a confidential cable saved into a Project is **403**, and InfraDev NDA saving one flags the project `nda`; `PUT` on nodes, segments and systems re-validates the merged record (422); segments of a confidential cable must carry ownership `target` (API, Cable Wizard, bulk). 14 tests | `backend/app/nda.py` (`require_visible`, `snapshots_use_nda_cable`, `nda_ownership_error`), `id_utils.py` (`merge_validated`), `api/projects.py`, `api/capacity.py`; `backend/tests/test_nda_write_guards.py` |
 | **Route search switches** | `include_target_cables`, `include_nda_cables` (honoured only for InfraDev NDA), `include_assumed_loops`, `candidate_pool`, `subsea_only` on the exempt, rate-limited `POST /api/routes` | `docs/platform/core-changes.md` |
 | **New environment variables** | `FORECAST_GROUP_SALES`, `FORECAST_GROUP_FORECASTING`, `FORECAST_GROUP_INFRADEV`, `FORECAST_DEFAULT_SALES`, `FORECAST_REDACTION_SALT` (falls back to `ADMIN_KEY`, then to a constant) | `backend/.env.example` |
 | **AI removed from parsers** | the Outage Parser, Solution Parser and TSABuddy no longer call an LLM (`OUTAGE_PARSER_ENABLED` and `VITE_ENABLE_NLP` removed); `NLP_ENABLED` and Cable Import "Research" remain the only model calls | `docs/platform/core-changes.md` section 8 |
 
+**Closed on 2026-12-05** (G2, G8, the Prospective half of G7): the capacity writes
+and the `DELETE` of systems and nodes now hide a confidential target (404), and a
+route over a confidential cable can no longer be saved into a Project by a viewer
+without InfraDev NDA.
+
 **Open findings from this addendum** (all listed with fixes in
-`security-and-nda.md`, section "Known gaps"): the capacity writes and the
-`DELETE` of systems and nodes have no NDA check; real ids of confidential cables
+`security-and-nda.md`, section "Known gaps"): real ids of confidential cables
 appear in forecast views and in a redacted deal's route snapshots; several
-read endpoints (`/api/city-pairs/*`, `/api/outages`, `/api/solution-notes`,
+read endpoints (`/api/city-pairs/*` — `/search` now drops Prospective cables but
+lists no other filter — `/api/outages`, `/api/solution-notes`,
 `/api/rules`, `/api/kml/*`, `/api/health/checks`) do not filter confidential
-records; the bulk-export download cannot send identity headers; the redaction
+records; an existing cable can be made confidential while it still has
+non-`target` segments (G14); `POST /api/capacity` answers 201 for an unknown
+segment but 404 for a hidden one, an existence oracle (G9); the bulk-export download cannot send identity headers; the redaction
 salt falls back to a constant when neither `FORECAST_REDACTION_SALT` nor
 `ADMIN_KEY` is set; and `ALLOW_OPEN_WRITES=true` would give every caller all
 three personas (backlog item 4.4). **Recommended before real

@@ -222,7 +222,7 @@ Useful pytest groups (all run in JSON-file mode against a temp copy of the data)
 cd backend
 python3 -m pytest tests/test_forecast_*.py -q          # RouteForecaster (deals, demand, search, export, cables)
 python3 -m pytest tests/test_cable_wizard.py -q        # Cable Wizard: checks, drafts, publish, review
-python3 -m pytest tests/test_nda_hardening.py tests/test_forecast_cables.py -q   # InfraDev NDA and cable types
+python3 -m pytest tests/test_nda_hardening.py tests/test_nda_write_guards.py tests/test_forecast_cables.py -q   # InfraDev NDA (reads, writes) and cable types
 python3 -m pytest tests/test_outage_reader.py -q       # rule-based Outage Parser
 python3 -m pytest tests/test_route_subsea_only.py -q   # route-search subsea_only switch
 ```

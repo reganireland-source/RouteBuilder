@@ -8,7 +8,7 @@ These documents exist so the whole of it can be **rebuilt on the internal enterp
 
 ## Contents
 
-1. [Problem and goals](#problem-and-goals)
+1. [Problem and goals](#problem-and-goals-built)
 2. [Scope](#scope)
 3. [Glossary](#glossary)
 4. [Personas and permissions](#personas-and-permissions)

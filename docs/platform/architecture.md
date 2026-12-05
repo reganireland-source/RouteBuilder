@@ -130,7 +130,7 @@ A request enters through the middleware chain in `backend/app/main.py`. Registra
 | `X-Forecast-User` | `api/client.ts` (`forecastHeaders`), URL-encoded | self-declared name in admin-key mode (advisory); ignored for identity in SSO mode | `forecast/access.py` (`_admin_key_viewer`), truncated to 80 chars |
 | `X-Forecast-View-As` | `api/client.ts`, e.g. `sales,forecasting` | intersect the caller's personas with this list; can only **remove** | `viewer_from_request` |
 
-The frontend sends the forecast headers on **every** call (not only forecast calls) because the shared endpoints (`/api/nodes`, `/api/systems`, `/api/segments`, `/api/capacity`, `/api/projects`, `/api/bulk/export/*`, `/api/routes`) also decide NDA visibility from them. A client that omits them is treated as a viewer without InfraDev NDA. Who holds which persona and how roles resolve: [`security-and-nda.md`](security-and-nda.md#identity-and-personas).
+The frontend sends the forecast headers on **every** call (not only forecast calls) because the shared endpoints (`/api/nodes`, `/api/systems`, `/api/segments`, `/api/capacity`, `/api/projects`, `/api/bulk/export/*`, `/api/routes`) also decide NDA visibility from them. A client that omits them is treated as a viewer without InfraDev NDA. Who holds which persona and how roles resolve: [`security-and-nda.md`](security-and-nda.md#2-identity-and-personas).
 
 ## 7. Storage: two modes, one pattern
 
@@ -179,7 +179,7 @@ As in [`../../DEVELOPER_GUIDE.md`](../../DEVELOPER_GUIDE.md) section 6; nothing 
 | Backend | Railway (`backend/Dockerfile`, `railway.toml`) | push to `main`; migrations run on boot (`init_db`) | runs as non-root `appuser`; `data/` must be writable for file mode and `POST /api/health/admin/dump-to-json` |
 | Database | Railway Postgres | `DATABASE_URL` | `DB_SSLMODE` (default `prefer`); the new tables are created by `CREATE TABLE IF NOT EXISTS` at boot |
 
-New backend dependency: `httpx` (test client), `backend/requirements.txt`. New frontend scripts: `npm run test:parser`, `npm run test:wizard` (`frontend/package.json`). The forecaster adds environment variables `FORECAST_GROUP_SALES`, `FORECAST_GROUP_FORECASTING`, `FORECAST_GROUP_INFRADEV`, `FORECAST_DEFAULT_SALES`, `FORECAST_REDACTION_SALT` ([`security-and-nda.md`](security-and-nda.md#identity-and-personas)); the AI outage parser flag `OUTAGE_PARSER_ENABLED` and `VITE_ENABLE_OUTAGE_PARSER`, and `VITE_ENABLE_NLP`, were removed (the readers are rule-based and always on; `NLP_ENABLED=true` still mounts the unused `/api/nlp/parse`).
+New backend dependency: `httpx` (test client), `backend/requirements.txt`. New frontend scripts: `npm run test:parser`, `npm run test:wizard` (`frontend/package.json`). The forecaster adds environment variables `FORECAST_GROUP_SALES`, `FORECAST_GROUP_FORECASTING`, `FORECAST_GROUP_INFRADEV`, `FORECAST_DEFAULT_SALES`, `FORECAST_REDACTION_SALT` ([`security-and-nda.md`](security-and-nda.md#2-identity-and-personas)); the AI outage parser flag `OUTAGE_PARSER_ENABLED` and `VITE_ENABLE_OUTAGE_PARSER`, and `VITE_ENABLE_NLP`, were removed (the readers are rule-based and always on; `NLP_ENABLED=true` still mounts the unused `/api/nlp/parse`).
 
 ## 10. Configuration
 
