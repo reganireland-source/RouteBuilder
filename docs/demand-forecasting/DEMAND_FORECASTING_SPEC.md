@@ -1342,3 +1342,45 @@ Each deal row carries `solution_count` and `top_systems` (up to three `{id, name
 ### InfraDev NDA Cables page
 
 Reference → **InfraDev NDA Cables** (shown only to InfraDev NDA viewers; the server already leaves these cables, their segments and their landings out of everything anyone else reads). Like Target Sites, it lists the confidential cables and lets InfraDev NDA create, edit and delete them: code name, real name, description, ready-for-service and end-of-life status with quarters, fibre pairs, design capacity per pair (Tbps) and consortium. Each cable expands to its segments and its landings; each landing has a checkbox to flag the node confidential (so it is hidden with the cable), with a warning where the landing also serves other, public cables — flagging hides it from everyone else for those cables too. Segments are attached to the cable in Reference Data by giving them this system.
+
+## Cable Wizard (new cable from scratch, and Cable Review)
+
+Reference Data and the Network Editor are too low level to create a cable: a cable is a system, its landings and the segments along it, each with the properties the forecast depends on. The **Cable Wizard** walks that sequence — **1 Cable → 2 Landings → 3 Segments → 4 Review** — and saves it as a **draft cable** (stored server-side, not in the network, so a half-built cable is never routed over or counted) until it is published in one all-or-nothing write. The same steps, prefilled from the network, are the **Cable Review**: a checklist of gaps and a final "mark verified". The Network Editor stays for geographic and minor edits.
+
+### Decisions (interview)
+- **Where / who:** one component, launched from Reference Data, the Network Editor and the RouteForecaster Reference menu. Anyone who can edit reference data builds a public cable; the InfraDev NDA path (confidential cable and landings) needs InfraDev NDA, and an NDA draft is invisible to everyone else.
+- **Rights:** the cable type picked on step 1 — Available · contracted, Available · leasable, Prospective, InfraDev NDA — sets a default ownership for every segment (contracted additionally picks which contracted right: owned / iru / consortium / integrated_lit_lease / offnet_resell); each segment can override it. Leasable → `leasable`; Prospective and NDA → `target` (no rights held).
+- **Numbers:** length = great-circle distance × 1.2 (wet) or × 1.3 (terrestrial), latency = length × 0.005 ms, cost_weight 1, reliability 0.9999 (wet) / 0.999 (terrestrial); all editable, shown as *estimated* until edited or confirmed. Waypoints optional (pasted `lat,lng` lines).
+- **Reuse:** landings are picked from existing nodes (search by id, name, city; likely duplicates warned) and only the missing ones are created (name, type, city, country, coordinates); a chain of segments joins the picked nodes in order along the cable; a branching unit may be a node.
+- **Checks:** *errors block* publishing (missing id / name / code name for NDA; bad or missing quarter; duplicate cable id; a segment with an unknown or identical end; a segment id clash; a cable with no segments; a disconnected chain; NDA path without InfraDev NDA); *warnings* do not (estimated lengths; no design capacity or fibre pairs; a landing that is not ours but on an Available·contracted cable; NDA cable with a landing left visible; no landing in a country we have nothing in).
+- **Review mode:** prefilled from the live system, its segments and their end nodes; extra checks (no RFS quarter on a planned part, segments with no rights, design capacity missing, `draft` verification status, confidential cable with visible landings); "Mark verified" sets `verification_status=verified` and `last_verified_date=today` on the cable's nodes and segments it touched. Review may edit and add; deleting stays in Reference Data.
+
+### API contract (`backend/app/api/cable_wizard.py`, prefix `/api/cable-wizard`)
+A wizard **document** (`WizardDoc`, used for drafts, checks and publishing):
+```
+{
+ "mode": "new" | "review",
+ "system": { "id": str, "name": str, "code_name": str|null, "description": str,
+             "cable_type": "contracted" | "leasable" | "prospective" | "nda",
+             "default_ownership": "owned"|"iru"|"consortium"|"integrated_lit_lease"|"offnet_resell"|"leasable"|"target",
+             "rfs_status": "in_service"|"planned", "rfs_quarter": str|null, "eol_status": "active"|"eol", "eol_quarter": str|null,
+             "fiber_pair_count": int|null, "design_capacity_per_fp_t": float|null, "consortium_owners": [str], "margin": float|null },
+ "nodes": [ { "ref": str,            // an existing node id, or a temporary id for a new one
+              "existing": bool,
+              "id": str,             // final id (for a new node; = ref for an existing one)
+              "name": str, "type": NodeType, "country": str, "city": str|null, "lat": float, "lng": float,
+              "owner": str, "on_net": "on_net"|"off_net"|null, "confidential": bool, "description": str|null } ],
+ "segments": [ { "id": str, "name": str, "start": nodeRef, "end": nodeRef, "type": "wet"|"terrestrial",
+                 "ownership": Ownership|null,        // null = the cable's default_ownership
+                 "length_km": float, "latency": float|null, "cost_weight": float, "reliability": float, "waypoints": [[lat,lng]]|null,
+                 "rfs_status": ..., "rfs_quarter": ..., "eol_status": ..., "eol_quarter": ..., "design_capacity_per_fp_t": float|null,
+                 "estimated": bool } ],
+ "verify": bool                                       // publish also marks the touched nodes/segments verified
+}
+```
+- `POST /check` body `WizardDoc` → `{ "errors": [Issue], "warnings": [Issue] }`, `Issue = { "step": "cable"|"landings"|"segments"|"review", "field": str|null, "ref": str|null, "message": str }`. Never writes.
+- `GET /drafts` → `[DraftSummary]` visible to the viewer (an NDA draft only to InfraDev NDA): `{ id, title, mode, cable_type, system_id, author, updated_at, step, errors, warnings }`.
+- `POST /drafts` body `{ doc: WizardDoc, step: str }` → `Draft` (`DraftSummary` + `doc`); `GET /drafts/{id}` → `Draft`; `PUT /drafts/{id}` body `{ doc, step }`; `DELETE /drafts/{id}`.
+- `POST /drafts/{id}/publish` → runs the checks again; any error → HTTP 422 with `{ "errors": [Issue], "warnings": [Issue] }` and nothing is written; otherwise writes the system, the new nodes and the segments in one go (new mode: ids must not exist; review mode: existing records updated, new ones added), deletes the draft, returns `{ "system": CableSystem, "created_nodes": [id], "updated_nodes": [id], "created_segments": [id], "updated_segments": [id], "warnings": [Issue] }`.
+- `GET /from-system/{system_id}` → a `WizardDoc` (mode `review`) built from the live cable (404 for a confidential cable the viewer may not see); `POST /review/{system_id}` body `{ doc, step }` → `Draft` (start or reopen the review draft for that cable).
+- Defaults helpers (so the numbers are the same everywhere): `POST /estimate` body `{ start: {lat,lng}, end: {lat,lng}, type }` → `{ length_km, latency, cost_weight, reliability }`.
