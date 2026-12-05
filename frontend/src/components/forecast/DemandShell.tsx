@@ -36,6 +36,7 @@ import { NarrowContext } from './narrow'
 import { SearchRefsContext } from './searchRefs'
 import type { SearchRefs } from './searchRefs'
 import { NavIcon } from './NavIcon'
+import { NdaCablesTab } from './NdaCablesTab'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 
@@ -51,8 +52,8 @@ const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTa
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'export' | 'import' | 'settings'
-const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'export', 'import', 'settings']
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'export' | 'import' | 'settings'
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'export', 'import', 'settings']
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
 const SAVED_KEY = 'rb.demandState'
@@ -105,7 +106,7 @@ function useForecastData(name: string, viewAs: string) {
   return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
 }
 
-function navFor(seesAll: boolean, queueCount: number | null, siteCount: number): NavGroup[] {
+function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, siteCount: number): NavGroup[] {
   return [
     { title: 'Overview', items: [
       { id: 'dashboard', label: 'Dashboard', show: true },
@@ -121,6 +122,7 @@ function navFor(seesAll: boolean, queueCount: number | null, siteCount: number):
     ] },
     { title: 'Reference', items: [
       { id: 'sites', label: 'Target Sites', show: true, badge: siteCount },
+      { id: 'nda', label: 'InfraDev NDA Cables', show: seesNda },
       { id: 'export', label: 'Master export', show: true },
     ] },
     { title: 'Admin', items: [
@@ -200,7 +202,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
   }
   const seesAll = canSeeAll(viewer)
-  const nav = navFor(seesAll, queueCount, sites.filter(s => !s.promoted_to_node_id).length)
+  const nav = navFor(seesAll, !!viewer?.roles.includes('infradev_nda'), queueCount, sites.filter(s => !s.promoted_to_node_id).length)
   const identityKey = identityKeyOf(viewer)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
   // "Back to RouteForecaster" there lands exactly here.
@@ -252,7 +254,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 // every pixel, so theirs is there for screen readers only.
 const PAGE_TITLE: Record<Page, string> = {
   dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', pipeline: 'Pipeline',
-  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', export: 'Master export', import: 'CRM import', settings: 'Settings',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', export: 'Master export', import: 'CRM import', settings: 'Settings',
 }
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
@@ -420,6 +422,7 @@ function PageBody(p: {
     case 'linked': return <LinkedTab key={key} />
     case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
     case 'sites': return <SitesTab t={t} phone={false} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
+    case 'nda': return <NdaCablesTab t={t} phone={false} viewer={viewer} />
     case 'export': return <ExportTab key={key} viewer={viewer} />
     case 'import': return <ImportTab key={key} viewer={viewer} />
     default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />

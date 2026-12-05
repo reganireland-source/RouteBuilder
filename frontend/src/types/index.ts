@@ -157,6 +157,8 @@ export interface CableNode {
   verification_status?: VerificationStatus
   last_verified_date?: string
   on_net?: OnNet
+  /** An InfraDev NDA landing: hidden from everyone without InfraDev NDA (spec §32). */
+  confidential?: boolean
 }
 
 /**
@@ -169,7 +171,7 @@ export interface CableSystem {
   id: string
   name: string
   description: string
-  margin?: number
+  margin?: number | null
   rfs_status?: RfsStatus
   eol_status?: EolStatus
   eol_quarter?: string | null
