@@ -1,6 +1,47 @@
 # RouteBuilder — Engineering Backlog
 
-Everything known-but-not-done, as of 2026-09-14. Ordered by kind.
+Everything known-but-not-done, as of 2026-12-05 (the sections below were last
+fully reviewed 2026-09-14; the 2026-12-05 status block and section 5 are
+current). Ordered by kind.
+
+**Status 2026-12-05.** What shipped since 2026-09-15, at headline level (the
+detail is in [`docs/routeforecaster/changelog.md`](docs/routeforecaster/changelog.md)
+and [`docs/platform/core-changes.md`](docs/platform/core-changes.md)):
+
+  * **ShipTracker** (2026-10-07/08): cable-repair ships with live AIS positions,
+    selectable sources with paced allowances, persisted last-known positions.
+  * **Outage service impact** (2026-09-29) and **Reserved capacity**
+    (2026-11-18: Total = Free + Reserved + Used).
+  * **RouteSuite is now three parts.** **RouteForecaster** (from 2026-12-01):
+    opportunities (CRM import and pre-opportunities), solutions and circuit
+    options on real paths, Target Sites, enrichment levels and the architect
+    queue, demand views (RouteWise and SegmentWise, units, price curve, unmet
+    demand, Dashboard, Map, Master Export), linked deals, lead classification
+    and market intel, scale (server-side search for ~3,000 deals), and the
+    InfraDev NDA regime (redaction, NDA cables page).
+  * **Cable types** (Available contracted / leasable, Prospective, InfraDev NDA),
+    locked vs fungible demand, assumed local loops for leased landings, a Cable
+    Type filter on the main map.
+  * **Option Finder**: quick select, full select, **staged search** (subsea
+    first, then backhaul, then deeper) with `subsea_only` and `candidate_pool`
+    on the route search.
+  * **No AI in the parsers**: the Outage Parser, the Solution Parser, TSABuddy
+    and the Enrichment Wizard are rule-based (`app/outage_reader/`,
+    `frontend/src/utils/solutionText.ts`).
+  * **Cable Wizard and Cable Review** (2026-12-05): a new cable (or a review of
+    a live one) as a draft outside the network, published in one all-or-nothing
+    write; **NDA hardening** of the bulk CSV tools and segment writes; bulk CSV
+    gained the lifecycle, design-capacity and NDA columns; the Reference Data
+    editor shows and edits the forecast cable properties.
+  * **Documentation restructure**: `docs/README.md` map, `docs/platform/` and
+    `docs/routeforecaster/` (rebuild-oriented), original spec archived.
+
+**Known gaps, 2026-12-05** (the full list, with fixes, is section 5):
+the security gaps G1–G13 in [`docs/platform/security-and-nda.md`](docs/platform/security-and-nda.md#known-gaps)
+(capacity and system / node deletes have no NDA check; the NDA cable's real ids
+leak through forecast views; several endpoints are not NDA-filtered; the bulk
+download cannot send identity headers; a redacted deal still shows end points,
+routing constraints and `auto_confidence`); plus the deferred items in 5.2.
 
 **Status 2026-09-15 (later).** Segment Full View shipped, and with it the
 shared `fullViewChrome.tsx` both Full Views now draw their shell from. The
@@ -209,3 +250,63 @@ spoke geometry there is proportional but not geographic.
 Worth a CI assertion that it is never set in a deployed environment. Today
 nothing prevents it being switched on in production, where it would disable the
 admin write guard entirely.
+
+---
+
+## 5. RouteSuite known gaps and deferred work (2026-12-05)
+
+### 5.1 Security (details and proposed fixes: `docs/platform/security-and-nda.md`)
+
+| # | Gap | Severity |
+|---|---|---|
+| G1 | The Bulk export download is an anchor click that sends no identity headers: in admin-key mode it always exports the non-NDA view | medium (wrong data, not a leak) |
+| G2 | No NDA check on capacity create / update / delete, `DELETE /api/systems/{id}`, `DELETE /api/nodes/{id}` (the NDA Cables page deletes through the system endpoint) | high |
+| G3 | A confidential landing on a public cable reads as an "unknown end" in Cable Review for a viewer without InfraDev NDA | low |
+| G4 | Seed segment ids are mixed-case (11 of 322, `TERRESTRIAL_PH02a`); the wizard upper-cases ids, so a review would create duplicates | medium |
+| G5 | **Decision needed:** redacted NDA deals still carry end points, routing constraints, `auto_confidence` and the two route snapshots | decision |
+| G6 | Real ids of NDA cables appear in forecast views (demand group `key`, `/forecast/unmet`, a redacted deal's route snapshots) beside anonymised names | high |
+| G7 | Not NDA-filtered: `/api/city-pairs/*`, `/api/outages`, `/api/solution-notes`, `/api/rules`, `/api/kml/*`, `/api/health/checks` | high |
+| G8 | `/api/projects/{id}/circuits` does not stop a route over an NDA cable being saved into a normal project | medium |
+| G9–G13 | existence oracles in bulk 403s; constant fallback redaction salt; `include_nda_cables` also enables Prospective cables; `ALLOW_OPEN_WRITES` in a deployed environment (see 4.4); the Cable wizard page is offered to Forecasting who cannot save | low–medium |
+
+### 5.2 Deferred product work
+
+  * **Contracted vs leasable splits in demand reports.** Only the
+    cable-exposure view reports by cable type (`by_type`: available contracted /
+    leasable, prospective, NDA). The demand groupings (`/forecast/demand`) and
+    the Master Export have no cable-type dimension, so demand on contracted
+    cables (we hold rights) cannot be separated from demand on leasable ones
+    (we could lease) there.
+  * **Automatic promotion on signing a lease.** Promoting a Prospective cable
+    (`POST /forecast/target-cables/promote`) or re-pointing an NDA cable's
+    demand is a manual Forecasting action; signing a lease does not trigger it.
+  * **Cables Under Discussion** (BR-78): designed, not built.
+  * **Pools-of-demand view and industry-total comparison** (BR-71, questions 2
+    and 4): designed, not built.
+  * **Top PoPs terminating-node grouping.** The Top PoPs panel counts only
+    endpoint-level PoP ends. A demand grouping `pop` that uses the **terminating
+    nodes of the route snapshot** (so a deal ending at a city is counted at the
+    landing station its circuits actually terminate at) is not built.
+  * **Two-stage finder follow-ups.** The staged Option Finder (subsea, backhaul,
+    deeper) is built; open: re-measuring `candidate_pool` and the per-end
+    landing-station counts on the enterprise network, a stage 3 default, and a
+    browser test for the staging logic (BR-73 has none).
+  * **Dead LLM code (optional).** `backend/app/nlp/*` and `POST /api/nlp/parse`
+    are no longer called by the app (TSABuddy is browser-side). `app/nlp` is
+    still used by Cable Import "Research", so removal means deciding whether to
+    keep that step; `requirements-nlp.txt` and the `anthropic` / `openai`
+    providers go with it.
+  * **Per-process caches and sample-data job status** assume one backend worker
+    (`docs/platform/architecture.md`, limitations).
+  * **Validators on `PUT`.** `PUT /api/nodes|segments|systems` merges with
+    `model_copy`, so the RFS / EOL quarter rule can be broken; only capacity
+    re-validates.
+  * **Ownership ranking dimension is inert.** `pathfinder._OWNERSHIP_SCORE` is
+    looked up with `str(enum)` (`"Ownership.owned"`), so every tier scores 0
+    (pre-existing; fix by comparing `.value`).
+  * **Cable Import Wizard writes `offnet_resell`** (routable by default) rather
+    than offering Prospective; point it at the Cable Wizard or add a type
+    choice.
+  * **No automated test for React components** (Cable Wizard, Reference Data,
+    forecast screens); BR-43 … BR-59 are UI rules checked by hand.
+

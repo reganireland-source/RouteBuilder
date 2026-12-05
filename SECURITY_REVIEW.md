@@ -198,3 +198,38 @@ provider control (Railway/RDS/etc. encrypt storage by default) rather than
 something this application layer can enforce — nothing found here works
 against that; see R3 in Accepted Risks for the adjacent `ADMIN_KEY`
 control this doesn't replace.
+
+---
+
+## Addendum 2026-12-05 — RouteSuite: forecaster, NDA, Cable Wizard, bulk tools
+
+This review (above) covers the RouteBuilder platform as it stood at the 2026-09
+uplift. Since then the application gained a large new surface. It has **not**
+been through a full security review like the one above; the design, the
+hardening done and the known gaps are in
+[`docs/platform/security-and-nda.md`](docs/platform/security-and-nda.md). The
+new surface:
+
+| Surface | What it is | Where to read |
+|---|---|---|
+| **Forecast API** | `/api/forecast/*` (68 endpoints in ten routers): opportunities, CRM import (CSV / XLSX upload, 10 MB), analytics, queue, pipeline, linked deals, leads and intel, master export, sample data | `docs/routeforecaster/api.md` |
+| **Persona authorisation** | writes under `/api/forecast/` skip the admin-only gate and authorise per persona (Sales, Forecasting Management, InfraDev NDA) inside the handlers; SSO mode still requires a session. In the default admin-key mode the caller's name is self-declared (advisory) and the key holder holds all three personas | `backend/app/forecast/access.py`, `main.py` (`_persona_gated`) |
+| **InfraDev NDA regime** | confidential cables, landings, deals, intel and wizard drafts hidden server-side; redaction of deals; opaque ids; anonymised cable names; caches keyed on the viewer's NDA flag | `docs/platform/security-and-nda.md` |
+| **Cable Wizard** | `/api/cable-wizard/*`: drafts stored server-side, checks, one all-or-nothing publish with snapshot restore, review of live cables; behind the admin gate | `docs/platform/cable-wizard.md` |
+| **Bulk CSV tools** | export / validate / import for nodes, segments, systems, capacity, coverage, now with lifecycle, design-capacity and NDA columns; hardened so a viewer without InfraDev NDA cannot read, create or change confidential rows | `backend/app/api/bulk.py` |
+| **Route search switches** | `include_target_cables`, `include_nda_cables` (honoured only for InfraDev NDA), `include_assumed_loops`, `candidate_pool`, `subsea_only` on the exempt, rate-limited `POST /api/routes` | `docs/platform/core-changes.md` |
+| **New environment variables** | `FORECAST_GROUP_SALES`, `FORECAST_GROUP_FORECASTING`, `FORECAST_GROUP_INFRADEV`, `FORECAST_DEFAULT_SALES`, `FORECAST_REDACTION_SALT` (falls back to `ADMIN_KEY`, then to a constant) | `backend/.env.example` |
+| **AI removed from parsers** | the Outage Parser, Solution Parser and TSABuddy no longer call an LLM (`OUTAGE_PARSER_ENABLED` and `VITE_ENABLE_NLP` removed); `NLP_ENABLED` and Cable Import "Research" remain the only model calls | `docs/platform/core-changes.md` section 8 |
+
+**Open findings from this addendum** (all listed with fixes in
+`security-and-nda.md`, section "Known gaps"): the capacity writes and the
+`DELETE` of systems and nodes have no NDA check; real ids of confidential cables
+appear in forecast views and in a redacted deal's route snapshots; several
+read endpoints (`/api/city-pairs/*`, `/api/outages`, `/api/solution-notes`,
+`/api/rules`, `/api/kml/*`, `/api/health/checks`) do not filter confidential
+records; the bulk-export download cannot send identity headers; the redaction
+salt falls back to a constant when neither `FORECAST_REDACTION_SALT` nor
+`ADMIN_KEY` is set; and `ALLOW_OPEN_WRITES=true` would give every caller all
+three personas (backlog item 4.4). **Recommended before real
+deployment:** SSO only (never admin-key mode), the redaction salt set, the gaps
+above closed, and a repeat of this review over the new surface.
