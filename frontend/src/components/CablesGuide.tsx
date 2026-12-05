@@ -83,7 +83,7 @@ const FORECASTER_GROUPS: { title: string; items: string[] }[] = [
 
 const cardStyle = (t: Theme, color?: string): React.CSSProperties => ({
   background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 10, padding: '16px 18px',
-  ...(color ? { borderLeft: `4px solid ${color}`, paddingLeft: 16 } : {}),
+  ...(color ? { border: `1px solid ${color}77` } : {}),
 })
 
 function Label({ children }: { children: React.ReactNode }) {

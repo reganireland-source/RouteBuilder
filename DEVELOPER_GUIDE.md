@@ -4,6 +4,17 @@ Plain-English handover documentation for human developers and AI coding
 assistants. Read this first; every source file also carries a header comment
 explaining its own role.
 
+> **Update 2026-12-05 — RouteSuite is now three parts.** This guide still
+> describes **RouteBuilder** (route finding and the network model). The same
+> repository now also holds **RouteForecaster** (demand forecasting on that
+> network, `forecaster.html`) and the **Cable Wizard / reference-data
+> tooling**, on one backend, one storage layer and one sign-in. The map of
+> all the documentation, its conventions and the reading order are in
+> [`docs/README.md`](docs/README.md); what changed in the shared core is in
+> [`docs/platform/core-changes.md`](docs/platform/core-changes.md) (read it
+> before touching `models.py`, `graph.py`, `main.py` or the network CRUD
+> endpoints). Section 8 below is the short version of what you need to know.
+
 ---
 
 ## 1. What this application is
@@ -69,10 +80,19 @@ backend/
     graph.py           networkx graph construction from nodes+segments
     city_pair_finder.py City-to-city high-level route summaries
     data_checks.py     Data integrity checks (surfaced in UI + tests)
-    api/               One module per REST resource (nodes, segments, ...)
-    nlp/               Optional natural-language query parsing (Claude/OpenAI)
+    nda.py             InfraDev NDA visibility helpers (what a viewer may see)
+    cable_wizard.py    Cable Wizard logic: document, checks, build, all-or-nothing commit
+    id_utils.py        Id normalisation (upper-case, allowed characters, max length)
+    rfs.py             RFS / EOL date resolution for route search
+    api/               One module per REST resource (nodes, segments, ...);
+                       cable_wizard.py = /api/cable-wizard; forecast*.py = /api/forecast/*
+    forecast/          RouteForecaster engine (personas, demand, search, import,
+                       parsers, cable types, assumed loops) — see docs/routeforecaster/
+    outage_reader/     Rule-based Outage Parser (replaced the AI one; no model, no network)
+    nlp/               Optional LLM provider layer — now used only by Cable Import
+                       "Research" (and POST /api/nlp/parse if NLP_ENABLED=true; nothing calls it)
   data/                JSON seed data (source of truth for fresh databases)
-  tests/               pytest suite (data integrity)
+  tests/               pytest suite (data integrity, forecast, wizard, NDA)
   add_waypoints.py     Ops script: push map waypoints via the API
   dump_postgres_to_json.py  Ops script: export DB back to JSON seeds
 frontend/
@@ -82,7 +102,15 @@ frontend/
     types/index.ts     TypeScript mirror of backend models
     components/        UI panels/modals (see file headers)
     utils/generateDiagram.ts  PDF/DrawIO/Visio exporters
+  index.html           RouteBuilder page  → src/main.tsx → App.tsx
+  forecaster.html      RouteForecaster page → src/demand/main.tsx → DemandApp.tsx
+                       (public/demand.html just redirects to it)
+  src/components/forecast/   RouteForecaster screens (Dashboard, Deals, Analytics, Map…)
+  src/components/cablewizard/ Cable Wizard (new cable / Cable Review)
+  src/utils/solutionText.ts, tsaBuddy.ts, cableWizard*.ts, refData.ts   shared logic
+  scripts/             Node tests: test-solution-text.mjs, test-cable-wizard.mjs
   public/suite.html    RouteSuite landing portal (static page)
+docs/                  Suite documentation (README.md = map; platform/, routeforecaster/)
 SECURITY_REVIEW.md     Security posture, accepted risks, env var reference
 DEVELOPER_GUIDE.md     This file
 ```
@@ -159,7 +187,9 @@ the key and Pydantic fills the default.
 capacity, outages, rules, checks, config, coverage, bulk, tech, notes).
 App-level settings live in the generic config document —
 `GET/PUT /api/config` (`backend/app/api/config.py`) — see `maps_provider`
-for a worked example of an admin toggle end to end.
+for a worked example of an admin toggle end to end
+(`our_owners`, added for the forecaster, is a second one). For a whole new
+cable use the **Cable Wizard**, not the generic tabs — see section 8.
 
 ---
 
@@ -182,7 +212,23 @@ npm run dev          # http://localhost:5173, proxies /api to the backend
 # Tests / checks
 cd backend && python3 -m pytest tests/ -q
 cd frontend && npx tsc --noEmit
+cd frontend && npm run test:parser   # the shared rule-based reading engine (Solution Parser, TSABuddy)
+cd frontend && npm run test:wizard   # the Cable Wizard's pure helpers
 ```
+
+Useful pytest groups (all run in JSON-file mode against a temp copy of the data):
+
+```bash
+cd backend
+python3 -m pytest tests/test_forecast_*.py -q          # RouteForecaster (deals, demand, search, export, cables)
+python3 -m pytest tests/test_cable_wizard.py -q        # Cable Wizard: checks, drafts, publish, review
+python3 -m pytest tests/test_nda_hardening.py tests/test_forecast_cables.py -q   # InfraDev NDA and cable types
+python3 -m pytest tests/test_outage_reader.py -q       # rule-based Outage Parser
+python3 -m pytest tests/test_route_subsea_only.py -q   # route-search subsea_only switch
+```
+
+The forecast tests need `httpx` (listed in `requirements.txt`) for the FastAPI
+test client.
 
 ---
 
@@ -218,7 +264,9 @@ time** — set them in Vercel, and redeploy for changes to take effect.
   `_safe_ident()` allowlist in `data_loader.py`.
 - **Auth**: never per-endpoint checks — the guard in `main.py` (`auth_guard`)
   covers every POST/PUT/DELETE/PATCH centrally (and, in Okta/Entra mode,
-  every GET too). The generic OIDC JWT/JWKS verification shared by both SSO
+  every GET too). The one deliberate exception: `/api/forecast/*` writes skip
+  the admin-only gate (`_persona_gated`) because those handlers authorise per
+  persona themselves (`app/forecast/access.py`). The generic OIDC JWT/JWKS verification shared by both SSO
   providers lives in `app/auth/oidc.py`; each provider's own settings
   loading lives in `app/auth/okta.py` / `app/auth/entra.py`. Never inline in
   `main.py` or in individual routers.
@@ -230,3 +278,59 @@ time** — set them in Vercel, and redeploy for changes to take effect.
 - **JSON seeds**: keep `backend/data/*.json` consistent with production after
   data migrations (use `dump_postgres_to_json.py` or the
   `POST /api/health/admin/dump-to-json` admin endpoint).
+
+---
+
+## 8. RouteSuite additions: forecaster, Cable Wizard, NDA (short version)
+
+The full documents are under `docs/`; this is what a RouteBuilder developer
+needs in their head.
+
+**Three parts, one platform.** RouteBuilder (this guide), RouteForecaster
+(`forecaster.html`, `backend/app/forecast/`, `backend/app/api/forecast*.py`,
+`frontend/src/components/forecast/`) and the Cable Wizard / reference-data
+editors. Architecture, storage, caches, deployment:
+[`docs/platform/architecture.md`](docs/platform/architecture.md).
+
+**New backend modules you will meet in the core.** `nda.py` (what a viewer may
+see), `forecast/access.py` (who the viewer is), `cable_wizard.py` +
+`api/cable_wizard.py`, `forecast/cable_types.py` and `forecast/local_loops.py`
+(cable kinds and assumed local loops, used by route search), `outage_reader/`.
+`models.py` gained: ownership values `leasable` and `target`; `confidential`
+on nodes and systems, `code_name` and `design_capacity_per_fp_t` on systems,
+`design_capacity_per_fp_t` on segments; `RouteRequest` switches
+`include_target_cables`, `include_nda_cables`, `include_assumed_loops`,
+`candidate_pool`, `subsea_only`; and `Project` *is* a forecast opportunity
+(many optional fields, so old projects still load). Every change, with the
+reason and the test: [`docs/platform/core-changes.md`](docs/platform/core-changes.md).
+
+**Editing the network model — which tool.** Reference Data modal for tabular
+edits and the forecast properties; Network Editor for geographic and minor
+edits; Cable Import Wizard for public cables from submarinecablemap.com data;
+**Cable Wizard** (Reference Data → Systems → "New cable wizard", Network Editor
+create mode, or RouteForecaster → Reference) to build a new cable or *review* a
+live one — it keeps a draft outside the network and publishes cable, landings
+and segments in one all-or-nothing write; Bulk CSV for many rows (now with
+lifecycle, design-capacity and NDA columns). See
+[`docs/platform/reference-data.md`](docs/platform/reference-data.md) and
+[`docs/platform/cable-wizard.md`](docs/platform/cable-wizard.md).
+
+**InfraDev NDA basics.** A cable system flagged `confidential` (and landings
+flagged `confidential`) must be invisible to anyone without the *InfraDev NDA*
+persona: the network lists, bulk exports and route search leave them out, the
+forecast views show them only as "NDA cable N". The check is `nda.sees_nda(request)`,
+which reads the caller's identity headers — so **every request must carry them**
+(`api/client.ts` does it for you; a plain anchor download does not). When you add
+an endpoint that returns or changes nodes, segments, systems or capacity, call
+the `nda.visible_*` / `nda.require_nda_to_set` helpers. Known holes and the
+design: [`docs/platform/security-and-nda.md`](docs/platform/security-and-nda.md).
+
+**Rule-based parsers, no AI.** The Outage Parser (`backend/app/outage_reader/`),
+the Solution Parser, TSABuddy and the Enrichment Wizard read text by rule
+(`frontend/src/utils/solutionText.ts` in the browser, `forecast/wizard.py` on the
+server; one word list, generated). Do not put a language model behind them. The
+old `app/nlp/` layer is still there, used only by Cable Import "Research";
+removing the dead parts is on the backlog.
+
+**Tests to run after touching these areas:** the commands in section 5.
+
