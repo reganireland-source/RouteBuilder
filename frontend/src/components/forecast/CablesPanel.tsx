@@ -56,7 +56,7 @@ const keyOf = (c: CableExposureRow): CableTypeKey => (c.type === 'available' ? (
 const sizeMetric = (unit: UnitMode): DemandMetric => (unit === 'fp' ? 'eq_fp' : 'eq_gbps')
 
 function Badge({ color, children, title }: { color: string; children: React.ReactNode; title?: string }) {
-  return <span title={title} style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color, border: `1px solid ${color}77`, background: color + '18', whiteSpace: 'nowrap' }}>{children}</span>
+  return <span title={title} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color, border: `1px solid ${color}77`, background: color + '18', whiteSpace: 'nowrap' }}>{children}</span>
 }
 
 function TypeCards({ t, data, unit }: { t: T; data: CableExposure; unit: UnitMode }) {

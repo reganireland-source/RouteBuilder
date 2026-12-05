@@ -120,7 +120,7 @@ Wet / terrestrial split: every SegmentWise metric is also kept per medium, `segm
 
 `segment` here means a **cable** segment; the CRM's market segment is `customer_segment`. The UI labels them "Cable segment" and "Customer segment (CRM)". Groupings that name people or accounts (`customer`, `owner`, `architect`) are for Forecasting Management and InfraDev NDA only (HTTP 403 for sellers).
 
-**Use `site` for Top PoPs (BR-72; spec §34 addendum).** The Dashboard's *Top PoPs* panel asks `group_by=site`, fetches 100 groups, keeps only keys beginning `pop:` (Target Sites and city ends are set aside) and shows eight. No separate PoP-only grouping exists. Because `site` counts each service at each end, a PoP row is "demand terminating at this PoP" (one end of a circuit), not transit.
+**Top PoPs use `pop` (BR-72).** `group_by=pop` is single-ended: one row per node a service terminates at — the first and last node of its primary route (a circuit counts once at each of its two ends, never at a middle node); an unrouted service has only its PoP end points. Key `pop:<node id>`, label the node's name, `lat`/`lng` for the map. The Dashboard's *Top PoPs* panel asks `group_by=pop` (limit 8); Analytics offers it as a group-by. (`site` still counts each end of a service, including Target Sites and city ends; it is no longer used for Top PoPs.) Code: `demand._terminating_nodes`, `records`; test `test_pop_grouping_counts_each_service_once_at_each_node_it_terminates_at`.
 
 ---
 

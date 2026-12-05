@@ -235,7 +235,7 @@ function Flags({ t, d }: { t: T; d: DealRow }) {
       {d.nda && <span title="Under NDA">🔒</span>}
       {d.commercials?.includes('iru') && (
         <span title={d.commercials.includes('lease') ? 'Holds both an IRU and a lease' : 'IRU — indefeasible right of use, paid up front'}
-          style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color: t.orange, border: `1px solid ${t.orange}66`, background: t.orange + '1a' }}>
+          style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color: t.orange, border: `1px solid ${t.orange}66`, background: t.orange + '1a' }}>
           {d.commercials.includes('lease') ? 'IRU + LEASE' : 'IRU'}
         </span>
       )}

@@ -41,7 +41,7 @@ export function FinderTabs({ t, tabs, active, counts, searching, ticked, onPick 
               fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
             {TAB_LABEL[tab]}
             {counts[tab] != null ? <span style={{ fontWeight: 500, color: t.textFaint }}>{counts[tab]}</span> : searching && <span aria-label="searching" style={{ fontWeight: 500, color: t.textFaint }}>…</span>}
-            {ticked[tab] > 0 && <span style={{ fontSize: 10.5, fontWeight: 800, padding: '0 5px', borderRadius: 8, background: t.green, color: '#04121f' }}>{ticked[tab]} ✓</span>}
+            {ticked[tab] > 0 && <span style={{ fontSize: 11, fontWeight: 800, padding: '0 5px', borderRadius: 8, background: t.green, color: '#04121f' }}>{ticked[tab]} ✓</span>}
           </button>
         )
       })}

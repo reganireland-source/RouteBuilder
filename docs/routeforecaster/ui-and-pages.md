@@ -189,7 +189,7 @@ A review against Nielsen's ten heuristics, WCAG 2.2 AA (contrast 4.5:1, target s
 
 Chart colours follow the validated data-viz palette (ordinal blue for confidence bands; the first four categorical slots for serviceability reasons; one colour per basis).
 
-**Spec drift:** five places in `components/forecast` use 10.5 px text (`DealList.tsx` 238, `SystemBadges.tsx`, `NdaCablesTab.tsx`, `FinderParts.tsx` 44, `CablesPanel.tsx` `Badge`) — below the 11 px floor, all added after the 1.3 usability pass. A rebuild **must** meet 11 px.
+*(Fixed 2026-12-05: the five places that used 10.5 px text — `DealList.tsx`, `SystemBadges.tsx`, `NdaCablesTab.tsx`, `FinderParts.tsx`, `CablesPanel.tsx` — now use 11 px.)*
 
 ### 4.11 Responsive rules **[Built]**
 
@@ -236,7 +236,7 @@ The UI has no automated component tests in the POC. What is covered: server beha
 * **Round trips are state notes, not shared state.** Preserve the hand-off exactly: save where you are, open the other application, bring the person back to the same deal with the same filters.
 * **Autosave semantics are the contract**: debounce 0.7 s, queue one save at a time, hold back incomplete saves without losing them, never let a late response replace a newer screen.
 * **Responsive by container, not window.** Reproduce `useBoxWidth` (or container queries).
-* **Meet the standards** (§4.10) in the design system of the target stack, including the 11 px floor the POC misses in five places.
+* **Meet the standards** (§4.10) in the design system of the target stack, including the 11 px floor.
 * **Navigation entries follow roles**; the server enforces the same roles (a hidden page is a convenience, not a control).
 
 ## 9. Limitations

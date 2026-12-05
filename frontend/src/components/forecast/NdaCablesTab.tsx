@@ -175,7 +175,7 @@ function CableCard({ t, system, data, open, onToggle, onEdit, onDelete, onFlag }
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 220 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: t.text }}>
-            <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', color: t.pink, border: `1px solid ${t.pink}88`, borderRadius: 3, padding: '0 5px', marginRight: 8 }}>INFRADEV NDA</span>
+            <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', color: t.pink, border: `1px solid ${t.pink}88`, borderRadius: 3, padding: '0 5px', marginRight: 8 }}>INFRADEV NDA</span>
             {system.code_name || <span style={{ color: t.red }}>no code name</span>} · {system.name}
             <code style={{ fontSize: 11, color: t.blue, marginLeft: 8 }}>{system.id}</code>
           </div>

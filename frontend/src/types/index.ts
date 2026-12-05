@@ -300,6 +300,8 @@ export interface RouteRequest {
   include_nda_cables?: boolean
   /** Forecasting: assume a local loop from a leased cable's partner landing to our site in the same city. Virtual, never owned. */
   include_assumed_loops?: boolean
+  /** Leave every terrestrial segment (and assumed loop) out: landing station to landing station. */
+  subsea_only?: boolean
   candidate_pool?: number
 }
 

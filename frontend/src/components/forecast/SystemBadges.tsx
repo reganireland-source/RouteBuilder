@@ -18,7 +18,7 @@ export function SystemBadges({ systems }: { systems: DealSystem[] | undefined })
     <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'nowrap', overflow: 'hidden', minWidth: 0 }}>
       {systems.map(s => (
         <span key={s.id} title={`${s.name} · ${s.circuits.toLocaleString(undefined, { maximumFractionDigits: 1 })} circuits`}
-          style={{ fontFamily: CODE_FONT, fontSize: 10.5, fontWeight: 700, color: t.blue, border: `1px solid ${t.blue}66`, background: t.blue + '14', borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
+          style={{ fontFamily: CODE_FONT, fontSize: 11, fontWeight: 700, color: t.blue, border: `1px solid ${t.blue}66`, background: t.blue + '14', borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap' }}>
           {systemLabel(s)}
         </span>
       ))}
