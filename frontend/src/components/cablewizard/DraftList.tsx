@@ -80,7 +80,7 @@ export function DraftList({ systems, onStart }: { systems: CableSystem[]; onStar
         </div>
       </Section>
       <ReviewPicker systems={systems} onPick={id => onStart({ kind: 'review', systemId: id })} />
-      <Section title={data ? `Your drafts · ${data.length}` : 'Your drafts'}>
+      <Section title={data ? `Drafts · ${data.length}` : 'Drafts'}>
         {(error ?? loadError) && <Notice tone="error">{error ?? loadError}</Notice>}
         {loading && !data && <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}
         {data && data.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>No drafts. A cable you start is saved here as you go.</div>}

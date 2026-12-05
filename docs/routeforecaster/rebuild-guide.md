@@ -32,16 +32,18 @@ Answer these in writing; each changes how a step below is done.
 | Storage: relational tables or documents? | The POC stores each forecast record as a JSON document keyed by id (file mode) or one table per record type (DB mode). Either works; the **cache invalidation** pattern matters ([`../platform/architecture.md`](../platform/architecture.md)). |
 | Where will weekly CRM snapshots come from, and in what columns? | The import file is provisional ([`deals-ingest-and-scale.md`](deals-ingest-and-scale.md)); map your export onto it. |
 
-### 2.2 Decisions required before building (product owner)
-| # | Decision | Recommendation | Affects |
+### 2.2 Decisions (product owner, 2026-12-05 — all made)
+| # | Question | **Decision** | Consequence for the build |
 |---|---|---|---|
-| D1 | What may a **redacted NDA deal** reveal to Forecasting viewers? (a) quantities only, (b) quantities + city-level end points + anonymised path, (c) as the POC (end points, routing constraints, auto-confidence, real-id route snapshots) | (b) with opaque ids; drop `routing`/`auto_confidence` | ALG-11, BR-09, [`../platform/security-and-nda.md`](../platform/security-and-nda.md) §11 |
-| D2 | May a **real NDA cable id** appear in any response to a non-NDA viewer (group keys, `system_id` fields, snapshots)? | Never — opaque ids everywhere, as `cable-exposure` already does | every demand view |
-| D3 | Who may use the Cable Wizard and bulk tools: admin only, or a scoped Forecasting permission for **public** cables? | Scoped permission; NDA cables stay InfraDev NDA | wizard, bulk |
-| D4 | Are the endpoints the POC leaves unfiltered (city-pairs — apart from dropping Prospective cables —, outages, solution notes, rules, KML, health checks) in NDA scope? | Filter or restrict all of them | platform |
-| D5 | Does the admin key imply InfraDev NDA? | No — separate groups | identity mapping |
-| D6 | Are wizard drafts per author? | Author-owned, with a Forecasting/InfraDev override | wizard |
-| D7 | Which sites are "ours" for assumed local loops (`our_owners`)? | A reference-data setting with an owner | BR-72 loops |
+| D1 | What may a **redacted NDA deal** reveal to Forecasting viewers? | **Quantities, timing, probability, service type and commercial construct, city-level end points (city and country only) and an anonymised path.** Never routing constraints, auto-confidence, circuit descriptions, notes, real-id route snapshots, or any PoP / landing / Target Site id | ALG-11 / BR-09 redaction; POC implements it (`test_nda_redaction.py`) |
+| D2 | May a **real NDA cable id** appear in a response to a non-NDA viewer? | **Only code names, never real ids.** A cable's code name may be shown (it exists to be shared) and is the display name where set; system, segment and landing ids are replaced by opaque ids everywhere (group keys, `system_id`, snapshots, filters) and opaque ids round-trip into drill-down and filters | every demand view; crawler test; redaction salt must not have a constant fallback |
+| D3 | Who may use the **Cable Wizard** and bulk tools? | **A scoped "network editor" permission for PUBLIC cables** (not full admin); NDA cables still need InfraDev NDA | the POC gates the wizard and bulk writes behind the admin guard; the rebuild must add the scoped permission to its identity model |
+| D4 | Endpoints left unfiltered for non-NDA viewers | **Filter the data lists** (city pairs, outages, solution notes, interconnect rules, and any other list that returns cable, segment or landing data) and **make health checks and KML admin-only** | one shared visibility helper; matrix test over every endpoint |
+| D5 | Does the admin key imply InfraDev NDA? | **Yes, admin implies NDA** (as the POC) | accept the audit risk: any admin can see every confidential project; log NDA reads by admins |
+| D6 | Are wizard drafts per author? | **Shared by everyone with wizard access** (public drafts); NDA drafts only to InfraDev NDA | the list is titled "Drafts", not "Your drafts" |
+| D7 | Which sites are "ours" for assumed local loops? | **Derived from node ownership flags** (`on_net` is `on_net`, or unset and the node is not `off_net`); no separate owner list | the `our_owners` config key is no longer read |
+| — | An NDA route saved into a non-NDA project | **Auto-flag the project as NDA** (keep) | `nda.snapshots_use_nda_cable` and the Projects guards |
+| — | Making an existing cable confidential while its segments still carry rights | **Refuse (422) until its segments are `target`** (PUT systems, bulk systems, the wizard in review mode) | the segment-side rule already exists |
 
 **Settled in the POC (2026-12-05) — no decision needed, keep the behaviour:** `DELETE` of a confidential cable or landing and every capacity write on a confidential cable's segment answer **404** (the answer for an unknown id) to a viewer without InfraDev NDA; a **Project** circuit (add, update, or create-project-with-circuits) whose primary or protect route runs over a confidential cable — matched by `system_id` *or* by `segment_id` against the stored segments — is **403** without InfraDev NDA, and when InfraDev NDA saves one into a project that is not NDA the project is flagged `nda` (as for a forecast option); every segment of a confidential cable carries ownership `target` (BR-79). Still open: making an existing cable confidential while it has non-`target` segments, and the capacity-create existence oracle ([`../platform/security-and-nda.md`](../platform/security-and-nda.md#known-gaps) G14, G9).
 
