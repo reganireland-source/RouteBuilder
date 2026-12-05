@@ -11,16 +11,21 @@
  *   7  aggregation (one service counted at every level; quarters)
  *   8  disaggregation (from a total back to the deal, solution, circuit and segments)
  *   9  "can we serve it today?" (the serviceability decision)
- *  10  three kinds of cable, and locked vs fungible demand
- *  11  real, target, future and under-discussion sites and cables
+ *  10  the four cable types, assumed local loops, and locked vs fungible demand
+ *  11  real, target and future sites and cables (and where an InfraDev NDA cable fits)
+ *  12  finding circuit options: the staged Option Finder
+ *  13  describing a solution in words: the Solution Parser
+ *
+ * Section 5 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
  *
  * Everything is static SVG / HTML: the guide's print path renders every page at once, off-screen,
  * so nothing here may depend on hover or a click. Diagrams take their colours from the theme.
- * The facts are the spec's (docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md); section numbers
- * are quoted so a reader can go to the rule itself.
+ * The facts are the RouteForecaster documentation's (docs/routeforecaster/*.md), checked against the
+ * screens; the original spec is archived in docs/routeforecaster/archive/.
  */
 import { createContext, useContext } from 'react'
 import { useTheme } from '../theme'
+import { CODE_FONT } from './forecast/SegmentChain'
 
 type T = ReturnType<typeof useTheme>
 type Tone = 'text' | 'blue' | 'green' | 'orange' | 'pink' | 'red' | 'yellow'
@@ -130,16 +135,15 @@ function PipelineDiagram() {
   const t = useTheme()
   const levels = ['Country', 'Country pair', 'City pair', 'Cable system', 'Segment', 'PoP', 'Customer']
   return (
-    <Diagram uid="pipe" w={1000} h={496} title="From CRM, pre-opportunities and cables under discussion, through deals, solutions and circuit options to demand lines, then aggregated into seven levels and shown on the dashboard, analytics, map and export">
+    <Diagram uid="pipe" w={1000} h={496} title="From CRM and pre-opportunities, through deals, solutions and circuit options to demand lines, then aggregated into seven levels and shown on the dashboard, analytics, map and export">
       <Txt x={20} y={24} bold size={11} fill={t.textFaint}>WHERE DEMAND COMES FROM</Txt>
-      <Box x={20} y={38} w={190} h={78} title="CRM (weekly import)" lines={['Opportunities from the CRM', 'its fields are read-only here']} color="blue" />
-      <Box x={20} y={128} w={190} h={78} title="Pre-opportunities" lines={['Entered by hand — early signals:', 'RFPs, rumours, white-space']} color="orange" />
-      <Box x={20} y={218} w={190} h={78} title="Cable under discussion" lines={['Planned: demand on a possible', 'new cable (spec §29)']} color="pink" dashed />
-      <Arrow d="M210 77 H240" head={false} /><Arrow d="M210 167 H240" head={false} /><Arrow d="M210 257 H240" head={false} />
-      <Arrow d="M240 77 V257" head={false} /><Arrow d="M240 176 H258" />
+      <Box x={20} y={62} w={190} h={78} title="CRM (weekly import)" lines={['Opportunities from the CRM', 'its fields are read-only here']} color="blue" />
+      <Box x={20} y={152} w={190} h={78} title="Pre-opportunities" lines={['Entered by hand — early signals:', 'RFPs, rumours, white-space']} color="orange" />
+      <Arrow d="M210 101 H240" head={false} /><Arrow d="M210 191 H240" head={false} />
+      <Arrow d="M240 101 V191" head={false} /><Arrow d="M240 176 H258" />
       <Box x={262} y={96} w={160} h={160} title="Deal" lines={['customer · seller · architect', 'probability (CRM, or an', 'architect override)', 'close quarter · NDA', 'A pre-opp and its CRM twin', 'count once']} color="blue" size={11} />
       <Arrow d="M422 176 H446" />
-      <Box x={450} y={96} w={150} h={160} title="Solutions" lines={['what the customer buys', 'A end → Z end', 'size × quantity', 'lit / fibre / spectrum', 'protected? lease / IRU', 'RFS quarter']} color="green" size={11} />
+      <Box x={450} y={96} w={150} h={160} title="Solutions" lines={['what the customer buys', 'A end → Z end', 'size × quantity', 'Dark / Spectrum / Lit', 'protected? Lease / IRU', 'RFS quarter']} color="green" size={11} />
       <Arrow d="M600 176 H624" />
       <Box x={628} y={96} w={150} h={160} title="Circuit options" lines={['routes over real cables', 'the customer picks one:', 'shares total ≤ 100%', 'primary (+ protect path)', 'segments end to end']} color="green" size={11} />
       <Arrow d="M778 176 H802" />
@@ -410,7 +414,7 @@ function WeightDiagram() {
 
       <Txt x={20} y={352} bold size={11} fill={t.textFaint}>THREE UNITS  (kept separate, or converted when you ask for one total)</Txt>
       <Box x={20} y={362} w={300} h={64} title="Lit capacity" lines={['Gbps × quantity']} color="blue" />
-      <Box x={350} y={362} w={300} h={64} title="Dark fibre" lines={['1 fibre pair (FP) per circuit']} color="green" />
+      <Box x={350} y={362} w={300} h={64} title="Dark (fibre)" lines={['1 fibre pair (FP) per circuit']} color="green" />
       <Box x={680} y={362} w={300} h={64} title="Spectrum" lines={['a fraction of an FP (¼ FP …)']} color="pink" />
       <Txt x={500} y={450} size={11.5} anchor="middle">Converting uses the route’s design capacity per FP: FP × capacity per FP = Gbps equivalent; Gbps ÷ capacity per FP = FP equivalent.</Txt>
     </Diagram>
@@ -570,7 +574,7 @@ function DrillDiagram() {
         )
       })}
       <Txt x={20} y={196} bold size={11} fill={t.textFaint}>THE SAME SLICE EVERYWHERE</Txt>
-      <Box x={20} y={208} w={300} h={120} title="Slice filters" lines={['customer · city pair · country pair', 'segment · vertical · seller · architect', 'stage · enrichment · close quarter', 'cable system or segment (from the map)']} color="blue" />
+      <Box x={20} y={208} w={300} h={120} title="Slice filters" lines={['customer · city pair · country pair · PoP', 'segment · vertical · seller · architect', 'stage · enrichment · close quarter', 'cable system or segment (from the map)']} color="blue" />
       <Arrow d="M320 268 H352" />
       <Box x={356} y={208} w={290} h={120} title="Every page follows" lines={['Dashboard · Analytics · Pipeline', 'Signals · Map', 'the Deals list shows the same deals', '“Show these deals” opens the slice']} color="green" />
       <Arrow d="M646 268 H678" />
@@ -590,7 +594,7 @@ function ServiceDiagram() {
       <Arrow d="M134 148 H166" />
       <Box x={170} y={106} w={170} h={84} title="An end at a Target Site?" lines={['a place with no presence']} color="blue" />
       <Arrow d="M340 148 H372" /><Txt x={356} y={140} size={10.5} anchor="middle" halo>no</Txt>
-      <Box x={376} y={106} w={170} h={84} title="Path over a Prospective Cable?" lines={['a cable we hold no rights on']} color="blue" />
+      <Box x={376} y={106} w={170} h={84} title="On a Prospective Cable?" lines={['no rights held (or NDA)']} color="blue" />
       <Arrow d="M546 148 H578" /><Txt x={562} y={140} size={10.5} anchor="middle" halo>no</Txt>
       <Box x={582} y={106} w={150} h={84} title="Has a route?" lines={['a circuit option exists']} color="blue" />
       <Arrow d="M732 148 H764" /><Txt x={748} y={140} size={10.5} anchor="middle" halo>yes</Txt>
@@ -605,13 +609,14 @@ function ServiceDiagram() {
       <Arrow d="M877 190 V232" /><Txt x={868} y={216} size={10.5} anchor="end">then, per segment and quarter</Txt>
       <Box x={768} y={236} w={218} h={64} title="Owned but full?" lines={['demand above Free capacity']} color="red" />
 
-      <Box x={14} y={16} w={400} h={64} title="On a cable under discussion  (planned)" lines={['demand lines on a possible new cable — its own bucket (spec §29)']} color="pink" dashed />
+      <Arrow d="M395 80 V104" color="pink" dashed />
+      <Box x={14} y={16} w={400} h={64} title="On an InfraDev NDA cable?" lines={['its segments are “no rights held”, so it reads “not on our system”']} color="pink" />
       <Txt x={500} y={334} size={11.5} anchor="middle">Everything outside “serviceable” is unmet demand: it is how the dashboard says where to build, buy rights or open a PoP.</Txt>
     </Diagram>
   )
 }
 
-// ── 8. Real, target, future, under discussion ────────────────────────────────
+// ── 8. Real, target and future ───────────────────────────────────────
 
 function SitesDiagram() {
   const t = useTheme()
@@ -625,7 +630,7 @@ function SitesDiagram() {
       <Txt x={360} y={136} size={10.5} anchor="middle">history is kept</Txt>
       <Box x={414} y={24} w={290} h={150} title="Real PoP or landing station" lines={['in the network model', 'a code like SIN2 · on-net or off-net', 'takes part in route search', 'demand there is serviceable', 'a promoted Target Site’s demand moves here']} color="green" align="start" />
       <Box x={730} y={24} w={250} h={150} title="City end point" lines={['not a site — a precision level', 'the route ends at a landing', 'station in that city', 'a complete end point on its own', '(no PoP needs to be chosen)']} color="text" align="start" />
-      <Box x={20} y={196} w={684} h={70} title="Landing points of a cable under discussion (planned)" lines={['exact positions are not known, so they are fictitious Target Sites — the same mechanism, named for the cable']} color="pink" dashed align="start" />
+      <Box x={20} y={196} w={684} h={70} title="Landings of a cable we do not hold" lines={['ordinary nodes in the network model (NDA-flagged on an InfraDev NDA cable) — never Target Sites']} color="pink" align="start" />
       <Txt x={730} y={224} size={11.5}>A solution end can be any of the three:</Txt>
       <Txt x={730} y={244} size={11.5} fill={t.text} bold>PoP / site · Target Site · City</Txt>
     </Diagram>
@@ -635,26 +640,23 @@ function SitesDiagram() {
 function CablesDiagram() {
   const t = useTheme()
   return (
-    <Diagram uid="cab" w={1000} h={430} title="How cables move from under discussion, to future (planned, not yet RFS), to in service where we hold rights; a Prospective Cable is a real cable we hold no rights on and is promoted to a commercial tier; cables retire at end of life">
-      <Txt x={20} y={22} bold size={11} fill={t.textFaint}>LESS REAL  →  MORE REAL</Txt>
-      <Box x={14} y={36} w={226} h={170} title="Cable under discussion" lines={['a named project, not yet real', 'landings: fictitious Target Sites', 'demand lines — not solutions', 'partners · # FPs · modelled legs', 'InfraDev NDA flag · Active/Dropped', 'PLANNED — spec §29']} color="pink" dashed size={11} />
-      <Arrow d="M240 121 H262" /><Txt x={251} y={108} size={10} anchor="middle" halo>built</Txt>
-      <Box x={266} y={36} w={226} h={170} title="Future cable" lines={['named, under construction', 'status “planned” + an RFS quarter', 'in the network model', 'route search can ask “usable', 'on this date” — offered only', 'once built (RFS ≤ date)']} color="blue" size={11} />
-      <Arrow d="M492 121 H514" /><Txt x={503} y={108} size={10} anchor="middle" halo>RFS</Txt>
-      <Box x={518} y={36} w={226} h={170} title="In service · we hold rights" lines={['owned · IRU · consortium', 'lit lease · off-net resale', 'status “in service”', 'takes part in route search', 'carries demand; capacity is', 'Free / Reserved / Used']} color="green" size={11} />
-      <Arrow d="M744 121 H766" /><Txt x={755} y={108} size={10} anchor="middle" halo>EOL</Txt>
-      <Box x={770} y={36} w={216} h={170} title="End of life" lines={['status “EOL” + a quarter', 'unusable after that date', 'a segment cannot outlive', 'its cable system, nor go', 'live before it (the system', 'is a floor and a ceiling)']} color="text" size={11} />
+    <Diagram uid="cab" w={1000} h={440} title="How cables move from future (planned, not yet RFS), to in service where we hold rights, to end of life; a Prospective Cable is a real cable we hold no rights on and is promoted to a commercial tier; an InfraDev NDA cable becomes Available when we sign for it">
+      <Txt x={20} y={22} bold size={11} fill={t.textFaint}>BUILD STATUS  (is it built yet?)  ·  LESS REAL  →  MORE REAL</Txt>
+      <Box x={14} y={36} w={300} h={150} title="Future cable" lines={['named, under construction', 'status “planned” + an RFS quarter', 'in the network model', 'route search can ask “usable on this date”', '— offered only once built (RFS ≤ date)']} color="blue" size={11} />
+      <Arrow d="M314 111 H342" /><Txt x={328} y={98} size={10} anchor="middle" halo>RFS</Txt>
+      <Box x={346} y={36} w={300} h={150} title="In service · we hold rights" lines={['owned · IRU · consortium · lit lease · off-net', 'resale (contracted), or leasable', 'status “in service”', 'takes part in route search', 'carries demand; capacity is Free / Reserved / Used']} color="green" size={11} />
+      <Arrow d="M646 111 H674" /><Txt x={660} y={98} size={10} anchor="middle" halo>EOL</Txt>
+      <Box x={678} y={36} w={308} h={150} title="End of life" lines={['status “EOL” + a quarter', 'unusable after that date', 'a segment cannot outlive its cable system,', 'nor go live before it (the system is a', 'floor and a ceiling)']} color="text" size={11} />
 
-      <Box x={266} y={236} w={226} h={150} title="Prospective Cable" lines={['a REAL cable, no rights', 'lowest tier (below off-net resale)', 'drawn dashed and faint', 'excluded from route search', 'unless you include it', 'demand = “not on our system”']} color="orange" size={11} />
-      <Arrow d="M492 311 H620 V210" color="orange" />
-      <Txt x={610} y={284} size={11} fill={t.orange} bold anchor="end">Promote to a</Txt>
-      <Txt x={610} y={298} size={11} fill={t.orange} bold anchor="end">commercial tier</Txt>
-      <Txt x={610} y={330} size={10.5} fill={t.orange} anchor="end">Forecasting only</Txt>
-      <Txt x={610} y={344} size={10.5} fill={t.orange} anchor="end">demand history kept</Txt>
-      <Box x={14} y={236} w={226} h={150} title="Becoming real" lines={['a cable under discussion that', 'goes ahead is created in the', 'network model (as a future', 'cable); its demand lines are', 're-pointed by hand — there is', 'no automatic promotion']} color="pink" dashed size={11} />
-      <Arrow d="M127 236 V222 H379 V208" color="pink" dashed />
-      <Box x={650} y={236} w={336} h={150} title="Two different questions" lines={['Do we hold rights?  (ownership tier:', 'owned … off-net resale, or target)', 'Is it built yet?  (status: planned or', 'in service, with an RFS quarter)', 'A Prospective Cable can be built and live and', 'still be one we hold no rights on.']} color="text" align="start" size={11} />
-      <Txt x={500} y={414} size={11.5} anchor="middle" fill={t.textMuted}>Rights and build status are independent — that is why a future cable and a Prospective Cable are different things.</Txt>
+      <Txt x={20} y={222} bold size={11} fill={t.textFaint}>RIGHTS  (do we hold any?)  ·  CABLES ON WHICH WE HOLD NONE</Txt>
+      <Box x={14} y={236} w={300} h={150} title="Prospective Cable" lines={['a REAL cable, publicly known', 'lowest tier (below off-net resale)', 'drawn dashed and faint on the map', 'excluded from route search', 'unless you include it · “not on our system”']} color="orange" size={11} />
+      <Arrow d="M314 311 H330 V230 H496 V190" color="orange" />
+      <Txt x={326} y={350} size={11} fill={t.orange} bold>Promote to a commercial tier</Txt>
+      <Txt x={326} y={365} size={10.5} fill={t.orange}>Forecasting only · demand history kept</Txt>
+      <Box x={14} y={392} w={300} h={40} title="InfraDev NDA cable" lines={[]} color="pink" size={11} />
+      <Txt x={326} y={410} size={11} fill={t.pink} bold>When we sign for it, it becomes Available</Txt>
+      <Txt x={326} y={425} size={10.5} fill={t.pink}>clear the NDA flag and set real rights, by hand — its demand follows</Txt>
+      <Box x={680} y={236} w={306} h={150} title="Two different questions" lines={['Do we hold rights?  (the cable type:', 'Available, Prospective or InfraDev NDA)', 'Is it built yet?  (status: planned or', 'in service, with an RFS quarter)', 'A Prospective Cable can be built and live', 'and still be one we hold no rights on.']} color="text" align="start" size={11} />
     </Diagram>
   )
 }
@@ -666,42 +668,101 @@ const TABLE: [string, string, string, string, string][] = [
   ['Cable in service (rights held)', 'Yes', 'Takes part', 'Serviceable', 'Already real'],
   ['Future cable (planned, not yet RFS)', 'Yes, with an RFS quarter', 'Offered once built, if you ask for a service date', 'Serviceable once routed', 'Reaches its RFS quarter'],
   ['Prospective Cable (no rights)', 'Yes, as a modelled cable', 'Only if you include it', '“Not on our system”', 'Promote to a commercial tier (Forecasting)'],
-  ['Cable under discussion (planned)', 'No — its own record', 'Never', 'Its own bucket', 'Created by hand as a future cable'],
+  ['InfraDev NDA cable (confidential)', 'Yes, hidden from everyone without InfraDev NDA', 'Never, unless InfraDev NDA asks on the NDA tab', '“Not on our system”', 'Signed: becomes Available (by hand)'],
 ]
 
-// ── 9b. Cable types and locked vs fungible ───────────────────────────────────
+// ── 9b. Cable types, assumed local loops, locked vs fungible ─────────────────
+
+const CABLE_TYPE_BOXES: { x: number; color: Tone; title: string; lines: string[] }[] = [
+  { x: 14, color: 'green', title: 'Available · contracted', lines: ['we hold rights on it', 'owned · IRU · consortium ·', 'lit lease · off-net resale', 'routed in solutions by default', 'capacity: Free / Reserved / Used'] },
+  { x: 262, color: 'yellow', title: 'Available · leasable', lines: ['in service; likely leasable from', 'an existing partner, if required', 'no contract, no known Free capacity', 'routed in solutions by default', 'assumed local loops apply'] },
+  { x: 510, color: 'orange', title: 'Prospective', lines: ['publicly known, built or building', 'no capacity, no agreement of ours', 'off by default in solutions —', 'toggle it in; an option is badged', 'formerly “Target Cable”'] },
+  { x: 758, color: 'pink', title: 'InfraDev NDA', lines: ['a confidential project, by code name', 'always “no rights held”', 'never routed unless InfraDev NDA asks', 'others see “NDA cable N”', 'becomes Available once we sign'] },
+]
 
 function CableTypesDiagram() {
   const t = useTheme()
   return (
-    <Diagram uid="ctypes" w={1000} h={470} title="Three kinds of cable system: Available (contracted or leasable), Prospective and InfraDev NDA; and how demand on a cable is locked when no other option exists, or fungible when one does">
-      <Box x={14} y={14} w={316} h={176} title="Available" lines={['we hold rights, or can readily lease', 'Contracted — owned, IRU, consortium,', 'lit lease, off-net resale', 'Leasable — likely from an existing partner,', 'not contracted: no known Free capacity', 'routed in solutions by default']} color="green" size={11} />
-      <Box x={342} y={14} w={316} h={176} title="Prospective" lines={['publicly known: built or being built', 'we hold no capacity and no agreement', 'landings known (Target Sites or a city)', 'off by default in solutions — toggle it in', 'an option on it is badged Prospective', 'formerly “Target Cable”']} color="orange" size={11} />
-      <Box x={670} y={14} w={316} h={176} title="InfraDev NDA" lines={['a confidential project, known by code name', 'always “no rights held”', 'never routed in a solution', 'gathers demand under its code name', 'others see “NDA cable N”', 'becomes Available when we hold rights']} color="pink" size={11} />
-      <Txt x={14} y={216} bold size={12} fill={t.text}>A system’s type is derived from the rights on its segments (a cable with some Prospective segments is Available and flagged mixed).</Txt>
-      <Txt x={14} y={246} bold size={12.5} fill={t.text}>Demand on a cable: locked or fungible?</Txt>
-      <Box x={14} y={262} w={300} h={86} title="One solution, two options" lines={['60% over Prospective cable X', '40% over Available cable Y', 'the customer picks one']} color="blue" size={11.5} />
-      <Arrow d="M316 305 H356" />
-      <Box x={358} y={262} w={300} h={86} title="Fungible" lines={['an option avoids X (option Y)', 'if X is not built, its share moves to Y', 'shown as fungible demand on X']} color="green" size={11.5} />
-      <Box x={670} y={262} w={316} h={86} title="Fungible, late" lines={['the other option is on a cable', 'not ready by the solution’s quarter', 'still a fallback — flagged late']} color="orange" size={11.5} />
-      <Box x={14} y={364} w={472} h={92} title="Locked" lines={['every option with demand uses the cable', 'if it is not built, or not ours, the demand has nowhere to go', 'the headline figure for Prospective and NDA cables:', '“disappears if this is not built”']} color="red" size={11.5} />
-      <Box x={502} y={364} w={484} h={92} title="Only one option modelled" lines={['locked too — but shown apart, because alternatives', 'may simply not have been entered yet', 'adding options turns it into fungible demand']} color="pink" size={11.5} />
+    <Diagram uid="ctypes" w={1000} h={262} title="The four cable types: Available contracted, Available leasable, Prospective and InfraDev NDA; a cable's type is derived from the rights on its segments">
+      <Txt x={14} y={20} bold size={11} fill={t.green}>AVAILABLE — we hold it, or can readily lease it</Txt>
+      <path d="M14 27 H488" stroke={t.green} strokeWidth={2} fill="none" />
+      <Txt x={510} y={20} bold size={11} fill={t.orange}>NO RIGHTS HELD — never counted as capacity</Txt>
+      <path d="M510 27 H986" stroke={t.orange} strokeWidth={2} fill="none" />
+      {CABLE_TYPE_BOXES.map(c => <Box key={c.title} x={c.x} y={38} w={228} h={134} title={c.title} lines={c.lines} color={c.color} size={11} />)}
+      <Txt x={14} y={198} bold size={12} fill={t.text}>A cable’s type is derived from the rights on its segments — it is never typed in.</Txt>
+      <Txt x={14} y={218} size={11.5}>Any contracted segment → Contracted; else any leasable segment → Leasable; else Prospective. The InfraDev NDA flag overrides all of these.</Txt>
+      <Txt x={14} y={238} size={11.5}>A cable with some Prospective segments among its Available ones is Available and flagged mixed (+P). Build status (RFS, end of life) never changes the type.</Txt>
     </Diagram>
   )
 }
 
-function StatusTable() {
+const CABLE_TYPE_ROWS: string[][] = [
+  ['Available · contracted', 'Routed by default. Our own capacity: Free, Reserved and Used are tracked.', 'Serviceable. Counts towards “owned but full”. Cable Type filter “Available · Contracted”.'],
+  ['Available · leasable', 'Routed by default. A leased landing gets an assumed local loop (below).', 'Serviceable, but no Free capacity is known, so there is no “owned but full” reading. Cable Type filter “Available · Leasable”.'],
+  ['Prospective', 'Off by default. Included only when a search asks (the Prospective tab of the Option Finder); the option is badged “uses a Prospective Cable”.', 'Demand reads “not on our system”. In the Cables tab its locked demand is “disappears if this is not built”. Forecasting can promote it to a commercial tier.'],
+  ['InfraDev NDA', 'Never in anyone’s routes unless the viewer holds InfraDev NDA and uses the NDA tab. An option on it makes the deal an NDA deal.', 'Demand still counts everywhere, but anyone without InfraDev NDA sees “NDA cable N” — no name, partners or landings. Reads “not on our system”.'],
+]
+
+function LockedFungibleDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="lockfung" w={1000} h={248} title="Demand on a cable is fungible when another option of the same solution avoids it, fungible but late when that other option is not ready, and locked when every option uses it or only one option is modelled">
+      <Txt x={14} y={20} bold size={12.5} fill={t.text}>Demand on a cable: locked or fungible?  (each solution is judged on its own options)</Txt>
+      <Box x={14} y={34} w={300} h={86} title="One solution, two options" lines={['60% over Prospective cable X', '40% over Available cable Y', 'the customer picks one']} color="blue" size={11.5} />
+      <Arrow d="M316 77 H356" />
+      <Box x={358} y={34} w={300} h={86} title="Fungible" lines={['an option avoids X (option Y)', 'if X is not built, its share moves to Y', 'shown as fungible demand on X']} color="green" size={11.5} />
+      <Box x={670} y={34} w={316} h={86} title="Fungible, late" lines={['the other option is on a cable', 'not ready by the solution’s quarter', 'still a fallback — flagged late']} color="orange" size={11.5} />
+      <Box x={14} y={140} w={472} h={92} title="Locked" lines={['every option with demand uses the cable', 'if it is not built, or not ours, the demand has nowhere to go', 'the headline figure for Prospective and NDA cables:', '“disappears if this is not built”']} color="red" size={11.5} />
+      <Box x={502} y={140} w={484} h={92} title="Only one option modelled" lines={['locked too — but shown apart, because alternatives', 'may simply not have been entered yet', 'adding options turns it into fungible demand']} color="pink" size={11.5} />
+    </Diagram>
+  )
+}
+
+const LOOP_SITES: { cy: number; label: string }[] = [{ cy: 84, label: 'CLS' }, { cy: 134, label: 'PoP' }, { cy: 184, label: 'PoP' }]
+
+function LoopsDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="loops" w={1000} h={324} title="A cable we lease lands at a partner's landing station; where we own no backhaul, the search assumes a virtual local loop to each of our own sites in the same city, never stored, never owned, and a real backhaul always beats it">
+      <rect x={250} y={30} width={370} height={206} rx={12} fill="none" stroke={tone(t, 'text')} strokeWidth={1.5} strokeDasharray="7 5" />
+      <Txt x={262} y={50} bold size={11.5} fill={t.text}>One city — say Jakarta</Txt>
+      <Arrow d="M20 134 H264" head={false} color="blue" />
+      <Txt x={142} y={122} size={11} fill={t.blue} anchor="middle" halo>leased cable</Txt>
+      <Txt x={142} y={152} size={10.5} anchor="middle" halo>lit lease · off-net resale · leasable</Txt>
+      <circle cx={290} cy={134} r={24} fill={t.bgDeep} stroke={t.textMuted} strokeWidth={1.5} />
+      <Txt x={290} y={138} bold size={11} fill={t.text} anchor="middle">CLS</Txt>
+      <Txt x={290} y={176} size={10.5} anchor="middle">partner’s landing</Txt>
+      <Txt x={290} y={190} size={10.5} anchor="middle">station — not ours</Txt>
+      {LOOP_SITES.map(site => (
+        <g key={site.cy}>
+          <Arrow d={`M314 ${134 + (site.cy - 134) * 0.2} L512 ${site.cy}`} dashed color="orange" />
+          <circle cx={540} cy={site.cy} r={24} fill={t.bgDeep} stroke={t.green} strokeWidth={1.8} />
+          <Txt x={540} y={site.cy + 4} bold size={11} fill={t.text} anchor="middle">{site.label}</Txt>
+        </g>
+      ))}
+      <Txt x={430} y={226} size={11} fill={t.orange} bold anchor="middle" halo>assumed local loops</Txt>
+      <Txt x={540} y={222} size={10.5} anchor="middle">our own sites</Txt>
+      <Box x={650} y={30} w={336} h={150} title="What an assumed loop is" lines={['a virtual terrestrial segment, made for one search', 'never stored, never owned', 'priced dear on purpose: a real', 'backhaul always beats an assumed one', 'routes needing fewer loops rank first', 'shown with an ASSUMED LOOP badge']} color="orange" align="start" size={11} />
+      <Txt x={14} y={266} size={11.5}>Only our own landing stations and primary or secondary PoPs count. With no site of ours in that city there is no loop: a Target Site end stays “no presence”.</Txt>
+      <Txt x={14} y={286} size={11.5}>A search adds loops only when asked — the Option Finder from its backhaul stage on, never in the subsea-only stage — and SegmentWise counts a loop as a terrestrial hop.</Txt>
+      <Txt x={14} y={306} size={11.5}>Which sites are “ours” is a setting (the owner names), not something typed per deal.</Txt>
+    </Diagram>
+  )
+}
+
+/** A plain table in the guide's style: a header row, then rows of text cells (first column bold). */
+function DataTable({ head, rows, minWidth }: { head: string[]; rows: string[][]; minWidth: number }) {
   const t = useTheme()
   const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: `1px solid ${t.border}` }
   const td: React.CSSProperties = { padding: '8px 10px', fontSize: 12.5, color: t.textMuted, borderBottom: `1px solid ${t.border}`, verticalAlign: 'top' }
   return (
     <div style={{ overflowX: 'auto', margin: '12px 0' }}>
-      <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 760, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 8 }}>
-        <thead><tr><th style={th}>Kind</th><th style={th}>In the network model?</th><th style={th}>Route search</th><th style={th}>Demand is classed as</th><th style={th}>Becomes real by</th></tr></thead>
+      <table style={{ borderCollapse: 'collapse', width: '100%', minWidth, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 8 }}>
+        <thead><tr>{head.map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
         <tbody>
-          {TABLE.map(r => (
+          {rows.map(r => (
             <tr key={r[0]}>
-              <td style={{ ...td, fontWeight: 700, color: t.text }}>{r[0]}</td><td style={td}>{r[1]}</td><td style={td}>{r[2]}</td><td style={td}>{r[3]}</td><td style={td}>{r[4]}</td>
+              {r.map((cell, i) => <td key={cell} style={i === 0 ? { ...td, fontWeight: 700, color: t.text } : td}>{cell}</td>)}
             </tr>
           ))}
         </tbody>
@@ -709,6 +770,150 @@ function StatusTable() {
     </div>
   )
 }
+
+function StatusTable() {
+  return <DataTable head={['Kind', 'In the network model?', 'Route search', 'Demand is classed as', 'Becomes real by']} rows={TABLE} minWidth={760} />
+}
+
+// ── 4c. What the customer buys: service type and Lease or IRU ────────────────
+
+const SERVICE_BOXES: { x: number; color: Tone; title: string; lines: string[] }[] = [
+  { x: 14, color: 'blue', title: 'Lit', lines: ['a circuit we light for them', 'sized in Gbps', 'size × quantity  (2 × 100 G)'] },
+  { x: 222, color: 'green', title: 'Dark (fibre)', lines: ['a fibre pair they light themselves', 'sized in fibre pairs (FP)', 'quantity = number of pairs'] },
+  { x: 430, color: 'pink', title: 'Spectrum', lines: ['a slice of a fibre pair', '⅛  ¼  ⅓  ½  ¾  or the whole pair', 'sized as a fraction of an FP'] },
+]
+
+function ServiceUnitsDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="svcu" w={1000} h={290} title="Every solution carries two independent choices: a service type, Lit, Dark or Spectrum, which sets its unit, and a commercial construct, Lease paid monthly or IRU paid up front once">
+      <Txt x={14} y={22} bold size={11} fill={t.textFaint}>SERVICE TYPE — what is delivered, and so the unit it is counted in</Txt>
+      {SERVICE_BOXES.map(b => <Box key={b.title} x={b.x} y={34} w={196} h={104} title={b.title} lines={b.lines} color={b.color} size={11} />)}
+      <Txt x={670} y={22} bold size={11} fill={t.textFaint}>COMMERCIAL — how it is paid</Txt>
+      <Box x={670} y={34} w={152} h={104} title="Lease" lines={['the default', 'paid monthly', 'price: per month']} color="blue" size={11} />
+      <Box x={834} y={34} w={152} h={104} title="IRU" lines={['indefeasible right', 'of use: paid up front,', 'once — price is one-off']} color="orange" size={11} />
+      <Txt x={14} y={170} bold size={12} fill={t.text}>The two are independent: a lit lease, a dark-fibre IRU, a spectrum lease … any pairing.</Txt>
+      <Txt x={14} y={192} size={11.5}>A solution with no word on it is a lease. It belongs to the solution, not the deal — one deal can hold both, and the Deals list marks a deal that holds an IRU.</Txt>
+      <Txt x={14} y={212} size={11.5}>The Service filter (Dark, Spectrum, Lit) and the Commercial filter (IRU, Lease) cut Analytics and the Dashboard the same way.</Txt>
+      <Txt x={14} y={232} size={11.5}>The price curve keeps monthly and one-off prices apart, because a lease and an IRU are not the same price.</Txt>
+      <Txt x={14} y={258} size={11.5}>Dark and Spectrum are counted in fibre pairs; Lit in Gbps. Converting one into the other uses the route’s design capacity per fibre pair (above).</Txt>
+    </Diagram>
+  )
+}
+
+// ── 12. The staged Option Finder ─────────────────────────────────────────────
+
+const FINDER_STAGES: { x: number; color: Tone; title: string; lines: string[]; dashed?: boolean }[] = [
+  { x: 14, color: 'blue', title: '1 · Subsea', lines: ['landing station to landing station', 'up to 4 landing stations per end', 'subsea only — no backhaul at all', 'answers “which wet cores connect', 'these two cities?” first, and fast'] },
+  { x: 350, color: 'green', title: '2 · Backhaul', lines: ['adds the city’s primary PoP at each end', 'terrestrial backhaul is allowed', 'assumed local loops are allowed', 'finds routes that need a tail', 'to reach the PoP'] },
+  { x: 686, color: 'orange', title: '3 · Search deeper', lines: ['on request: the “Search deeper” button', 'more nodes at each end', 'up to 4 candidate nodes per end', 'slower — only when you ask', 'only pairs not already searched'], dashed: true },
+]
+
+function FinderStagesDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="fstg" w={1000} h={414} title="The Option Finder searches in three stages, subsea landing station to landing station first, then the primary PoP and backhaul, then deeper on request, across three tabs in one background job; results are different wet cores, ranked, and added at the end of the list">
+      <Txt x={14} y={22} bold size={11} fill={t.textFaint}>THREE STAGES, CHEAPEST FIRST — each only adds what the earlier ones did not find</Txt>
+      {FINDER_STAGES.map(st => <Box key={st.title} x={st.x} y={34} w={300} h={140} title={st.title} lines={st.lines} color={st.color} dashed={st.dashed} size={11} />)}
+      <Arrow d="M314 104 H346" /><Arrow d="M650 104 H682" dashed color="orange" />
+      <Txt x={14} y={204} bold size={11} fill={t.textFaint}>THREE TABS — where to look (one background job searches all of them; switching tabs restarts nothing)</Txt>
+      <Pill x={14} y={216} w={130} label="Available" color="green" />
+      <Pill x={154} y={216} w={130} label="Prospective" color="orange" />
+      <Pill x={294} y={216} w={250} label="InfraDev NDA · for NDA viewers" color="pink" />
+      <Txt x={560} y={235} size={11.5}>A route is kept on the tab of the cables it uses.</Txt>
+      <Txt x={14} y={266} size={11.5}>The first answers appear while later stages keep looking: anything new is added at the end of the list, so it never reshuffles under your hands.</Txt>
+      <Txt x={14} y={284} size={11.5}>A PoP or Target Site end has no landing station to start from, so its search begins at stage 2.</Txt>
+      <Box x={14} y={298} w={472} h={104} title="Ranked, then added at the end" lines={['best weighted cost first (the RouteBuilder default);', 'routes that need fewer assumed local loops come first', 'up to 8 options per tab; later stages add a few more']} color="blue" align="start" size={11.5} />
+      <Box x={502} y={298} w={484} h={104} title="Then you choose" lines={['tick options on any tab — the ticks are kept', 'give each its percentage (even by default, total ≤ 100%)', 'Add them all — or “Full select in RouteBuilder ↗”']} color="green" align="start" size={11.5} />
+    </Diagram>
+  )
+}
+
+const CORE_ROWS: { y: number; a: string; wet: string; z: string; note: string; color: Tone }[] = [
+  { y: 44, a: 'Backhaul 1', wet: 'Wet: X1 + X2', z: 'Backhaul 1', note: 'Option 1 — offered', color: 'green' },
+  { y: 94, a: 'Backhaul 2', wet: 'Wet: X1 + X2', z: 'Backhaul 2', note: 'same wet core, another tail — shown once', color: 'text' },
+  { y: 144, a: 'Backhaul 1', wet: 'Wet: Y1', z: 'Backhaul 3', note: 'Option 2 — a different wet core — offered', color: 'green' },
+]
+
+function WetCoreDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="wcore" w={1000} h={222} title="Circuit options are different wet cores: routes that share the same wet segments and differ only in backhaul are offered once; a route over different wet segments is a separate option">
+      <Txt x={14} y={22} bold size={11} fill={t.textFaint}>THREE CANDIDATE ROUTES, SINGAPORE → TOKYO</Txt>
+      {CORE_ROWS.map(r => (
+        <g key={r.y}>
+          <rect x={14} y={r.y} width={92} height={32} rx={8} fill={t.orange + '1c'} stroke={t.orange} strokeWidth={1.3} />
+          <Txt x={60} y={r.y + 21} size={11} fill={t.text} anchor="middle">{r.a}</Txt>
+          <rect x={116} y={r.y} width={138} height={32} rx={8} fill={t.blue + '26'} stroke={t.blue} strokeWidth={1.5} />
+          <Txt x={185} y={r.y + 21} bold size={11} fill={t.text} anchor="middle">{r.wet}</Txt>
+          <rect x={264} y={r.y} width={92} height={32} rx={8} fill={t.orange + '1c'} stroke={t.orange} strokeWidth={1.3} />
+          <Txt x={310} y={r.y + 21} size={11} fill={t.text} anchor="middle">{r.z}</Txt>
+          <Txt x={372} y={r.y + 21} size={11.5} fill={tone(t, r.color)} bold>{r.note}</Txt>
+        </g>
+      ))}
+      <Txt x={14} y={204} size={11.5}>Wet (submarine) segments in blue, terrestrial backhaul in orange.</Txt>
+      <Box x={660} y={34} w={326} h={130} title="Why wet cores" lines={['a city pair is a question about subsea cable', 'routes over the same wet segments are', 'one option to the customer: only the', 'backhaul differs, so each is offered once', 'the options are real alternatives —', 'the customer picks one (shares ≤ 100%)']} color="blue" align="start" size={11} />
+    </Diagram>
+  )
+}
+
+// ── 13. The Solution Parser ──────────────────────────────────────────────────
+
+const READ_CARDS: { color: Tone; title: string; lines: string[] }[] = [
+  { color: 'green', title: 'Ends', lines: ['Singapore → Tokyo', 'cities: each ends at a', 'landing station'] },
+  { color: 'green', title: 'Size', lines: ['2 × 100 G', 'service type: Lit'] },
+  { color: 'green', title: 'Protected', lines: ['yes — a protect', 'path is searched too'] },
+  { color: 'green', title: 'Commercial', lines: ['IRU', '(none said: Lease)'] },
+  { color: 'green', title: 'RFS', lines: ['Q3 2027 → 2027-Q3', 'also the service date'] },
+  { color: 'blue', title: 'Constraints', lines: ['＋ via Guam', '− avoid Hong Kong'] },
+]
+
+function ParserDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="parse" w={1000} h={316} title="A sentence typed in plain words is read live, by rules and with no AI, into ends, size, protection, commercial construct, ready-for-service quarter and via or avoid constraints">
+      <rect x={14} y={12} width={972} height={44} rx={9} fill={t.bgDeep} stroke={t.border} />
+      <text x={30} y={40} fontSize={13} fill={t.text} fontFamily={CODE_FONT}>Singapore to Tokyo 2 x 100G protected IRU Q3 2027 via Guam avoiding Hong Kong</text>
+      {READ_CARDS.map((c, i) => (
+        <g key={c.title}>
+          <Arrow d={`M${91 + i * 163} 56 V76`} color={c.color} />
+          <Box x={14 + i * 163} y={80} w={154} h={86} title={c.title} lines={c.lines} color={c.color} size={11} />
+        </g>
+      ))}
+      <Txt x={14} y={196} bold size={11} fill={t.textFaint}>LIVE · RULE-BASED · NO AI</Txt>
+      <Txt x={14} y={216} size={11.5}>It reads in your browser on every keystroke — no request, no model. TSABuddy, the CRM import and the Enrichment Wizard use the same rule engine.</Txt>
+      <Txt x={14} y={236} size={11.5}>Every reading says how sure it is: ✓ read · ≈ check (a fuzzy match) · assumed · not stated · needed. Only what is missing blocks the button.</Txt>
+      <Txt x={14} y={256} size={11.5}>One solution per line: several lines become tabs. “Create solution and find circuits” saves it as verified by you and opens the Option Finder</Txt>
+      <Txt x={14} y={276} size={11.5}>with the via / avoid constraints already applied. “Edit details first” hands the reading to the full form for anything words cannot say.</Txt>
+    </Diagram>
+  )
+}
+
+const CITY_END_BOXES: { x: number; color: Tone; title: string; lines: string[] }[] = [
+  { x: 14, color: 'blue', title: 'A city, no PoP named', lines: ['Singapore to Tokyo', 'each end is a landing station', 'in that city; no metro segment', 'is added'] },
+  { x: 262, color: 'green', title: 'A cable is named', lines: ['… using BiFrost', 'each end becomes that cable’s', 'landing station: TUAS, LAX1', 'a chip says so; name one to choose'] },
+  { x: 510, color: 'orange', title: 'No landing station in town', lines: ['Tokyo’s are outside Tokyo: the', 'nearest ones in the same country', 'are used — the named cable’s first,', 'then the city’s own PoPs'] },
+  { x: 758, color: 'pink', title: 'A country', lines: ['not an end on its own: pick', 'a city or a PoP — unless a', 'cable is named, as in', '“to USA using BiFrost”'] },
+]
+
+function CityEndDiagram() {
+  const t = useTheme()
+  return (
+    <Diagram uid="cend" w={1000} h={226} title="A city is a complete end point and always ends at a cable landing station; naming a cable picks its landing station; a city with none of its own uses the nearest in its country; a country is an end only when a cable is named">
+      <Txt x={14} y={22} bold size={11} fill={t.textFaint}>A CITY ENDS AT A LANDING STATION — so you never have to pick a PoP</Txt>
+      {CITY_END_BOXES.map(c => <Box key={c.title} x={c.x} y={34} w={228} h={134} title={c.title} lines={c.lines} color={c.color} size={11} />)}
+      <Txt x={14} y={196} size={11.5}>The Option Finder then tries each end’s landing stations (up to four) and finds the wet cores between them, as in section 12.</Txt>
+      <Txt x={14} y={214} size={11.5}>A Target Site cannot be routed via or around; a PoP named as an end is itself.</Txt>
+    </Diagram>
+  )
+}
+
+const CUE_ROWS: string[][] = [
+  ['A place (PoP or city)', 'An end point of the solution', 'A constraint. Via a PoP is that PoP; via a city is its best-connected landing station; avoid a city removes every connected node there'],
+  ['A cable system', 'A soft preference — “a preference, not a rule”', 'A hard rule: “via BiFrost”, “over APG” must be used; “avoid SMW3” must not be'],
+  ['A cable segment', 'A constraint (include)', 'Include or avoid that segment'],
+  ['A country', 'Not an end — unless a cable is named', 'Include or avoid the country: no landing there will appear'],
+]
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
@@ -720,14 +925,15 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800 }}>How demand works</h1>
         <P>
           RouteForecaster turns sales opportunities and early signals into a forecast of demand on the network — then lets you add it up by country, city pair,
-          cable, segment or PoP and drill back down to the deal. This page shows the logic in pictures; the rules are in the demand-forecasting spec.
+          cable, segment or PoP and drill back down to the deal. This page shows the logic in pictures; the rules are in the RouteForecaster documentation.
         </P>
       </header>
 
       <Section n={1} title="The whole pipeline, source to screen">
-        <P>Three kinds of source feed deals. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>
+        <P>Two kinds of source feed deals: the weekly CRM import and signals entered by hand. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>
         <PipelineDiagram />
         <Callout title="Remember:">a solution with no route yet is not lost — it counts at the city pair between its ends, and moves onto real segments as soon as a circuit option is added.</Callout>
+        <Callout kind="pink" title="Demand on a cable we do not hold:">is not a separate source. It is an ordinary solution whose circuit option runs over a Prospective or InfraDev NDA cable (section 10). A confidential project is an InfraDev NDA cable, not a separate kind of record.</Callout>
       </Section>
 
       <Section n={2} title="One set of demand signals, four questions">
@@ -757,6 +963,8 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
       <Section n={5} title="From a deal to weighted demand">
         <P>Every demand line is weighted by how likely it is. The same figure is split across circuit options, banded by confidence, and kept in the unit the customer buys.</P>
         <WeightDiagram />
+        <P>What the customer buys has two independent parts: the <b>service type</b> sets the unit (Lit in Gbps, Dark and Spectrum in fibre pairs), and the <b>commercial construct</b> says how it is paid (Lease monthly, IRU up front).</P>
+        <ServiceUnitsDiagram />
       </Section>
 
       <Section n={6} title="Two numbers: RouteWise and SegmentWise">
@@ -782,10 +990,16 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <ServiceDiagram />
       </Section>
 
-      <Section n={10} title="Three kinds of cable, and locked vs fungible demand">
-        <P>Every cable system is <b>Available</b> (we hold rights, or can readily lease), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). On the <b>Cables</b> tab of Analytics, the demand that runs over each cable is split into <b>locked</b> — no other option exists — and <b>fungible</b> — it can move to another option.</P>
+      <Section n={10} title="Four cable types, local loops, and locked vs fungible demand">
+        <P>Every cable system is one of four types: <b>Available · contracted</b> (we hold rights), <b>Available · leasable</b> (we could readily lease it), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). The type decides whether a cable is routed in a solution and how its demand is reported.</P>
         <CableTypesDiagram />
-        <Callout kind="orange" title="Read it as risk:">locked demand on a Prospective or InfraDev NDA cable is the demand that disappears if that cable is not built. Fungible demand shows where the book is resilient.</Callout>
+        <DataTable head={['Type', 'For routing', 'For reporting']} rows={CABLE_TYPE_ROWS} minWidth={760} />
+        <P>A cable we lease lands at a partner’s landing station, where we do not own the backhaul. So that a leased cable is still useful, a search can assume a short local loop to our own site in the same city.</P>
+        <LoopsDiagram />
+        <P>On the <b>Cables</b> tab of Analytics, the demand that runs over each cable is split into <b>locked</b> — no other option exists — and <b>fungible</b> — it can move to another option.</P>
+        <LockedFungibleDiagram />
+        <Callout kind="orange" title="Read it as risk:">locked demand on a Prospective or InfraDev NDA cable is the demand that disappears if that cable is not built. Fungible demand shows where the book is resilient. The Dashboard tile “Locked to a cable we don’t have” adds up exactly that.</Callout>
+        <Callout kind="blue" title="Why one consolidated, probability-weighted view matters here:">a solution’s options are alternatives — the customer picks one — so its weighted demand is shared across them by their shares, and counted once. Judge it per decision and the same 60 G is “at risk” on the new cable, “served” by a lease and “load” on our own segment, all at once. The probability decides how much is actually at risk: a 35% deal puts 35% of its demand behind a cable that may not be built.</Callout>
       </Section>
 
       <Section n={11} title="Real, target, future — sites and cables">
@@ -793,7 +1007,23 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <SitesDiagram />
         <CablesDiagram />
         <StatusTable />
-        <Callout kind="pink" title="Planned:">Cables Under Discussion are agreed in the spec (§29) but not built yet. They appear here so the full picture is in one place.</Callout>
+        <Callout kind="pink" title="InfraDev NDA replaces “cable under discussion”:">a confidential project is simply an InfraDev NDA cable, with a code name, and a publicly known one is a Prospective Cable. Both gather demand through ordinary solutions. There is no automatic promotion: when we sign, an InfraDev NDA cable is edited into an Available one by hand.</Callout>
+      </Section>
+
+      <Section n={12} title="Finding circuit options: the staged Option Finder">
+        <P>A solution says where it starts and ends; the Option Finder proposes the routes to add to it, without asking you to pick a PoP. A city pair is a question about subsea cable, so it looks at the subsea first and adds backhaul only afterwards.</P>
+        <FinderStagesDiagram />
+        <P>The options it offers are different <b>wet cores</b> — different submarine segments — not the same cable with another tail.</P>
+        <WetCoreDiagram />
+        <Callout kind="orange" title="A protected solution:">is searched with diversity, so each result is a primary route plus a matching protect path. “Choose the PoPs myself” and “Full select in RouteBuilder ↗” stay available for one specific pair or a long list.</Callout>
+      </Section>
+
+      <Section n={13} title="Describing a solution in words: the Solution Parser">
+        <P>Type a solution in plain words and see it built as you type. It is a rule reader, not an AI: it knows the network’s own names, abbreviations, cable systems and the cue words that turn a place into a constraint.</P>
+        <ParserDiagram />
+        <P>What you name decides what it becomes. A cue word — <b>via, through, over, using, including</b> to require; <b>avoid, avoiding, without, excluding, except</b> to forbid — turns a thing into a constraint. Technical phrases are read too: wet or terrestrial diversity, “at most 2 wet hops”, “lowest latency”, “include Prospective cables”.</P>
+        <DataTable head={['You name', 'With no cue word', 'After via / avoid']} rows={CUE_ROWS} minWidth={760} />
+        <CityEndDiagram />
       </Section>
     </div>
   )

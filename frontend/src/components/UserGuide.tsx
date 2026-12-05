@@ -7,14 +7,17 @@
  * MobileLayout) as a portal overlay when the user clicks the RouteBuilder logo /
  * the "?" help tab; App wraps it in a fixed backdrop with a close button.
  *
- * It paginates (state `page`, 1..11 — see the `Page` type) through: a
+ * It paginates (state `page`, 1..12 — see the `Page` type) through: a
  * step-by-step how-to (the STEPS array — open RouteFinder, pick endpoints, set
  * diversity, add constraints, search, review/sort, pin & export), a product
  * roadmap (ROADMAP), a feature-request form that reads/writes via
  * api.getFeatureRequests / submitFeatureRequest, a Product History metro
  * map of everything shipped so far (ProductHistory.tsx), and a condensed index
  * (page 10) into the standalone Post-August Feature Rebuild Guide PDF handed
- * to Enterprise IT.
+ * to Enterprise IT, the RouteForecaster "How demand works" diagrams (page 11,
+ * DemandLogicGuide.tsx) and a practical "Cables & Forecaster" page (page 12,
+ * CablesGuide.tsx: Cable Wizard / Review, Reference Data, InfraDev NDA, the
+ * RouteForecaster pages).
  *
  * Notable behaviour: it can also "print all" — when `printAll` is set it injects
  * a print stylesheet and renders every page into a hidden print portal so the
@@ -30,6 +33,7 @@ import { useTheme } from '../theme'
 import { api } from '../api/client'
 import { ProductHistory } from './ProductHistory'
 import { DemandLogicGuide } from './DemandLogicGuide'
+import { CablesGuide } from './CablesGuide'
 
 import type { CableNode, CableSegment, CableSystem, FeatureRequest } from '../types'
 
@@ -56,13 +60,13 @@ const STEPS = [
 const ROADMAP = [
   { icon: '📶', title: 'Real-Time Network Data',       desc: 'Network capacity from Inventory systems, outage feeds from TSM, and live latency data from NMS — removing the lag between network events and commercial decisions.', tag: 'In Planning', color: '#22c55e' },
   { icon: '💵', title: 'Quoting & Pricing Integration', desc: 'Bridge margin scores to actual pricing outputs, enabling indicative quotes directly from a route design.', tag: 'In Planning', color: '#f97316' },
-  { icon: '🧠', title: 'AI-Driven Recommendations',    desc: 'TSABuddy evolves into a full commercial advisor — surfacing market intelligence and proactively optimising route recommendations.', tag: 'Future', color: '#3b82f6' },
+  { icon: '🧠', title: 'Proactive Recommendations',     desc: 'TSABuddy and RouteForecaster evolve towards a commercial advisor — surfacing market intelligence and suggesting better routes and cables from the rules and data already held. Rule-based by design: no AI service.', tag: 'Future', color: '#3b82f6' },
   { icon: '🌐', title: 'Customer-Facing Portal',        desc: 'A self-serve experience for enterprise customers to explore the network, model routes and initiate enquiries independently.', tag: 'Future', color: '#3b82f6' },
 ]
 
 /** The guide's pages, in tab order. Kept as a named type so adding a page is
  *  one edit here plus one row in `pageTabs` — not a hunt through unions. */
-type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11
+type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
 
 /**
  * Props for {@link UserGuide}.
@@ -80,7 +84,7 @@ interface Props {
   segments: CableSegment[]
   /** All cable systems currently loaded (includes the synthetic 'TERRESTRIAL' system — see `systemCount` below, which filters it out for display). */
   systems: CableSystem[]
-  /** Open on this page (the Demand Logic page is 11); defaults to the overview. */
+  /** Open on this page (the Demand Logic page is 11, Cables & Forecaster 12); defaults to the overview. */
   initialPage?: number
 }
 
@@ -96,7 +100,7 @@ interface Props {
  * does not fetch network data itself.
  *
  * State machine, in brief:
- *  - `page` (1–10) selects which of the ten guide pages is shown; each page's
+ *  - `page` (1–12) selects which of the twelve guide pages is shown; each page's
  *    JSX is built as a local `const` (e.g. `overview`, `arch`, `algo`, …)
  *    further down, and a chain of `if (page === N) return <pageConst>`
  *    statements does the actual switching (see below in this function body).
@@ -116,7 +120,7 @@ interface Props {
  */
 export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   const t = useTheme()
-  const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 11 ? (initialPage as Page) : 1))
+  const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 12 ? (initialPage as Page) : 1))
   // When true, the component renders every page at once into an off-screen
   // print portal and triggers window.print() — see the second useEffect and
   // the "Print-all portal" branch near the end of this function.
@@ -261,9 +265,15 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     { icon: '📌', title: 'Pinned Routes & SLD Export',
       desc: 'Pin up to 5 routes for comparison, then export a straight-line diagram. Choose a version label (Proposal / Draft / Final) and export as PDF (branded, customer-ready cover page plus per-route diagrams with proportional segment layout) or DrawIO / Visio XML for collaborative editing.' },
     { icon: '✎', title: 'Visual Network Editor (admin)',
-      desc: 'Fix the network on the map instead of in a form. A top-level mode, visible only to admins, with four tools: drag a node to its correct position, reshape a cable\'s path point by point, create new nodes and segments by clicking the map, and delete an asset with its dependent segments cascading cleanly. Every change is staged in your browser — nothing reaches the database until you press Save All, and everything is undoable until then.' },
+      desc: 'Fix the network on the map instead of in a form. A top-level mode, visible only to admins, with four tools: drag a node to its correct position, reshape a cable\'s path point by point, create new nodes and segments by clicking the map, and delete an asset with its dependent segments cascading cleanly. Every change is staged in your browser — nothing reaches the database until you press Save All, and everything is undoable until then. The editor is for geographic and minor edits; to create a whole new cable, use its New cable (wizard) button in the Create tool, which opens the Cable Wizard.' },
     { icon: '🗄', title: 'Ref Data Management',
-      desc: 'Full CRUD for nodes, segments, systems, capacity, outages, planned events, interconnect rules and solution notes. Nodes carry city, address and description fields. Verification status (Draft / Under Verification / Verified) is tracked per node and segment — click the status badge in any row to change it without opening the full edit form. The Outages tab is split into two clearly separated sections, Active Outages and Planned Events. A Config tab lets admins switch the live map between the free tiles (Esri, no key required, English place labels) and Google Maps, with a live status light confirming the chosen provider is actually reachable. Bulk CSV import/export includes all fields.' },
+      desc: 'Full CRUD for nodes, segments, systems, capacity, outages, planned events, interconnect rules and solution notes. Nodes carry city, address and description fields. Verification status (Draft / Under Verification / Verified) is tracked per node and segment — click the status badge in any row to change it without opening the full edit form. The Outages tab is split into two clearly separated sections, Active Outages and Planned Events. A Config tab lets admins switch the live map between the free tiles (Esri, no key required, English place labels) and Google Maps, with a live status light confirming the chosen provider is actually reachable. Cables carry the forecasting properties too: a Cable type badge (Available · Contracted or Leasable, Prospective, InfraDev NDA), design capacity per fibre pair, fibre pairs, consortium owners and, for people with InfraDev NDA, a confidential flag with a code name — and a Review action on each cable that opens the Cable Wizard. Bulk CSV import/export includes all fields.' },
+    { icon: '🧰', title: 'Cable Wizard & Cable Review',
+      desc: 'Build a whole new cable in four steps — Cable (type, identity, lifecycle, fibre pairs, design capacity), Landings (search the network or create new ones, in cable order), Segments (one per pair of neighbours; lengths estimated from the distance until you edit or confirm them) and Review (the server\'s checks: errors block publishing, warnings do not; each has a Fix in … button). Everything is saved as a draft as you go and nothing touches the network until Publish cable writes it in one all-or-nothing step. Cable Review opens the same steps on a cable the network already holds, with the warnings as a checklist of gaps and a final "mark verified". Open it from Reference Data → Systems (New cable wizard, or Review on a cable), from the Network Editor (New cable (wizard)) or from RouteForecaster → Cable wizard. Use Reference Data for a single value, the Network Editor for geography, the Cable Import Wizard (Controls → Cable Import) for a competitor cable sketched from a public map. See the Cables & Forecaster page.' },
+    { icon: '🔐', title: 'Cable Types & InfraDev NDA',
+      desc: 'Every cable is one of four types, derived from the rights on its segments: Available · contracted (we hold rights), Available · leasable (we could readily lease it), Prospective (publicly known, no rights of ours — formerly "Target Cable") and InfraDev NDA (a confidential project known by a code name). The main map\'s Cable Type filter uses the same four. An InfraDev NDA cable is never routed, and anyone without InfraDev NDA sees it only as "NDA cable N" — its demand still counts in every total. People with InfraDev NDA manage these cables on the InfraDev NDA Cables page of RouteForecaster, in Reference Data or in the Cable Wizard.' },
+    { icon: '📈', title: 'RouteForecaster — Demand Forecasting',
+      desc: 'A separate application in the RouteSuite (its own page, shared sign-in and reference data) that turns CRM opportunities and early signals into a forecast of demand on this network. Dashboard (RouteWise and SegmentWise tiles, bands, unmet demand, Top cables, city pairs, PoPs and customers), Map, Analytics (Demand, Unmet demand, Cables, Price), a Deals list with # Sol. and Top systems columns, Enrichment queue, Pipeline, Signals & intel, Target Sites, InfraDev NDA Cables, the Cable wizard and a Master export. Its How it works button opens the Demand Logic page; the Cables & Forecaster page maps the rest. In a deal, Describe a solution in plain words builds it live by rule, and the Option Finder finds circuit options in stages: subsea landing station to landing station first, then the primary PoP and backhaul, then Search deeper.' },
     { icon: '🛰', title: 'KML Library — Surveyed Cable Routes',
       desc: 'Upload a carrier\'s own KMZ/KML survey for a segment and it replaces the waypoint-drawn straight-line guess with the real route — versioned, so nothing is ever overwritten (roll back to any earlier upload with one click). Turn on KML Mode (Controls menu) and the map draws the surveyed path wherever one exists, weighted slightly heavier so a real survey and an approximation never look the same; selecting that segment from Asset Search spotlights and zooms to the real path too, not the straight line underneath it. The Library page (Controls → KML Library) tracks how much of the network is surveyed versus still approximate, with per-segment version history, bulk delete and multi-select for clearing out a batch at once. For a branching or messy cable where a file\'s own internal boundaries don\'t line up with where the network actually splits, Controls → KML Import opens Chop Import: every point is flattened into one continuous line by geometric proximity alone, plotted immediately, then chopped by clicking along it and assigning each piece to a segment (colour-coded the moment it exists, click a swatch to reassign its colour). One physical run can legitimately cover two segments at an unmodelled branch, and one segment can legitimately be built from two separate pieces with a real gap between them — the backend joins them nose-to-tail into a single geometry either way. Commit runs one segment at a time with a live pass/fail list.' },
     { icon: '⇄', title: 'Node Handoff Rules',
@@ -496,7 +506,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
    */
   const pageTabs = (
     <div style={{
-      // Wraps: at nine pages the bar no longer fits one line on a laptop, and
+      // Wraps: at twelve pages the bar no longer fits one line on a laptop, and
       // an overflowing tab ends up under the modal's close button.
       display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap',
       marginBottom: 32, paddingTop: 8, paddingRight: 48,
@@ -513,6 +523,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
         [9, '🕹 Product History'],
         [10, '🧭 Rebuild Guide'],
         [11, '🧬 Demand Logic'],
+        [12, '🌊 Cables & Forecaster'],
       ] as [Page, string][]).map(([p, label]) => (
         <button
           key={p}
@@ -535,7 +546,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
 
   // ── Architecture page (page 2) ─────────────────────────────────────────────
   // Static content page explaining the technical architecture (browser →
-  // API backend → Postgres / Claude AI). Built once per render as plain JSX
+  // API backend → Postgres, plus the in-browser text reader). Built once per render as plain JSX
   // (not a component) purely so it can be reused verbatim both for normal
   // single-page display (`if (page === 2) return arch`, below) and for the
   // print-all portal at the end of this file, without re-running any logic.
@@ -562,7 +573,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
               How Route<span style={{ color: '#818cf8' }}>Builder</span> Works
             </div>
             <p style={{ fontSize: 13, color: 'rgba(160,190,240,0.85)', maxWidth: 560, lineHeight: 1.75, margin: 0 }}>
-              RouteBuilder is a modern cloud-native application — a browser-based interface, a Python intelligence engine, a persistent database, and an AI layer — each doing what it does best, working together in real time.
+              RouteBuilder is a modern cloud-native application — a browser-based interface, a Python intelligence engine, a persistent database, and a rule-based text reader — each doing what it does best, working together in real time.
             </p>
           </div>
         </div>
@@ -638,12 +649,12 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                   <div style={{ fontSize: 14, color: 'rgba(251,146,60,0.5)' }}>⇣</div>
-                  <div style={{ fontSize: 9, color: 'rgba(251,146,60,0.5)', fontWeight: 600, letterSpacing: '0.05em' }}>NLP requests</div>
+                  <div style={{ fontSize: 9, color: 'rgba(251,146,60,0.5)', fontWeight: 600, letterSpacing: '0.05em' }}>network names</div>
                 </div>
               </div>
             </div>
 
-            {/* Bottom tier: DB + AI side by side */}
+            {/* Bottom tier: DB + text reader side by side */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div style={{
                 background: 'rgba(22,163,74,0.12)', border: '1px solid rgba(34,197,94,0.3)',
@@ -667,12 +678,12 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                   <span style={{ fontSize: 22 }}>🤖</span>
                   <div>
-                    <div style={{ fontSize: 12, fontWeight: 800, color: '#fdba74' }}>Claude AI / Azure OpenAI</div>
-                    <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(253,186,116,0.6)', marginTop: 1 }}>TSABuddy (rule-based)</div>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: '#fdba74' }}>Rule-based Text Reader</div>
+                    <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(253,186,116,0.6)', marginTop: 1 }}>TSABuddy · Solution Parser · no AI service</div>
                   </div>
                 </div>
                 <div style={{ fontSize: 10, color: 'rgba(253,186,116,0.7)', lineHeight: 1.6 }}>
-                  Plain-English route requests are routed to Claude (Anthropic) by default, or to Azure OpenAI if preferred — both extract nodes, constraints, diversity preferences and sort order, then hand them back to the route engine.
+                  Plain-English route requests and solutions are read in your browser by rules, using the network&apos;s own names (loaded from the backend) — no model and no external call. The reading fills the route search form, or builds a solution, as you type.
                 </div>
               </div>
             </div>
@@ -840,7 +851,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                 { layer: 'Frontend', items: ['React 18', 'TypeScript', 'Vite', 'Leaflet / Esri'] },
                 { layer: 'Backend', items: ['Python 3.11', 'FastAPI', 'NetworkX', 'Pydantic'] },
                 { layer: 'Database', items: ['PostgreSQL', 'psycopg2', 'JSONB storage'] },
-                { layer: 'AI', items: ['Claude (Anthropic)', 'Azure OpenAI (alternative)', 'Structured NLP extraction'] },
+                { layer: 'Text reading', items: ['Rule engine (gazetteer + cue words)', 'Python and TypeScript, one vocabulary', 'No AI service'] },
                 { layer: 'Hosting', items: ['Vercel (frontend)', 'Railway (backend + DB)'] },
                 { layer: 'Map Tiles', items: ['Esri base + labels layers', 'Google Maps (optional)'] },
               ].map(({ layer, items }) => (
@@ -1173,7 +1184,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
               { field: 'length_km',           type: 'float',   desc: 'Physical distance used as primary graph edge weight and to compute total route km.' },
               { field: 'latency',             type: 'float ms',desc: 'One-way propagation delay. Summed across all route segments to compute end-to-end RTD.' },
               { field: 'reliability',         type: 'float',   desc: 'Segment availability (0–1). Multiplied across the path for end-to-end availability score.' },
-              { field: 'ownership',           type: 'enum',    desc: 'owned | iru | consortium | integrated_lit_lease | offnet_resell | target. Drives commercial margin scoring. target = Prospective Cable: no rights held, excluded from route search, used for demand modelling.' },
+              { field: 'ownership',           type: 'enum',    desc: 'owned | iru | consortium | integrated_lit_lease | offnet_resell | leasable | target. Drives commercial margin scoring and, per cable, the cable type. leasable = Available but not contracted. target = Prospective Cable: no rights held, excluded from route search unless asked, used for demand modelling.' },
+              { field: 'design_capacity_per_fp_t', type: 'float Tbps', desc: 'Optional design capacity per fibre pair for this segment. Blank uses the cable system\'s value; it converts fibre pairs to Gbps and back in the demand views.' },
               { field: 'waypoints',           type: '[lat,lng][]', desc: 'Optional list of points the cable actually passes through. Without them a segment is drawn as a straight line between its two endpoints — fine for a subsea crossing, wrong for a cross-country backhaul, which is why Australia\'s long-haul terrestrial segments now follow their real highway corridors instead of cutting across the Great Australian Bight or the Gulf of Carpentaria.' },
               { field: 'rfs_status',          type: 'enum',    desc: 'in_service | planned. Whether the segment is live today or a future build. Everything in the dataset today is in_service.' },
               { field: 'rfs_quarter',         type: 'string',  desc: 'When a planned segment is expected to enter service, as a quarter ("2027-Q3"). Required when rfs_status is planned, and must be empty otherwise.' },
@@ -1189,6 +1201,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
               { field: 'rfs_quarter', type: 'string', desc: 'Target service quarter for a planned system ("2027-Q3"). Shown as an "RFS" badge against the system wherever it appears, including a node\'s Full View.' },
               { field: 'eol_status',  type: 'enum',   desc: 'active | eol — whether the whole cable is scheduled for decommissioning. It acts as a ceiling on every segment it owns: no segment outlives its cable.' },
               { field: 'eol_quarter', type: 'string', desc: 'The quarter the system is retired ("2029-Q1"). Every segment on the cable becomes unroutable for any service date after the last day of that quarter.' },
+              { field: 'fiber_pair_count', type: 'int', desc: 'Fibre pairs on the cable. With design_capacity_per_fp_t (Tbps per pair) it lets demand in fibre pairs and in Gbps be compared. consortium_owners is a list of names.' },
+              { field: 'confidential', type: 'bool', desc: 'InfraDev NDA: a confidential cable is hidden from everyone without InfraDev NDA and known by its code_name. Only InfraDev NDA can set them. The cable type itself is not stored — it is derived from the segments\' ownership.' },
             ])}
           </div>
         </div>
@@ -1740,7 +1754,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     'Network Visualization',
     'Data Management',
     'Customer Solutions & SLD',
-    'AI & Intelligence',
+    'Text Reading & Intelligence',
     'Integration & Data Feeds',
     'Reporting & Export',
     'UI/UX & Design',
@@ -1760,7 +1774,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     { title: 'On-Net/Off-Net Classification', category: 'Route Search & Discovery',  desc: 'Automatic ownership classification of routes with on-net percentage badge on every result card.' },
     { title: 'Margin Scoring',                category: 'Route Search & Discovery',  desc: 'Weighted commercial margin score (1–10) on every route based on segment ownership and cable system margin weights.' },
     { title: 'Sequential Segment Breakdown',  category: 'Route Search & Discovery',  desc: 'Segment breakdown rows ordered A→B→C along the route direction, matching the actual path traversal.' },
-    { title: 'TSABuddy Route Assistant',      category: 'AI & Intelligence',         desc: 'Natural language route design, rule-based and live as you type (no AI service) — nodes, cities, systems, segments, countries, via / avoid, diversity, hop limits, optimise and sort.' },
+    { title: 'TSABuddy Route Assistant',      category: 'Text Reading & Intelligence', desc: 'Natural language route design, rule-based and live as you type (no AI service) — nodes, cities, systems, segments, countries, via / avoid, diversity, hop limits, optimise and sort.' },
     { title: 'Manual Route Builder',          category: 'Manual Route Builder',      desc: 'Expert hop-by-hop route construction on the live map with per-hop latency, distance and margin stats.' },
     { title: 'Node Code Search in RouteManual',category: 'Manual Route Builder',     desc: 'Search and display nodes by their canonical 4-char code (e.g. SGCH) throughout the manual builder interface.' },
     { title: 'Country Viewer',                category: 'Country Explorer',          desc: 'Highlight all cable systems and backhaul routes for any country on the live map with subsea/backhaul filter toggles.' },
@@ -1781,6 +1795,11 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     { title: 'Outage Parser',              category: 'Data Management',           desc: 'Paste or upload an outage or planned-events table (text, CSV or XLSX — no AI) and every row is read by rule: the columns are mapped by header or by content (with a dropdown to correct any of them), dates, references and service impact are read from the cells, and each cable and segment description is matched to a real segment by cable, segment code and endpoint geography, then proposed for review with a green/amber/red confidence status. A mode toggle switches between Outages and Planned Events; "Accept All & Replace" is scoped to whichever type you read, so one never overwrites the other.' },
     { title: 'KML/KMZ Survey Import & Library',category: 'Data Management',           desc: 'Upload a carrier survey to replace a segment\'s waypoint-drawn guess with its real route, versioned with one-click rollback. KML Mode draws the surveyed path in place of the straight line; the Library tracks coverage with bulk delete and multi-select.' },
     { title: 'Flatten-and-Chop KML Import',   category: 'Data Management',           desc: 'For branching or messy cable files whose own placemark boundaries don\'t match where the network splits: flattens every point into one line by geometric proximity, plots it immediately, then chops it by clicking along it. Handles one physical run covering two segments and one segment built from two separate pieces.' },
+    { title: 'RouteForecaster',               category: 'Customer Solutions & SLD',  desc: 'A separate application in the RouteSuite that turns CRM opportunities and early signals into a forecast of demand on this network: Dashboard, Map and Analytics, a Deals list with # Sol. and Top systems, and solutions with circuit options on real cables. See Demand Logic and Cables & Forecaster.' },
+    { title: 'Staged Option Finder',          category: 'Customer Solutions & SLD',  desc: 'Finds circuit options for a solution without asking for a PoP: subsea landing station to landing station first, then the primary PoP and backhaul, then Search deeper on request, across Available, Prospective and InfraDev NDA tabs searched in the background. Options are different wet cores.' },
+    { title: 'Solution Parser',               category: 'Text Reading & Intelligence', desc: 'Type a solution in plain words — places, size, protection, Lease or IRU, quarter, via / avoid — and see it built live. Rule-based, in the browser; a city ends at a landing station.' },
+    { title: 'Cable Wizard & Cable Review',   category: 'Data Management',           desc: 'Four steps — Cable, Landings, Segments, Review — to build a new cable or review an existing one, saved as a draft, with estimated numbers flagged, server checks and one all-or-nothing publish. Opened from Reference Data, the Network Editor or RouteForecaster.' },
+    { title: 'Cable Types & InfraDev NDA',    category: 'Security & Access',         desc: 'Every cable is Available · contracted, Available · leasable, Prospective (formerly Target Cable) or InfraDev NDA. Confidential cables and landings are hidden from everyone without InfraDev NDA, but their demand still counts.' },
     { title: 'Okta SSO (OIDC + PKCE)',        category: 'Security & Access',         desc: 'A second, complete authentication model selectable by one environment variable alongside the default shared admin key. Individual per-user sign-in via Okta\'s own hosted login; write access decided by Okta group membership, not a password anyone could leak. See docs/okta-setup.md.' },
     { title: 'Entra ID SSO (OIDC + PKCE)',    category: 'Security & Access',         desc: 'A third authentication model, alongside Okta and the default shared admin key — pick whichever your organisation already runs. Individual per-user sign-in via Microsoft Entra ID\'s own hosted login; write access decided by an Entra App Role, not a password anyone could leak. See docs/entra-setup.md.' },
     { title: 'Customer Solution Projects',    category: 'Customer Solutions & SLD',  desc: 'Full project management for customer solutions — circuits, enrichment, SLD export in one workflow.' },
@@ -1804,10 +1823,10 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     { title: 'Real-Time Capacity from Inventory',  category: 'Integration & Data Feeds', desc: 'Live capacity feed from Veritas inventory — total and available per segment updated as circuits are provisioned.' },
     { title: 'Automatic Outage Feed from TSM',     category: 'Integration & Data Feeds', desc: 'Fault records pushed automatically from Telstra Service Management (ServiceNow) on creation and status change.' },
     { title: 'Live Latency from NMS',              category: 'Integration & Data Feeds', desc: 'Real-time measured round-trip delay per segment from the Network Management System.' },
-    { title: 'Salesforce / CRM Integration',       category: 'Integration & Data Feeds', desc: 'Sync opportunities and projects with Salesforce — auto-link route designs to Salesforce records.' },
+    { title: 'Live CRM Sync',                      category: 'Integration & Data Feeds', desc: 'RouteForecaster reads a weekly CRM export today. Still to build: a live sync, and linking route designs back to the CRM records.' },
     { title: 'Inventory Sync (Node/Segment IDs)',  category: 'Integration & Data Feeds', desc: 'Auto-sync new nodes and segments from the network inventory database on commissioning.' },
     { title: 'Quoting & Pricing Integration',      category: 'Customer Solutions & SLD', desc: 'Bridge margin scores to actual pricing outputs — indicative quotes directly from a route design.' },
-    { title: 'AI-Driven Recommendations',          category: 'AI & Intelligence',         desc: 'TSABuddy evolves to proactively surface market intelligence and optimise route recommendations.' },
+    { title: 'Proactive Recommendations',          category: 'Text Reading & Intelligence', desc: 'TSABuddy and RouteForecaster proactively surface market intelligence and suggest better routes and cables — rule-based, no AI service.' },
     { title: 'Customer-Facing Self-Serve Portal',  category: 'UI/UX & Design',            desc: 'Enterprise customers explore routes, model options and initiate enquiries independently.' },
     { title: 'Network Health Dashboard',           category: 'Network Visualization',     desc: 'Real-time health view across the network with fault, utilisation and latency indicators.' },
     { title: 'Visio VSDX Export',               category: 'Reporting & Export',        desc: 'Export enriched SLDs directly as Visio VSDX files in addition to DrawIO XML — for teams working primarily in Visio.' },
@@ -2136,7 +2155,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
                   ['psycopg2-binary', '2.9+', 'PostgreSQL driver'],
                   ['python-dotenv', '1.x', 'Env var loading'],
                   ['anthropic', '0.x (opt)', 'Retired: TSABuddy no longer calls an LLM'],
-                  ['openai', '1.x (opt)', 'GPT-4o-mini (NLP alt)'],
+                  ['openai', '1.x (opt)', 'Retired with the old NLP endpoint'],
                   ['networkx', '3.x', 'Graph routing algorithms'],
                   ['shapely', '2.x', 'Geospatial geometry'],
                   ['pyproj', '3.x', 'Coordinate transforms'],
@@ -2854,7 +2873,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   // ── Page 11: Demand Logic ─────────────────────────────────────────────────
   // Diagram-first explanation of how RouteForecaster works (DemandLogicGuide.tsx): the pipeline, CRM →
   // enrichment, pre-opportunity types, weighting, aggregation and drill-down, serviceability, and the
-  // real / target / future / under-discussion statuses of sites and cables.
+  // real / target / future statuses of sites and cables, the four cable types, the staged Option Finder
+  // and the Solution Parser.
   const demandLogicPage = (
     <div style={{ fontFamily: 'system-ui, sans-serif', color: t.text, paddingBottom: 20 }}>
       {!printAll && pageTabs}
@@ -2863,6 +2883,18 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   )
 
   if (page === 11 && !printAll) return demandLogicPage
+
+  // ── Page 12: Cables & Forecaster ──────────────────────────────────────────
+  // The practical companion to page 11 (CablesGuide.tsx): which tool for which cable job, the Cable Wizard and
+  // Cable Review, Reference Data, the Network Editor, the Outage Parser, InfraDev NDA basics and the RouteForecaster pages.
+  const cablesPage = (
+    <div style={{ fontFamily: 'system-ui, sans-serif', color: t.text, paddingBottom: 20 }}>
+      {!printAll && pageTabs}
+      <CablesGuide />
+    </div>
+  )
+
+  if (page === 12 && !printAll) return cablesPage
 
   // ── Page 1: Product Overview ───────────────────────────────────────────────
   // The default/landing page (see the unconditional `return overview` at the
@@ -2922,7 +2954,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
         {[
           [String(nodeCount),    'Nodes',         'Landing stations, terrestrial PoPs & branching units'],
           [String(segmentCount), 'Segments',       `Wet & backhaul across ${systemCount} cable systems`],
-          [String(systemCount),  'Cable Systems',  'Owned, consortium, IRU & partner capacity'],
+          [String(systemCount),  'Cable Systems',  'Contracted, leasable & prospective cables'],
         ].map(([num, label, sub]) => (
           <div key={label} style={{ ...card(), textAlign: 'center', padding: '18px 12px' }}>
             <div style={{ fontSize: 32, fontWeight: 800, color: t.blue, lineHeight: 1 }}>{num}</div>
@@ -3678,7 +3710,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
           </p>
           <p style={{ fontSize: 12, color: 'rgba(160,190,255,0.85)', margin: 0, lineHeight: 1.6 }}>
             The network knowledge that today lives in the heads of experienced staff will become a scalable,
-            accessible, AI-augmented capability available to every person in the business — and, ultimately,
+            accessible capability available to every person in the business — and, ultimately,
             to our customers themselves.
           </p>
         </div>
@@ -3722,7 +3754,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   // When printAll is true, none of the `if (page === N && !printAll)` guards
   // above fired, so execution falls all the way through to here with every
   // page const (overview, arch, algo, dataModel, projectsGuide, backlogPage,
-  // itPage, algoEvalPage, historyPage, rebuildGuidePage, demandLogicPage) already built. This assembles them
+  // itPage, algoEvalPage, historyPage, rebuildGuidePage, demandLogicPage, cablesPage) already built. This assembles them
   // into one off-screen document and renders it via a portal so it lives
   // outside this component's own DOM subtree, directly under <body> — which
   // is what lets the @media print rule injected by the printAll useEffect
@@ -3750,7 +3782,7 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
             between pages (`page-break-after` + its standard `break-after`
             equivalent, set for cross-browser support) — except the very
             last one, which naturally ends the document without a trailing
-            blank page. Order here matches the page-tab order (1–11, skipping
+            blank page. Order here matches the page-tab order (1–12, skipping
             6); note the Feature Backlog page (page 6 / `backlogPage`) is
             deliberately NOT included — it holds the live, per-user
             feature-request form, which has no sensible printed form. */}
@@ -3763,7 +3795,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{algoEvalPage}</div>
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{historyPage}</div>
         <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{rebuildGuidePage}</div>
-        <div>{demandLogicPage}</div>
+        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{demandLogicPage}</div>
+        <div>{cablesPage}</div>
       </div>
     )
     return createPortal(printContent, document.body)
