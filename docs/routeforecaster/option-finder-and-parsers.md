@@ -23,6 +23,7 @@ Status tags: **[Built]**, **[Changed in build]**, **[Designed]**. Rules are cite
 | BR-61 | TSABuddy uses the same engine, live as you type, with no LLM and no request. |
 | BR-62 | A city with no PoP named always terminates at a cable landing station (CLS); a named cable picks its landing station; a country can be an end only when a cable is named. |
 | BR-63 | Circuit options are alternatives that differ in their **wet segments**: routes over the same wet segments differ only in backhaul and are offered once. |
+| BR-73 | The finder searches in stages, cheapest first (subsea only, then the primary PoP and backhaul, then deeper on request), for all tabs at once; a later stage only adds routes over new wet cores at the end of the list (§4.2). |
 | BR-11 | Prospective Cables stay out of a search unless it includes them (the Prospective and InfraDev NDA tabs do). |
 | BR-13 | A city end point is a valid, complete end point; no metro segment is added. |
 | BR-52 | A percentage that is typed (option shares) is parsed by `parsePercent` and never guessed ([`ui-and-pages.md`](ui-and-pages.md)). |

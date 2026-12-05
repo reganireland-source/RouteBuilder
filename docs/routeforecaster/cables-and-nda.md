@@ -21,12 +21,15 @@ Demand is sold over cables we hold, cables we can readily lease, cables that exi
 | BR-12, BR-24 | Promoting a Prospective Cable to a commercial tier keeps all demand history (saved paths keep their segment ids). |
 | BR-09 | NDA customer and deal detail is removed **by the server** before data reaches a user without InfraDev NDA; NDA quantities still count in every total. |
 | BR-62 | Naming a cable system in a solution takes each end to that cable's landing station ([`option-finder-and-parsers.md`](option-finder-and-parsers.md) §4.6). |
-| Cable types (spec §32; no BR id in the archive) | Every cable system is exactly one of three kinds. The kind is **derived** from the rights held per segment, plus the system's `confidential` flag; build status (RFS, end of life) never changes it. |
-| NDA is "no rights held" (§32) | An InfraDev NDA cable is always treated as a cable we hold nothing on. When we sign for it, it becomes Available and its demand is re-pointed; it does not stay NDA. |
-| NDA cables are never routed (§32) | A confidential cable, its segments and its confidential landings are never in the routing graph unless the viewer holds InfraDev NDA **and** the request asks for them. |
+| BR-66 (spec §32) | Every cable system is exactly one of three kinds, **derived** from the rights held per segment plus the system's `confidential` flag; build status (RFS, end of life) never changes the kind. NDA means "no rights held": when we sign for a confidential cable it becomes Available and its demand is re-pointed. |
+| BR-67 | A confidential cable, its segments and the landings flagged `confidential` that exist only for it are left out of the public network lists and are **never** in the routing graph for anyone without InfraDev NDA; `include_nda_cables` is honoured only for a viewer who holds InfraDev NDA. Only InfraDev NDA creates, changes or code-names one, or adds an option on one (which makes the deal an NDA deal). |
+| BR-68 | In every forecast view the cable keeps its place and its demand counts, but anyone without InfraDev NDA sees "NDA cable N", "NDA cable N · leg k" and "NDA landing". |
+| BR-69 | Assumed local loops: a cable we lease lands at the partner's landing station, where we would not own the backhaul; a virtual terrestrial segment to our own site in the same city is assumed (search time only, never stored, never owned) and a real backhaul always beats it. |
+| BR-70 (spec §33) | Demand on a cable is **locked** when no option of its solution with demand avoids it, **fungible** when one does; each solution is judged on its own options. |
+| BR-75 | The InfraDev NDA Cables page is shown only to InfraDev NDA viewers. |
+| BR-76, BR-77 | A new cable is built in the Cable Wizard as a server-side draft and published in one write; Cable Review ends in "Mark verified" ([`../platform/cable-wizard.md`](../platform/cable-wizard.md)). |
+| BR-78 (spec §29) | Cables Under Discussion: recorded in [`business-rules.md`](business-rules.md) as **[Designed — not built]**; most of its purpose is met by the cable types of BR-66 – BR-70 (§4.7 maps each §29 decision). |
 | One cable record (§32) | The three kinds share the cable-system record (the `confidential` flag and `code_name` for NDA cables; the `leasable` and `target` ownership tiers on segments), so demand, segments and SegmentWise logic are shared; only visibility and default routing differ. |
-| Locked vs fungible (§33) | Demand on a cable is **locked** when no option of its solution with demand avoids it, **fungible** when one does; each solution is judged on its own options. |
-| Assumed local loops (§32) | A cable we lease lands at the partner's landing station, where we would not own the backhaul; a virtual terrestrial segment to our own site in the same city is assumed, never stored, never owned, and a real backhaul always beats it. |
 | Naming (§32) | "Target Cable" is **Prospective Cable** everywhere on screen and in exports; the stored value stays `target`. "Target Site" keeps its name. |
 
 ---
@@ -134,7 +137,7 @@ Without the flag the hidden systems are passed to `build_graph(exclude_systems=�
 | `GET /forecast/cable-exposure` | row `id` `nda-N`, `name` "NDA cable N", rfs fields null |
 | Deal list `top_systems` | confidential systems are left out entirely |
 | Deal rows, search, filters | an NDA deal is quantities only; route elements of an NDA deal are not searchable ([`../platform/security-and-nda.md`](../platform/security-and-nda.md)) |
-| Bulk CSV export, validate and import | NDA rows are left out, and a non-NDA user cannot make or change a confidential row (see Limitations: present in the working tree, tests in `test_nda_hardening.py`) |
+| Bulk CSV export, validate and import | NDA rows are left out of every CSV export, validate and import, and a non-NDA user cannot make or change a confidential row there (`backend/app/api/bulk.py`; `test_nda_hardening.py`; committed in `b0e5b0a`) |
 | Cable Wizard drafts | an NDA draft is invisible to everyone else; publishing NDA records needs InfraDev NDA |
 
 **Viewers with InfraDev NDA** see the real name (or `code_name`, via `cable_types.display_name`) in the forecast views, and the real ids and names everywhere else.
@@ -238,7 +241,7 @@ The archived spec §29 (agreed 2026-12-03, never built) proposed a separate **Ca
 |---|---|---|
 | GET | `/api/systems`, `/api/segments`, `/api/nodes`, `/api/capacity` | NDA records left out for viewers without InfraDev NDA |
 | POST/PUT | `/api/systems`, `/api/systems/{id}` | `confidential`, `code_name` need InfraDev NDA (403); a PUT on a confidential system by anyone else is 403 |
-| POST/PUT/DELETE | `/api/segments[/{id}]` | a segment of a confidential system is InfraDev NDA's to create, move onto the cable, change and delete (present in the working tree; see Limitations) |
+| POST/PUT/DELETE | `/api/segments[/{id}]` | a segment of a confidential system is InfraDev NDA's to create, move onto the cable, change and delete (403 otherwise) |
 | POST/PUT | `/api/nodes[/{id}]` | `confidential` needs InfraDev NDA |
 | POST | `/api/routes` | `include_target_cables`, `include_nda_cables`, `include_assumed_loops`, `subsea_only`, `candidate_pool`, `service_date` (§4.2) |
 | GET/PUT | `/api/config` | `our_owners` (list of non-empty names; 400 otherwise), `on_net_ownership`, `maps_provider` |
@@ -289,7 +292,7 @@ The archived spec §29 (agreed 2026-12-03, never built) proposed a separate **Ca
 * **Enforce "NDA is no rights".** Nothing in the POC forces the segments of a confidential system to be `target`; the demand views treat NDA demand as "not on system" only because they are. A rebuild **must** reject any other ownership on a confidential system's segments.
 * **Hide before you query.** Remove NDA cables, segments, landings and capacity in the data-access layer used by every list, export and graph build, not per endpoint. Include `sees_nda` in every cache key. Test every read path with a viewer who lacks InfraDev NDA.
 * **Opaque ids.** Forecast views anonymise names, but group keys (`system:` / segment keys), `system_id` fields and a redacted NDA deal's saved route snapshots still carry the real system, segment and node ids. Give NDA cables ids that reveal nothing (for example `NDA-007`), or substitute opaque ids in every response.
-* **Guard deletes.** `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` have no NDA guard in the POC (a caller who knows an id can delete an NDA record blind); `DELETE /api/segments/{id}` does, in the working tree.
+* **Guard deletes.** `DELETE /api/systems/{id}` and `DELETE /api/nodes/{id}` have no NDA guard in the POC (a caller who knows an id can delete an NDA record blind); `DELETE /api/segments/{id}` does.
 * **Loops are search-time only.** Add them to the graph per request, rank them last, never persist them, and treat an unknown loop id in a saved snapshot as terrestrial / `offnet_resell` / `LOCAL_LOOP`.
 * **`our_owners`** is configuration, not code; the match is a case-insensitive prefix.
 * **Exposure needs RFS.** `fungible_late` needs `rfs_status` and `rfs_quarter` on the systems; keep them mandatory for planned cables (the model validates a planned system has a quarter).
@@ -297,6 +300,6 @@ The archived spec §29 (agreed 2026-12-03, never built) proposed a separate **Ca
 ## 9. Limitations
 
 * Not built: contracted / leasable splits in the demand views (the exposure view does split by type); automatic promotion on signing; per-partner FP allocations; Dropped state for a cable; cable-demand lines (the older §29 design).
-* NDA hardening of the admin bulk tools (KML import, CSV export, the cable import wizard) was "not built in v1" in the archive. CSV export / validate / import and the segment write guards now exist in the working tree (`backend/app/api/bulk.py`, `segments.py`, `tests/test_nda_hardening.py`), uncommitted when this document was written; KML import and the cable import wizard were not reviewed.
+* NDA hardening of the admin bulk tools (KML import, CSV export, the cable import wizard) was "not built in v1" in the archive. The bulk CSV export / validate / import and the segment write guards were added afterwards (`backend/app/api/bulk.py`, `segments.py`, `backend/tests/test_nda_hardening.py`, commit `b0e5b0a`); KML import and the cable import wizard were not reviewed here and should be checked before a rebuild is called complete.
 * A confidential landing that also serves public cables is hidden from everyone else for those cables too; the page warns but cannot split the node.
 * Node-level NDA is a flag on the landing, not derived from the cable: a landing left unflagged stays visible, and the Cable Wizard only warns ("NDA cable with a landing left visible").

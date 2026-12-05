@@ -23,7 +23,7 @@ There is **one** consolidated set of demand signals: every counted deal's weight
 | 3 | Where is our **general route demand**? | New InfraDev cable acquisitions | RouteWise | Analytics → Cables (locked vs fungible, "disappears if this is not built"); Unmet demand → Prospective Cables wanted |
 | 4 | What is the **shape and size of the demand trajectory**, and does it match industry aggregates? | A credibility check on the whole signal (not a supply decision) | Both | Dashboard; Analytics trend by confidence band. **[Designed]** comparison with external industry totals |
 
-**The interlinking principle (normative).** Decisions 1–3 are not mutually exclusive: buying a new cable (3) changes the demand that still needs our current assets (1); taking down a bulk lease (2) serves demand that could have been served by existing capacity (1) or a new cable (3); one deal can sit on an owned-but-full segment, in a lease pool and on a Prospective cable option at once. A rebuild **must** therefore keep one consolidated view of demand and its probability. Every view, slice and export **must** read the same demand lines; a new question is a new cut of that signal, never a new forecast, otherwise the same demand is counted, and invested against, more than once.
+**The interlinking principle (normative, BR-71).** Decisions 1–3 are not mutually exclusive: buying a new cable (3) changes the demand that still needs our current assets (1); taking down a bulk lease (2) serves demand that could have been served by existing capacity (1) or a new cable (3); one deal can sit on an owned-but-full segment, in a lease pool and on a Prospective cable option at once. A rebuild **must** therefore keep one consolidated view of demand and its probability. Every view, slice and export **must** read the same demand lines; a new question is a new cut of that signal, never a new forecast, otherwise the same demand is counted, and invested against, more than once.
 
 The in-app diagram of this is `frontend/src/components/DemandLogicGuide.tsx`, section 2 (flow of the four questions and a Venn diagram of the three overlapping supply decisions).
 
@@ -45,10 +45,13 @@ The in-app diagram of this is `frontend/src/components/DemandLogicGuide.tsx`, se
 | BR-36 | A watchlist signal (open pre-opportunity with `in_forecast = false`) is its own band, `watchlist`, excluded from the firm totals and from "full capacity" figures, shown only when asked. | §4.1, §4.8 |
 | BR-44 | One **demand view** (unit, bands, from/to, service type, lease/IRU, deal slice, what-if) is shared by Dashboard, Analytics and Map; changing it in one changes the others. | §4.10 |
 | BR-58 | The Master Export is built from the same engine as the screens: a tab's totals equal Analytics for the same settings. | §4.12 |
-| ALG-12 (spec §30) | **RouteWise** and **SegmentWise** are always reported side by side and named; one is never quoted, summed or ranked as if it were the other. Detail in §4.6. | every view |
-| §34 (no BR id in the archive) | One consolidated demand signal (§1.1). | all |
+| BR-64 | Every solution carries a commercial construct, **Lease** (default, monthly) or **IRU** (up front, once); the price basis follows it. | §4.5, §4.7 |
+| BR-65, ALG-12 (spec §30) | **RouteWise** and **SegmentWise** are always reported side by side and named; one is never quoted, summed or ranked as if it were the other. | §4.6, every view |
+| BR-71 (spec §34) | One consolidated demand signal answers the four questions; a new question is a new cut of the same demand lines, never a second forecast. | §1.1 |
+| BR-72 | Deals are sliceable by the PoP their circuits terminate at (single-ended); the filter and facet `pop` are restricted dimensions. | §4.3 |
+| BR-70 | Locked vs fungible demand per cable, in both bases. | [`cables-and-nda.md`](cables-and-nda.md) §4.6 |
 
-**Rule ids with no home in the archive.** The archive spec never defined BR-23 or BR-25, and gave §30–§34 no BR ids (they carry ALG-12 only). Where [`business-rules.md`](business-rules.md) assigns new ids to the rules in this document they take precedence; the section references above are stable either way (see [`section-map.md`](section-map.md)).
+**Rule ids.** BR-01 … BR-63 are the archive spec's own; BR-64 … BR-78 were assigned in [`business-rules.md`](business-rules.md) to rules the spec stated without an id (its §29–§34 and addenda). BR-23 and BR-25 were never defined. Spec sections resolve through [`section-map.md`](section-map.md).
 
 ---
 
@@ -117,7 +120,7 @@ Wet / terrestrial split: every SegmentWise metric is also kept per medium, `segm
 
 `segment` here means a **cable** segment; the CRM's market segment is `customer_segment`. The UI labels them "Cable segment" and "Customer segment (CRM)". Groupings that name people or accounts (`customer`, `owner`, `architect`) are for Forecasting Management and InfraDev NDA only (HTTP 403 for sellers).
 
-**Use `site` for Top PoPs (spec §34 addendum).** The Dashboard's *Top PoPs* panel asks `group_by=site`, fetches 100 groups, keeps only keys beginning `pop:` (Target Sites and city ends are set aside) and shows eight. No separate PoP-only grouping exists. Because `site` counts each service at each end, a PoP row is "demand terminating at this PoP" (one end of a circuit), not transit.
+**Use `site` for Top PoPs (BR-72; spec §34 addendum).** The Dashboard's *Top PoPs* panel asks `group_by=site`, fetches 100 groups, keeps only keys beginning `pop:` (Target Sites and city ends are set aside) and shows eight. No separate PoP-only grouping exists. Because `site` counts each service at each end, a PoP row is "demand terminating at this PoP" (one end of a circuit), not transit.
 
 ---
 

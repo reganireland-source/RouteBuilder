@@ -35,6 +35,9 @@ The build has two pages (Vite multi-page: `index.html`, `forecaster.html`); glob
 | BR-58 | The Master Export | §4.2 ([`demand-views.md`](demand-views.md) §4.12) |
 | BR-59 | The "How demand works" guide page | §4.12 |
 | BR-60, BR-61 | Solution Parser, TSABuddy | [`option-finder-and-parsers.md`](option-finder-and-parsers.md) |
+| BR-72 | A PoP is a slice dimension: a PoP chip in the slice bar, POP / CLS suggestions in the smart search apply the `pop` filter, and the Dashboard has a **Top PoPs** panel | §4.2, §4.5 |
+| BR-74 | Each deal row carries `# Sol.` and **Top systems** badges | §4.3 |
+| BR-75 | Reference → **InfraDev NDA Cables** is shown only to InfraDev NDA viewers | §4.2 |
 | BR-09 | The UI hides nothing the server has not already removed: a redacted NDA deal arrives stripped and is shown read-only, as quantities only; no control is rendered for what a viewer may not change | §4.3, §4.4 |
 
 ## 3. Data (client state and storage)
