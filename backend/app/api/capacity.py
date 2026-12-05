@@ -40,6 +40,11 @@ def _on_nda_cable(segment_id: str) -> bool:
     return any(str(s.id).strip().upper() == key and str(s.system_id).strip().upper() in hidden for s in load_segments())
 
 
+def _segment_exists(segment_id: str) -> bool:
+    key = str(segment_id).strip().upper()
+    return any(str(s.id).strip().upper() == key for s in load_segments())
+
+
 def _guard(request: Optional[Request], segment_id: str) -> None:
     """Capacity of a confidential cable's segment is hidden by GET, so for a viewer without InfraDev NDA the record does not exist:
     404, the same as for an id with no record (see nda.require_visible)."""
@@ -71,11 +76,16 @@ def create_capacity(entry: SegmentCapacity, request: Request = None):  # type: i
 
     NDA: a segment of an InfraDev NDA cable has no capacity record for a caller
     without InfraDev NDA: HTTP 404, nothing written (GET leaves those rows out).
+    A segment_id that matches no segment at all answers the same 404 (no
+    existence oracle), and nothing is written.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
     _guard(request, entry.segment_id)
+    # An id that names no segment answers exactly like a hidden one (404, same text), so the status does not tell which ids exist.
+    if not _segment_exists(entry.segment_id):
+        raise HTTPException(status_code=404, detail=f"Capacity entry for '{entry.segment_id}' not found")
     capacity = load_capacity()
     # Reject duplicates: capacity is keyed by segment_id, one record per segment.
     if any(c.segment_id == entry.segment_id for c in capacity):

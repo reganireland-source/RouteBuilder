@@ -42,6 +42,106 @@ def visible_capacity(capacity: list, segments: list, systems: list, allowed: boo
     return [c for c in capacity if c.segment_id in keep]
 
 
+def _key(value) -> str:
+    """An id compared the way ids are stored elsewhere in the NDA guards: stripped and upper-cased (seed ids are mixed-case)."""
+    return str(value or "").strip().upper()
+
+
+def hidden_node_keys(nodes) -> set[str]:
+    return {_key(n.id) for n in nodes if getattr(n, "confidential", False)}
+
+
+def hidden_segment_keys(segments, systems) -> set[str]:
+    """Keys of the segments of confidential cables."""
+    hidden = {_key(i) for i in hidden_system_ids(systems)}
+    return {_key(s.id) for s in segments if _key(s.system_id) in hidden}
+
+
+def visible_outages(outages: list, segments: list, systems: list, allowed: bool) -> list:
+    """Outages and planned events on a segment of a confidential cable are left out for a viewer without InfraDev NDA."""
+    if allowed:
+        return outages
+    hidden = hidden_segment_keys(segments, systems)
+    return [o for o in outages if _key(o.segment_id) not in hidden]
+
+
+def note_is_hidden(note, hidden_nodes: set[str], hidden_segments: set[str]) -> bool:
+    return (note.node_id is not None and _key(note.node_id) in hidden_nodes) or (note.segment_id is not None and _key(note.segment_id) in hidden_segments)
+
+
+def visible_notes(notes: list, nodes: list, segments: list, systems: list, allowed: bool) -> list:
+    """Solution notes attached to a confidential landing, or to a segment of a confidential cable, are left out."""
+    if allowed:
+        return notes
+    hn, hs = hidden_node_keys(nodes), hidden_segment_keys(segments, systems)
+    return [n for n in notes if not note_is_hidden(n, hn, hs)]
+
+
+def visible_note_categories(categories: list, notes: list, nodes: list, segments: list, systems: list, allowed: bool) -> list:
+    """A note category that only confidential notes use (so its label may name a hidden cable) is left out with them. A category
+    nobody uses yet stays."""
+    if allowed:
+        return categories
+    hn, hs = hidden_node_keys(nodes), hidden_segment_keys(segments, systems)
+    used_hidden = {n.category_id for n in notes if note_is_hidden(n, hn, hs)}
+    used_visible = {n.category_id for n in notes if not note_is_hidden(n, hn, hs)}
+    return [c for c in categories if c.id not in used_hidden or c.id in used_visible]
+
+
+_RULE_LISTS = ("disallowed_pairs", "allowed_pairs", "allowed_handoff_segments")
+
+
+def _rule_entry_hidden(entry, hidden_systems: set[str], hidden_segments: set[str]) -> bool:
+    if hasattr(entry, "segment_id"):
+        return _key(entry.segment_id) in hidden_segments
+    return _key(entry.system_a) in hidden_systems or _key(entry.system_b) in hidden_systems
+
+
+def _rule_filtered(rule, hidden_systems: set[str], hidden_segments: set[str]):
+    """The rule with every pair naming a confidential cable, and every handoff segment of one, taken out."""
+    return rule.model_copy(update={
+        k: [e for e in getattr(rule, k) if not _rule_entry_hidden(e, hidden_systems, hidden_segments)] for k in _RULE_LISTS})
+
+
+def hidden_rule_entries(rule, segments: list, systems: list) -> dict[str, list]:
+    """The pairs and handoff segments of a rule that a viewer without InfraDev NDA is never shown (the part `_rule_filtered` removes)."""
+    hsys = {_key(i) for i in hidden_system_ids(systems)}
+    hseg = hidden_segment_keys(segments, systems)
+    return {k: [e for e in getattr(rule, k) if _rule_entry_hidden(e, hsys, hseg)] for k in _RULE_LISTS}
+
+
+def visible_rules(rules: list, nodes: list, segments: list, systems: list, allowed: bool) -> list:
+    """Interconnect rules on a confidential landing are left out; on any other node, the pairs that name a confidential cable and the
+    handoff segments that belong to one are taken out of the rule."""
+    if allowed:
+        return rules
+    hn = hidden_node_keys(nodes)
+    hsys = {_key(i) for i in hidden_system_ids(systems)}
+    hseg = hidden_segment_keys(segments, systems)
+    return [_rule_filtered(r, hsys, hseg) for r in rules if _key(r.node_id) not in hn]
+
+
+def require_admin(request: Optional[Request]) -> None:
+    """Admin-only reads (the guard in main.py gates writes; these are reads that must not reach everyone). Admin means what it means
+    for writes: the ADMIN_KEY holder (or open dev mode) in admin-key mode, the configured admin group/role in SSO mode. No request
+    (a direct call from Python) is not admin."""
+    if request is None or not viewer_from_request(request).app_admin:
+        raise HTTPException(status_code=403, detail="Admin access required.")
+
+
+def nda_system_rights_error(system_id, segments: Iterable) -> Optional[str]:
+    """Making a cable confidential needs every one of its segments to be "no rights held" (`target`) already (spec §32): a cable
+    that carries rights is not turned into a hidden one by a flag. Returns the message naming the segments that still carry
+    rights, else None. A validation error (422), never a rewrite of the segments."""
+    key = _key(system_id)
+    bad = [s for s in segments if _key(s.system_id) == key and str(getattr(s.ownership, "value", s.ownership)) != "target"]
+    if not bad:
+        return None
+    ids = ", ".join(str(s.id) for s in bad[:10]) + (f" and {len(bad) - 10} more" if len(bad) > 10 else "")
+    return (f"{len(bad)} segment(s) of {system_id} still carry rights ({ids}): "
+            f"set them to no rights held (target) first")
+
+
 def require_nda_to_set(request: Request, wants_confidential: bool) -> None:
     """Only InfraDev NDA can create or change a confidential cable, node or code name."""
     if wants_confidential and not sees_nda(request):

@@ -27,8 +27,11 @@
 # NDA: a deal under NDA seen without InfraDev NDA has no searchable detail. It
 # never matches a word or a field term, and fails any filter on a restricted
 # dimension; it still matches filters on open ones (status, level, source,
-# quarter, probability, service type) so totals stay honest. The server never
-# reveals that a hidden deal matched a hidden word.
+# quarter, probability, service type) so totals stay honest — and, since a
+# redacted deal shows city-level end points and an anonymised path (decision
+# D1, forecast/redaction.py), the city / country pair filters and the filters
+# on an NDA cable (on_system / on_segment, by the opaque id the viewer was
+# shown). The server never reveals that a hidden deal matched a hidden word.
 # ─────────────────────────────────────────────────────────────────────────────
 import re
 from dataclasses import dataclass, field
@@ -41,7 +44,7 @@ from ..models import ForecastEndpoint, Project
 from .local_loops import LOOP_SYSTEM
 from . import lead_taxonomy as lead
 from .places import country_name, country_text
-from . import logic
+from . import logic, redaction
 from .access import Viewer
 
 FIELD_ALIASES = {
@@ -172,7 +175,7 @@ def _route_ids(n: Project) -> tuple[frozenset, frozenset]:
 TOP_SYSTEMS = 3
 
 
-def _top_systems(n: Project) -> list[tuple[str, float]]:
+def _top_systems(n: Project, limit: Optional[int] = TOP_SYSTEMS) -> list[tuple[str, float]]:
     """The cable systems a deal's circuit options run over, most-used first: (system id, circuits through it). A solution's circuits are
     split over its options by their shares, so a system on every option carries the whole quantity and one on a minority option a part.
     Wet systems only — backhaul is on nearly every route and says nothing — falling back to the terrestrial ones for an all-land deal.
@@ -193,7 +196,7 @@ def _top_systems(n: Project) -> list[tuple[str, float]]:
                 bucket = wet if is_wet else land
                 bucket[sys_id] = bucket.get(sys_id, 0.0) + weight
     pool = wet or land
-    return sorted(pool.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_SYSTEMS]
+    return sorted(pool.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
 
 
 def _end_place(ref: dict, ep) -> tuple[str, str]:
@@ -202,7 +205,7 @@ def _end_place(ref: dict, ep) -> tuple[str, str]:
         return "", ""
     if ep.level == "pop":
         n = ref["nodes"].get(ep.node_id)
-        return ((n.city or n.name), n.country) if n else ("", "")
+        return ((n.city or ("" if n.confidential else n.name)), n.country) if n else ("", "")      # a confidential landing is placed, never named
     if ep.level == "target_site":
         s = ref["sites"].get(ep.target_site_id)
         if s is None:
@@ -322,10 +325,19 @@ def _derive(p: Project) -> dict:
         "elements": _elements(n), "ref_key": key,
     }
     d["segment_ids"], d["system_ids"] = _route_ids(n)
+    ref = _reference()
+    conf_systems = {sid for sid, sy in ref["systems"].items() if sy.confidential}
+    # The part of the route a redacted deal shows, by opaque id: its NDA cables and their segments.
+    d["nda_system_ids"] = frozenset(d["system_ids"] & conf_systems)
+    d["nda_segment_ids"] = frozenset(sid for sid in d["segment_ids"] if getattr(ref["segments"].get(sid), "system_id", None) in conf_systems)
+    # Each solution's end points as city and country, which is all a redacted deal shows of them.
+    d["end_places"] = [{"a": dict(zip(("city", "country"), _end_place(ref, s.a_end))), "z": dict(zip(("city", "country"), _end_place(ref, s.z_end)))}
+                       for s in n.solutions]
     d["city_pairs"], d["country_pairs"] = _pairs(n)
     d["pops"] = _pop_ids(n)
     d["route_pops"] = _route_pop_ids(n)
     d["top_systems"] = _top_systems(n)
+    d["nda_systems"] = [(sid, w) for sid, w in _top_systems(n, None) if sid in conf_systems]      # all of a redacted deal's NDA cables
     _derived[p.id] = (p, d)
     return d
 
@@ -369,17 +381,25 @@ def _hidden(p: Project, viewer: Viewer) -> bool:
     return p.nda and not viewer.sees_nda
 
 
-def _system_badges(top: list[tuple[str, float]], viewer: Viewer) -> list[dict]:
-    """The deal's top systems as the list shows them: id, name and the share of the deal's circuits they carry. An InfraDev NDA cable
-    is named only to a viewer who may see it."""
+def _system_badges(top: list[tuple[str, float]], viewer: Viewer, hidden: bool = False) -> list[dict]:
+    """The deal's top systems as the list shows them: id, name and the share of the deal's circuits they carry. An InfraDev NDA cable is
+    shown to a viewer without InfraDev NDA by its opaque id and its code name (else "NDA cable N"), never by its real id or name; a
+    redacted deal shows nothing but its NDA cables."""
     systems = _reference()["systems"]
+    cloak = redaction.cloak_for(viewer)
     out = []
     for sys_id, weight in top:
         sy = systems.get(sys_id)
-        if sy is not None and sy.confidential and not viewer.sees_nda:
-            continue
-        out.append({"id": sys_id, "name": sy.name if sy is not None else sys_id, "circuits": round(weight, 2)})
+        if sy is not None and sy.confidential:
+            out.append({"id": cloak.sys_id(sys_id), "name": cloak.system_name(sys_id) or sy.name, "circuits": round(weight, 2), "nda": True}
+                       if cloak.active else {"id": sys_id, "name": sy.code_name or sy.name, "circuits": round(weight, 2), "nda": True})
+        elif not hidden:
+            out.append({"id": sys_id, "name": sy.name if sy is not None else sys_id, "circuits": round(weight, 2)})
     return out
+
+
+def _end_label(e: dict) -> str:
+    return f"{e['a']['city'] or '?'} – {e['z']['city'] or '?'}"
 
 
 def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
@@ -398,7 +418,12 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         "watchlist": is_watchlist(p), "stale": is_stale(p, stale_days),
     }
     if hidden:
-        return {**base, "name": "NDA deal", "headline": f"{len(d['solutions'])} solution(s) · quantities only"}
+        # D1: city-level end points and the NDA cables on the route (by opaque id and code name) — nothing else about where it goes.
+        labels = [_end_label(e) for e in d["end_places"]]
+        return {**base, "name": "NDA deal",
+                "headline": (labels[0] + (f" +{len(labels) - 1} more" if len(labels) > 1 else "")) if labels else "No solutions yet",
+                "end_points": d["end_places"], "city_pairs": d["city_pairs"], "country_pairs": d["country_pairs"],
+                "top_systems": _system_badges(d["nda_systems"], viewer, hidden=True)}
     first = d["solutions"][0] if d["solutions"] else ""
     more = len(d["solutions"]) - 1
     return {
@@ -485,9 +510,10 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
               "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop", "pop_route")
-# Where a deal goes is as restricted as who it is for: an NDA deal the viewer cannot see never matches a pair.
+# Who a deal is for, and which PoPs it uses, stay restricted for an NDA deal the viewer cannot see; where it goes does not — a redacted deal
+# shows its city-level end points (decision D1), so the city and country pairs are open.
 _DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",
-                   "city_pair", "country_pair", "pop", "pop_route"}
+                   "pop", "pop_route"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
@@ -528,12 +554,12 @@ def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool
         if not any(w.lower() in where for w in f.place):
             return False
     if f.on_segment or f.on_system:
-        # Routes are a restricted dimension for an NDA deal the viewer cannot see (it never matches).
-        if hidden:
+        # Routes are restricted for an NDA deal the viewer cannot see — except its NDA cables, which its anonymised path shows by opaque
+        # id: the filter values reach here already resolved from the opaque id (forecast/redaction.py), and a real hidden id matches nothing.
+        segs, systems = (d["nda_segment_ids"], d["nda_system_ids"]) if hidden else (d["segment_ids"], d["system_ids"])
+        if f.on_segment and not (segs & set(f.on_segment)):
             return False
-        if f.on_segment and not (d["segment_ids"] & set(f.on_segment)):
-            return False
-        if f.on_system and not (d["system_ids"] & set(f.on_system)):
+        if f.on_system and not (systems & set(f.on_system)):
             return False
     for fld, op, val in q.compares:
         have = {"prob": d["prob"] * 100, "gbps": d["gbps"], "fp": d["fp"]}[fld]

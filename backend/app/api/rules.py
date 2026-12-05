@@ -17,23 +17,33 @@
 #   PUT    /api/rules/{node_id}  — patch a node's rule.
 #   DELETE /api/rules/{node_id}  — delete a node's rule.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import InterconnectRule, InterconnectRuleUpdate
-from ..data_loader import load_rules, save_rules
+from ..data_loader import load_nodes, load_rules, load_segments, load_systems, save_rules
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 
 
+def _on_hidden_node(node_id: str, nodes: list) -> bool:
+    """Whether a rule's node_id is an InfraDev NDA landing (ids compared stripped and upper-cased)."""
+    return str(node_id).strip().upper() in nda.hidden_node_keys(nodes)
+
+
 @router.get("", response_model=list[InterconnectRule])
-def get_rules():
+def get_rules(request: Request):
     """GET /api/rules — list all interconnect rules.
 
     Params: none.
     Response: a JSON array of InterconnectRule objects (each keyed by node_id).
 
+    InfraDev NDA: for a viewer without InfraDev NDA, rules on a confidential
+    landing are left out, and on any other node the disallowed/allowed pairs that
+    name a confidential cable (and handoff segments of one) are taken out.
+
     Auth: public read endpoint; no token required.
     """
-    return load_rules()
+    return nda.visible_rules(load_rules(), load_nodes(), load_segments(), load_systems(), nda.sees_nda(request))
 
 
 @router.post("", response_model=InterconnectRule, status_code=201)
@@ -57,40 +67,53 @@ def create_rule(rule: InterconnectRule):
 
 
 @router.put("/{node_id}", response_model=InterconnectRule)
-def update_rule(node_id: str, updates: InterconnectRuleUpdate):
+def update_rule(node_id: str, updates: InterconnectRuleUpdate, request: Request = None):  # type: ignore[assignment]
     """PUT /api/rules/{node_id} — partially update a node's interconnect rule.
 
     Params:
       - node_id (path): which node's rule to update.
       - request body: an InterconnectRuleUpdate with only the fields to change.
     Response: the updated InterconnectRule. Returns HTTP 404 if no rule exists
-    for that node_id.
+    for that node_id — and also for a rule on an InfraDev NDA landing when the
+    caller does not hold InfraDev NDA (GET leaves it out). A caller without
+    InfraDev NDA never saw the pairs that name a confidential cable, so a list
+    they send replaces only what they saw: those pairs are kept.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
     rules = load_rules()
+    nodes, segments, systems = load_nodes(), load_segments(), load_systems()
+    allowed = request is not None and nda.sees_nda(request)
+    nda.require_visible(request, _on_hidden_node(node_id, nodes), f"Rule for node '{node_id}' not found")
     for i, r in enumerate(rules):
         if r.node_id == node_id:
             # Merge only supplied fields onto the existing rule.
-            updated = r.model_copy(update=updates.model_dump(exclude_unset=True))
+            changes = updates.model_dump(exclude_unset=True)
+            updated = InterconnectRule.model_validate({**r.model_dump(), **changes})
+            if not allowed:
+                # Put back what this caller was never shown: a list they sent replaces only the entries they could see.
+                hidden = nda.hidden_rule_entries(r, segments, systems)
+                updated = updated.model_copy(update={k: [*getattr(updated, k), *hidden[k]] for k in changes if k in hidden})
             rules[i] = updated
             save_rules(rules)
-            return updated
+            return nda.visible_rules([updated], nodes, segments, systems, allowed)[0]
     raise HTTPException(status_code=404, detail=f"Rule for node '{node_id}' not found")
 
 
 @router.delete("/{node_id}", status_code=204)
-def delete_rule(node_id: str):
+def delete_rule(node_id: str, request: Request = None):  # type: ignore[assignment]
     """DELETE /api/rules/{node_id} — delete a node's interconnect rule.
 
     Params: node_id (path) — which node's rule to remove.
     Response: empty body, HTTP 204 on success. Returns HTTP 404 if no rule
-    exists for that node_id.
+    exists for that node_id, and also for a rule on an InfraDev NDA landing when
+    the caller does not hold InfraDev NDA (GET leaves it out).
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    nda.require_visible(request, _on_hidden_node(node_id, load_nodes()), f"Rule for node '{node_id}' not found")
     rules = load_rules()
     new_rules = [r for r in rules if r.node_id != node_id]
     # No rows removed => node_id had no rule.

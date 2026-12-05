@@ -51,18 +51,20 @@ into chains by geometric proximity, suggests cuts wherever the DECLARED
 segments' nodes anchor onto a chain, and leaves the rest for a human to
 place — a suggestion, never a gate.
 
-Writes are covered by admin_write_guard in main.py, which gates every
-POST/PUT/DELETE — there is no separate auth here by design, so the rule stays in
-one place.
+Everything except the two map reads (GET /paths, GET /paths/{id}) is ADMIN-ONLY: reads are gated by `nda.require_admin` through
+the `_admin` router below, and writes are also covered by auth_guard in main.py, which gates every POST/PUT/DELETE. The two map
+reads stay public (the map draws from them for every viewer) and leave out the segments of InfraDev NDA cables for a viewer
+without InfraDev NDA.
 """
 from __future__ import annotations
 
 import logging
 import os
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 
-from ..data_loader import load_nodes, load_segments
+from .. import nda
+from ..data_loader import load_nodes, load_segments, load_systems
 from ..kml import store, submarinecablemap
 from ..kml.flatten import flatten_to_chains, join_stretches_for_segment, suggest_cuts
 from ..kml.geometry import DISPLAY_POINT_BUDGET, build_geometry
@@ -72,6 +74,29 @@ from ..kml.parser import KmlParseError, parse_kml, parse_upload
 log = logging.getLogger("routebuilder.kml")
 
 router = APIRouter(prefix="/kml", tags=["kml"])
+
+
+def _require_admin(request: Request) -> None:
+    """Dependency of every admin-only KML route (see `_admin`): 403 unless the caller is an admin (nda.require_admin)."""
+    nda.require_admin(request)
+
+
+#: Everything under /api/kml is ADMIN-ONLY (library, version history, downloads, unused files, submarinecablemap.com search, and the
+#: upload / chop / delete tools) EXCEPT the two geometry reads the map itself draws from for every viewer (`/paths`, `/paths/{id}`):
+#: those stay open but leave out the segments of InfraDev NDA cables for a viewer without InfraDev NDA. The admin routes are
+#: collected on this router and mounted on `router` at the bottom of the file.
+_admin = APIRouter(dependencies=[Depends(_require_admin)])
+
+
+def _hidden_segment_ids(request: Request) -> set[str]:
+    """Ids of the segments of confidential cables, for a caller who may not see them (empty for InfraDev NDA)."""
+    if nda.sees_nda(request):
+        return set()
+    return {str(i).strip().upper() for i in nda.hidden_segment_keys(load_segments(), load_systems())}
+
+
+def _is_hidden_segment(request: Request, segment_id) -> bool:
+    return str(segment_id or "").strip().upper() in _hidden_segment_ids(request)
 
 
 def _scm_enabled() -> bool:
@@ -96,7 +121,7 @@ def _node_latlng(nodes, node_id):
 
 
 @router.get("/paths")
-def get_paths():
+def get_paths(request: Request):
     """
     GET /api/kml/paths — every segment's active SIMPLIFIED path.
 
@@ -104,9 +129,12 @@ def get_paths():
     can look up a segment in O(1) while drawing, rather than scanning a list per
     segment. Deliberately excludes full_path — see the module docstring.
 
-    Auth: public read.
+    Auth: public read (the map draws from it for every viewer). InfraDev NDA: the
+    paths of segments of confidential cables are left out for a viewer without
+    InfraDev NDA.
     """
-    links = store.active_links()
+    hidden = _hidden_segment_ids(request)
+    links = {seg_id: row for seg_id, row in store.active_links().items() if str(seg_id).strip().upper() not in hidden}
     return {
         "paths": {
             seg_id: {
@@ -129,7 +157,7 @@ def get_paths():
 
 
 @router.get("/paths/{segment_id}")
-def get_full_path(segment_id: str):
+def get_full_path(segment_id: str, request: Request):
     """
     GET /api/kml/paths/{segment_id} — the full-resolution path for one segment.
 
@@ -137,9 +165,10 @@ def get_full_path(segment_id: str):
     endpoint that returns every surveyed point, and it returns them for exactly
     one segment, which is what keeps the design's promise.
 
-    Auth: public read.
+    Auth: public read. A segment of a confidential cable answers 404 (the same as a
+    segment with no geometry) for a viewer without InfraDev NDA.
     """
-    row = store.full_path_for(segment_id)
+    row = None if _is_hidden_segment(request, segment_id) else store.full_path_for(segment_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"No KML geometry for segment {segment_id!r}")
     return {
@@ -157,8 +186,8 @@ def get_full_path(segment_id: str):
     }
 
 
-@router.get("/library")
-def get_library():
+@_admin.get("/library")
+def get_library(request: Request):
     """
     GET /api/kml/library — what is linked, what is missing.
 
@@ -166,9 +195,11 @@ def get_library():
     screen that shows 218 linked files and says nothing about the 104 segments
     without one invites the reading that the network is covered.
 
-    Auth: public read.
+    Auth: admin. InfraDev NDA: segments of confidential cables are left out (and
+    their links are not reported as orphans) for an admin without InfraDev NDA.
     """
-    segments = load_segments()
+    all_segments = load_segments()
+    segments = nda.visible_segments(all_segments, load_systems(), nda.sees_nda(request))
     links = store.active_links()
     linked_ids = set(links)
 
@@ -196,9 +227,10 @@ def get_library():
     # A link whose segment no longer exists — the segment was renamed or deleted
     # after the KML was attached. Surfaced rather than silently ignored.
     segment_ids = {s.id for s in segments}
+    every_segment_id = {s.id for s in all_segments}
     orphans = [
         {"segment_id": sid, "link_id": row["id"], "version": row["version"]}
-        for sid, row in links.items() if sid not in segment_ids
+        for sid, row in links.items() if sid not in every_segment_id
     ]
 
     return {
@@ -214,10 +246,11 @@ def get_library():
     }
 
 
-@router.get("/versions/{segment_id}")
-def get_versions(segment_id: str):
-    """GET /api/kml/versions/{segment_id} — full upload history, newest first."""
-    return {"segment_id": segment_id, "versions": store.versions_for(segment_id)}
+@_admin.get("/versions/{segment_id}")
+def get_versions(segment_id: str, request: Request):
+    """GET /api/kml/versions/{segment_id} — full upload history, newest first. Admin. A segment of a confidential cable has none to
+    show an admin without InfraDev NDA."""
+    return {"segment_id": segment_id, "versions": [] if _is_hidden_segment(request, segment_id) else store.versions_for(segment_id)}
 
 
 def _merged_paths(parsed):
@@ -236,11 +269,12 @@ def _merged_paths(parsed):
     )
 
 
-@router.post("/upload")
+@_admin.post("/upload")
 async def upload_kml(
     file: UploadFile = File(...),
     segment_id: str = Form(...),
     placemark: str = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """
     POST /api/kml/upload — attach one KMZ/KML to one segment.
@@ -256,7 +290,7 @@ async def upload_kml(
     """
     segments = load_segments()
     segment = next((s for s in segments if s.id == segment_id), None)
-    if segment is None:
+    if segment is None or _is_hidden_segment(request, segment_id):      # a confidential cable's segment does not exist for an admin without NDA
         raise HTTPException(status_code=404, detail=f"Unknown segment {segment_id!r}")
 
     data = await file.read()
@@ -332,29 +366,33 @@ async def upload_kml(
     }
 
 
-@router.post("/activate/{link_id}")
-def activate_version(link_id: str):
+@_admin.post("/activate/{link_id}")
+def activate_version(link_id: str, request: Request):
     """POST /api/kml/activate/{link_id} — make a stored version the active one."""
+    if _is_hidden_segment(request, _segment_id_for_link(link_id)):
+        raise HTTPException(status_code=404, detail="No such KML version")
     segment_id = store.activate(link_id)
     if segment_id is None:
         raise HTTPException(status_code=404, detail="No such KML version")
     return {"segment_id": segment_id, "link_id": link_id, "active": True}
 
 
-@router.delete("/link/{link_id}")
-def delete_version(link_id: str):
+@_admin.delete("/link/{link_id}")
+def delete_version(link_id: str, request: Request):
     """DELETE /api/kml/link/{link_id} — remove one version.
 
     If it was the active one the newest remaining takes over, so a segment is
     never left holding versions with none of them drawn."""
+    if _is_hidden_segment(request, _segment_id_for_link(link_id)):
+        raise HTTPException(status_code=404, detail="No such KML version")
     segment_id = store.delete_link(link_id)
     if segment_id is None:
         raise HTTPException(status_code=404, detail="No such KML version")
     return {"segment_id": segment_id, "deleted": link_id}
 
 
-@router.delete("/segments")
-def delete_segments_kml(payload: dict):
+@_admin.delete("/segments")
+def delete_segments_kml(payload: dict, request: Request):
     """
     DELETE /api/kml/segments — remove EVERY version for each given segment in
     one call: "delete this KML entirely" for a batch of segments, as opposed
@@ -374,8 +412,10 @@ def delete_segments_kml(payload: dict):
         raise HTTPException(status_code=422, detail="'segment_ids' must be a non-empty list")
 
     removed: dict[str, int] = {}
+    hidden = _hidden_segment_ids(request)
     for segment_id in segment_ids:
-        removed[segment_id] = store.delete_all_for_segment(segment_id)
+        # A confidential cable's segment is not there for an admin without InfraDev NDA: nothing removed, as for an id with no KML.
+        removed[segment_id] = 0 if str(segment_id).strip().upper() in hidden else store.delete_all_for_segment(segment_id)
 
     versions_deleted = sum(removed.values())
     segments_cleared = sum(1 for n in removed.values() if n > 0)
@@ -383,8 +423,8 @@ def delete_segments_kml(payload: dict):
     return {"removed": removed, "segments_cleared": segments_cleared, "versions_deleted": versions_deleted}
 
 
-@router.get("/download/{link_id}")
-def download_original(link_id: str):
+@_admin.get("/download/{link_id}")
+def download_original(link_id: str, request: Request):
     """
     GET /api/kml/download/{link_id} — the uploaded file, byte for byte.
 
@@ -392,9 +432,10 @@ def download_original(link_id: str):
     what went in is what comes out, including anything this app does not itself
     understand.
 
-    Auth: public read (the geometry is already served above).
+    Auth: admin. A version of a confidential cable's segment is 404 for an admin
+    without InfraDev NDA.
     """
-    file_id = _file_id_for_link(link_id)
+    file_id = None if _is_hidden_segment(request, _segment_id_for_link(link_id)) else _file_id_for_link(link_id)
     if file_id is None:
         raise HTTPException(status_code=404, detail="No such KML version")
     got = store.get_file_bytes(file_id)
@@ -408,6 +449,20 @@ def download_original(link_id: str):
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _segment_id_for_link(link_id: str):
+    """The segment a stored version belongs to, or None."""
+    if store._use_db():  # noqa: SLF001
+        from ..db import get_conn
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT segment_id FROM segment_kml WHERE id = %s", (link_id,))
+            row = cur.fetchone()
+            return row["segment_id"] if row else None
+    for link in store._read_index()["links"]:  # noqa: SLF001
+        if link["id"] == link_id:
+            return link["segment_id"]
+    return None
 
 
 def _file_id_for_link(link_id: str):
@@ -429,7 +484,7 @@ def _file_id_for_link(link_id: str):
 MAX_FILES_PER_BATCH = 25
 
 
-@router.get("/scm/cables")
+@_admin.get("/scm/cables")
 def scm_cables(q: str = ""):
     """
     GET /api/kml/scm/cables?q= — search submarinecablemap.com's cable list.
@@ -440,7 +495,7 @@ def scm_cables(q: str = ""):
     empty `q` returns the first page alphabetically, enough for a picker to
     show something before anyone has typed.
 
-    Auth: public read.
+    Auth: admin.
     """
     if not _scm_enabled():
         raise HTTPException(status_code=503, detail="submarinecablemap.com integration is disabled (SCM_ENABLED=false)")
@@ -472,12 +527,13 @@ def _load_parsed_from_files(file_ids: list[str]) -> tuple[list, list]:
     return all_paths, all_points
 
 
-@router.post("/flatten")
+@_admin.post("/flatten")
 async def flatten_import(
     files: list[UploadFile] = File(default=[]),
     cable_id: str = Form(None),
     system_id: str = Form(default=""),
     segment_ids: list[str] = Form(default=[]),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """
     POST /api/kml/flatten — parse or fetch one import and reassemble it into
@@ -547,9 +603,9 @@ async def flatten_import(
     paths = [p for parsed in parsed_batches for p in parsed.paths]
     chains = flatten_to_chains(paths)
 
-    all_segments = {s.id: s.model_dump() for s in load_segments()}
+    all_segments = {s.id: s.model_dump() for s in nda.visible_segments(load_segments(), load_systems(), nda.sees_nda(request))}
     declared = [all_segments[sid] for sid in segment_ids if sid in all_segments]
-    nodes_by_id = {n.id: n.model_dump() for n in load_nodes()}
+    nodes_by_id = {n.id: n.model_dump() for n in nda.visible_nodes(load_nodes(), nda.sees_nda(request))}
 
     return {
         "file_ids": file_ids,
@@ -570,8 +626,8 @@ async def flatten_import(
     }
 
 
-@router.post("/suggest-cuts")
-def suggest_cuts_for_import(payload: dict):
+@_admin.post("/suggest-cuts")
+def suggest_cuts_for_import(payload: dict, request: Request):
     """
     POST /api/kml/suggest-cuts — re-suggest cuts once the reviewer has picked
     (or changed) which system/segments an already-flattened import covers,
@@ -603,9 +659,9 @@ def suggest_cuts_for_import(payload: dict):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     chains = flatten_to_chains(paths)
 
-    all_segments = {s.id: s.model_dump() for s in load_segments()}
+    all_segments = {s.id: s.model_dump() for s in nda.visible_segments(load_segments(), load_systems(), nda.sees_nda(request))}
     declared = [all_segments[sid] for sid in segment_ids if sid in all_segments]
-    nodes_by_id = {n.id: n.model_dump() for n in load_nodes()}
+    nodes_by_id = {n.id: n.model_dump() for n in nda.visible_nodes(load_nodes(), nda.sees_nda(request))}
 
     return {
         "chains": [
@@ -615,8 +671,8 @@ def suggest_cuts_for_import(payload: dict):
     }
 
 
-@router.post("/commit-chop")
-def commit_chop(payload: dict):
+@_admin.post("/commit-chop")
+def commit_chop(payload: dict, request: Request):
     """
     POST /api/kml/commit-chop — attach the human-chopped stretches.
 
@@ -680,7 +736,8 @@ def commit_chop(payload: dict):
     chains = flatten_to_chains(paths)
     point_dicts = [{"name": p.name, "lat": p.lat, "lng": p.lng, "folder": p.folder} for p in points]
 
-    segments = {s.id: s for s in load_segments()}
+    # A confidential cable's segments are unknown segments to an admin without InfraDev NDA.
+    segments = {s.id: s for s in nda.visible_segments(load_segments(), load_systems(), nda.sees_nda(request))}
     nodes = load_nodes()
 
     # Resolve and validate every cut first, grouping its coordinates under
@@ -746,7 +803,7 @@ def commit_chop(payload: dict):
             "summary": {"linked": len(linked), "failed": len(failed)}}
 
 
-@router.get("/unused-files")
+@_admin.get("/unused-files")
 def list_unused_files():
     """
     GET /api/kml/unused-files — uploaded blobs no version points at.
@@ -757,7 +814,7 @@ def list_unused_files():
     rather than swept, because deleting what nobody asked about is how you lose
     the one file someone meant to come back to.
 
-    Auth: public read (it is a list of names and sizes, not content).
+    Auth: admin.
     """
     files = store.unreferenced_files()
     return {
@@ -767,7 +824,7 @@ def list_unused_files():
     }
 
 
-@router.delete("/unused-files/{file_id}")
+@_admin.delete("/unused-files/{file_id}")
 def delete_unused_file(file_id: str):
     """
     DELETE /api/kml/unused-files/{file_id} — remove one unreferenced blob.
@@ -787,7 +844,7 @@ def delete_unused_file(file_id: str):
     return {"deleted": file_id}
 
 
-@router.delete("/unused-files")
+@_admin.delete("/unused-files")
 def delete_all_unused_files():
     """
     DELETE /api/kml/unused-files — clear EVERY currently-unreferenced blob in
@@ -807,3 +864,6 @@ def delete_all_unused_files():
     deleted = [f["id"] for f in store.unreferenced_files() if store.delete_file(f["id"])]
     log.info("KML unused-files bulk delete: %d removed", len(deleted))
     return {"deleted": deleted, "count": len(deleted)}
+
+
+router.include_router(_admin)

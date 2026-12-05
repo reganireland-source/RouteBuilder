@@ -29,13 +29,13 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .data_loader import (
-    load_config, load_nodes, load_segments, load_systems, save_nodes, save_segments, save_systems,
+    load_nodes, load_segments, load_systems, save_nodes, save_segments, save_systems,
 )
 from .forecast import cable_types
-from .forecast.local_loops import DEFAULT_OWNERS, OUR_SITE_TYPES, is_ours
+from .forecast.local_loops import OUR_SITE_TYPES, is_ours
 from .forecast.logic import haversine_km
 from .id_utils import normalize_id
-from .nda import nda_ownership_error
+from .nda import nda_ownership_error, nda_system_rights_error
 from .models import (
     _QUARTER_PATTERN, CableSegment, CableSystem, EolStatus, Node, NodeType, Ownership, RfsStatus,
     SegmentType, VerificationStatus, _check_eol_quarter, _check_rfs_quarter,
@@ -194,13 +194,11 @@ class Reference:
     nodes: dict = field(default_factory=dict)
     systems: dict = field(default_factory=dict)
     segments: dict = field(default_factory=dict)
-    our_owners: list = field(default_factory=lambda: list(DEFAULT_OWNERS))
 
     @classmethod
     def load(cls) -> "Reference":
         return cls(nodes={n.id: n for n in load_nodes()}, systems={s.id: s for s in load_systems()},
-                   segments={s.id: s for s in load_segments()},
-                   our_owners=list(load_config().get("our_owners") or DEFAULT_OWNERS))
+                   segments={s.id: s for s in load_segments()})
 
     def node(self, node_id: str, sees_nda: bool) -> Optional[Node]:
         n = self.nodes.get(node_id)
@@ -366,6 +364,11 @@ def check(doc: WizardDoc, viewer, ref: Optional[Reference] = None) -> CheckResul
         out.error("cable", "Only InfraDev NDA can create or change an InfraDev NDA cable or a confidential landing.", "cable_type")
     elif sysd.code_name and not sees_nda and sysd.code_name != (live.code_name if live else None):
         out.error("cable", "Only InfraDev NDA can set a code name.", "code_name")
+    if review and nda_cable and live is not None and not live.confidential:
+        # Making an existing cable confidential is refused while a stored segment of it still carries rights: they must be `target` first.
+        problem = nda_system_rights_error(res.sys_id, ref.segments.values())
+        if problem:
+            out.error("cable", problem, "cable_type")
     own = default_ownership_of(sysd)
     if own is None:
         out.error("cable", "Pick which contracted right the cable is held under (owned, IRU, consortium, lit lease or off-net resale).",
@@ -436,14 +439,14 @@ def check(doc: WizardDoc, viewer, ref: Optional[Reference] = None) -> CheckResul
         elif n.confidential and not nda_cable:
             out.warn("landings", f"Landing '{nid}' is confidential, so it is hidden from everyone without InfraDev NDA, "
                                  f"including on this public cable.", "confidential", key)
-        if sysd.cable_type == "contracted" and n.type != NodeType.branching_unit and not is_ours(n, ref.our_owners):
-            out.warn("landings", f"Landing '{nid}' is not ours (owner '{n.owner or 'unknown'}') on a contracted cable: "
+        if sysd.cable_type == "contracted" and n.type != NodeType.branching_unit and not is_ours(n):
+            out.warn("landings", f"Landing '{nid}' is not ours (flagged off-net, owner '{n.owner or 'unknown'}') on a contracted cable: "
                                  f"we will rely on the partner's landing.", "owner", key)
         if nid not in used and doc.segments:
             out.warn("landings", f"Landing '{nid}' is not used by any segment.", "ref", key)
     if doc.nodes:
         ours = {(n.country or "").upper() for n in ref.nodes.values()
-                if not n.confidential and _val(n.type) in OUR_SITE_TYPES and is_ours(n, ref.our_owners)}
+                if not n.confidential and _val(n.type) in OUR_SITE_TYPES and is_ours(n)}
         countries = {(n.country or "").upper() for n in doc.nodes if n.country.strip()}
         if countries and not (countries & ours):
             out.warn("landings", f"None of the landings is in a country where we have a site ({', '.join(sorted(countries))}).", "country")

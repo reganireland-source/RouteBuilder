@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from ..data_loader import load_projects
-from ..forecast import demand, export
+from ..forecast import demand, export, redaction
 from .forecast import _audit
 from .forecast_analytics import Filters, _attr_of, _filters, _network
 from .forecast_crm import get_settings
@@ -64,7 +64,7 @@ def export_master(request: Request, format: Literal["xlsx", "csv"] = "xlsx",
     inputs = export.Inputs(
         viewer=f.viewer, projects=projects, net=net, settings=settings, svcs=f.services(net), quarters=quarters, bands=bands,
         attr_of=_attr_of(f.viewer), include_won=f.include_won, include_watchlist=f.include_watchlist,
-        allowed_ids=f.allowed_ids(), filters_text=_filters_text(f), stale_days=settings.stale_days,
+        allowed_ids=f.allowed_ids(), filters_text=_filters_text(f), stale_days=settings.stale_days, cloak=redaction.cloak_for(f.viewer),
     )
     sheets = export.build_master(inputs)
     body = export.to_xlsx(sheets) if format == "xlsx" else export.to_csv_zip(sheets)

@@ -188,18 +188,22 @@ def test_demand_on_a_confidential_cable_is_counted_but_named_only_for_infradev_n
     kestrel = next(c for c in mine if c["type"] == "nda")
     assert kestrel["name"] == "Project Kestrel" and kestrel["id"] == NDA_SYSTEM
     anon = next(c for c in theirs if c["type"] == "nda")
-    assert anon["name"] == "NDA cable 1" and anon["id"] == "nda-1" and anon["exposed"]["gbps"] == pytest.approx(kestrel["exposed"]["gbps"])
+    # Decisions D1/D2: the code name is the shareable display name, the id an opaque one (never the real id), the real names stay hidden.
+    assert anon["name"] == "Project Kestrel" and anon["id"].startswith("nda-") and anon["id"] != NDA_SYSTEM
+    assert anon["exposed"]["gbps"] == pytest.approx(kestrel["exposed"]["gbps"])
     for view in ("system", "segment"):
         groups = client.get(f"/api/forecast/demand?group_by={view}&{q}&limit=500", headers=FORECASTING).json()["groups"]
         text = " ".join(g["label"] for g in groups)
-        assert "Kestrel" not in text and "Real Secret" not in text and "SG-HK" not in text
+        assert "Project Kestrel" in text and "Real Secret" not in text and "SG-HK" not in text
+        assert NDA_SYSTEM not in " ".join(g["key"] for g in groups) and NDA_SEGMENT not in " ".join(g["key"] for g in groups)
 
 
 # ── assumed local loops for leased landings (spec §32) ───────────────────────
 
-def _node(nid, city, owner, kind="landing_station", country="XX"):
+def _node(nid, city, owner, kind="landing_station", country="XX", on_net="on_net"):
+    """A node. `on_net` is the ownership flag that says whether the site is ours (decision D7): the owner string plays no part."""
     from app.models import Node
-    return Node(id=nid, name=nid, lat=1.0, lng=1.0, type=kind, country=country, city=city, owner=owner)
+    return Node(id=nid, name=nid, lat=1.0, lng=1.0, type=kind, country=country, city=city, owner=owner, on_net=on_net)
 
 
 def _lease_seg(sid, a, b, own="offnet_resell"):
@@ -210,9 +214,10 @@ def _lease_seg(sid, a, b, own="offnet_resell"):
 
 def test_a_leased_cables_partner_landing_gets_a_loop_to_each_of_our_sites_in_that_city():
     from app.forecast.local_loops import assumed_loops, is_loop, loop_ends
-    nodes = [_node("PCLS", "Jakarta", "Telkom"), _node("FAR", "Elsewhere", "Telkom", country="YY"), _node("OURCLS", "Jakarta", "Telstra"),
-             _node("OURP1", "Jakarta", "Telstra International", "primary_pop"), _node("OURP2", "Jakarta", "Telstra", "secondary_pop"),
-             _node("OUREXT", "Jakarta", "Telstra", "extension_pop"), _node("THEIRS", "Jakarta", "Equinix", "primary_pop")]
+    nodes = [_node("PCLS", "Jakarta", "Telkom", on_net="off_net"), _node("FAR", "Elsewhere", "Telkom", country="YY", on_net="off_net"),
+             _node("OURCLS", "Jakarta", "Telstra"), _node("OURP1", "Jakarta", "Telstra International", "primary_pop"),
+             _node("OURP2", "Jakarta", "Telstra", "secondary_pop"), _node("OUREXT", "Jakarta", "Telstra", "extension_pop"),
+             _node("THEIRS", "Jakarta", "Equinix", "primary_pop", on_net="off_net")]
     loops = assumed_loops(nodes, [_lease_seg("s1", "PCLS", "FAR")])
     assert {s.id for s in loops} == {"LOOP:PCLS>OURCLS", "LOOP:PCLS>OURP1", "LOOP:PCLS>OURP2"}       # our CLS, primary and secondary PoPs only
     one = loops[0]
@@ -223,26 +228,48 @@ def test_a_leased_cables_partner_landing_gets_a_loop_to_each_of_our_sites_in_tha
 
 def test_no_loop_without_a_site_of_ours_in_the_city_or_for_landings_that_are_not_a_leased_partners():
     from app.forecast.local_loops import assumed_loops
-    base = [_node("PCLS", "Jakarta", "Telkom"), _node("FAR", "Elsewhere", "Telkom", country="YY")]
+    base = [_node("PCLS", "Jakarta", "Telkom", on_net="off_net"), _node("FAR", "Elsewhere", "Telkom", country="YY", on_net="off_net")]
     assert assumed_loops(base, [_lease_seg("s1", "PCLS", "FAR")]) == []                                  # none of ours there: stays "no presence"
     ours = [*base, _node("OUR", "Jakarta", "Telstra", "primary_pop")]
     assert assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="owned")]) == []                     # an owned cable needs no assumption
     assert assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="consortium")]) == []
     assert [s.id for s in assumed_loops(ours, [_lease_seg("s1", "PCLS", "FAR", own="leasable")])] == ["LOOP:PCLS>OUR"]
-    mine = [_node("MYCLS", "Jakarta", "Telstra"), _node("OUR", "Jakarta", "Telstra", "primary_pop"), _node("FAR", "Elsewhere", "Telkom", country="YY")]
+    mine = [_node("MYCLS", "Jakarta", "Telstra"), _node("OUR", "Jakarta", "Telstra", "primary_pop"), _node("FAR", "Elsewhere", "Telkom", country="YY", on_net="off_net")]
     assert assumed_loops(mine, [_lease_seg("s1", "MYCLS", "FAR")]) == []                                 # we already own that landing
 
 
-def test_whose_sites_are_ours_is_a_setting_and_an_unstated_owner_is_ours():
-    from app.forecast.local_loops import assumed_loops, is_ours
-    n = _node("N", "Jakarta", "Acme Telecom")
-    assert not is_ours(n, ["Telstra"]) and is_ours(n, ["Telstra", "acme"])
-    assert is_ours(_node("N2", "Jakarta", ""), ["Telstra"])
-    nodes = [_node("PCLS", "Jakarta", "Telkom"), n.model_copy(update={"type": "primary_pop"}), _node("FAR", "E", "Telkom", country="YY")]
-    assert [s.id for s in assumed_loops(nodes, [_lease_seg("s", "PCLS", "FAR")], ["acme"])] == ["LOOP:PCLS>N"]
+def test_whose_sites_are_ours_is_read_off_the_nodes_ownership_flag_not_an_owner_list():
+    from app.forecast.local_loops import is_ours
+    assert is_ours(_node("A", "Jakarta", "Acme Telecom", on_net="on_net"))                              # flagged on-net: ours, whatever the owner says
+    assert not is_ours(_node("B", "Jakarta", "Telstra", on_net="off_net"))                              # flagged off-net: a partner's, even owned by "Telstra"
+    assert is_ours(_node("C", "Jakarta", "", on_net=None))                                              # no flag, a real site: ours
+    assert is_ours(_node("D", "Jakarta", "Anyone", on_net=None))
+    assert not is_ours(_node("E", "Jakarta", "Telstra", kind="off_net", on_net=None))                   # no flag, but typed off-net: not ours
+
+
+def test_a_landing_flagged_off_net_gets_a_loop_to_our_on_net_site_in_the_same_city_and_an_on_net_landing_does_not():
+    from app.forecast.local_loops import assumed_loops
+    nodes = [_node("PARTNER", "Jakarta", "Telkom", on_net="off_net"), _node("MINE", "Jakarta", "Telkom", on_net="on_net"),
+             _node("OURPOP", "Jakarta", "Telstra", "primary_pop", on_net="on_net"), _node("FAR", "Elsewhere", "Telkom", country="YY", on_net="off_net")]
+    loops = assumed_loops(nodes, [_lease_seg("s1", "PARTNER", "FAR"), _lease_seg("s2", "MINE", "FAR")])
+    # PARTNER (off-net) loops to each on-net site of the city; MINE (on-net, although its owner is the partner's name) needs none.
+    assert {s.id for s in loops} == {"LOOP:PARTNER>MINE", "LOOP:PARTNER>OURPOP"}
+    assert not any(s.start_node_id == "MINE" for s in loops)
+
+
+def test_the_retired_our_owners_setting_is_accepted_in_config_and_ignored(client):
+    r = client.put("/api/config", headers=INFRADEV, json={"our_owners": ["Acme"]})
+    assert r.status_code == 200, r.text
+    assert "our_owners" not in client.get("/api/config").json() or client.get("/api/config").json()["our_owners"] != ["Acme"]
+    assert client.put("/api/config", headers=INFRADEV, json={"our_owners": "not even a list"}).status_code == 200      # no longer validated
+    from app.forecast.local_loops import assumed_loops
+    nodes = [_node("PCLS", "Jakarta", "Telkom", on_net="off_net"), _node("OUR", "Jakarta", "Acme Telecom", "primary_pop"), _node("FAR", "E", "Telkom", country="YY", on_net="off_net")]
+    assert [s.id for s in assumed_loops(nodes, [_lease_seg("s", "PCLS", "FAR")])] == ["LOOP:PCLS>OUR"]
 
 
 def test_route_search_uses_assumed_loops_only_when_asked_and_a_loop_is_a_terrestrial_hop(client):
+    # PBAT (PLDT's landing) is a partner's; NSGU in the same city is ours. Ours is the on_net flag (the seed data states none).
+    assert client.put("/api/nodes/PBAT", headers=INFRADEV, json={"on_net": "off_net"}).status_code == 200
     base = {"start_node_id": "PBAT", "end_node_id": "NSGU"}
     plain = client.post("/api/routes", json=base).json()
     assert all(not s["segment_id"].startswith("LOOP:") for r in plain["routes"] for s in r["segments"])

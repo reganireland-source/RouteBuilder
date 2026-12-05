@@ -29,9 +29,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import uuid
 from datetime import date
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import SolutionNote, SolutionNoteUpdate, NoteCategory, NoteCategoryUpdate
 from ..data_loader import (
+    load_nodes, load_segments, load_systems,
     load_solution_notes, create_solution_note, update_solution_note, delete_solution_note,
     load_note_categories, create_note_category, update_note_category, delete_note_category,
 )
@@ -42,16 +44,19 @@ router = APIRouter(tags=["solution-notes"])
 # ── Solution Notes ────────────────────────────────────────────────────────────
 
 @router.get("/solution-notes", response_model=list[SolutionNote])
-def get_solution_notes():
+def get_solution_notes(request: Request):
     """GET /api/solution-notes — list all solution notes.
 
     Params: none.
     Response: a JSON array of SolutionNote objects (each attached to a node or
     segment).
 
+    InfraDev NDA: notes attached to a confidential landing, or to a segment of a
+    confidential cable, are left out for a viewer without InfraDev NDA.
+
     Auth: public read endpoint; no token required.
     """
-    return load_solution_notes()
+    return nda.visible_notes(load_solution_notes(), load_nodes(), load_segments(), load_systems(), nda.sees_nda(request))
 
 
 @router.post("/solution-notes", response_model=SolutionNote, status_code=201)
@@ -114,16 +119,20 @@ def del_solution_note(note_id: str):
 # ── Note Categories ───────────────────────────────────────────────────────────
 
 @router.get("/note-categories", response_model=list[NoteCategory])
-def get_note_categories():
+def get_note_categories(request: Request):
     """GET /api/note-categories — list all note categories.
 
     Params: none.
     Response: a JSON array of NoteCategory objects (the labels used to group
     solution notes).
 
+    InfraDev NDA: a category that only notes on confidential records use is left
+    out for a viewer without InfraDev NDA (its label may name the hidden cable).
+
     Auth: public read endpoint; no token required.
     """
-    return load_note_categories()
+    return nda.visible_note_categories(load_note_categories(), load_solution_notes(), load_nodes(), load_segments(), load_systems(),
+                                       nda.sees_nda(request))
 
 
 @router.post("/note-categories", response_model=NoteCategory, status_code=201)

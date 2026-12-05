@@ -34,7 +34,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from ..models import ForecastSettings, Project
-from . import demand, logic, search
+from . import demand, logic, redaction, search
 from .access import Viewer
 from .places import country_name
 
@@ -79,6 +79,7 @@ class Inputs:
     allowed_ids: Optional[set] = None              # deals the filters keep; None = all
     filters_text: str = ""
     stale_days: int = 45
+    cloak: Optional[redaction.Cloak] = None        # replaces the ids of NDA cables / landings in the routes of deals the viewer sees in full
     generated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
 
 
@@ -109,6 +110,10 @@ def _enum(v) -> str:
 
 def _chain(ids: Iterable[str]) -> str:
     return " | ".join(ids)
+
+
+def _cloaked(i: "Inputs", snapshot: Optional[dict]) -> Optional[dict]:
+    return i.cloak.snapshot(snapshot) if i.cloak is not None else snapshot
 
 
 def _snap_segments(snapshot: Optional[dict]) -> list[str]:
@@ -385,7 +390,7 @@ def _solutions(i: Inputs, counted: set) -> Sheet:
             rows.append([
                 p.id, p.name, p.customer or "", s.solution_id, s.name, *_end_cols(demand.resolve_end(s.a_end, i.net)),
                 *_end_cols(demand.resolve_end(s.z_end, i.net)), s.service_type, s.bandwidth_gbps, s.spectrum_fraction, s.quantity,
-                _yn(s.protected), routing_text(s.routing, i.net), s.commercial, s.rfs_quarter or "", _pct(s.probability), s.channel, s.channel_partner or "",
+                _yn(s.protected), routing_text(i.cloak.routing(s.routing) if i.cloak is not None else s.routing, i.net), s.commercial, s.rfs_quarter or "", _pct(s.probability), s.channel, s.channel_partner or "",
                 _pct(s.channel_share), s.target_price, s.win_price, s.price_basis, s.enrichment, s.verified_by or "", s.verified_at or "",
                 len(logic.options_of(n, s.solution_id)), _yn(ok), "" if ok else _not_counted_reason(p, s, i),
                 _n(fig["weighted_gbps"]), _n(fig["weighted_fp"]),
@@ -410,14 +415,14 @@ def _circuits(i: Inputs, reasons: dict) -> Sheet:
             opts = summ["solutions"][s.solution_id]["options"]
             for c in logic.options_of(n, s.solution_id):
                 fig = opts.get(c.circuit_id, {})
-                primary, protect = _snap_segments(c.route_snapshot), _snap_segments(c.protect_route_snapshot)
-                snap = c.route_snapshot or {}
+                snap, psnap = _cloaked(i, c.route_snapshot) or {}, _cloaked(i, c.protect_route_snapshot)
+                primary, protect = _snap_segments(snap), _snap_segments(psnap)
                 target = any(_enum(getattr(i.net.segments.get(sid), "ownership", None)) == "target" for sid in [*primary, *protect])
                 rows.append([
                     p.id, p.name, s.solution_id, s.name, c.circuit_id, c.label or c.search_label or "", _pct(fig.get("share")),
                     _n(fig.get("weighted_gbps", 0.0)), _n(fig.get("weighted_fp", 0.0)), _n(snap.get("total_length_km")),
                     _n(snap.get("total_latency")), _chain(primary), len(primary), _chain(protect),
-                    _n((c.protect_route_snapshot or {}).get("total_length_km")) if protect else None,
+                    _n((psnap or {}).get("total_length_km")) if protect else None,
                     _systems_chain([*primary, *protect], i.net), _chain(_snap_nodes(snap)), _yn(target),
                     REASON_LABEL.get(reasons.get((p.id, c.circuit_id), ""), ""),
                 ])
@@ -454,8 +459,8 @@ def _lines(i: Inputs) -> Sheet:
             v.update({"Deal ID": logic._opaque(p.id), "Deal": "NDA deal"})
         else:
             circ = next((c for c in p.circuits if c.circuit_id == s.option_id), None)
-            primary = _snap_segments(circ.route_snapshot) if circ else []
-            protect = _snap_segments(circ.protect_route_snapshot) if circ and s.sol.protected else []
+            primary = _snap_segments(_cloaked(i, circ.route_snapshot)) if circ else []
+            protect = _snap_segments(_cloaked(i, circ.protect_route_snapshot)) if circ and s.sol.protected else []
             a_end, z_end = _end_cols(s.a), _end_cols(s.z)
             v.update({
                 "Deal ID": p.id, "Deal": p.name, "Customer": p.customer or "", "Solution ID": s.solution_id, "Solution": s.sol.name,

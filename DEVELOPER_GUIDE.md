@@ -187,8 +187,7 @@ the key and Pydantic fills the default.
 capacity, outages, rules, checks, config, coverage, bulk, tech, notes).
 App-level settings live in the generic config document —
 `GET/PUT /api/config` (`backend/app/api/config.py`) — see `maps_provider`
-for a worked example of an admin toggle end to end
-(`our_owners`, added for the forecaster, is a second one). For a whole new
+for a worked example of an admin toggle end to end. For a whole new
 cable use the **Cable Wizard**, not the generic tabs — see section 8.
 
 ---

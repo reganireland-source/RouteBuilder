@@ -13,22 +13,23 @@
 # no solution: normalise() gives each one its own solution on read (ALG-10),
 # persisted the next time the project is saved.
 # ─────────────────────────────────────────────────────────────────────────────
-import hashlib
 import math
-import os
 import re
 from datetime import date
 from difflib import SequenceMatcher
 from typing import Optional
 
 from ..models import ForecastEndpoint, ForecastSolution, Node, Project, ProjectCircuit, TargetSite
+from . import redaction
 from .access import Viewer
 
 SHARE_EPSILON = 1e-9
 DUPLICATE_RADIUS_KM = 2.0
 DUPLICATE_NAME_SIMILARITY = 0.8
 
-# Detail stripped from an NDA opportunity for anyone without InfraDev NDA (ALG-11).
+# Detail stripped from an NDA opportunity for anyone without InfraDev NDA (ALG-11, decision D1 — see forecast/redaction.py). What a
+# redacted deal DOES show: quantities, timing, probability, band / status, service type, commercial construct, city-level end points and an
+# anonymised path. Everything else is dropped; `redact` below builds the circuits and end points afresh rather than editing the real ones.
 _NDA_OPPORTUNITY_FIELDS = (
     "name", "customer", "account_manager", "solution_architect", "opportunity_id",
     "opportunity_name", "description", "notes", "owner", "crm_stage",
@@ -39,7 +40,7 @@ _NDA_OPPORTUNITY_FIELDS = (
 )
 # Commercial detail stripped from each solution of a redacted NDA deal.
 _NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price",
-                        "auto_source", "verified_by")
+                        "auto_source", "verified_by", "routing", "auto_confidence")
 
 
 # ── Migration (ALG-10) ───────────────────────────────────────────────────────
@@ -200,8 +201,8 @@ def can_edit(project: Project, viewer: Viewer) -> bool:
 
 
 def _opaque(value: str) -> str:
-    salt = os.getenv("FORECAST_REDACTION_SALT") or os.getenv("ADMIN_KEY") or "routebuilder-forecast"
-    return "nda-" + hashlib.sha256(f"{salt}:{value}".encode()).hexdigest()[:12]
+    """The opaque id of a deal / solution / option (and, via forecast/redaction.py, of an NDA cable, segment or landing)."""
+    return redaction.opaque(value)
 
 
 def _endpoint_label(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) -> str:
@@ -213,12 +214,34 @@ def _endpoint_label(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) ->
         site = sites.get(ep.target_site_id)
         return site.city if site else "?"
     node = nodes.get(ep.node_id)
-    return (node.city or node.name) if node else (ep.node_id or "?")
+    if node is None:
+        return ep.node_id or "?"
+    # A confidential landing is never named, only placed: its city, else its country.
+    return (node.city or (node.country if node.confidential else node.name)) or "?"
+
+
+def _city_end(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) -> Optional[dict]:
+    """A solution end as a redacted deal shows it (D1): city and country only — never a PoP / landing node id, never a Target Site."""
+    if ep is None:
+        return None
+    if ep.level == "city":
+        city, country = ep.city, ep.country
+    elif ep.level == "target_site":
+        site = sites.get(ep.target_site_id)
+        city, country = (site.city, site.country) if site else (None, None)
+    else:
+        node = nodes.get(ep.node_id)
+        city, country = (((node.city or (node.country if node.confidential else node.name)), node.country) if node else (None, None))
+    if not (city or country):
+        return None
+    return {"level": "city", "node_id": None, "target_site_id": None, "city": city or country, "country": country}
 
 
 def redact(project: Project, nodes: dict, sites: dict) -> dict:
-    """An NDA opportunity as seen without InfraDev NDA: quantities, paths and
-    timing only; no customer, names, notes, people or end-customer sites."""
+    """An NDA opportunity as seen without InfraDev NDA (D1): quantities, timing, probability, status, service type and commercial
+    construct, city-level end points and an anonymised path — no customer, names, notes, people, routing constraints, enrichment
+    evidence, real route snapshots, circuit descriptions or node ids."""
+    cloak = redaction.cloak_for(None)
     doc = project.model_dump()
     for key in _NDA_OPPORTUNITY_FIELDS:
         doc.pop(key, None)
@@ -231,6 +254,7 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
         sol_ids[orig.solution_id] = _opaque(f"{project.id}/{orig.solution_id}")
         s["solution_id"] = sol_ids[orig.solution_id]
         s["name"] = f"{_endpoint_label(orig.a_end, nodes, sites)} – {_endpoint_label(orig.z_end, nodes, sites)}"
+        s["a_end"], s["z_end"] = _city_end(orig.a_end, nodes, sites), _city_end(orig.z_end, nodes, sites)
         for key in _NDA_SOLUTION_FIELDS:
             s.pop(key, None)
     circuits = []
@@ -240,7 +264,8 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
             "circuit_id": circ_ids[c.circuit_id],
             "solution_id": sol_ids.get(c.solution_id),
             "share": c.share, "share_overridden": c.share_overridden,
-            "route_snapshot": c.route_snapshot, "protect_route_snapshot": c.protect_route_snapshot,
+            "route_snapshot": cloak.anonymous_path(c.route_snapshot),
+            "protect_route_snapshot": cloak.anonymous_path(c.protect_route_snapshot),
         })
     doc["circuits"] = circuits
     full = summary(project)
@@ -264,7 +289,8 @@ def present(project: Project, viewer: Viewer, nodes: dict, sites: dict) -> Optio
         return None
     if project.nda and not viewer.sees_nda:
         return redact(project, nodes, sites)
-    doc = project.model_dump()
+    # A deal shown in full to a viewer without InfraDev NDA may still carry an NDA cable's ids in its routes: opaque ones go out (D2).
+    doc = redaction.cloak_for(viewer).project(project).model_dump()
     doc["summary"] = summary(project)
     doc["enrichment_status"] = enrichment_status(project)
     doc["routing_status"] = routing_status(project)

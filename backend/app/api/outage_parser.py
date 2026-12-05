@@ -30,8 +30,9 @@
 import json
 import logging
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
+from .. import nda
 from ..data_loader import load_nodes, load_outages, load_segments, load_systems
 from ..outage_reader import ReadResult, SegmentMatcher, UnreadableInput, Upload, read_tables
 
@@ -42,8 +43,12 @@ logger = logging.getLogger("routebuilder.outage_parser")
 _MAX_UPLOAD_TOTAL = 25 * 1024 * 1024  # 25 MB
 
 
-def _matcher() -> SegmentMatcher:
-    return SegmentMatcher(load_nodes(), load_systems(), load_segments())
+def _matcher(allowed: bool = False) -> SegmentMatcher:
+    """Matches against the network the caller may see: without InfraDev NDA, no confidential landing, cable or segment, so a proposal
+    never names one."""
+    systems = load_systems()
+    return SegmentMatcher(nda.visible_nodes(load_nodes(), allowed), nda.visible_systems(systems, allowed),
+                          nda.visible_segments(load_segments(), systems, allowed))
 
 
 def _overrides(raw: str | None) -> dict:
@@ -74,18 +79,20 @@ async def parse_outages(
     files: list[UploadFile] = File(None),
     event_type: str = Form("outage"),
     mappings: str = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """POST /api/outages/parse — read a pasted/uploaded outage OR planned-event table into proposed rows
     (does NOT save). See the file header for the request and response shape."""
     event_type = event_type if event_type == "planned_event" else "outage"
+    allowed = request is not None and nda.sees_nda(request)
     uploads = await _uploads(files)
     try:
-        result: ReadResult = read_tables(text, uploads, event_type, _matcher(), _overrides(mappings))
+        result: ReadResult = read_tables(text, uploads, event_type, _matcher(allowed), _overrides(mappings))
     except UnreadableInput as e:
         raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:                      # an unopenable workbook
         raise HTTPException(status_code=400, detail=str(e))
-    existing_count = len([o for o in load_outages() if o.event_type == event_type])
+    existing_count = len([o for o in nda.visible_outages(load_outages(), load_segments(), load_systems(), allowed) if o.event_type == event_type])
     return {
         "proposals": result.proposals, "existing_count": existing_count, "sources": result.sources,
         "warnings": result.warnings, "fields": result.fields,

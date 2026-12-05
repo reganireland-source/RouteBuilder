@@ -82,11 +82,10 @@ def search_routes(request: RouteRequest, http_request: Request = None):  # type:
         segments = [s for s in segments if str(getattr(s.type, "value", s.type)) != "terrestrial"]
     if request.include_assumed_loops and not request.subsea_only:
         # Assumed local loops (spec §32): only where we have a site in the landing's city, and never from an NDA landing we may not see.
-        from ..data_loader import load_config
-        from ..forecast.local_loops import DEFAULT_OWNERS, assumed_loops
+        from ..forecast.local_loops import assumed_loops
         visible_n = [n for n in nodes if allow_nda or not n.confidential]
         visible_s = [s for s in segments if s.system_id not in (hidden_systems or ())]
-        segments = [*segments, *assumed_loops(visible_n, visible_s, load_config().get("our_owners") or DEFAULT_OWNERS)]
+        segments = [*segments, *assumed_loops(visible_n, visible_s)]
     G = build_graph(
         nodes, segments,
         service_date=request.service_date,

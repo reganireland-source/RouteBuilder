@@ -396,9 +396,11 @@ def test_city_pair_and_country_pair_filters_and_facets(client):
     assert {"value": "Singapore ↔ Tokyo", "count": 1} in facets["city_pair"]
     assert {"value": "Australia ↔ Singapore", "count": 3} in facets["country_pair"]
 
-    # An NDA deal the viewer may not see in full never matches a pair, and is not counted in the picker.
-    assert _names(_deals(client, FORECASTING, city_pair="Perth ↔ Singapore")) == sorted(["Perth to SG", "SG to Perth"])
-    assert {"value": "Perth ↔ Singapore", "count": 2} in _deals(client, FORECASTING, facets="true")["facets"]["city_pair"]
+    # Decision D1: a redacted NDA deal shows city-level end points, so it matches a city / country pair and is counted in the picker
+    # (still without a name); the filters on PoPs stay closed to it.
+    assert _names(_deals(client, FORECASTING, city_pair="Perth ↔ Singapore")) == sorted(["NDA deal", "Perth to SG", "SG to Perth"])
+    assert {"value": "Perth ↔ Singapore", "count": 3} in _deals(client, FORECASTING, facets="true")["facets"]["city_pair"]
+    assert {"value": "Australia ↔ Singapore", "count": 3} in _deals(client, FORECASTING, facets="true")["facets"]["country_pair"]
 
     # The demand views slice by the same pairs (a seller may: a pair names no person).
     view = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "city_pair", "city_pair": "Singapore ↔ Tokyo"})

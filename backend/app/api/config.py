@@ -49,7 +49,8 @@ def update_config(body: dict) -> dict:
     """PUT /api/config — update the global application config.
 
     Accepts a partial config body and applies only the recognised keys
-    (on_net_ownership, maps_provider and our_owners); any other keys in the body are
+    (on_net_ownership, maps_provider and ship_tracking); any other keys in the body
+    (including the retired our_owners, which is accepted and ignored) are
     ignored, and unspecified keys keep their current values.
 
     Params: request body is a JSON object that may contain:
@@ -64,8 +65,6 @@ def update_config(body: dict) -> dict:
     # request never partially writes.
     if "on_net_ownership" in body and not isinstance(body["on_net_ownership"], list):
         raise HTTPException(status_code=400, detail="on_net_ownership must be a list")
-    if "our_owners" in body and not (isinstance(body["our_owners"], list) and all(isinstance(x, str) for x in body["our_owners"])):
-        raise HTTPException(status_code=400, detail="our_owners must be a list of names")
     if "maps_provider" in body and body["maps_provider"] not in VALID_MAPS_PROVIDERS:
         raise HTTPException(status_code=400, detail=f"maps_provider must be one of {VALID_MAPS_PROVIDERS}")
     ship_tracking = None
@@ -83,8 +82,6 @@ def update_config(body: dict) -> dict:
         config["on_net_ownership"] = body["on_net_ownership"]
     if "maps_provider" in body:
         config["maps_provider"] = body["maps_provider"]
-    if "our_owners" in body:
-        config["our_owners"] = [x.strip() for x in body["our_owners"] if x.strip()]      # whose sites are "ours" for assumed local loops (spec §32)
     if ship_tracking is not None:
         config["ship_tracking"] = ship_tracking
     save_config(config)

@@ -37,7 +37,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, search
+from ..forecast import cable_types, demand, logic, redaction, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -54,28 +54,16 @@ _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
 
 def _network(viewer: Optional[Viewer] = None) -> demand.Network:
     """The network as this viewer may see it. For anyone without InfraDev NDA a confidential cable, its segments and its landings keep their
-    place (their demand still counts, spec §32) but lose their names: "NDA cable N", "NDA cable N · leg k", "NDA landing"."""
-    nodes, segments, systems = load_nodes(), load_segments(), load_systems()
-    if viewer is None or not viewer.sees_nda:
-        nda_ids = sorted(s.id for s in systems if s.confidential)
-        index = {sid: i + 1 for i, sid in enumerate(nda_ids)}
-        systems = [s.model_copy(update={"name": f"NDA cable {index[s.id]}", "code_name": None, "description": ""}) if s.id in index else s for s in systems]
-        legs: dict[str, int] = {}
-        redacted = []
-        for sg in segments:
-            if sg.system_id in index:
-                legs[sg.system_id] = legs.get(sg.system_id, 0) + 1
-                sg = sg.model_copy(update={"name": f"NDA cable {index[sg.system_id]} · leg {legs[sg.system_id]}"})
-            redacted.append(sg)
-        segments = redacted
-        nodes = [n.model_copy(update={"name": "NDA landing", "city": "NDA", "trading_name": None, "description": None, "street_address": None})
-                 if n.confidential else n for n in nodes]
+    place (their demand still counts, spec §32) but carry OPAQUE ids and shareable names: the cable's code name where set, else "NDA cable N",
+    its legs "<name> · leg k", a landing "NDA landing" (forecast/redaction.py, decision D2). The views are computed over this network and
+    over the deals cloaked the same way (`_services_cached`), so every key they return is opaque and round-trips."""
+    nodes, segments, systems, capacity, sites = redaction.network_lists(viewer)
     return demand.Network(
         nodes={n.id: n for n in nodes},
         segments={s.id: s for s in segments},
         systems={s.id: s for s in systems},
-        sites={s.id: s for s in load_target_sites()},
-        capacity={c.segment_id: c for c in load_capacity()},
+        sites={s.id: s for s in sites},
+        capacity={c.segment_id: c for c in capacity},
     )
 
 
@@ -100,6 +88,7 @@ class Filters:
         self.assume_sites = _split(assume_sites)
         self.assume_cables = _split(assume_cables)
         self.deal = deal
+        redaction.cloak_for(self.viewer).resolve_filters(deal)       # opaque NDA cable / landing ids → real ones, server-side
         self.include_watchlist = False
         # Slicing by people, stage or free text would let a seller read other
         # people's pipeline out of the totals.
@@ -144,12 +133,13 @@ def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[dema
     of the cached data lists, so any write that replaces one invalidates it."""
     projects = load_projects()
     settings = get_settings()
-    key = (id(projects), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
-           settings.model_dump_json(), f.viewer.sees_nda, f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
+    key = (id(projects), id(load_nodes()), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
+           settings.model_dump_json(), f.viewer.sees_nda, redaction._salt(), f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
     hit = _svc_cache.get(key)
     if hit is not None and hit[0] is projects:
         return hit[1]
-    svcs = demand.services(projects, net, settings, include_won=f.include_won, include_watchlist=f.include_watchlist,
+    # Deals are cloaked like the network: a viewer without InfraDev NDA gets opaque ids for NDA cables and landings in every route.
+    svcs = demand.services(redaction.cloak_for(f.viewer).projects(projects), net, settings, include_won=f.include_won, include_watchlist=f.include_watchlist,
                            assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else ())
     if len(_svc_cache) > 6:
         _svc_cache.clear()
@@ -219,7 +209,7 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
             out["target_site"] = True
     elif group_by in ("site", "pop", "pop_route") and g["key"].startswith("pop:"):
         node = net.nodes.get(g["key"][4:])
-        if node:
+        if node and node.lat is not None:       # a confidential landing is not placed for a viewer without InfraDev NDA
             out["lat"], out["lng"] = node.lat, node.lng
     return out
 
@@ -304,7 +294,7 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
     last = demand.q_index(quarters[-1])
     sites: dict[str, dict] = {}
     cables: dict[str, dict] = {}
-    nodes = list(net.nodes.values())
+    nodes = [n for n in net.nodes.values() if n.lat is not None]      # a hidden landing is never "the nearest PoP"
     for s in svcs:
         if demand.q_index(s.quarter) > last or s.band == "won":
             continue
@@ -388,15 +378,15 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
     """For each cable system the demand runs over: its type, and the exposed demand split into LOCKED (every option with demand uses
     it — if it is not built, or not ours, that demand has nowhere to go), FUNGIBLE (another option exists) and the two flagged
     variants — locked because only one option was modelled, and fungible but only onto a cable that is late. Every figure is in
-    both bases (RouteWise and SegmentWise). Confidential cables show by code name (InfraDev NDA) or as "NDA cable N"."""
+    both bases (RouteWise and SegmentWise). A confidential cable shows by its code name (else "NDA cable N"); its id is the real one for InfraDev NDA
+    and an opaque one for everyone else."""
     settings = get_settings()
     quarters = demand.window(start, end, settings.horizon_quarters)
     net = _network(f.viewer)
-    systems = [s for s in load_systems() if s.id != "TERRESTRIAL"]
-    segments = load_segments()
+    # The cloaked network: for a viewer without InfraDev NDA a confidential cable already has its opaque id and its shareable name.
+    systems = [s for s in net.systems.values() if s.id != "TERRESTRIAL"]
+    segments = list(net.segments.values())
     exposure = demand.cable_exposure(f.services(net), net, quarters[-1], {s.id for s in systems})
-    nda_ids = sorted(s.id for s in systems if s.confidential)
-    nda_index = {sid: i + 1 for i, sid in enumerate(nda_ids)}
     rows = []
     by_type = {k: {"cables": 0, **{m: {x: 0.0 for x in demand.METRICS} for m in ("exposed", *demand.EXPOSURE_KINDS)}} for k in _TYPE_KEYS}
     for sy in systems:
@@ -406,8 +396,7 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
             continue
         hidden = sy.confidential and not f.viewer.sees_nda
         row = {
-            "id": f"nda-{nda_index[sy.id]}" if hidden else sy.id,
-            "name": cable_types.display_name(sy, f.viewer.sees_nda, nda_index), "type": kind["type"], "state": kind["state"],
+            "id": sy.id, "name": sy.name if hidden else cable_types.display_name(sy, f.viewer.sees_nda), "type": kind["type"], "state": kind["state"],
             "label": cable_types.label_of(kind), "mixed": kind["mixed"],
             "rfs_status": None if hidden else str(getattr(sy.rfs_status, "value", sy.rfs_status)), "rfs_quarter": None if hidden else sy.rfs_quarter,
             "deals": ex["deals"], "solutions": ex["solutions"],

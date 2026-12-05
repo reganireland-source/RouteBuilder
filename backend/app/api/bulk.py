@@ -429,6 +429,14 @@ def _nda_ownership_problem(nda_systems: frozenset, system_id: Any, ownership: An
     return None
 
 
+def _nda_flip_problem(existing_system: Any, makes_confidential: bool, system_id: str, segments: list) -> Optional[str]:
+    """The message when a systems row would make an existing cable confidential while segments of it still carry rights, else None
+    (a cable that is already confidential keeps its stored state: unrelated edits are not blocked)."""
+    if not makes_confidential or (existing_system is not None and existing_system.confidential):
+        return None
+    return nda.nda_system_rights_error(system_id, segments)
+
+
 def _nda_system_ids() -> frozenset:
     return frozenset(str(i).strip().upper() for i in nda.hidden_system_ids(load_systems()))
 
@@ -572,7 +580,10 @@ def _refuse_nda_rows(scope: "_NdaScope", kind: str, rows: list[dict], id_col: st
 
 
 def _refuse_nda_system_cells(scope: "_NdaScope", rid: str, values: dict, existing) -> None:
-    """A viewer without InfraDev NDA may neither make a cable confidential nor set a code name (as PUT /api/systems says)."""
+    """A viewer without InfraDev NDA may neither make a cable confidential nor set a code name (as PUT /api/systems says). A viewer
+    who holds InfraDev NDA is never refused here (validate used to refuse them too)."""
+    if scope.allowed:
+        return
     if values.get("confidential"):
         scope.refuse(rid, "would make a cable an InfraDev NDA cable")
     if values.get("code_name") and values["code_name"] != getattr(existing, "code_name", None):
@@ -983,6 +994,7 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
     rows = _read_csv(file)
     existing = {s.id: s for s in load_systems()}
     scope = _NdaScope(request)
+    all_segments = load_segments()
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -1008,6 +1020,9 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
         extra, extra_problems = _extra_cells(row, _SYSTEM_EXTRA)
         _refuse_nda_system_cells(scope, rid, extra, existing.get(rid))
         _report(errors, i, rid, extra_problems or _lifecycle_problems(extra, existing.get(rid)))
+        flip = _nda_flip_problem(existing.get(rid), bool(extra.get("confidential")), rid, all_segments)
+        if flip:
+            errors.append(_err(i, rid, "confidential", str(row.get("confidential") or ""), flip))
 
         if not row.get("name", "").strip():
             errors.append(_err(i, rid, "name", "", "name is required"))
@@ -1434,6 +1449,7 @@ def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
     existing = {s.id: s for s in load_systems()}
     scope = _NdaScope(request)
     _refuse_nda_rows(scope, "systems", rows, "id", [], existing)
+    all_segments = load_segments()
     updated  = dict(existing)
     applied  = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,
                 "skipped": 0, "failed": 0}
@@ -1462,6 +1478,9 @@ def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
                 "margin": float(margin_raw) if margin_raw else None,
                 **extra,
             })
+            flip = _nda_flip_problem(existing.get(rid), bool(sys.confidential), rid, all_segments)
+            if flip:
+                raise ValueError(flip)                # refused, not rewritten: the row is reported and nothing of it is applied
         except Exception as exc:
             # Finding #9: report the discarded row instead of swallowing it.
             _fail_row(row_errors, applied, "systems", row_num, f"id '{rid}': {exc}")

@@ -5,8 +5,8 @@
 # it under "/api", so all paths are /api/health/...).
 #
 # This module mixes two kinds of endpoint:
-#   1. Read-only status probes (safe, public): overall health, integrity checks,
-#      and NLP provider status.
+#   1. Read-only status probes (safe, public): overall health and NLP provider
+#      status. The integrity checks are admin-only (they name every cable).
 #   2. Admin data-maintenance operations that MUTATE storage: reseeding the
 #      database from the bundled JSON seed files, and dumping the database back
 #      out to those JSON files. Because these change data, they are POSTs and are
@@ -27,7 +27,7 @@
 # Endpoints:
 #   GET  /api/health               — READINESS: DB connectivity + data counts.
 #   GET  /api/health/live          — LIVENESS: always 200, touches nothing.
-#   GET  /api/health/checks        — run all data-integrity checks, summarised.
+#   GET  /api/health/checks        — run all data-integrity checks, summarised (ADMIN ONLY).
 #   POST /api/health/admin/reseed  — overwrite Postgres from the JSON seed files.
 #   POST /api/health/admin/dump-to-json — export Postgres back to the JSON files.
 #   GET  /api/health/nlp           — report NLP feature status / LLM provider.
@@ -36,8 +36,9 @@ import os
 import json
 import logging
 from pathlib import Path
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from .. import nda
 from ..data_loader import load_nodes, load_segments, load_systems, save_nodes, save_systems, save_segments, save_capacity, save_outages, save_rules, load_capacity, load_outages, load_rules
 from ..data_checks import run_all_checks, checks_summary
 
@@ -64,7 +65,7 @@ def liveness_probe():
 
 
 @router.get("")
-def health_check():
+def health_check(request: Request):
     """GET /api/health — READINESS probe: service health and data summary.
 
     Loads the core tables (nodes, segments, systems) and, if a DATABASE_URL is
@@ -139,11 +140,13 @@ def health_check():
         # without leaking paths or raw exception text).
         db_detail = "Data files unreadable (see server logs)"
 
+    # InfraDev NDA: the counts are of what the caller may see, so a probe does not reveal that hidden records exist.
+    allowed = nda.sees_nda(request)
     payload = {
         "status":    "degraded" if degraded else "ok",
-        "nodes":     len(nodes),
-        "segments":  len(segments),
-        "systems":   len(systems),
+        "nodes":     len(nda.visible_nodes(nodes, allowed)),
+        "segments":  len(nda.visible_segments(segments, systems, allowed)),
+        "systems":   len(nda.visible_systems(systems, allowed)),
         "storage":   "postgres" if DATABASE_URL else "json",
         "db_ok":     db_ok,
         "db_detail": db_detail,
@@ -155,7 +158,7 @@ def health_check():
 
 
 @router.get("/checks")
-def integrity_checks():
+def integrity_checks(request: Request):
     """GET /api/health/checks — run all data-integrity checks and summarise them.
 
     Executes every registered consistency check (e.g. segments pointing at nodes
@@ -165,8 +168,11 @@ def integrity_checks():
     Response: the summary object produced by checks_summary() over the raw check
     results (counts and per-check findings).
 
-    Auth: public read endpoint; no token required.
+    Auth: ADMIN ONLY. The findings name records of every cable, InfraDev NDA ones
+    included, so the endpoint answers 403 to anyone who is not an admin (the
+    admin-key holder, or the configured admin group/role in SSO mode).
     """
+    nda.require_admin(request)
     return checks_summary(run_all_checks())
 
 

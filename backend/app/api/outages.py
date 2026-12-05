@@ -28,15 +28,16 @@
 #   PUT    /api/outages/{fault_id}                — patch a record.
 #   DELETE /api/outages/{fault_id}                — clear/delete a record.
 # ─────────────────────────────────────────────────────────────────────────────
-from fastapi import APIRouter, HTTPException
-from ..data_loader import load_outages, save_outages
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
+from ..data_loader import load_outages, load_segments, load_systems, save_outages
 from ..models import SegmentOutage, SegmentOutageUpdate
 
 router = APIRouter()
 
 
 @router.put("/outages", response_model=list[SegmentOutage])
-def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage"):
+def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage", request: Request = None):  # type: ignore[assignment]
     """PUT /api/outages?event_type=outage|planned_event — replace only the
     records of the given type, leaving the other type's records untouched.
 
@@ -73,6 +74,11 @@ def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage"
     existing = load_outages()
     kept = [o for o in existing if o.event_type != event_type]
     incoming = [e for e in entries if e.event_type == event_type]
+    # InfraDev NDA: the list a viewer without it edits and sends back never held the records on confidential cables' segments, so a
+    # replace must not delete them: they are kept as they are.
+    shown = {id(o) for o in nda.visible_outages(existing, load_segments(), load_systems(), request is not None and nda.sees_nda(request))}
+    preserved = [o for o in existing if o.event_type == event_type and id(o) not in shown]
+    preserved_ids = {o.fault_id for o in preserved}
 
     seen: set[str] = set()
     duplicated_within: set[str] = set()
@@ -82,7 +88,8 @@ def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage"
         seen.add(e.fault_id)
     kept_ids = {o.fault_id for o in kept}
     collides_with_other_type = seen & kept_ids
-    if duplicated_within or collides_with_other_type:
+    collides_with_hidden = seen & preserved_ids
+    if duplicated_within or collides_with_other_type or collides_with_hidden:
         other_type_label = "planned event" if event_type == "outage" else "outage"
         parts = []
         if duplicated_within:
@@ -92,6 +99,8 @@ def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage"
                 f"already used by an existing {other_type_label}: "
                 f"{', '.join(sorted(collides_with_other_type))}"
             )
+        if collides_with_hidden:
+            parts.append(f"already used by an existing record: {', '.join(sorted(collides_with_hidden))}")
         raise HTTPException(
             status_code=409,
             detail=(
@@ -101,21 +110,24 @@ def replace_all_outages(entries: list[SegmentOutage], event_type: str = "outage"
             ),
         )
 
-    save_outages(kept + incoming)
+    save_outages(kept + preserved + incoming)
     return incoming
 
 
 @router.get("/outages", response_model=list[SegmentOutage])
-def get_outages():
+def get_outages(request: Request):
     """GET /api/outages — list all recorded cable outages.
 
     Params: none.
     Response: a JSON array of SegmentOutage objects (each with a fault_id and
     the affected segment_id).
 
+    InfraDev NDA: outages and planned events on a segment of a confidential cable
+    are left out for a viewer without InfraDev NDA.
+
     Auth: public read endpoint; no token required.
     """
-    return load_outages()
+    return nda.visible_outages(load_outages(), load_segments(), load_systems(), nda.sees_nda(request))
 
 
 @router.post("/outages", response_model=SegmentOutage, status_code=201)

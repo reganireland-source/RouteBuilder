@@ -19,7 +19,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from ..models import CableSystem, CableSystemUpdate
-from ..data_loader import load_systems, save_systems
+from ..data_loader import load_segments, load_systems, save_systems
 from ..id_utils import merge_validated, normalize_id
 
 router = APIRouter(prefix="/systems", tags=["systems"])
@@ -69,7 +69,8 @@ def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
       - system_id (path): which system to update.
       - request body: a CableSystemUpdate with only the fields to change.
     Response: the updated CableSystem. Returns HTTP 404 if unknown, HTTP 422 if the merged
-    record breaks a model rule (e.g. rfs_status 'planned' with no rfs_quarter).
+    record breaks a model rule (e.g. rfs_status 'planned' with no rfs_quarter), or if it would make a cable
+    confidential while a segment of it still carries rights (ownership other than 'target').
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -82,6 +83,11 @@ def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
             nda.require_nda_to_set(request, sys.confidential or bool(changes.get("confidential")) or "code_name" in changes)
             # Merge only supplied fields onto the existing system, and re-run the model's validators (422 on a bad combination).
             updated = merge_validated(CableSystem, sys, changes)
+            # Making a cable confidential is refused while any of its segments still carries rights (they must already be `target`).
+            if updated.confidential and not sys.confidential:
+                problem = nda.nda_system_rights_error(updated.id, load_segments())
+                if problem:
+                    raise HTTPException(status_code=422, detail=problem)
             systems[i] = updated
             save_systems(systems)
             return updated

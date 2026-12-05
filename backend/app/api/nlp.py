@@ -19,9 +19,10 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from .. import nda
 from ..models import NlpParseRequest, NlpParseResponse
-from ..data_loader import load_nodes, load_segments
+from ..data_loader import load_nodes, load_segments, load_systems
 from ..nlp.provider import get_provider
 from ..nlp.parser import parse_route_request
 
@@ -31,7 +32,7 @@ log = logging.getLogger("routebuilder.nlp")
 
 
 @router.post("/parse", response_model=NlpParseResponse)
-def nlp_parse(request: NlpParseRequest):
+def nlp_parse(request: NlpParseRequest, http_request: Request):
     """POST /api/nlp/parse — parse a natural-language route query with an LLM.
 
     Resolves the configured LLM provider, loads the current nodes and segments
@@ -57,8 +58,11 @@ def nlp_parse(request: NlpParseRequest):
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
 
-    nodes = load_nodes()
-    segments = load_segments()
+    # InfraDev NDA: the parser grounds place names against the network the caller may see, so it never resolves (or echoes) a
+    # confidential landing or cable for a viewer without InfraDev NDA.
+    allowed = nda.sees_nda(http_request)
+    nodes = nda.visible_nodes(load_nodes(), allowed)
+    segments = nda.visible_segments(load_segments(), load_systems(), allowed)
 
     try:
         return parse_route_request(provider, nodes, segments, request.text)

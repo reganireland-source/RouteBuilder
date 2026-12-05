@@ -10,14 +10,15 @@
 # Rows are slim (no circuits or route snapshots); open one deal with
 # GET /forecast/opportunities/{id}. Persona and NDA rules are applied on the
 # server: sellers see their own deals, Forecasting everything, NDA deals as
-# quantities only unless the viewer is InfraDev NDA.
+# quantities, timing, city-level end points and an anonymised path
+# (forecast/redaction.py) unless the viewer is InfraDev NDA.
 # ─────────────────────────────────────────────────────────────────────────────
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Query, Request
 
 from ..data_loader import load_projects
-from ..forecast import search
+from ..forecast import redaction, search
 from ..forecast.access import viewer_from_request
 from .forecast_crm import get_settings
 
@@ -53,6 +54,7 @@ def search_deals(
                        protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                        watchlist=watchlist, stale=stale, stale_days=stale_days, on_segment=on_segment, on_system=on_system,
                        customer=customer, place=place, city_pair=city_pair, country_pair=country_pair, pop=pop, pop_route=pop_route)
+    redaction.cloak_for(viewer).resolve_filters(f)      # an opaque NDA cable / landing id from a click-through → the real one, server-side
     res = search.run(load_projects(), viewer, f, facets=facets)
     ordered = search.sort_matched(res["matched"], sort, dir == "desc")
     page = ordered[offset:offset + limit]

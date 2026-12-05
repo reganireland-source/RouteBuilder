@@ -51,7 +51,7 @@ def _doc(**kw):
     """A good new cable: existing KTLS (Singapore) - new branching unit WZBU - new landing WZHK near Hong Kong."""
     doc = dict(
         mode="new", system=_system(),
-        nodes=[_node("KTLS", existing=True, id="KTLS", name="SingTel Katong Exchange", owner="Singtel", lat=1.30256, lng=103.8974),
+        nodes=[_node("KTLS", existing=True, id="KTLS", name="SingTel Katong Exchange", owner="Singtel", on_net="off_net", lat=1.30256, lng=103.8974),
                _node("tmp-bu", id="WZBU", name="WZ branching unit", type="branching_unit", country="SG", city=None, lat=10.0, lng=108.0),
                _node("tmp-hk", id="WZHK", name="WZ Hong Kong landing", country="HK", city="Hong Kong", lat=22.25, lng=114.25)],
         segments=[_seg("WZTEST-1", "KTLS", "tmp-bu", length_km=1300.0), _seg("WZTEST-2", "tmp-bu", "tmp-hk", length_km=1500.0)],
@@ -234,7 +234,7 @@ def test_missing_design_capacity_and_fibre_pairs_warn(ref):
 
 
 def test_a_landing_that_is_not_ours_on_a_contracted_cable_warns(ref):
-    r = _check(_doc(), ref=ref)                                                           # KTLS is Singtel's
+    r = _check(_doc(), ref=ref)                                                           # KTLS is Singtel's: flagged off-net, so not ours (ours = the node's on_net flag, not an owner list)
     assert _has(r.warnings, "not ours", step="landings", ref="KTLS")
     assert not _has(r.warnings, "not ours", ref="tmp-hk")
     leasable = _check(_doc(system=_system(cable_type="leasable", default_ownership=None)), ref=ref)
