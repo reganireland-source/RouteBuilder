@@ -45,7 +45,7 @@
  * ============================================================================
  */
 import { useState, useEffect, useRef, useId, lazy, Suspense } from 'react'
-import type { AppConfig, CableNode, CableSegment, CableSystem, DisallowedPair, AllowedPair, AllowedHandoffSegment, InterconnectRule, KmlPathInfo, NoteCategory, NoteSeverity, OnNet, SegmentCapacity, SegmentOutage, SolutionNote, VerificationStatus } from '../types'
+import type { AppConfig, CableTypeKey, CableNode, CableSegment, CableSystem, DisallowedPair, AllowedPair, AllowedHandoffSegment, InterconnectRule, KmlPathInfo, NoteCategory, NoteSeverity, OnNet, SegmentCapacity, SegmentOutage, SolutionNote, VerificationStatus } from '../types'
 import { useTheme, type Theme } from '../theme'
 import { useAuth } from '../context/AuthContext'
 import { nodeLabelById } from '../utils/nodeLabel'
@@ -71,6 +71,13 @@ import { ProductCoveragePanel } from './ProductCoveragePanel'
 import { BulkImportPanel } from './BulkImportPanel'
 import { TechEnrichmentPanel } from './TechEnrichmentPanel'
 import { capacityParts, capacitySplitError, formatTbps } from '../utils/capacity'
+import { cableTypeOf } from '../utils/assetFilters'
+import { OWNERSHIP_OPTS } from './formFields'
+import {
+  CABLE_KEY_LABEL, groupSegmentsBySystem, systemCableKind, lifecycleSummary,
+  systemEditDefaults, systemUpdateBody, systemCreateBody, systemFormError,
+  segmentBody, segmentFormError, nodeUpdateBody,
+} from '../utils/refData'
 
 // The Outage Parser (reads a pasted / uploaded outage or planned-event table by rule — no AI; see
 // backend/app/outage_reader). Lazy-loaded: only admins who open it download it.
@@ -641,8 +648,67 @@ const OWNERSHIP_LABEL: Record<string, string> = {
   iru:                  'IRU',
   integrated_lit_lease: 'Int. Lit Lease',
   offnet_resell:        'Offnet Resell',
-  leasable:        'Leasable (not contracted)',
+  leasable:             'Leasable (not contracted)',
   target:               'Prospective Cable',
+}
+
+/** Margin (1-10) colour: green >= 7.5, orange >= 4.5, red below, faint when unset. */
+function marginColor(t: Theme, m: number | null | undefined): string {
+  if (m == null) return t.textFaint
+  if (m >= 7.5) return t.green
+  return m >= 4.5 ? t.orange : t.red
+}
+
+/** Pill for a cable's type (spec §32): Available · Contracted / Leasable, Prospective or InfraDev NDA.
+ *  `codeName` is shown beside an NDA cable; `mixed` flags an Available cable that also has Prospective segments. */
+function CableTypeBadge({ kind, codeName, mixed }: { kind: CableTypeKey; codeName?: string | null; mixed?: boolean }) {
+  const t = useTheme()
+  const color = { available_contracted: t.green, available_leasable: t.yellow, prospective: t.orange, nda: t.pink }[kind]
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+      <span title={mixed ? `${CABLE_KEY_LABEL[kind]} — some segments are Prospective (no rights)` : CABLE_KEY_LABEL[kind]}
+        style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.04em', padding: '1px 6px', borderRadius: 3, color, border: `1px solid ${color}77`, background: `${color}18`, whiteSpace: 'nowrap' }}>
+        {CABLE_KEY_LABEL[kind]}{mixed ? ' +P' : ''}
+      </span>
+      {kind === 'nda' && codeName && <span style={{ fontSize: 11, color: t.textMuted, overflow: 'hidden', textOverflow: 'ellipsis' }}>{codeName}</span>}
+    </span>
+  )
+}
+
+/** Small "NDA" pill for a confidential InfraDev NDA record (a landing, in the Nodes list). */
+function NdaBadge() {
+  const t = useTheme()
+  return (
+    <span title="InfraDev NDA (confidential): hidden from anyone without InfraDev NDA"
+      style={{ marginLeft: 6, fontSize: 9, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color: t.pink, border: `1px solid ${t.pink}77`, background: `${t.pink}18` }}>NDA</span>
+  )
+}
+
+/** InfraDev NDA checkbox (spec §32), plus the code-name box for a cable system. Only InfraDev NDA can set it:
+ *  the server refuses anyone else, and its message is shown by the form's Save button. */
+function NdaFields({ src, setSrc, label, withCodeName }: {
+  src: Record<string, unknown>; setSrc: (v: Record<string, unknown>) => void; label: string; withCodeName?: boolean
+}) {
+  const t = useTheme()
+  return (
+    <>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }} title="Confidential project: never routed in solutions or shown without InfraDev NDA. Only InfraDev NDA can set this.">
+        <input type="checkbox" checked={!!src.confidential} onChange={e => setSrc({ ...src, confidential: e.target.checked })} /> {label}
+      </label>
+      {withCodeName && !!src.confidential && <Field label="Code name" k="code_name" src={src} setSrc={setSrc} />}
+    </>
+  )
+}
+
+/** Fields the Demand Forecasting work added to a cable system: design capacity per fibre pair, fibre pair count, consortium owners. */
+function SystemCapacityFields({ src, setSrc }: { src: Record<string, unknown>; setSrc: (v: Record<string, unknown>) => void }) {
+  return (
+    <>
+      <Field label="Design cap / fibre pair (Tbps)" k="design_capacity_per_fp_t" src={src} setSrc={setSrc} type="number" placeholder="e.g. 20 (above 0)" />
+      <Field label="Fibre pairs" k="fiber_pair_count" src={src} setSrc={setSrc} type="number" placeholder="whole number" />
+      <Field label="Consortium owners" k="consortium_owners_text" src={src} setSrc={setSrc} placeholder="comma-separated, e.g. Telstra, Singtel" />
+    </>
+  )
 }
 
 const DEFAULT_ONNET = ['owned', 'consortium', 'iru']
@@ -994,15 +1060,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
     { value: 'off_net', label: 'Off-Net' },
   ]
   const segTypeOpts = [{ value: 'wet', label: 'Wet' }, { value: 'terrestrial', label: 'Terrestrial' }]
-  const ownerOpts   = [
-    { value: 'owned',                label: 'Owned' },
-    { value: 'consortium',           label: 'Consortium' },
-    { value: 'iru',                  label: 'IRU' },
-    { value: 'integrated_lit_lease', label: 'Integrated Lit Lease' },
-    { value: 'offnet_resell',        label: 'Offnet Resell' },
-    { value: 'leasable',        label: 'Leasable (not contracted)' },
-    { value: 'target',               label: 'Prospective Cable (no rights)' },
-  ]
+  const ownerOpts   = OWNERSHIP_OPTS
   const systemOpts  = systems.map(s => ({ value: s.id, label: `${s.id} — ${s.name}` }))
 
   // ── Nodes tab ───────────────────────────────────────────────────────────────
@@ -1050,13 +1108,14 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         <Field label="City"           k="city"           src={editValues} setSrc={setEditValues} />
         <Field label="Street Address" k="street_address" src={editValues} setSrc={setEditValues} />
         <Field label="Description"    k="description"    src={editValues} setSrc={setEditValues} />
+        <NdaFields src={editValues} setSrc={setEditValues} label="InfraDev NDA (confidential)" />
         <SaveCancel
-          onSave={async () => { await saveEdit(() => api.updateNode(n.id, editValues as Partial<CableNode>)) }}
+          onSave={async () => { await saveEdit(() => api.updateNode(n.id, nodeUpdateBody(editValues, n))) }}
           onCancel={() => setEditId(null)}
         />
       </div>
     )
-    const editDefaults = (n: CableNode) => ({ name: n.name, country: n.country, type: n.type, lat: n.lat, lng: n.lng, owner: n.owner ?? '', trading_name: n.trading_name ?? '', city: n.city ?? '', street_address: n.street_address ?? '', description: n.description ?? '', on_net: n.on_net ?? '' })
+    const editDefaults = (n: CableNode) => ({ name: n.name, country: n.country, type: n.type, lat: n.lat, lng: n.lng, owner: n.owner ?? '', trading_name: n.trading_name ?? '', city: n.city ?? '', street_address: n.street_address ?? '', description: n.description ?? '', on_net: n.on_net ?? '', confidential: !!n.confidential })
     return (
       <>
         {adding && (
@@ -1073,6 +1132,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             <Field label="City"           k="city"           src={addValues} setSrc={setAddValues} />
             <Field label="Street Address" k="street_address" src={addValues} setSrc={setAddValues} />
             <Field label="Description"    k="description"    src={addValues} setSrc={setAddValues} />
+            <NdaFields src={addValues} setSrc={setAddValues} label="InfraDev NDA (confidential)" />
             <SaveCancel
               onSave={() => saveAdd(() => api.createNode(addValues as unknown as CableNode))}
               onCancel={() => { setAdding(false); setAddValues({}) }}
@@ -1084,7 +1144,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             {filtered.map(n => (
               <MobileCard key={n.id}
                 id={n.id}
-                title={n.name}
+                title={<>{n.name}{n.confidential && <NdaBadge />}</>}
                 subtitle={<><code style={{ fontSize: 10 }}>{n.id}</code> · {n.country} · {n.type === 'landing_station' ? 'CLS' : n.type === 'branching_unit' ? 'BU' : n.type === 'primary_pop' ? '1°PoP' : n.type === 'secondary_pop' ? '2°PoP' : n.type === 'off_net' ? 'Off-Net' : 'ExtPoP'}</>}
                 fields={[
                   { label: 'On-Net', value: <OnNetBadge value={n.on_net} /> },
@@ -1117,7 +1177,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
               <div key={n.id} style={rowStyle(editId === n.id)}>
                 <div style={{ display: 'flex', alignItems: 'center', padding: '7px 12px', minHeight: 36 }}>
                   <div style={cell(1.5)}><code style={{ fontSize: 11 }}>{n.id}</code></div>
-                  <div style={cell(2)}>{n.name}</div>
+                  <div style={cell(2)}>{n.name}{n.confidential && <NdaBadge />}</div>
                   <div style={cell(1)}>{n.country}</div>
                   <div style={cell(1.5)}>{n.city ?? ''}</div>
                   <div style={cell(1.5)}>{n.type === 'landing_station' ? 'CLS' : n.type === 'branching_unit' ? 'BU' : n.type === 'primary_pop' ? '1°PoP' : n.type === 'secondary_pop' ? '2°PoP' : n.type === 'off_net' ? 'Off-Net' : 'ExtPoP'}</div>
@@ -1171,8 +1231,17 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
     const filtered = segments.filter(s =>
       !filter || [s.id, s.name, s.system_id, s.start_node_id, s.end_node_id, s.type, s.ownership].some(v => (v ?? '').toLowerCase().includes(sq))
     )
-    const segDefaults = { id: '', name: '', system_id: '', start_node_id: '', end_node_id: '', type: 'wet', length_km: 0, latency: 0, cost_weight: 1, reliability: 0.9999, ownership: 'consortium', rfs_status: 'in_service' }
+    const segDefaults = { id: '', name: '', system_id: '', start_node_id: '', end_node_id: '', type: 'wet', length_km: 0, latency: 0, cost_weight: 1, reliability: 0.9999, ownership: 'consortium', rfs_status: 'in_service', eol_status: 'active' }
     const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
+    const ndaSystems = new Set(systems.filter(sy => sy.confidential).map(sy => sy.id))
+    const cableBadge = (s: CableSegment) => <CableTypeBadge kind={cableTypeOf(s, ndaSystems)} />
+    // The design capacity this segment inherits when its own box is left blank.
+    const inheritedCap = (systemId: unknown) => systems.find(sy => sy.id === systemId)?.design_capacity_per_fp_t
+    const capPlaceholder = (systemId: unknown) => (inheritedCap(systemId) != null ? `blank = system's (${inheritedCap(systemId)})` : "blank = system's")
+    const segCapField = (src: Record<string, unknown>, setSrc: (v: Record<string, unknown>) => void) => (
+      <Field label="Design cap / fibre pair (Tbps)" k="design_capacity_per_fp_t" src={src} setSrc={setSrc} type="number" placeholder={capPlaceholder(src.system_id)} />
+    )
+    const designCell = (s: CableSegment) => (s.design_capacity_per_fp_t != null ? String(s.design_capacity_per_fp_t) : '—')
 
     const segEditForm = (s: CableSegment) => (
       <div style={{ ...editFormRow }}>
@@ -1186,6 +1255,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         <Field label="Cost Weight"  k="cost_weight"   src={editValues} setSrc={setEditValues} type="number" />
         <Field label="Reliability"  k="reliability"   src={editValues} setSrc={setEditValues} type="number" />
         <Field label="Ownership"    k="ownership"     src={editValues} setSrc={setEditValues} options={ownerOpts} />
+        {segCapField(editValues, setEditValues)}
         <RfsFields src={editValues} setSrc={setEditValues} />
         {/* Waypoints editor */}
         {/* Ordered list of [lat, lng] pairs stored directly on editValues.waypoints
@@ -1226,14 +1296,14 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
           // An empty waypoints array is sent as `null` rather than `[]` — this
           // segment's route reverts to a straight line between its two nodes
           // rather than storing a pointless empty list.
-          onSave={async () => { const wps = (editValues.waypoints as [number, number][]) ?? []; await saveEdit(() => api.updateSegment(s.id, { ...editValues, waypoints: wps.length > 0 ? wps : null } as Partial<CableSegment>)) }}
+          onSave={async () => { const wps = (editValues.waypoints as [number, number][]) ?? []; await saveEdit(() => api.updateSegment(s.id, segmentBody({ ...editValues, waypoints: wps.length > 0 ? wps : null }) as Partial<CableSegment>)) }}
           onCancel={() => setEditId(null)}
-          disabled={!nodesById[String(editValues.start_node_id ?? '')] || !nodesById[String(editValues.end_node_id ?? '')]}
-          disabledReason="Select valid start and end nodes before saving"
+          disabled={segmentFormError(editValues, nodesById) != null}
+          disabledReason={segmentFormError(editValues, nodesById) ?? undefined}
         />
       </div>
     )
-    const segEditDefaults = (s: CableSegment) => ({ name: s.name, system_id: s.system_id, start_node_id: s.start_node_id, end_node_id: s.end_node_id, type: s.type, length_km: s.length_km, latency: s.latency, cost_weight: s.cost_weight, reliability: s.reliability, ownership: s.ownership, waypoints: s.waypoints ? JSON.parse(JSON.stringify(s.waypoints)) : [], rfs_status: s.rfs_status ?? 'in_service', rfs_quarter: s.rfs_quarter ?? null })
+    const segEditDefaults = (s: CableSegment) => ({ name: s.name, system_id: s.system_id, start_node_id: s.start_node_id, end_node_id: s.end_node_id, type: s.type, length_km: s.length_km, latency: s.latency, cost_weight: s.cost_weight, reliability: s.reliability, ownership: s.ownership, design_capacity_per_fp_t: s.design_capacity_per_fp_t ?? '', waypoints: s.waypoints ? JSON.parse(JSON.stringify(s.waypoints)) : [], rfs_status: s.rfs_status ?? 'in_service', rfs_quarter: s.rfs_quarter ?? null, eol_status: s.eol_status ?? 'active', eol_quarter: s.eol_quarter ?? null })
 
     return (
       <>
@@ -1250,12 +1320,13 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             <Field label="Cost Weight"  k="cost_weight"   src={addValues} setSrc={setAddValues} type="number" />
             <Field label="Reliability"  k="reliability"   src={addValues} setSrc={setAddValues} type="number" />
             <Field label="Ownership"    k="ownership"     src={addValues} setSrc={setAddValues} options={ownerOpts} />
+            {segCapField(addValues, setAddValues)}
             <RfsFields src={addValues} setSrc={setAddValues} />
             <SaveCancel
-              onSave={() => saveAdd(() => api.createSegment({ ...segDefaults, ...addValues } as CableSegment))}
+              onSave={() => saveAdd(() => api.createSegment(segmentBody({ ...segDefaults, ...addValues }) as unknown as CableSegment))}
               onCancel={() => { setAdding(false); setAddValues({}) }}
-              disabled={!nodesById[String(addValues.start_node_id ?? '')] || !nodesById[String(addValues.end_node_id ?? '')]}
-              disabledReason="Select valid start and end nodes before saving"
+              disabled={segmentFormError(addValues, nodesById) != null}
+              disabledReason={segmentFormError(addValues, nodesById) ?? undefined}
             />
           </div>
         )}
@@ -1273,6 +1344,9 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                   { label: 'Latency', value: s.latency != null ? `${s.latency} ms` : '—' },
                   { label: 'Ownership', value: OWNERSHIP_LABEL[s.ownership] ?? s.ownership },
                   { label: 'Network', value: isOnNet(s.ownership) ? 'ON-NET' : 'OFF-NET' },
+                  { label: 'Cable type', value: cableBadge(s) },
+                  { label: 'Design Tbps / FP', value: designCell(s) },
+                  { label: 'Lifecycle', value: lifecycleSummary(s) },
                   { label: 'KMZ', value: <KmlBadge info={kmlPaths[s.id]} t={t} /> },
                   { label: 'Status', value: <VerifBadge status={s.verification_status} onClick={() => setSegVerifPending(s.id)} /> },
                 ]}
@@ -1290,6 +1364,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
               <div style={colH(1.5)}>Start Node</div><div style={colH(1.5)}>End Node</div>
               <div style={colH(0.8)}>Type</div><div style={colH(1)}>Length</div><div style={colH(0.8)}>Latency</div>
               <div style={colH(0.7)}>Cost</div><div style={colH(1)}>Ownership</div><div style={colH(0.8)}>Network</div>
+              <div style={colH(1.6)}>Cable type</div><div style={colH(0.8)}>Tbps / FP</div><div style={colH(1.1)}>Lifecycle</div>
               <div style={colH(0.9)}>KMZ</div>
               <div style={colH(1.5)}>Status</div>
               <div style={{ width: 140 }} />
@@ -1312,6 +1387,9 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                     {isOnNet(s.ownership) ? 'ON-NET' : 'OFF-NET'}
                   </span>
                 </div>
+                <div style={cell(1.6)}>{cableBadge(s)}</div>
+                <div style={cell(0.8)}>{designCell(s)}</div>
+                <div style={cell(1.1)}>{lifecycleSummary(s)}</div>
                 <div style={cell(0.9)}><KmlBadge info={kmlPaths[s.id]} t={t} /></div>
                 <div style={cell(1.5)}><VerifBadge status={s.verification_status} onClick={() => setSegVerifPending(s.id)} /></div>
                 <ActionsCell id={s.id}
@@ -1331,19 +1409,6 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
 
   // ── Systems tab ──────────────────────────────────────────────────────────────
 
-  /** InfraDev NDA cable (spec §32): a confidential project known by a code name. Only InfraDev NDA can set it (the server refuses anyone else);
-   *  its segments and landings should be flagged confidential too so they stay out of sight. */
-  function NdaCableFields({ src, setSrc }: { src: Record<string, unknown>; setSrc: (v: Record<string, unknown>) => void }) {
-    return (
-      <>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: t.text }} title="Confidential project: never routed in solutions or shown without InfraDev NDA. Only InfraDev NDA can set this.">
-          <input type="checkbox" checked={!!src.confidential} onChange={e => setSrc({ ...src, confidential: e.target.checked })} /> InfraDev NDA cable
-        </label>
-        {!!src.confidential && <Field label="Code name" k="code_name" src={src} setSrc={setSrc} />}
-      </>
-    )
-  }
-
   // ── Systems tab ── CRUD table for named submarine cables (id, name, margin). ─
   /**
    * Renders the Systems data tab: CRUD for named cable systems (id, name,
@@ -1353,16 +1418,28 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
    */
   function SystemTab() {
     const filtered = systems.filter(s =>
-      !filter || s.name.toLowerCase().includes(filter.toLowerCase()) || s.id.toLowerCase().includes(filter.toLowerCase())
+      !filter || [s.name, s.id, s.code_name ?? ''].some(v => v.toLowerCase().includes(filter.toLowerCase()))
     )
+    const segsBySystem = groupSegmentsBySystem(segments)
+    const kindOf = (s: CableSystem) => systemCableKind(s, segsBySystem.get(s.id) ?? [])
+    const margin = (s: CableSystem) => ({ text: s.margin != null ? s.margin.toFixed(1) : '—', color: marginColor(t, s.margin) })
+    const typeBadge = (s: CableSystem) => { const k = kindOf(s); return <CableTypeBadge kind={k.key} mixed={k.mixed} codeName={s.code_name} /> }
+    const num = (v: number | null | undefined) => (v != null ? String(v) : '—')
+    const owners = (s: CableSystem) => (s.consortium_owners ?? []).join(', ') || '—'
+    const startSysEdit = (s: CableSystem) => startEdit(s.id, systemEditDefaults(s))
     const sysEditForm = (s: CableSystem) => (
       <div style={{ ...editFormRow }}>
         <Field label="Name"          k="name"        src={editValues} setSrc={setEditValues} />
         <Field label="Description"   k="description" src={editValues} setSrc={setEditValues} />
         <Field label="Margin (1–10)" k="margin"      src={editValues} setSrc={setEditValues} type="number" />
+        <SystemCapacityFields src={editValues} setSrc={setEditValues} />
         <RfsFields src={editValues} setSrc={setEditValues} />
-        <NdaCableFields src={editValues} setSrc={setEditValues} />
-        <SaveCancel onSave={() => saveEdit(() => api.updateSystem(s.id, editValues as Partial<CableSystem>))} onCancel={() => setEditId(null)} />
+        <NdaFields src={editValues} setSrc={setEditValues} label="InfraDev NDA cable" withCodeName />
+        <SaveCancel
+          onSave={() => saveEdit(() => api.updateSystem(s.id, systemUpdateBody(editValues, s)))}
+          onCancel={() => setEditId(null)}
+          disabled={systemFormError(editValues) != null} disabledReason={systemFormError(editValues) ?? undefined}
+        />
       </div>
     )
     return (
@@ -1373,52 +1450,66 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             <Field label="Name *"        k="name"        src={addValues} setSrc={setAddValues} />
             <Field label="Description"   k="description" src={addValues} setSrc={setAddValues} />
             <Field label="Margin (1–10)" k="margin"      src={addValues} setSrc={setAddValues} type="number" />
+            <SystemCapacityFields src={addValues} setSrc={setAddValues} />
             <RfsFields src={addValues} setSrc={setAddValues} />
-            <NdaCableFields src={addValues} setSrc={setAddValues} />
-            <SaveCancel onSave={() => saveAdd(() => api.createSystem({ rfs_status: 'in_service', ...addValues } as unknown as CableSystem))} onCancel={() => { setAdding(false); setAddValues({}) }} />
+            <NdaFields src={addValues} setSrc={setAddValues} label="InfraDev NDA cable" withCodeName />
+            <SaveCancel
+              onSave={() => saveAdd(() => api.createSystem(systemCreateBody(addValues)))}
+              onCancel={() => { setAdding(false); setAddValues({}) }}
+              disabled={systemFormError(addValues) != null} disabledReason={systemFormError(addValues) ?? undefined}
+            />
           </div>
         )}
         {isMobile ? (
           <div style={{ padding: '8px 0 32px' }}>
-            {filtered.map(s => {
-              const mc = s.margin == null ? t.textFaint : s.margin >= 7.5 ? t.green : s.margin >= 4.5 ? t.orange : t.red
-              return (
-                <MobileCard key={s.id} id={s.id}
-                  title={s.name}
-                  subtitle={<code style={{ fontSize: 10 }}>{s.id}</code>}
-                  fields={[
-                    { label: 'Description', value: s.description ?? '—' },
-                    { label: 'Margin', value: <span style={{ color: mc, fontWeight: 700 }}>{s.margin != null ? s.margin.toFixed(1) : '—'}</span> },
-                  ]}
-                  onEdit={() => editId === s.id ? setEditId(null) : startEdit(s.id, { name: s.name, description: s.description, margin: s.margin, rfs_status: s.rfs_status ?? 'in_service', rfs_quarter: s.rfs_quarter ?? null })}
-                  onDelete={() => confirmDelete(() => api.deleteSystem(s.id))}
-                >
-                  {editId === s.id && sysEditForm(s)}
-                </MobileCard>
-              )
-            })}
+            {filtered.map(s => (
+              <MobileCard key={s.id} id={s.id}
+                title={s.name}
+                subtitle={<code style={{ fontSize: 10 }}>{s.id}</code>}
+                fields={[
+                  { label: 'Cable type', value: typeBadge(s) },
+                  { label: 'Segments', value: segsBySystem.get(s.id)?.length ?? 0 },
+                  { label: 'Description', value: s.description ?? '—' },
+                  { label: 'Margin', value: <span style={{ color: margin(s).color, fontWeight: 700 }}>{margin(s).text}</span> },
+                  { label: 'Fibre pairs', value: num(s.fiber_pair_count) },
+                  { label: 'Design Tbps / FP', value: num(s.design_capacity_per_fp_t) },
+                  { label: 'Lifecycle', value: lifecycleSummary(s) },
+                  { label: 'Consortium owners', value: owners(s) },
+                ]}
+                onEdit={() => editId === s.id ? setEditId(null) : startSysEdit(s)}
+                onDelete={() => confirmDelete(() => api.deleteSystem(s.id))}
+              >
+                {editId === s.id && sysEditForm(s)}
+              </MobileCard>
+            ))}
           </div>
         ) : (
           <>
             <div style={{ display: 'flex', padding: '6px 12px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep }}>
-              <div style={colH(1.5)}>ID</div><div style={colH(3)}>Name</div><div style={colH(4)}>Description</div><div style={colH(1)}>Margin</div>
+              <div style={colH(1.2)}>ID</div><div style={colH(2)}>Name</div><div style={colH(2.5)}>Description</div>
+              <div style={colH(2.2)}>Cable type</div><div style={colH(0.6)}>Segs</div>
+              <div style={colH(0.6)}>FPs</div><div style={colH(0.8)}>Tbps / FP</div>
+              <div style={colH(1.4)}>Lifecycle</div><div style={colH(1.8)}>Owners</div><div style={colH(0.7)}>Margin</div>
               <div style={{ width: 140 }} />
             </div>
-            {filtered.map(s => {
-              const mc = s.margin == null ? t.textFaint : s.margin >= 7.5 ? t.green : s.margin >= 4.5 ? t.orange : t.red
-              return (
-                <div key={s.id} style={rowStyle(editId === s.id)}>
-                  <div style={{ display: 'flex', alignItems: 'center', padding: '7px 12px', minHeight: 36 }}>
-                    <div style={cell(1.5)}><code style={{ fontSize: 11 }}>{s.id}</code></div>
-                    <div style={cell(3)}>{s.name}</div>
-                    <div style={cell(4)}>{s.description}</div>
-                    <div style={{ ...cell(1), fontWeight: 700, color: mc }}>{s.margin != null ? s.margin.toFixed(1) : '—'}</div>
-                    <ActionsCell id={s.id} onEdit={() => startEdit(s.id, { name: s.name, description: s.description, margin: s.margin, rfs_status: s.rfs_status ?? 'in_service', rfs_quarter: s.rfs_quarter ?? null })} onDelete={() => confirmDelete(() => api.deleteSystem(s.id))} />
-                  </div>
-                  {editId === s.id && sysEditForm(s)}
+            {filtered.map(s => (
+              <div key={s.id} style={rowStyle(editId === s.id)}>
+                <div style={{ display: 'flex', alignItems: 'center', padding: '7px 12px', minHeight: 36 }}>
+                  <div style={cell(1.2)}><code style={{ fontSize: 11 }}>{s.id}</code></div>
+                  <div style={cell(2)}>{s.name}</div>
+                  <div style={cell(2.5)}>{s.description}</div>
+                  <div style={cell(2.2)}>{typeBadge(s)}</div>
+                  <div style={cell(0.6)}>{segsBySystem.get(s.id)?.length ?? 0}</div>
+                  <div style={cell(0.6)}>{num(s.fiber_pair_count)}</div>
+                  <div style={cell(0.8)}>{num(s.design_capacity_per_fp_t)}</div>
+                  <div style={cell(1.4)}>{lifecycleSummary(s)}</div>
+                  <div style={{ ...cell(1.8), color: t.textMuted }} title={owners(s)}>{owners(s)}</div>
+                  <div style={{ ...cell(0.7), fontWeight: 700, color: margin(s).color }}>{margin(s).text}</div>
+                  <ActionsCell id={s.id} onEdit={() => startSysEdit(s)} onDelete={() => confirmDelete(() => api.deleteSystem(s.id))} />
                 </div>
-              )
-            })}
+                {editId === s.id && sysEditForm(s)}
+              </div>
+            ))}
           </>
         )}
       </>
@@ -2840,16 +2931,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
    * session — unlike every other tab, which edits one record at a time.
    */
   function ConfigTab() {
-    const allOwnership = [
-      { value: 'owned',                label: 'Owned' },
-      { value: 'consortium',           label: 'Consortium' },
-      { value: 'iru',                  label: 'IRU' },
-      { value: 'integrated_lit_lease', label: 'Integrated Lit Lease' },
-      { value: 'offnet_resell',        label: 'Offnet Resell' },
-      { value: 'leasable',        label: 'Leasable (not contracted)' },
-      { value: 'target',               label: 'Prospective Cable (no rights)' },
-    { value: 'target',               label: 'Prospective Cable (no rights)' },
-    ]
+    const allOwnership = OWNERSHIP_OPTS
     return (
       <div style={{ padding: '20px 24px', maxWidth: 480 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: t.text, marginBottom: 4 }}>Network Classification</div>

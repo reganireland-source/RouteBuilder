@@ -40,7 +40,7 @@ def get_nodes(request: Request):
 
 
 @router.post("", response_model=Node, status_code=201)
-def create_node(node: Node):
+def create_node(node: Node, request: Request):
     """POST /api/nodes — create a new node.
 
     Params: request body is a Node object (id, name, lat, lng, type, country,
@@ -51,6 +51,8 @@ def create_node(node: Node):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    # Only InfraDev NDA can create a landing of an InfraDev NDA cable (spec §32).
+    nda.require_nda_to_set(request, node.confidential)
     # Normalise the id (e.g. upper-case) before the uniqueness check so that
     # "sin1" and "SIN1" cannot both be created.
     node = node.model_copy(update={"id": normalize_id(node.id, "node")})
@@ -63,7 +65,7 @@ def create_node(node: Node):
 
 
 @router.put("/{node_id}", response_model=Node)
-def update_node(node_id: str, updates: NodeUpdate):
+def update_node(node_id: str, updates: NodeUpdate, request: Request):
     """PUT /api/nodes/{node_id} — partially update a node.
 
     Params:
@@ -81,8 +83,11 @@ def update_node(node_id: str, updates: NodeUpdate):
     nodes = load_nodes()
     for i, node in enumerate(nodes):
         if node.id == node_id:
+            # A confidential landing is InfraDev NDA's to see and change; so is making one confidential.
+            changes = updates.model_dump(exclude_unset=True)
+            nda.require_nda_to_set(request, node.confidential or bool(changes.get("confidential")))
             # Merge only supplied fields; omitted fields keep current values.
-            updated = node.model_copy(update=updates.model_dump(exclude_unset=True))
+            updated = node.model_copy(update=changes)
             nodes[i] = updated
             save_nodes(nodes)
             return updated

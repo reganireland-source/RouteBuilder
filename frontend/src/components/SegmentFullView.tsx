@@ -66,6 +66,8 @@ import { NODE_TYPE_LABEL } from '../mapGeometry'
 import {
   effectiveRfsDate, effectiveEolDate, isSegmentUsableOn, formatQuarter, todayIso,
 } from '../utils/serviceDate'
+import { cableTypeOf } from '../utils/assetFilters'
+import { CABLE_KEY_LABEL, designCapacityError as designCapError, toNumOrNull } from '../utils/refData'
 import { SegmentPathDiagram } from './SegmentPathDiagram'
 import { EntityNotesPanel } from './EntityNotesPanel'
 import { HazardsNearbyCard } from './HazardsNearbyCard'
@@ -527,6 +529,8 @@ function IdentityList({ t, segment, system }: { t: T; segment: CableSegment; sys
     ['System', system ? `${system.id} — ${system.name}` : segment.system_id],
     ['Medium', TYPE_LABEL[segment.type] ?? segment.type],
     ['Ownership', OWNERSHIP_LABEL[segment.ownership] ?? segment.ownership],
+    ['Cable type', CABLE_KEY_LABEL[cableTypeOf(segment, new Set(system?.confidential ? [segment.system_id] : []))]],
+    ['Design cap / fibre pair', designCapText(segment, system)],
     ['Verification', segment.verification_status],
     ['Last Verified', segment.last_verified_date],
   ]
@@ -772,6 +776,13 @@ function LifecycleBlock({ t, segment, system }: { t: T; segment: CableSegment; s
   )
 }
 
+/** "20 Tbps", noting whether the segment overrides the system's figure or inherits it; undefined when neither is set. */
+function designCapText(segment: CableSegment, system?: CableSystem): string | undefined {
+  if (segment.design_capacity_per_fp_t != null) return `${segment.design_capacity_per_fp_t} Tbps (segment override)`
+  if (system?.design_capacity_per_fp_t != null) return `${system.design_capacity_per_fp_t} Tbps (from system)`
+  return undefined
+}
+
 /** "Planned — Q2 2027", or just the status when there is no quarter to add. */
 function lifecycleText(status: RfsStatus | EolStatus | string, quarter: string | null | undefined, opts: [string, string][]): string {
   const label = Object.fromEntries(opts)[status] ?? status
@@ -871,6 +882,8 @@ interface EditDraft {
   rfs_quarter: string
   eol_status: string
   eol_quarter: string
+  /** Tbps per fibre pair; blank = inherit the system's. */
+  design_capacity_per_fp_t: string
   waypoints: [number, number][]
 }
 
@@ -891,6 +904,7 @@ function draftFrom(s: CableSegment): EditDraft {
     rfs_quarter: s.rfs_quarter ?? '',
     eol_status: s.eol_status ?? 'active',
     eol_quarter: s.eol_quarter ?? '',
+    design_capacity_per_fp_t: s.design_capacity_per_fp_t != null ? String(s.design_capacity_per_fp_t) : '',
     // Deep-copied: the draft's waypoint rows are edited in place, and mutating
     // the live segment's array would change the map under the dialog.
     waypoints: (s.waypoints ?? []).map(([a, b]): [number, number] => [a, b]),
@@ -948,7 +962,7 @@ function validateWaypoints(draft: EditDraft): string | null {
 function validateDraft(draft: EditDraft): string | null {
   if (!draft.name.trim()) return 'Name is required'
   if (!draft.system_id) return 'A cable system is required'
-  return validateMetrics(draft) ?? validateLifecycle(draft) ?? validateWaypoints(draft)
+  return validateMetrics(draft) ?? validateLifecycle(draft) ?? designCapError({ design_capacity_per_fp_t: draft.design_capacity_per_fp_t }) ?? validateWaypoints(draft)
 }
 
 function EditSegmentForm({ t, segment, systems, onSaved, onCancel }: {
@@ -981,6 +995,7 @@ function EditSegmentForm({ t, segment, systems, onSaved, onCancel }: {
         rfs_quarter: draft.rfs_quarter.trim() || null,
         eol_status: draft.eol_status as EolStatus,
         eol_quarter: draft.eol_quarter.trim() || null,
+        design_capacity_per_fp_t: toNumOrNull(draft.design_capacity_per_fp_t),
         // Same null-not-empty-array convention the Reference Data form uses,
         // so a segment stripped of its waypoints goes back to a direct line.
         waypoints: draft.waypoints.length > 0 ? draft.waypoints : null,
@@ -1010,6 +1025,7 @@ function EditSegmentForm({ t, segment, systems, onSaved, onCancel }: {
       <EditField t={t} label="RFS quarter" value={draft.rfs_quarter} onChange={v => set({ rfs_quarter: v })} mono />
       <SelectField t={t} label="EOL status" value={draft.eol_status} options={EOL_OPTS} onChange={v => set({ eol_status: v })} />
       <EditField t={t} label="EOL quarter" value={draft.eol_quarter} onChange={v => set({ eol_quarter: v })} mono />
+      <EditField t={t} label="Design cap / fibre pair (Tbps, blank = system's)" value={draft.design_capacity_per_fp_t} onChange={v => set({ design_capacity_per_fp_t: v })} type="number" mono />
 
       <WaypointEditor t={t} waypoints={draft.waypoints} onChange={wps => set({ waypoints: wps })} />
 

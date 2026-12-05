@@ -261,3 +261,16 @@ def test_segmentwise_counts_a_loop_as_terrestrial_and_the_demand_views_label_it(
     seg = demand.aggregate(demand.records([svc], "segment", net), [Q])["LOOP:PCLS>OUR"]
     assert seg["label"] == "Assumed local loop PCLS → OUR" and seg["segment_split"]["terrestrial"]["sw_gbps"] == pytest.approx(100)
     assert demand.aggregate(demand.records([svc], "system", net), [Q])[LOOP_SYSTEM]["label"] == "Assumed local loops"
+
+
+def test_only_infradev_nda_can_make_or_change_a_confidential_landing(client):
+    node = {"id": "NDAL1", "name": "Secret Landing", "lat": 1.0, "lng": 103.0, "type": "landing_station", "country": "SG", "confidential": True}
+    assert client.post("/api/nodes", headers=FORECASTING, json=node).status_code == 403
+    assert client.post("/api/nodes", headers=INFRADEV, json=node).status_code == 201
+    # Anyone can still edit an ordinary node, and a PUT that does not mention `confidential` is not an NDA request.
+    assert client.put("/api/nodes/KTLS", headers=FORECASTING, json={"description": "ok"}).status_code == 200
+    assert client.put("/api/nodes/KTLS", headers=FORECASTING, json={"confidential": True}).status_code == 403
+    assert client.put("/api/nodes/NDAL1", headers=FORECASTING, json={"description": "peek"}).status_code == 403
+    assert client.put("/api/nodes/NDAL1", headers=INFRADEV, json={"description": "fine"}).status_code == 200
+    ids = lambda h: {n["id"] for n in client.get("/api/nodes", headers=h).json()}  # noqa: E731
+    assert "NDAL1" in ids(INFRADEV) and "NDAL1" not in ids(FORECASTING)

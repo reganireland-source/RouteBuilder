@@ -99,6 +99,8 @@ interface EditDraft {
   street_address: string
   description: string
   on_net: string
+  /** 'yes' = an InfraDev NDA (confidential) landing. */
+  confidential: 'yes' | 'no'
 }
 
 /** Seed an {@link EditDraft} from a loaded {@link CableNode} for the edit form. */
@@ -117,6 +119,7 @@ function draftFrom(n: CableNode): EditDraft {
     street_address: n.street_address ?? '',
     description: n.description ?? '',
     on_net: n.on_net ?? '',
+    confidential: n.confidential ? 'yes' : 'no',
   }
 }
 
@@ -508,6 +511,7 @@ function IdentityList({ t, node }: { t: T; node: CableNode }) {
     ['Trading Name', node.trading_name],
     ['Street Address', node.street_address],
     ['Description', node.description],
+    ['InfraDev NDA', node.confidential ? 'Yes — confidential landing' : undefined],
     ['Verification', node.verification_status],
   ]
   return (
@@ -540,11 +544,15 @@ function EditNodeForm({ t, node, onSaved, onCancel }: {
     setSaving(true)
     setError(null)
     try {
+      // `confidential` is only sent when changed: the server demands InfraDev NDA for any request that sets it.
+      const { confidential, ...rest } = draft
+      const changed = (confidential === 'yes') !== !!node.confidential
       await api.updateNode(node.id, {
-        ...draft,
+        ...rest,
         lat: Number(draft.lat),
         lng: Number(draft.lng),
         on_net: (draft.on_net || undefined) as OnNet | undefined,
+        ...(changed ? { confidential: confidential === 'yes' } : {}),
       })
       onSaved()
     } catch (e) {
@@ -570,6 +578,7 @@ function EditNodeForm({ t, node, onSaved, onCancel }: {
       <EditField t={t} label="City"         value={draft.city}           onChange={v => set({ city: v })} />
       <EditField t={t} label="Address"      value={draft.street_address} onChange={v => set({ street_address: v })} />
       <EditField t={t} label="Description"  value={draft.description}    onChange={v => set({ description: v })} />
+      <SelectField t={t} label="InfraDev NDA" value={draft.confidential} options={[['no', 'No'], ['yes', 'Yes — confidential landing']]} onChange={v => set({ confidential: v as 'yes' | 'no' })} />
 
       <EditFormFooter t={t} error={error} saving={saving} onSave={save} onCancel={onCancel} />
     </div>

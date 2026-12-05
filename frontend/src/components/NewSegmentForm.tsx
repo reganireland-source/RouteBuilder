@@ -25,6 +25,7 @@ import { nodeLabel } from '../utils/nodeLabel'
 import { pathLengthKm, suggestSegmentDefaults, generateSegmentId, generateSegmentName } from '../utils/editorGeo'
 import { LabeledInput, LabeledSelect, OWNERSHIP_OPTS, actionBtn } from './formFields'
 import { capacitySplitError } from '../utils/capacity'
+import { toNumOrNull } from '../utils/refData'
 
 /** Props for {@link NewSegmentForm}. */
 interface Props {
@@ -79,6 +80,10 @@ export function NewSegmentForm({ startNode, endNode, systems, segments, suggeste
   const [reliability, setReliability] = useState(String(defaults.reliability))
   const [rfsStatus, setRfsStatus] = useState<'in_service' | 'planned'>('in_service')
   const [rfsQuarter, setRfsQuarter] = useState('')
+  const [eolStatus, setEolStatus] = useState<'active' | 'eol'>('active')
+  const [eolQuarter, setEolQuarter] = useState('')
+  // Blank = inherit the system's design capacity per fibre pair (Tbps).
+  const [designCap, setDesignCap] = useState('')
   const [totalCap, setTotalCap] = useState('')
   const [availCap, setAvailCap] = useState('')
   const [reservedCap, setReservedCap] = useState('')
@@ -122,6 +127,9 @@ export function NewSegmentForm({ startNode, endNode, systems, segments, suggeste
 
   const idTaken = segments.some(s => s.id.toUpperCase() === id.trim().toUpperCase())
   const quarterValid = rfsStatus !== 'planned' || /^\d{4}-Q[1-4]$/.test(rfsQuarter)
+  const eolQuarterValid = eolStatus !== 'eol' || /^\d{4}-Q[1-4]$/.test(eolQuarter)
+  const designCapNum = toNumOrNull(designCap)
+  const designCapValid = designCap.trim() === '' || (designCapNum != null && designCapNum > 0)
   const totalNum = parseFloat(totalCap)
   const availNum = parseFloat(availCap)
   // Reserved is optional: blank means none.
@@ -132,7 +140,7 @@ export function NewSegmentForm({ startNode, endNode, systems, segments, suggeste
   const capValid = capSplitErr === null
   const relNum = parseFloat(reliability)
   const valid = id.trim() !== '' && !idTaken && name.trim() !== '' && effectiveSystemId !== ''
-    && !Number.isNaN(parseFloat(lengthKm)) && relNum > 0 && relNum <= 1 && quarterValid && capValid
+    && !Number.isNaN(parseFloat(lengthKm)) && relNum > 0 && relNum <= 1 && quarterValid && eolQuarterValid && designCapValid && capValid
 
   return (
     <div style={{ padding: 10, borderRadius: 6, border: `1px solid ${t.green}55`, background: t.green + '0d', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -182,6 +190,20 @@ export function NewSegmentForm({ startNode, endNode, systems, segments, suggeste
       </div>
 
       <div style={{ display: 'flex', gap: 6 }}>
+        <LabeledSelect
+          label="End of Life" value={eolStatus}
+          onChange={(v) => { setEolStatus(v); if (v === 'active') setEolQuarter('') }}
+          options={[{ value: 'active' as const, label: 'Active' }, { value: 'eol' as const, label: 'Scheduled EOL' }]}
+        />
+        {eolStatus === 'eol' && (
+          <LabeledInput label="EOL Quarter" value={eolQuarter} onChange={setEolQuarter} placeholder="2030-Q4" invalid={!eolQuarterValid} />
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <LabeledInput label="Design cap / fibre pair (Tbps)" value={designCap} onChange={setDesignCap} placeholder="blank = system's" invalid={!designCapValid} />
+      </div>
+
+      <div style={{ display: 'flex', gap: 6 }}>
         <LabeledInput label="Total capacity (T)" value={totalCap} onChange={setTotalCap} placeholder="2" invalid={totalCap !== '' && Number.isNaN(totalNum)} />
         <LabeledInput label="Free (T)" value={availCap} onChange={setAvailCap} placeholder="2" invalid={availCap !== '' && (Number.isNaN(availNum) || !capValid)} />
         <LabeledInput label="Reserved (T)" value={reservedCap} onChange={setReservedCap} placeholder="0" invalid={reservedCap !== '' && (Number.isNaN(reservedNum) || !capValid)} />
@@ -206,6 +228,9 @@ export function NewSegmentForm({ startNode, endNode, systems, segments, suggeste
                 verification_status: 'draft',
                 rfs_status: rfsStatus,
                 rfs_quarter: rfsStatus === 'planned' ? rfsQuarter : null,
+                eol_status: eolStatus,
+                eol_quarter: eolStatus === 'eol' ? eolQuarter : null,
+                design_capacity_per_fp_t: designCapNum,
               },
               { segment_id: segId, total_capacity_t: totalNum, available_capacity_t: availNum, reserved_capacity_t: reservedNum },
             )
