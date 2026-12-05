@@ -103,7 +103,7 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} onNetworkChanged={load} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
       {guideOpen && createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>

@@ -36,6 +36,8 @@ import { NarrowContext } from './narrow'
 import { SearchRefsContext } from './searchRefs'
 import type { SearchRefs } from './searchRefs'
 import { NavIcon } from './NavIcon'
+import { AdminBar } from '../AdminBar'
+import { HealthBar } from '../HealthBar'
 import { NdaCablesTab } from './NdaCablesTab'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
@@ -134,10 +136,12 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
   ]
 }
 
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onNetworkChanged }: {
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onNetworkChanged, mapsProvider }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
+  /** Which basemap the Maps health dot checks (the app config's maps_provider). */
+  mapsProvider?: 'osm' | 'google'
   /** The shared map component, drawing the given demand layer (supplied by the page that mounts the shell). */
   renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
   /** The theme toggle, supplied by the page that owns the theme. */
@@ -206,6 +210,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
   }
   const seesAll = canSeeAll(viewer)
+  const status = <StatusFooter dataLoaded={nodes.length > 0} mapsProvider={mapsProvider} />
   const nav = navFor(seesAll, !!viewer?.roles.includes('infradev_nda'), queueCount, sites.filter(s => !s.promoted_to_node_id).length)
   const identityKey = identityKeyOf(viewer)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
@@ -241,13 +246,14 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
         <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} onGuide={onOpenGuide} />
         {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          {!phone && <Rail t={t} nav={nav} page={page} go={go} />}
+          {!phone && <Rail t={t} nav={nav} page={page} go={go} footer={status} />}
           <main id="main" tabIndex={-1} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             {error && <div role="alert" style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
             <PageTitle t={t} page={page} phone={phone} />
             <Suspense fallback={<div style={{ padding: 20, fontSize: 12, color: t.textFaint }}>Loading…</div>}>{body}</Suspense>
           </main>
         </div>
+        {phone && page === 'settings' && status}
       </div>
       </SearchRefsContext.Provider>
     </NarrowContext.Provider>
@@ -312,9 +318,20 @@ function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton,
   )
 }
 
-function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
+/** The same admin lock and system-health strip RouteBuilder carries at the foot of its left panel. */
+function StatusFooter({ dataLoaded, mapsProvider }: { dataLoaded: boolean; mapsProvider?: 'osm' | 'google' }) {
   return (
-    <nav aria-label="RouteForecaster" style={{ width: 208, flexShrink: 0, overflowY: 'auto', padding: '10px 8px', borderRight: `1px solid ${t.border}`, background: t.bgPanel, display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ flexShrink: 0 }}>
+      <AdminBar />
+      <HealthBar dataLoaded={dataLoaded} mapsProvider={mapsProvider} />
+    </div>
+  )
+}
+
+function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void; footer: React.ReactNode }) {
+  return (
+    <div style={{ width: 208, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: `1px solid ${t.border}`, background: t.bgPanel }}>
+    <nav aria-label="RouteForecaster" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 8px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       {nav.map(g => {
         const items = g.items.filter(i => i.show)
         if (!items.length) return null
@@ -334,6 +351,8 @@ function Rail({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p:
         )
       })}
     </nav>
+    {footer}
+    </div>
   )
 }
 
