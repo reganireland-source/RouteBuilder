@@ -35,6 +35,7 @@ from .forecast import cable_types
 from .forecast.local_loops import DEFAULT_OWNERS, OUR_SITE_TYPES, is_ours
 from .forecast.logic import haversine_km
 from .id_utils import normalize_id
+from .nda import nda_ownership_error
 from .models import (
     _QUARTER_PATTERN, CableSegment, CableSystem, EolStatus, Node, NodeType, Ownership, RfsStatus,
     SegmentType, VerificationStatus, _check_eol_quarter, _check_rfs_quarter,
@@ -502,6 +503,11 @@ def check(doc: WizardDoc, viewer, ref: Optional[Reference] = None) -> CheckResul
                 len(p) == 2 and _num(p[0]) and _num(p[1]) and -90 <= p[0] <= 90 and -180 <= p[1] <= 180 for p in s.waypoints):
             out.error("segments", f"Segment '{sid or key or i + 1}': each waypoint must be a valid lat,lng pair.", "waypoints", key)
         _quarters(out, "segments", key, f"Segment '{sid or key or i + 1}'", s.rfs_status, s.rfs_quarter, s.eol_status, s.eol_quarter)
+        if nda_cable and (s.ownership or own) is not None:
+            # An InfraDev NDA cable is "no rights held": a segment that names any other right is an error, never rewritten.
+            problem = nda_ownership_error(s.ownership or own, f"Segment '{sid or key or i + 1}' of an InfraDev NDA cable")
+            if problem:
+                out.error("segments", problem, "ownership", key)
         if s.estimated:
             out.warn("segments", f"Segment '{sid or key or i + 1}' still has an estimated length ({s.length_km} km): confirm or edit it.",
                      "length_km", key)

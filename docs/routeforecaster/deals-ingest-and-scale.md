@@ -219,9 +219,9 @@ Plain words look in name, customer, ids (CRM, pre-opportunity, internal), seller
 
 Fields: `id`/`code`, `name`, `customer`/`account`, `owner`/`seller`, `sa`/`architect`, `stage`, `commit`, `status`, `level`/`enrichment`, `source`, `segment`, `vertical`/`industry`, `quarter`/`close`, `solution`, `service`, `notes`, `description`/`desc`, `lead`/`type`, `family`, `evidence`, `competitor`, `place` (also `city`, `country`, `node`, `pop`, `site`, `location`), `cable` (`system`), `route` (`circuit`, `option`, `path`).
 
-**Facets** are counted with every *other* filter applied (a picker shows what choosing a value would return); selected values stay listed so they can be removed. **Persona and NDA are server-side:** sellers see only their own deals; Forecasting sees all, NDA deals as quantities only; a redacted NDA deal never matches a word or a field term and fails any filter on a restricted dimension (seller, architect, stage, commit, segment, vertical, linked, lead fields, place, cable, route, customer, city / country pair, PoP) but matches open ones (status, level, source, close quarter, probability, service) so totals stay honest. Blank and hidden values always sort last. A merged deal is excluded unless `status=merged` is asked for.
+**Facets** are counted with every *other* filter applied (a picker shows what choosing a value would return); selected values stay listed so they can be removed. **Persona and NDA are server-side:** sellers see only their own deals; Forecasting sees all, NDA deals as quantities only; a redacted NDA deal never matches a word or a field term and fails any filter on a restricted dimension (seller, architect, stage, commit, segment, vertical, linked, lead fields, place, cable, route, customer, city / country pair, handoff PoP, handoff or transit PoP) but matches open ones (status, level, source, close quarter, probability, service) so totals stay honest. Blank and hidden values always sort last. A merged deal is excluded unless `status=merged` is asked for.
 
-**Smart search picker** (BR-54) turns typed text into removable filter chips (customer, cable system, segment, place, seller, architect, market segment, vertical, stage, city pair, country pair, PoP); **slicing** analytics by deal filters means a slice is exactly a list you can open ("Show these deals").
+**Smart search picker** (BR-54) turns typed text into removable filter chips (customer, cable system, segment, place, seller, architect, market segment, vertical, stage, city pair, country pair, handoff PoP — the picker row *Handoff or transit PoP* is the second PoP filter); **slicing** analytics by deal filters means a slice is exactly a list you can open ("Show these deals").
 
 ### Scale
 
@@ -301,7 +301,7 @@ All under `backend/tests/`.
 
 ## Spec drift
 
-- Spec §24.8 says facets cost ≈ 11 passes; the code has 18 facet dimensions (PoP, city pair, country pair, customer and lead dimensions were added).
+- Spec §24.8 says facets cost ≈ 11 passes; the code has 19 facet dimensions (PoP, PoP on route, city pair, country pair, customer and lead dimensions were added).
 - Spec §27.2 says a lead type's required fields never refuse a save; true for deals, **not for market intel** (`_validate` returns 422).
 - Spec §27.6 describes the guidance as "share won and share that reached the CRM" at ≥ 5 decided signals; the code's threshold (`enough_for_guidance`) is wins + losses ≥ 5, and `conversion_rate` is returned for every class.
 - Spec §18.2's column table groups "Account Manager / Solution Architect" together; the code maps *Account Manager* to the **seller** (`owner`) and Solution Architect to its own field.

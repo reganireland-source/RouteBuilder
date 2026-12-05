@@ -19,6 +19,8 @@
 #   PUT    /api/capacity/{segment_id}   — patch an existing capacity record.
 #   DELETE /api/capacity/{segment_id}   — remove a capacity record.
 # ─────────────────────────────────────────────────────────────────────────────
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from pydantic import ValidationError
@@ -26,6 +28,22 @@ from ..data_loader import load_capacity, load_segments, load_systems, save_capac
 from ..models import SegmentCapacity, SegmentCapacityUpdate
 
 router = APIRouter()
+
+
+def _on_nda_cable(segment_id: str) -> bool:
+    """Whether a capacity record's segment belongs to an InfraDev NDA cable. Ids are compared stripped and upper-cased, as the
+    segment writes do (seed ids are mixed-case: G4)."""
+    hidden = {str(i).strip().upper() for i in nda.hidden_system_ids(load_systems())}
+    if not hidden:
+        return False
+    key = str(segment_id).strip().upper()
+    return any(str(s.id).strip().upper() == key and str(s.system_id).strip().upper() in hidden for s in load_segments())
+
+
+def _guard(request: Optional[Request], segment_id: str) -> None:
+    """Capacity of a confidential cable's segment is hidden by GET, so for a viewer without InfraDev NDA the record does not exist:
+    404, the same as for an id with no record (see nda.require_visible)."""
+    nda.require_visible(request, _on_nda_cable(segment_id), f"Capacity entry for '{segment_id}' not found")
 
 
 @router.get("/capacity", response_model=list[SegmentCapacity])
@@ -43,7 +61,7 @@ def get_capacity(request: Request):
 
 
 @router.post("/capacity", response_model=SegmentCapacity, status_code=201)
-def create_capacity(entry: SegmentCapacity):
+def create_capacity(entry: SegmentCapacity, request: Request = None):  # type: ignore[assignment]
     """POST /api/capacity — create a capacity record for one segment.
 
     Params: request body is a SegmentCapacity JSON object (segment_id plus the
@@ -51,9 +69,13 @@ def create_capacity(entry: SegmentCapacity):
     Response: the created SegmentCapacity (HTTP 201). Returns HTTP 409 if a
     record for that segment_id already exists (capacity is one-per-segment).
 
+    NDA: a segment of an InfraDev NDA cable has no capacity record for a caller
+    without InfraDev NDA: HTTP 404, nothing written (GET leaves those rows out).
+
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(request, entry.segment_id)
     capacity = load_capacity()
     # Reject duplicates: capacity is keyed by segment_id, one record per segment.
     if any(c.segment_id == entry.segment_id for c in capacity):
@@ -64,7 +86,7 @@ def create_capacity(entry: SegmentCapacity):
 
 
 @router.put("/capacity/{segment_id}", response_model=SegmentCapacity)
-def update_capacity(segment_id: str, updates: SegmentCapacityUpdate):
+def update_capacity(segment_id: str, updates: SegmentCapacityUpdate, request: Request = None):  # type: ignore[assignment]
     """PUT /api/capacity/{segment_id} — partially update a capacity record.
 
     Params:
@@ -74,9 +96,13 @@ def update_capacity(segment_id: str, updates: SegmentCapacityUpdate):
     for that segment_id, HTTP 422 if the merged record breaks Free + Reserved
     <= Total (e.g. raising Reserved alone past what Total allows).
 
+    NDA: a segment of an InfraDev NDA cable has no capacity record for a caller
+    without InfraDev NDA: HTTP 404, nothing written (GET leaves those rows out).
+
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(request, segment_id)
     capacity = load_capacity()
     for i, cap in enumerate(capacity):
         if cap.segment_id == segment_id:
@@ -97,16 +123,20 @@ def update_capacity(segment_id: str, updates: SegmentCapacityUpdate):
 
 
 @router.delete("/capacity/{segment_id}", status_code=204)
-def delete_capacity(segment_id: str):
+def delete_capacity(segment_id: str, request: Request = None):  # type: ignore[assignment]
     """DELETE /api/capacity/{segment_id} — delete a segment's capacity record.
 
     Params: segment_id (path) — which record to remove.
     Response: empty body, HTTP 204 on success. Returns HTTP 404 if there was no
     record for that segment_id.
 
+    NDA: a segment of an InfraDev NDA cable has no capacity record for a caller
+    without InfraDev NDA: HTTP 404, nothing written (GET leaves those rows out).
+
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
+    _guard(request, segment_id)
     capacity = load_capacity()
     new_capacity = [c for c in capacity if c.segment_id != segment_id]
     # If nothing was filtered out, the id did not exist — surface a 404.

@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from ..models import CableSegment, CableSegmentUpdate
 from ..data_loader import load_segments, load_systems, save_segments
-from ..id_utils import normalize_id
+from ..id_utils import merge_validated, normalize_id
 
 router = APIRouter(prefix="/segments", tags=["segments"])
 
@@ -33,6 +33,14 @@ def _confidential_systems() -> set[str]:
 def _on_nda_cable(system_id) -> bool:
     """Whether a segment's system_id names an InfraDev NDA cable (compared the way ids are stored: stripped and upper-cased)."""
     return bool(system_id) and str(system_id).strip().upper() in _confidential_systems()
+
+
+def _require_target_on_nda_cable(system_id, ownership) -> None:
+    """A segment of an InfraDev NDA cable must carry ownership `target` (422, with the reason; the value is never rewritten)."""
+    if _on_nda_cable(system_id):
+        problem = nda.nda_ownership_error(ownership)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
 
 
 @router.get("", response_model=list[CableSegment])
@@ -55,7 +63,8 @@ def create_segment(segment: CableSegment, request: Request):
     Params: request body is a CableSegment (id, system_id, start/end node ids,
     type wet|terrestrial, routing weights, ...).
     Response: the created CableSegment (HTTP 201). Returns HTTP 409 if the
-    (normalised) id already exists.
+    (normalised) id already exists, HTTP 422 if the segment is on an InfraDev NDA
+    cable and its ownership is not 'target'.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -63,6 +72,7 @@ def create_segment(segment: CableSegment, request: Request):
     # A segment of an InfraDev NDA cable is InfraDev NDA's to create (spec §32). Normalise the id before the uniqueness check
     # (same as nodes/systems).
     nda.require_nda_to_set(request, _on_nda_cable(segment.system_id))
+    _require_target_on_nda_cable(segment.system_id, segment.ownership)
     segment = segment.model_copy(update={"id": normalize_id(segment.id, "segment")})
     segments = load_segments()
     if any(s.id == segment.id for s in segments):
@@ -79,7 +89,8 @@ def update_segment(segment_id: str, updates: CableSegmentUpdate, request: Reques
     Params:
       - segment_id (path): which segment to update.
       - request body: a CableSegmentUpdate with only the fields to change.
-    Response: the updated CableSegment. Returns HTTP 404 if unknown.
+    Response: the updated CableSegment. Returns HTTP 404 if unknown, HTTP 422 if the merged
+    record breaks a model rule or leaves an InfraDev NDA cable's segment without ownership 'target'.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -95,8 +106,12 @@ def update_segment(segment_id: str, updates: CableSegmentUpdate, request: Reques
             # A segment of an InfraDev NDA cable is InfraDev NDA's to change, and so is moving one onto such a cable.
             changes = updates.model_dump(exclude_unset=True)
             nda.require_nda_to_set(request, _on_nda_cable(seg.system_id) or _on_nda_cable(changes.get("system_id")))
-            # Merge only supplied fields onto the existing segment.
-            updated = seg.model_copy(update=changes)
+            # Merge only supplied fields onto the existing segment and re-run the model's validators (422 on a bad combination).
+            updated = merge_validated(CableSegment, seg, changes)
+            # Changing the cable or the ownership must leave an NDA cable's segment at `target` (a stored legacy mismatch does not
+            # block unrelated edits such as a verification status).
+            if "system_id" in changes or "ownership" in changes:
+                _require_target_on_nda_cable(updated.system_id, updated.ownership)
             segments[i] = updated
             save_segments(segments)
             return updated

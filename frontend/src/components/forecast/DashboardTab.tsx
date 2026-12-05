@@ -43,6 +43,7 @@ function totalSeries(groups: DemandGroup[], metric: DemandMetric, band: DemandBa
 interface Data {
   fp: boolean; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; seesAll: boolean
   reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>; pops: ReturnType<typeof useFetch<DemandView>>
+  routePops: ReturnType<typeof useFetch<DemandView>>
   customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
   unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
@@ -58,8 +59,10 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
-  // Single-ended PoPs: the 'pop' grouping counts a service at each node it terminates at (the first and last node of its route).
+  // Handoff traffic: the 'pop' grouping counts a service at each node it terminates at (the first and last node of its route).
   const pops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop', limit: 8 })), key)
+  // Transiting plus handoff traffic: the 'pop_route' grouping counts it at every PoP on its route, primary and protect.
+  const routePops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop_route', limit: 8 })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
@@ -70,7 +73,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, routePops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
 }
 
 type Go = (page: 'analytics' | 'queue' | 'pipeline' | 'leads' | 'map') => void
@@ -88,11 +91,12 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
   const slice = { ...dv.slice, scope: 'all' as const }
   const open = (patch: Partial<DealFilters>) => onShowDeals({ ...slice, status: ['open'], ...patch })
   const changeSlice = (p: Partial<DealFilters>) => setDv(prev => { const s = { ...prev.slice, ...p }; return { ...prev, slice: s, sliceKey: JSON.stringify(s) } })
-  // Clicking a PoP narrows the whole page to deals whose circuits terminate there (the same chip as picking it in the search box).
-  const slicePop = (g: DemandGroup) => {
+  // Clicking a PoP narrows the whole page to deals whose circuits hand off there (`pop`) or end or pass through there (`popRoute`),
+  // the same chip as picking it in the filter bar.
+  const slicePopBy = (field: 'pop' | 'popRoute') => (g: DemandGroup) => {
     const id = g.key.slice('pop:'.length)
     rememberPops([{ value: id, label: g.label }], undefined)
-    if (!dv.slice.pop.includes(id)) changeSlice({ pop: [...dv.slice.pop, id] })
+    if (!dv.slice[field].includes(id)) changeSlice({ [field]: [...dv.slice[field], id] })
   }
   const error = d.reasons.error ?? d.pipeline.error
   return (
@@ -108,9 +112,12 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Health t={t} d={d} onOpen={open} /></div>
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <Top t={t} grow="3 1 360px" title="Handoff Traffic" hint="The PoP where the circuit is handed off to the customer — the customer demand signal; click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('pop')} onMore={() => onGo('analytics')} />
+          <Top t={t} grow="2 1 300px" title="Transiting plus Handoff traffic" hint="Every PoP circuits end at or pass through — floor space, total traffic, capacity and operations; click to slice" view={d.routePops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('popRoute')} onMore={() => onGo('analytics')} />
+        </div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <Top t={t} title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <Top t={t} title="Top city pairs" hint="Routes customers ask for" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
-          <Top t={t} title="Top PoPs" hint="PoPs where demand terminates (one end of a circuit) — click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} onPick={slicePop} onMore={() => onGo('analytics')} />
           {d.seesAll && <Top t={t} title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />}
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Unmet t={t} d={d} onGo={onGo} /></div>
         </div>
@@ -271,12 +278,14 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
   )
 }
 
-function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick }: {
+function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, grow = '1 1 300px' }: {
   t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void
   /** Which groups belong in this list (default: all). */
   keep?: (g: DemandGroup) => boolean
   /** Makes each row clickable. */
   onPick?: (g: DemandGroup) => void
+  /** The flex of the panel (default: one equal share, 300px at least). */
+  grow?: string
 }) {
   // Cumulative demand at the end of the horizon — the same measure as the chart and the tiles.
   const last = Math.max(0, (view?.quarters.length ?? 1) - 1)
@@ -284,7 +293,7 @@ function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick }: {
   const rows = (view?.groups ?? []).filter(g => !keep || keep(g)).map(g => ({ g, v: at(g) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v).slice(0, 8)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
   return (
-    <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+    <div style={{ flex: grow, minWidth: 0 }}>
       <Panel t={t} title={title} hint={hint} action={<button type="button" onClick={onMore} style={linkBtn(t)}>More in Analytics</button>}>
         {!view && <Empty t={t} loading text="" />}
         {view && rows.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 8 }}>Nothing counted yet.</div>}

@@ -195,7 +195,7 @@ Status tags: **[Built]** (POC does this) · **[Changed in build]** (built behavi
 | Cable types (Available / Prospective / InfraDev NDA), NDA cables page, assumed local loops | **[Built v1]** | BR-66 … BR-69, BR-75 | [`cables-and-nda.md`](cables-and-nda.md) |
 | Locked vs fungible demand | **[Built v1]** | BR-70 | [`cables-and-nda.md`](cables-and-nda.md) |
 | One demand signal, four questions | **[Built]**; pools view and industry comparison **[Designed]** | BR-71 | this file |
-| PoP slice dimension, Top PoPs, deal-row top systems | **[Built]** | BR-72, BR-74 | [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md) |
+| PoP slice dimensions, Handoff Traffic and Transiting plus Handoff traffic panels, deal-row top systems | **[Built]** | BR-72, BR-74 | [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md) |
 | Cable Wizard and Cable Review | **[Built]** | BR-76, BR-77 | [`../platform/cable-wizard.md`](../platform/cable-wizard.md) |
 | Demand Logic guide page | **[Built]** | BR-59 | [`ui-and-pages.md`](ui-and-pages.md) |
 | Cables Under Discussion | **[Designed]** | BR-78 | [`business-rules.md`](business-rules.md) |

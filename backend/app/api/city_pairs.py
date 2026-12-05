@@ -73,7 +73,8 @@ def list_cities():
 def search_city_pairs(req: CityPairRequest):
     """POST /api/city-pairs/search — find routes between two cities.
 
-    Loads the full network (nodes, segments, systems), then delegates to
+    Loads the network (nodes, segments without Prospective "target" cables,
+    systems), then delegates to
     find_city_pair_routes, which expands each city to its member nodes and
     searches for paths between them.
 
@@ -90,7 +91,9 @@ def search_city_pairs(req: CityPairRequest):
     middleware.
     """
     nodes = load_nodes()
-    segments = load_segments()
+    # BR-11: Prospective cables (ownership "target": no rights held) are never offered as a way to connect two cities, exactly as
+    # /api/routes leaves them out unless include_target_cables asks. There is no include flag here, so they are always left out.
+    segments = [s for s in load_segments() if str(getattr(s.ownership, "value", s.ownership)) != "target"]
     systems = load_systems()
     systems_by_id = {s.id: s for s in systems}
     try:

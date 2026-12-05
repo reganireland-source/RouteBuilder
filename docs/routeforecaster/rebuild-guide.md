@@ -76,7 +76,7 @@ Steps 3–5 can be built in parallel by different people once step 2 exists; ste
 | `backend/tests/test_forecast_phase1.py` | personas, NDA redaction, CRUD, shares, Target Sites, migration |
 | `test_forecast_phase2_4.py` | CRM import, enrichment levels, wizard, alias rules, demand lines, unmet, linked groups, what-if |
 | `test_forecast_routewise.py` | RouteWise vs SegmentWise per group, wet/terrestrial split, protected circuits double SegmentWise |
-| `test_forecast_search.py` | search language, filters, facets, paging, PoP facet and Top PoPs, scale |
+| `test_forecast_search.py` | search language, filters, facets, paging, PoP and PoP-on-route facets, the two PoP groupings, scale |
 | `test_forecast_queue.py`, `test_forecast_pipeline.py`, `test_forecast_leads.py` | queue ordering, pipeline slices, leads/intel/lifecycle |
 | `test_forecast_cables.py` | cable types, exposure, loops, NDA cable visibility and nodes |
 | `test_forecast_text_engines.py` + `backend/tests/fixtures/solution_text_cases.json` + `frontend/scripts/test-solution-text.mjs` | the two text engines read every golden case identically |

@@ -422,6 +422,17 @@ class _NdaScope:
             self.refuse(rid, "belongs to an InfraDev NDA cable")
 
 
+def _nda_ownership_problem(nda_systems: frozenset, system_id: Any, ownership: Any) -> Optional[str]:
+    """The message for a segment row on an InfraDev NDA cable whose ownership is not `target` (no rights held), else None."""
+    if str(system_id or "").strip().upper() in nda_systems:
+        return nda.nda_ownership_error(ownership, "A segment of an InfraDev NDA cable")
+    return None
+
+
+def _nda_system_ids() -> frozenset:
+    return frozenset(str(i).strip().upper() for i in nda.hidden_system_ids(load_systems()))
+
+
 # ── The optional columns added with the Cable Wizard (lifecycle, design capacity, NDA flags) ───
 # A column that is ABSENT from the file keeps the stored value (a CSV exported before these existed round-trips untouched); a
 # column that is present and blank clears a nullable field (quarters, fibre pairs, design capacity, consortium, code name) and
@@ -829,12 +840,15 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
 
     InfraDev NDA: a row that is a confidential cable's segment, or puts a
     segment on a confidential cable, is refused with 403 for a viewer
-    without InfraDev NDA (see _NdaScope)."""
+    without InfraDev NDA (see _NdaScope). For a viewer who holds it, a
+    segment on a confidential cable must have ownership "target" (no rights
+    held): any other value is a validation error on that row."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_segments()}
     node_ids = {n.id for n in load_nodes()}
     sys_ids  = {s.id for s in load_systems()}
     scope = _NdaScope(request)
+    nda_systems = _nda_system_ids()
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -872,6 +886,10 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
                 f"Must be one of: {', '.join(sorted(VALID_OWNERSHIPS))}"))
 
         sys_id = row.get("system_id", "").strip()
+        if own in VALID_OWNERSHIPS:
+            problem = _nda_ownership_problem(nda_systems, sys_id, own)
+            if problem:
+                errors.append(_err(i, rid, "ownership", own, problem))
         if sys_id and sys_id not in sys_ids and sys_id != "TERRESTRIAL":
             errors.append(_err(i, rid, "system_id", sys_id, f"'{sys_id}' not found in Systems"))
 
@@ -1324,10 +1342,13 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
     columns are applied when the file carries them. A row that is a
     confidential cable's segment, or puts one on a confidential cable, is
     refused (403, nothing written) for a viewer without InfraDev NDA, and a
-    full_replace never deletes the segments that viewer cannot see."""
+    full_replace never deletes the segments that viewer cannot see. A segment
+    on a confidential cable whose ownership is not "target" is refused: the
+    row is reported in row_errors and not applied (never rewritten)."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_segments()}
     scope = _NdaScope(request)
+    nda_systems = _nda_system_ids()
     _refuse_nda_rows(scope, "segments", rows, "id", [])
     for r in rows:
         scope.guard_system_ref((r.get("id") or "").strip().upper(), r.get("system_id") or "")
@@ -1377,6 +1398,9 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
                 "last_verified_date": seg_last_verified or None,
                 **extra,
             })
+            problem = _nda_ownership_problem(nda_systems, seg.system_id, seg.ownership)
+            if problem:
+                raise ValueError(problem)             # refused, not rewritten: the row is reported and nothing of it is applied
         except Exception as exc:
             # Finding #9: report the discarded row instead of swallowing it.
             _fail_row(row_errors, applied, "segments", row_num, f"id '{rid}': {exc}")

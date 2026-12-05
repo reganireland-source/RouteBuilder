@@ -463,3 +463,108 @@ def test_pop_grouping_counts_each_service_once_at_each_node_it_terminates_at(cli
     both = groups[f"pop:{first}"]["total"]["gbps"], groups[f"pop:{last}"]["total"]["gbps"]
     assert both[0] == both[1] > 0                                            # the same circuit counted once at each end
     assert "lat" in groups[f"pop:{first}"]                                    # placed on the map
+
+
+# ── PoP on the route (end or transit): the second PoP view ───────────────────
+
+def _route_nodes_of(client, route):
+    """(first, middle PoP, second middle PoP, branching unit, last): a synthetic node list over a real route snapshot, so
+    the route has transit nodes of its own (the real first segment is a single hop)."""
+    nodes = json.loads((client.data_dir / "nodes.json").read_text())
+    first, last = route["nodes"][0], route["nodes"][-1]
+    pops = [n["id"] for n in nodes if n["type"] == "primary_pop" and n["id"] not in (first, last)]
+    bu = next(n["id"] for n in nodes if n["type"] == "branching_unit")
+    return first, pops[0], pops[1], bu, last
+
+
+def _deal_over(client, primary_nodes, protect_nodes=None, **deal_kw):
+    """A deal with one solution and one option whose primary (and, when given, protect) route runs over exactly these nodes."""
+    from tests.test_forecast_phase1 import _a_route, _deal, _option, _solution
+    _, route = _a_route(client)
+    deal = _deal(client, INFRADEV, name=deal_kw.pop("name", "Over nodes"), crm_probability=0.5, **deal_kw)
+    sid, _ = _solution(client, INFRADEV, deal["id"], a_end={"level": "city", "city": "Sydney", "country": "AU"},
+                       z_end={"level": "city", "city": "Auckland", "country": "NZ"}, protected=protect_nodes is not None)
+    extra = {"protect_route_snapshot": {**route, "nodes": protect_nodes}} if protect_nodes is not None else {}
+    assert _option(client, INFRADEV, deal["id"], sid, {**route, "nodes": primary_nodes}, **extra).status_code == 201
+    return deal
+
+
+def _demand_groups(client, group_by, headers=INFRADEV, **params):
+    r = client.get("/api/forecast/demand", headers=headers, params={"group_by": group_by, "from": "2027-Q1", "to": "2027-Q4", **params})
+    assert r.status_code == 200, r.text
+    return {g["key"]: g for g in r.json()["groups"]}
+
+
+def test_pop_route_grouping_covers_every_node_on_the_route_but_no_branching_unit(client):
+    """group_by=pop_route: both ends AND the middle nodes, protect path included, each service once per node; never a branching unit."""
+    from tests.test_forecast_phase1 import _a_route
+    _, route = _a_route(client)
+    first, mid, mid2, bu, last = _route_nodes_of(client, route)
+    _deal_over(client, [first, mid, bu, last], [first, mid, mid2, last])      # `mid` is on both paths, `mid2` only on the protect path
+    groups = _demand_groups(client, "pop_route")
+    assert {f"pop:{n}" for n in (first, mid, mid2, last)} <= set(groups)       # ends, a shared middle node, a protect-only node
+    assert f"pop:{bu}" not in groups                                           # a branching unit is not a PoP
+    g = {n: groups[f"pop:{n}"]["total"] for n in (first, mid, mid2, last)}
+    assert len({v["gbps"] for v in g.values()}) == 1 and g[mid]["gbps"] > 0    # counted ONCE at each node, however many paths touch it
+    assert groups[f"pop:{mid}"]["label"] and "lat" in groups[f"pop:{mid}"]     # named and placed on the map
+    # SegmentWise counts every segment the service uses (protect included) at each node: its whole footprint, as every group does
+    assert g[mid]["sw_gbps"] == g[first]["sw_gbps"] > g[mid]["gbps"]
+
+
+def test_pop_route_rows_are_a_superset_of_the_terminating_view(client):
+    """The two views never disagree about the ends: every `pop` row is also a `pop_route` row with the same demand there."""
+    from tests.test_forecast_phase1 import _a_route
+    _, route = _a_route(client)
+    first, mid, mid2, bu, last = _route_nodes_of(client, route)
+    _deal_over(client, [first, mid, bu, last], [first, mid, mid2, last])
+    _routed_deal(client)                                                       # a deal ending at `first`, routed over the real route
+    ends, on_route = _demand_groups(client, "pop"), _demand_groups(client, "pop_route")
+    assert ends and set(ends) < set(on_route)                                  # strictly more: the transit nodes
+    for key, g in ends.items():
+        assert on_route[key]["total"]["gbps"] == pytest.approx(g["total"]["gbps"])
+    assert f"pop:{mid}" not in ends and f"pop:{mid}" in on_route
+
+
+def test_pop_route_for_an_unrouted_service_is_its_pop_end_points(client):
+    from tests.test_forecast_phase1 import _a_route, _deal, _solution
+    seg, _ = _a_route(client)
+    deal = _deal(client, INFRADEV, name="No route yet", crm_probability=0.5)
+    _solution(client, INFRADEV, deal["id"], a_end={"level": "pop", "node_id": seg["start_node_id"]}, z_end={"level": "city", "city": "Wellington", "country": "NZ"})
+    groups = _demand_groups(client, "pop_route")
+    assert set(groups) == {f"pop:{seg['start_node_id']}"}                      # the PoP end only; the city end has no PoP
+
+
+def test_pop_route_filter_and_facet_cover_every_node_on_the_route(client):
+    """The pop_route filter matches a deal passing through a node; `pop` still matches only where it ends."""
+    from tests.test_forecast_phase1 import _a_route
+    _, route = _a_route(client)
+    first, mid, mid2, bu, last = _route_nodes_of(client, route)
+    deal = _deal_over(client, [first, mid, bu, last], [first, mid, mid2, last], name="Open")
+    nda = _deal_over(client, [first, mid, last], name="Secret", nda=True, customer="Hidden Co")
+    plain = _between(client, INFRADEV, ("Perth", "AU"), ("Singapore", "SG"), name="Cities only", crm_probability=0.5)
+
+    ids = lambda headers=INFRADEV, **p: sorted(i["id"] for i in _deals(client, headers, **p)["items"])  # noqa: E731
+    both = sorted([deal["id"], nda["id"]])
+    assert ids(pop_route=mid) == both and ids(pop_route=first) == both and ids(pop_route=last) == both
+    assert ids(pop_route=mid.lower()) == both                                   # ids match whatever the case
+    assert ids(pop_route=mid2) == [deal["id"]]                                  # only the protect path of the first deal
+    assert ids(pop_route=[mid2, "NOWHERE"]) == [deal["id"]] and ids(pop_route="NOWHERE") == []
+    assert ids(pop_route=bu) == []                                              # branching units are not PoPs
+    assert ids(pop=mid) == []                                                   # the terminating filter is unchanged
+    assert plain["id"] not in ids(pop_route=[first, mid, last])
+
+    facet = {f["value"]: f for f in _deals(client, INFRADEV, facets="true")["facets"]["pop_route"]}
+    assert facet[mid]["count"] == 2 and facet[mid2]["count"] == 1 and bu not in facet
+    assert facet[mid]["label"].startswith(f"{mid} · ")                          # "ID · name"
+    assert {f["value"] for f in _deals(client, INFRADEV, facets="true")["facets"]["pop"]} == {first, last}   # unchanged
+
+    # An NDA deal the viewer may not see in full never matches a route PoP and is not counted in the picker.
+    assert ids(FORECASTING, pop_route=mid) == [deal["id"]]
+    assert {f["value"]: f["count"] for f in _deals(client, FORECASTING, facets="true")["facets"]["pop_route"]}[mid] == 1
+
+    # The analytics views take the same slice.
+    def sliced(**p):
+        r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", **p})
+        assert r.status_code == 200, r.text
+        return r.json()["deals"]
+    assert sliced(pop_route=mid) == 2 and sliced(pop_route=mid2) == 1 and sliced(pop_route="NOWHERE") == 0

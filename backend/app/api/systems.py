@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from ..models import CableSystem, CableSystemUpdate
 from ..data_loader import load_systems, save_systems
-from ..id_utils import normalize_id
+from ..id_utils import merge_validated, normalize_id
 
 router = APIRouter(prefix="/systems", tags=["systems"])
 
@@ -68,7 +68,8 @@ def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
     Params:
       - system_id (path): which system to update.
       - request body: a CableSystemUpdate with only the fields to change.
-    Response: the updated CableSystem. Returns HTTP 404 if unknown.
+    Response: the updated CableSystem. Returns HTTP 404 if unknown, HTTP 422 if the merged
+    record breaks a model rule (e.g. rfs_status 'planned' with no rfs_quarter).
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -79,8 +80,8 @@ def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
             # A confidential cable is InfraDev NDA's to see and change; so is making one confidential, or setting its code name.
             changes = updates.model_dump(exclude_unset=True)
             nda.require_nda_to_set(request, sys.confidential or bool(changes.get("confidential")) or "code_name" in changes)
-            # Merge only supplied fields onto the existing system.
-            updated = sys.model_copy(update=updates.model_dump(exclude_unset=True))
+            # Merge only supplied fields onto the existing system, and re-run the model's validators (422 on a bad combination).
+            updated = merge_validated(CableSystem, sys, changes)
             systems[i] = updated
             save_systems(systems)
             return updated
@@ -88,18 +89,23 @@ def update_system(system_id: str, updates: CableSystemUpdate, request: Request):
 
 
 @router.delete("/{system_id}", status_code=204)
-def delete_system(system_id: str):
+def delete_system(system_id: str, request: Request):
     """DELETE /api/systems/{system_id} — delete a cable system.
 
     Params: system_id (path) — which system to remove. Does not cascade to the
     segments that reference it; that consistency is surfaced by the
     /api/health/checks integrity checks.
-    Response: empty body, HTTP 204 on success. Returns HTTP 404 if unknown.
+    Response: empty body, HTTP 204 on success. Returns HTTP 404 if unknown — and
+    also for an InfraDev NDA cable when the caller does not hold InfraDev NDA:
+    a hidden cable does not exist for them (the same answer GET gives), so the
+    delete neither happens nor confirms it exists.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
     systems = load_systems()
+    target = next((s for s in systems if s.id == system_id), None)
+    nda.require_visible(request, target is not None and target.confidential, f"System '{system_id}' not found")
     new_systems = [s for s in systems if s.id != system_id]
     # No rows removed => id did not exist.
     if len(new_systems) == len(systems):

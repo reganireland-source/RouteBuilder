@@ -250,7 +250,8 @@ def test_only_infradev_nda_can_create_change_or_delete_a_segment_of_a_confidenti
     assert c.put(f"/api/segments/{public.id}", headers=FORECASTING, json={"system_id": NDA_SYSTEM}).status_code == 403
     assert next(s for s in data_loader.load_segments() if s.id == public.id).system_id == public.system_id
     # InfraDev NDA can do all of it
-    assert c.post("/api/segments", headers=INFRADEV, json=_segment_body("KESTREL-2", NDA_SYSTEM)).status_code == 201
+    # (a segment of a confidential cable carries ownership `target`: any other value is a 422, see test_nda_write_guards.py)
+    assert c.post("/api/segments", headers=INFRADEV, json={**_segment_body("KESTREL-2", NDA_SYSTEM), "ownership": "target"}).status_code == 201
     assert c.put("/api/segments/KESTREL-2", headers=INFRADEV, json={"length_km": 7}).status_code == 200
     assert c.delete("/api/segments/KESTREL-2", headers=INFRADEV).status_code == 204
     # and ordinary segments are untouched by the rule

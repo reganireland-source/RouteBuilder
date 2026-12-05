@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from ..models import Node, NodeUpdate
 from ..data_loader import load_nodes, save_nodes
-from ..id_utils import normalize_id
+from ..id_utils import merge_validated, normalize_id
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
 
@@ -71,7 +71,8 @@ def update_node(node_id: str, updates: NodeUpdate, request: Request):
     Params:
       - node_id (path): which node to update.
       - request body: a NodeUpdate with only the fields to change.
-    Response: the updated Node. Returns HTTP 404 if the id is unknown.
+    Response: the updated Node. Returns HTTP 404 if the id is unknown, HTTP 422 if the merged
+    record breaks a model rule.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -86,8 +87,8 @@ def update_node(node_id: str, updates: NodeUpdate, request: Request):
             # A confidential landing is InfraDev NDA's to see and change; so is making one confidential.
             changes = updates.model_dump(exclude_unset=True)
             nda.require_nda_to_set(request, node.confidential or bool(changes.get("confidential")))
-            # Merge only supplied fields; omitted fields keep current values.
-            updated = node.model_copy(update=changes)
+            # Merge only supplied fields (omitted fields keep current values) and re-run the model's validators (422 on failure).
+            updated = merge_validated(Node, node, changes)
             nodes[i] = updated
             save_nodes(nodes)
             return updated
@@ -95,13 +96,16 @@ def update_node(node_id: str, updates: NodeUpdate, request: Request):
 
 
 @router.delete("/{node_id}", status_code=204)
-def delete_node(node_id: str):
+def delete_node(node_id: str, request: Request):
     """DELETE /api/nodes/{node_id} — delete a node.
 
     Params: node_id (path) — which node to remove. Note this does not cascade to
     segments that reference the node; that consistency is surfaced by the
     /api/health/checks integrity checks.
-    Response: empty body, HTTP 204 on success. Returns HTTP 404 if unknown.
+    Response: empty body, HTTP 204 on success. Returns HTTP 404 if unknown — and
+    also for a confidential landing when the caller does not hold InfraDev NDA:
+    a hidden landing does not exist for them (the same answer GET gives), so the
+    delete neither happens nor confirms it exists.
 
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
@@ -110,6 +114,8 @@ def delete_node(node_id: str):
     # create_node() stored (see update_node above).
     node_id = normalize_id(node_id, "node")
     nodes = load_nodes()
+    target = next((n for n in nodes if n.id == node_id), None)
+    nda.require_visible(request, target is not None and target.confidential, f"Node '{node_id}' not found")
     new_nodes = [n for n in nodes if n.id != node_id]
     # No rows removed => id did not exist.
     if len(new_nodes) == len(nodes):

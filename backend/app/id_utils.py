@@ -26,6 +26,7 @@ description below. Doing it anywhere else means two rules that disagree.
 import re
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 #: The single source of truth for what an id may contain. See the module
 #: docstring for why each one is in or out.
@@ -83,3 +84,16 @@ def normalize_id(raw: str, entity: str) -> str:
         )
 
     return rid
+
+
+def merge_validated(model_cls, existing, changes: dict):
+    """The record a PUT would store: `existing` with the explicitly supplied `changes` merged on, run back through the model so its
+    validators apply (model_copy(update=...) skips them, so a one-field change could store a combination the POST would refuse —
+    e.g. rfs_status "planned" with no quarter). A failure is a 422 naming the field and the rule."""
+    try:
+        return model_cls.model_validate({**existing.model_dump(), **changes})
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(x) for x in first.get("loc", ()))
+        msg = first["msg"].removeprefix("Value error, ")
+        raise HTTPException(status_code=422, detail=f"{where}: {msg}" if where else msg) from None

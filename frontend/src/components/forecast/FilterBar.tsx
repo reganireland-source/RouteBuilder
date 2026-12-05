@@ -44,7 +44,8 @@ const PICKERS: PickerDef[] = [
   { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
   { dim: 'city_pair', key: 'cityPair', label: 'City pair', tag: 'RB' },
   { dim: 'country_pair', key: 'countryPair', label: 'Country pair', tag: 'RB' },
-  { dim: 'pop', key: 'pop', label: 'PoP', format: popLabel, tag: 'RB' },
+  { dim: 'pop', key: 'pop', label: 'Handoff PoP', format: popLabel, tag: 'RB' },
+  { dim: 'pop_route', key: 'popRoute', label: 'Handoff or transit PoP', format: popLabel, tag: 'RB' },
   { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },
   { dim: 'vertical', key: 'vertical', label: 'Vertical', tag: 'CRM' },
   { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
@@ -89,7 +90,9 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
 }) {
   const t = useTheme()
   useLeadCatalogue()                       // labels for the driver / type / evidence filters
-  rememberPops(facets?.pop, useContext(SearchRefsContext).pops)   // names for the PoP picker and its chips
+  const popRefs = useContext(SearchRefsContext).pops
+  rememberPops(facets?.pop, popRefs)   // names for the PoP pickers and their chips
+  rememberPops(facets?.pop_route, popRefs)
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState(false)

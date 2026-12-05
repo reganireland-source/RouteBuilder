@@ -62,8 +62,8 @@ single score. Along a route they aggregate as:
     (each in (0,1]; e.g. 0.999 × 0.998 = 0.997002 — more segments and less
     reliable segments both reduce the product)
   * ownership is averaged via _OWNERSHIP_SCORE for ranking only (owned/IRU
-    best, off-net resell worst; IRU = Indefeasible Right of Use, a long-term
-    capacity lease that behaves like ownership).
+    best, off-net resell worse, Prospective "target" worst; IRU = Indefeasible
+    Right of Use, a long-term capacity lease that behaves like ownership).
 
 ────────────────────────────────────────────────────────────────────────────
 DIVERSITY MODES (DiversityType) — what gets removed from the diverse graph
@@ -122,13 +122,23 @@ from .models import (
 
 # Ranking score per ownership class (higher = more preferred / better margin).
 # "owned" and "iru" (Indefeasible Right of Use — a long-term lease treated
-# commercially like ownership) score equally at the top; capacity resold from
-# another carrier's network ("offnet_resell") scores lowest. Used only when
+# commercially like ownership) score equally at the top, then "consortium",
+# then a contracted lit lease. "leasable" (a cable we hold no contract on but
+# could likely lease from a partner) sits between a lit lease and capacity
+# resold from another carrier's network ("offnet_resell"). "target" (a
+# Prospective cable: no rights held at all) scores lowest. Used only when
 # ranking candidates by average ownership — never as a hard filter.
-_OWNERSHIP_SCORE: dict[str, int] = {
+_OWNERSHIP_SCORE: dict[str, float] = {
     "owned": 3, "iru": 3, "consortium": 2,
-    "integrated_lit_lease": 1, "offnet_resell": 0, "leasable": 0,
+    "integrated_lit_lease": 1, "leasable": 0.5, "offnet_resell": 0, "target": -1,
 }
+
+
+def _ownership_score(ownership) -> float:
+    """Score for a segment's ownership, whether it is an `Ownership` enum member or its plain string value. (The table is keyed by
+    the value: `str(Ownership.owned)` is 'Ownership.owned', which used to miss every key and score every segment 0.)"""
+    return _OWNERSHIP_SCORE.get(str(getattr(ownership, "value", ownership)), 0)
+
 
 # Maps an optimise_for value from the API to a single-dimension sort over the
 # precomputed per-candidate metrics tuple (see _select_candidates).
@@ -340,7 +350,7 @@ def _select_candidates(
             float(len(segs)),
             sum(s.length_km for s in segs),
             sum(s.latency or 0.0 for s in segs),
-            sum(_OWNERSHIP_SCORE.get(str(s.ownership), 0) for s in segs) / n,
+            sum(_ownership_score(s.ownership) for s in segs) / n,
             min(cap_vals) if cap_vals else 0.0,
         ))
 

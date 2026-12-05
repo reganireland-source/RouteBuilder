@@ -349,7 +349,7 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
-  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [], pop: [],
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [], pop: [], popRoute: [],
 }
 
 /** "SGCH · Singapore Changi" for a PoP's node id, as the facets and the PoP suggestions name them (the bare id until one is known). */
@@ -382,6 +382,7 @@ function appendCables(p: URLSearchParams, f: DealFilters) {
   for (const v of f.cityPair) p.append('city_pair', v)
   for (const v of f.countryPair) p.append('country_pair', v)
   for (const v of f.pop) p.append('pop', v)
+  for (const v of f.popRoute) p.append('pop_route', v)
   for (const v of f.onSegment) p.append('on_segment', v)
   for (const v of f.onSystem) p.append('on_system', v)
 }
@@ -404,7 +405,7 @@ export function dealQuery(f: DealFilters, extra: Record<string, string | number 
 
 /** How many filters (not counting the search box) are active. */
 export function activeFilterCount(f: DealFilters): number {
-  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length + f.place.length + f.cityPair.length + f.countryPair.length + f.pop.length
+  const lists = MULTI.reduce((n, k) => n + f[k].length, 0) + f.quarter.length + f.leadFamily.length + f.leadType.length + f.onSegment.length + f.onSystem.length + f.place.length + f.cityPair.length + f.countryPair.length + f.pop.length + f.popRoute.length
   return lists + [f.probMin, f.probMax, f.nda, f.linked, f.inForecast, f.protectedOnly, f.watchlist, f.stale].filter(Boolean).length + (f.scope === 'mine' ? 1 : 0)
 }
 

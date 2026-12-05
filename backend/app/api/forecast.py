@@ -510,11 +510,8 @@ def _segments(snapshot: Optional[dict]) -> list[str]:
 
 def _uses_nda_cable(data: dict) -> bool:
     """Does the option's path (or its protect path) run over an InfraDev NDA cable?"""
-    from ..data_loader import load_systems
-    conf = {s.id for s in load_systems() if s.confidential}
-    return bool(conf) and any(seg.get("system_id") in conf
-                              for snap in (data.get("route_snapshot"), data.get("protect_route_snapshot")) if snap
-                              for seg in (snap.get("segments") or []))
+    from .. import nda
+    return nda.snapshots_use_nda_cable((data.get("route_snapshot"), data.get("protect_route_snapshot")))
 
 
 def _nda_option_guard(data: dict, viewer: Viewer) -> bool:

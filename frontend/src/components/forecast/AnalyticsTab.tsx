@@ -53,7 +53,8 @@ type T = ReturnType<typeof useTheme>
 type View = 'demand' | 'unmet' | 'cables' | 'map' | 'price'
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
-  system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP', pop: 'PoP where circuits end',
+  system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
+  pop_route: 'Transiting plus Handoff traffic',
   reason: 'Reason', customer: 'Customer (CRM)', customer_segment: 'Customer segment (CRM)', vertical: 'Vertical (CRM)',
   owner: 'Seller (CRM)', architect: 'Solution architect',
 }
@@ -282,7 +283,8 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   city_pair: 'RouteWise = the circuit between these cities. SegmentWise = every segment those circuits use, summed.',
   country_pair: 'RouteWise = the circuit between these countries. SegmentWise = every segment those circuits use, summed.',
   site: 'RouteWise = circuits ending here. SegmentWise = every segment those circuits use, summed.',
-  pop: 'RouteWise = circuits that terminate at this node (first or last node of the route; a circuit counts at each of its two ends). SegmentWise = every segment those circuits use, summed.',
+  pop: 'Handoff traffic. RouteWise = circuits that terminate at this node (first or last node of the route; a circuit counts at each of its two ends). SegmentWise = every segment those circuits use, summed.',
+  pop_route: 'Transiting plus handoff traffic. RouteWise = circuits that end at or pass through this node, on the primary or the protect path, each counted once here (branching units excluded). SegmentWise = every segment those circuits use, summed.',
   reason: 'RouteWise = the circuits. SegmentWise = every segment they use, summed.',
   customer: 'RouteWise = what this customer buys. SegmentWise = the network capacity their circuits consume.',
   customer_segment: 'RouteWise = what these customers buy. SegmentWise = the network capacity their circuits consume.',
@@ -550,7 +552,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <select aria-label="Route type" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setKey('') }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-          {(['city_pair', 'country_pair', 'segment', 'system', 'pop', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+          {(['city_pair', 'country_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
         </select>
         <select aria-label="Route" value={chosen} onChange={e => setKey(e.target.value)} style={{ ...inputStyle(t), flex: '1 1 240px' }}>
           {options.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}

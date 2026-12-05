@@ -462,7 +462,7 @@ function AggregateDiagram() {
   const rows: [string, string, string][] = [
     ['Cable segment', 'S1, S2, S3, S4, S5 — 50 G on each', 'a service counts on every segment it uses; a protect path uses its own'],
     ['Cable system', 'A, B, C — 50 G on each', 'once per system per path, however many of its segments the path crosses'],
-    ['PoP', 'PER, TYO terminating · DAR, HKG, SIN transited', 'terminating where the primary route starts and ends; transited where it passes'],
+    ['PoP', 'Handoff PER, TYO · transit DAR, HKG, SIN', 'Handoff Traffic: the route’s ends · Transiting plus Handoff traffic: every PoP on it'],
     ['City pair', 'Perth ↔ Tokyo — 50 G', 'once, on its end-to-end pair (either way round)'],
     ['Country pair', 'Australia ↔ Japan — 50 G', 'once, on its end-to-end pair'],
     ['Country', 'Australia 50 G · Japan 50 G', 'once for each end’s country'],
@@ -574,7 +574,7 @@ function DrillDiagram() {
         )
       })}
       <Txt x={20} y={196} bold size={11} fill={t.textFaint}>THE SAME SLICE EVERYWHERE</Txt>
-      <Box x={20} y={208} w={300} h={120} title="Slice filters" lines={['customer · city pair · country pair · PoP', 'segment · vertical · seller · architect', 'stage · enrichment · close quarter', 'cable system or segment (from the map)']} color="blue" />
+      <Box x={20} y={208} w={300} h={120} title="Slice filters" lines={['customer · city pair · country pair', 'handoff PoP · handoff or transit PoP', 'segment · vertical · seller · architect', 'stage · enrichment · close quarter · cable']} color="blue" />
       <Arrow d="M320 268 H352" />
       <Box x={356} y={208} w={290} h={120} title="Every page follows" lines={['Dashboard · Analytics · Pipeline', 'Signals · Map', 'the Deals list shows the same deals', '“Show these deals” opens the slice']} color="green" />
       <Arrow d="M646 268 H678" />

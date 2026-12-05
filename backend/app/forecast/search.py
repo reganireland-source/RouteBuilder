@@ -256,6 +256,20 @@ def _pop_ids(n: Project) -> list[str]:
     return list(out)
 
 
+def _route_pop_ids(n: Project) -> list[str]:
+    """Every PoP / node a deal's circuits USE, end or transit, for the PoP-on-route filter: all the nodes of each circuit option's
+    primary and protect route, plus the PoP end points as in `_pop_ids`. Branching units are left out (a passive undersea junction).
+    Node ids, in first-seen order."""
+    nodes = _reference()["nodes"]
+    out: dict[str, None] = dict.fromkeys(_pop_ids(n))
+    for c in n.circuits:
+        for snap in (c.route_snapshot, c.protect_route_snapshot):
+            for nid in ((_pick(snap, "nodes") or []) if snap is not None else []):
+                if nid:
+                    out[nid] = None
+    return [nid for nid in out if nid not in nodes or str(getattr(nodes[nid].type, "value", nodes[nid].type)) != "branching_unit"]
+
+
 def pop_label(node_id: str) -> str:
     """"SGCH · Singapore Changi" — a node id with its name, as the demand views label a PoP."""
     node = _reference()["nodes"].get(node_id)
@@ -310,6 +324,7 @@ def _derive(p: Project) -> dict:
     d["segment_ids"], d["system_ids"] = _route_ids(n)
     d["city_pairs"], d["country_pairs"] = _pairs(n)
     d["pops"] = _pop_ids(n)
+    d["route_pops"] = _route_pop_ids(n)
     d["top_systems"] = _top_systems(n)
     _derived[p.id] = (p, d)
     return d
@@ -451,6 +466,7 @@ class Filters:
     city_pair: list[str] = field(default_factory=list)    # a solution runs between this pair of cities, either way round ("Perth ↔ Singapore")
     country_pair: list[str] = field(default_factory=list) # ... or between this pair of countries ("Australia ↔ Singapore")
     pop: list[str] = field(default_factory=list)          # a circuit option (or solution end) terminates at any of these PoP / node ids
+    pop_route: list[str] = field(default_factory=list)    # ... or uses any of these on its route (primary or protect), end or transit
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -463,15 +479,15 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
         "customer": [p.customer or ""],
         "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""],
-        "pop": d["pops"] or [""],
+        "pop": d["pops"] or [""], "pop_route": d["route_pops"] or [""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop")
+              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop", "pop_route")
 # Where a deal goes is as restricted as who it is for: an NDA deal the viewer cannot see never matches a pair.
 _DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",
-                   "city_pair", "country_pair", "pop"}
+                   "city_pair", "country_pair", "pop", "pop_route"}
 
 
 def _pred_dim(f: Filters, dim: str, p: Project, d: dict, hidden: bool) -> bool:
@@ -575,7 +591,7 @@ def run(projects: list[Project], viewer: Viewer, f: Filters, *, facets: bool = T
                 for v in _dim_values(p, d)[dim]:
                     c[v] = c.get(v, 0) + 1
             counts[dim] = c
-        out["facets"] = {dim: sorted(({"value": v, "count": n, **({"label": pop_label(v)} if dim == "pop" else {})}
+        out["facets"] = {dim: sorted(({"value": v, "count": n, **({"label": pop_label(v)} if dim in ("pop", "pop_route") else {})}
                                       for v, n in c.items() if v != ""),
                                      key=lambda x: (-x["count"], x["value"]))
                          for dim, c in counts.items()}

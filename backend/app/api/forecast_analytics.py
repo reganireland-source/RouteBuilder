@@ -5,7 +5,8 @@
 # Route prefix: /api/forecast.
 #
 #   GET  /forecast/demand              grouped time series (system, segment,
-#                                      city_pair, country_pair, site, reason,
+#                                      city_pair, country_pair, site, pop (where circuits end),
+#                                      pop_route (end or transit), reason,
 #                                      customer) in every unit, both modes —
 #                                      each in BOTH bases: RouteWise (the
 #                                      end-to-end circuit, what we sell) and
@@ -45,7 +46,7 @@ from .forecast_crm import get_settings
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
-Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "pop", "reason", "customer",
+Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "pop", "pop_route", "reason", "customer",
                    "customer_segment", "vertical", "owner", "architect"]
 # Groupings that name people or accounts: Forecasting / InfraDev only.
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
@@ -112,7 +113,7 @@ class Filters:
                     or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
                     or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None
                     or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None
-                    or d.on_segment or d.on_system or d.customer or d.place or d.city_pair or d.country_pair or d.pop)
+                    or d.on_segment or d.on_system or d.customer or d.place or d.city_pair or d.country_pair or d.pop or d.pop_route)
 
     def allowed_ids(self) -> Optional[set]:
         """Opportunity ids the deal filters keep, or None when not slicing.
@@ -171,6 +172,7 @@ def _filters(
     on_segment: list[str] = Query([]), on_system: list[str] = Query([]),
     customer: list[str] = Query([]), place: list[str] = Query([]),
     city_pair: list[str] = Query([]), country_pair: list[str] = Query([]), pop: list[str] = Query([]),
+    pop_route: list[str] = Query([]),
 ) -> Filters:
     deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
                           source=source, segment=segment, vertical=vertical, quarter=close, service=service,
@@ -178,7 +180,7 @@ def _filters(
                           protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                           watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days,
                           on_segment=on_segment, on_system=on_system, customer=customer, place=place,
-                          city_pair=city_pair, country_pair=country_pair, pop=pop)
+                          city_pair=city_pair, country_pair=country_pair, pop=pop, pop_route=pop_route)
     f = Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
     f.include_watchlist = include_watchlist
     return f
@@ -215,7 +217,7 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
         if site:
             out["lat"], out["lng"] = site.lat, site.lng
             out["target_site"] = True
-    elif group_by in ("site", "pop") and g["key"].startswith("pop:"):
+    elif group_by in ("site", "pop", "pop_route") and g["key"].startswith("pop:"):
         node = net.nodes.get(g["key"][4:])
         if node:
             out["lat"], out["lng"] = node.lat, node.lng

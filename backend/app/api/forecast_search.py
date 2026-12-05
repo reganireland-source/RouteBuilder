@@ -41,6 +41,7 @@ def search_deals(
     on_segment: list[str] = Query([]), on_system: list[str] = Query([]),
     customer: list[str] = Query([]), place: list[str] = Query([]),
     city_pair: list[str] = Query([]), country_pair: list[str] = Query([]), pop: list[str] = Query([]),
+    pop_route: list[str] = Query([]),
     sort: str = "updated", dir: Literal["asc", "desc"] = "desc",
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), facets: bool = True,
 ):
@@ -51,7 +52,7 @@ def search_deals(
                        prob_min=prob_min, prob_max=prob_max, nda=nda, linked=linked, in_forecast=in_forecast,
                        protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                        watchlist=watchlist, stale=stale, stale_days=stale_days, on_segment=on_segment, on_system=on_system,
-                       customer=customer, place=place, city_pair=city_pair, country_pair=country_pair, pop=pop)
+                       customer=customer, place=place, city_pair=city_pair, country_pair=country_pair, pop=pop, pop_route=pop_route)
     res = search.run(load_projects(), viewer, f, facets=facets)
     ordered = search.sort_matched(res["matched"], sort, dir == "desc")
     page = ordered[offset:offset + limit]

@@ -62,7 +62,7 @@ const NDA_ROWS: { who: string; sees: string }[] = [
 
 const FORECASTER_GROUPS: { title: string; items: string[] }[] = [
   { title: 'Overview', items: [
-    'Dashboard — tiles for RouteWise and SegmentWise, bands, unmet demand and “Locked to a cable we don’t have”; Top cables, Top city pairs, Top PoPs (click one to slice the page) and Top customers.',
+    'Dashboard — tiles for RouteWise and SegmentWise, bands, unmet demand and “Locked to a cable we don’t have”; Handoff Traffic (the PoP where a circuit is handed off to the customer — the demand signal) and Transiting plus Handoff traffic (every PoP circuits end at or pass through) — click a PoP to slice the page — then Top cables, Top city pairs and Top customers.',
     'Map — demand drawn on the network: thicker with more SegmentWise demand, coloured by headroom.',
     'Analytics — Demand, Unmet demand, Cables (locked vs fungible) and Price.',
   ] },

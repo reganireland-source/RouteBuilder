@@ -27,6 +27,7 @@ from fastapi import APIRouter, HTTPException, Request
 from ..models import Project, ProjectUpdate, ProjectCircuit, SldConfig
 from ..data_loader import load_projects, save_projects
 from ..forecast.access import viewer_from_request
+from .. import nda
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -49,6 +50,18 @@ def _guard(project_id: str, request: Request) -> None:
     for p in load_projects():
         if p.id == project_id and _nda_hidden(p, request):
             raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
+
+
+# A route over an InfraDev NDA cable is InfraDev NDA's to save (gap G8; the forecast option endpoints say the same, 403). When InfraDev NDA
+# saves one into a deal that is not yet under NDA, the deal becomes an NDA deal — otherwise the route would be readable by everyone who
+# can read that project. Returns whether the project must now be flagged `nda`.
+def _nda_route_guard(request: Request, *circuits: ProjectCircuit) -> bool:
+    snaps = [snap for c in circuits for snap in (c.route_snapshot, c.protect_route_snapshot) if snap]
+    if not nda.snapshots_use_nda_cable(snaps):
+        return False
+    if not viewer_from_request(request).sees_nda:
+        raise HTTPException(status_code=403, detail="Only InfraDev NDA can save a route over an InfraDev NDA cable.")
+    return True
 
 
 # Circuit fields owned by Demand Forecasting. A circuit saved from the Projects
@@ -87,6 +100,8 @@ def create_project(project: Project, request: Request):
     """
     if project.nda and not viewer_from_request(request).sees_nda:
         raise HTTPException(status_code=403, detail="Only InfraDev NDA can create a deal under NDA.")
+    if _nda_route_guard(request, *project.circuits) and not project.nda:
+        project = project.model_copy(update={"nda": True})
     projects = load_projects()
     if any(p.id == project.id for p in projects):
         raise HTTPException(status_code=409, detail=f"Project '{project.id}' already exists")
@@ -171,6 +186,7 @@ def add_circuit(project_id: str, circuit: ProjectCircuit, request: Request):
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
     _guard(project_id, request)
+    makes_nda = _nda_route_guard(request, circuit)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -180,7 +196,7 @@ def add_circuit(project_id: str, circuit: ProjectCircuit, request: Request):
             if any(c.circuit_id == circuit.circuit_id for c in p.circuits):
                 raise HTTPException(status_code=409, detail=f"Circuit '{circuit.circuit_id}' already exists in project")
             new_circuits = list(p.circuits) + [circuit]
-            updated = p.model_copy(update={"circuits": new_circuits, "updated_at": _now_iso()})
+            updated = p.model_copy(update={"circuits": new_circuits, "updated_at": _now_iso(), **({"nda": True} if makes_nda else {})})
             projects[i] = updated
             save_projects(projects)
             return updated
@@ -206,6 +222,7 @@ def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit, re
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
     _guard(project_id, request)
+    makes_nda = _nda_route_guard(request, circuit)
     projects = load_projects()
     for i, p in enumerate(projects):
         if p.id == project_id:
@@ -224,7 +241,7 @@ def update_circuit(project_id: str, circuit_id: str, circuit: ProjectCircuit, re
                     new_circuits.append(c)
             if not found:
                 raise HTTPException(status_code=404, detail=f"Circuit '{circuit_id}' not found")
-            updated = p.model_copy(update={"circuits": new_circuits, "updated_at": _now_iso()})
+            updated = p.model_copy(update={"circuits": new_circuits, "updated_at": _now_iso(), **({"nda": True} if makes_nda else {})})
             projects[i] = updated
             save_projects(projects)
             return updated

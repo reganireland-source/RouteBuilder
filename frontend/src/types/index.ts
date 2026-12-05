@@ -1630,7 +1630,7 @@ export interface AliasRule {
   endpoint?: ForecastEndpoint | null; system_id?: string | null; created_by?: string | null; created_at?: string | null
 }
 
-export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'pop' | 'reason' | 'customer'
+export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'pop' | 'pop_route' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 /** gbps / fp / eq_* / unconv_* are RouteWise (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
@@ -1798,7 +1798,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop'
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop' | 'pop_route'
 /** `label` is set where the value alone reads badly (a PoP's node id comes with its name: "SGCH · Singapore Changi"). */
 export interface FacetValue { value: string; count: number; label?: string }
 
@@ -1894,8 +1894,10 @@ export interface DealFilters {
   customer: string[]; place: string[]
   /** The city pair / country pair a solution runs between, either way round ("Perth ↔ Singapore"). */
   cityPair: string[]; countryPair: string[]
-  /** PoPs (node ids) a solution's circuits terminate at — single-ended, not a pair. */
+  /** Handoff PoPs: node ids a solution's circuits terminate at — single-ended, not a pair (the customer demand signal). */
   pop: string[]
+  /** Handoff or transit PoPs: node ids a circuit's route (primary or protect) ends at or passes through. */
+  popRoute: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──
