@@ -58,7 +58,7 @@ ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
 SEG_METRICS = ("sw_gbps", "sw_fp", "sw_eq_gbps", "sw_eq_fp")
 METRICS = (*ROUTE_METRICS, *SEG_METRICS)
 SEG_KINDS = ("wet", "terrestrial")
-GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "reason", "customer", "customer_segment",
+GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "pop", "reason", "customer", "customer_segment",
              "vertical", "owner", "architect")
 ATTRIBUTE_GROUPINGS = ("customer", "customer_segment", "vertical", "owner", "architect")
 REASONS = ("serviceable", "unrouted", "no_presence", "not_on_system")
@@ -161,6 +161,7 @@ class Service:
     summary_text: str = ""
     provisional: bool = False     # auto-enriched (high confidence), not yet verified
     loops: list = field(default_factory=list)       # assumed local loops its paths use (spec §32): virtual, never owned
+    ends: list = field(default_factory=list)       # node ids the service terminates at (first and last node of its primary route); a PoP end point when unrouted
     commercial: str = "lease"        # the solution's: lease (monthly) or iru (paid up front) — spec §31
     price_basis: str = "monthly"     # one_off for an IRU
 
@@ -189,6 +190,14 @@ def _path(snapshot: Optional[dict], net: Network) -> list[tuple[str, str, str]]:
         own = live.ownership if live else s.get("ownership")
         out.append((sid, system, str(getattr(own, "value", own))))
     return out
+
+
+def _terminating_nodes(c, a: Optional[End], z: Optional[End]) -> list[str]:
+    """Where a service terminates, single-ended: the first and last node of its primary route; an unrouted service has only its PoP end points."""
+    nodes = ((c.route_snapshot or {}).get("nodes") if c is not None and isinstance(c.route_snapshot, dict) else None) or []
+    if nodes:
+        return list(dict.fromkeys([nodes[0], nodes[-1]]))
+    return list(dict.fromkeys(e.key[4:] for e in (a, z) if e is not None and e.key.startswith("pop:")))
 
 
 def _quantity_text(sol) -> str:
@@ -248,7 +257,7 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                 out.append(Service(
                     opp=p, sol=sol, solution_id=sol.solution_id, option_id=c.circuit_id if c else None,
                     gbps=fig["weighted_gbps"], fp=fig["weighted_fp"], quarter=quarter, band=band,
-                    reason=reason, a=a, z=z, paths=paths, design_t=min(designs) if designs else None,
+                    reason=reason, a=a, z=z, paths=paths, design_t=min(designs) if designs else None, ends=_terminating_nodes(c, a, z),
                     target_cables=sorted(set(target)),
                     summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · auto" if sol.enrichment == "auto_high" else ""),
                     provisional=sol.enrichment == "auto_high", commercial=sol.commercial,
@@ -366,6 +375,10 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                 if i == 1 and e.key == ends[0].key:
                     continue
                 out.append(service_record(s, net, e.key, e.label))
+        elif group_by == "pop":
+            for nid in s.ends:
+                node = net.nodes.get(nid)
+                out.append(service_record(s, net, "pop:" + nid, node.name if node else nid))
         elif group_by == "reason":
             out.append(service_record(s, net, s.reason, s.reason))
         elif group_by in ATTRIBUTE_GROUPINGS:

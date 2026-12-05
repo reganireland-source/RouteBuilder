@@ -33,9 +33,6 @@ import type { DealSearch, EnrichmentLevel } from '../../types'
 
 type T = ReturnType<typeof useTheme>
 const BANDS: DemandBand[] = ['firm', 'likely', 'speculative']
-/** How many 'site' groups to fetch to be sure of 8 PoPs once Target Sites and city ends are set aside. */
-const POP_FETCH = 100
-const isPop = (g: DemandGroup) => g.key.startsWith('pop:')
 const LEVELS: EnrichmentLevel[] = ['verified', 'auto_high', 'auto_low', 'unenriched']
 
 /** Sum a metric over all groups, per quarter, for one band (cumulative). */
@@ -61,8 +58,8 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
-  // Single-ended PoPs: the 'site' grouping counts a service at each end, and also holds Target Sites and city ends, so ask for more than 8 and keep the PoPs.
-  const pops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'site', limit: POP_FETCH })), key)
+  // Single-ended PoPs: the 'pop' grouping counts a service at each node it terminates at (the first and last node of its route).
+  const pops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop', limit: 8 })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
@@ -113,7 +110,7 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <Top t={t} title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <Top t={t} title="Top city pairs" hint="Routes customers ask for" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
-          <Top t={t} title="Top PoPs" hint="PoPs where demand terminates (one end of a circuit) — click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} keep={isPop} onPick={slicePop} onMore={() => onGo('analytics')} />
+          <Top t={t} title="Top PoPs" hint="PoPs where demand terminates (one end of a circuit) — click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} onPick={slicePop} onMore={() => onGo('analytics')} />
           {d.seesAll && <Top t={t} title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />}
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Unmet t={t} d={d} onGo={onGo} /></div>
         </div>

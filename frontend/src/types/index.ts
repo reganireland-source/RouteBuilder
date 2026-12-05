@@ -1628,7 +1628,7 @@ export interface AliasRule {
   endpoint?: ForecastEndpoint | null; system_id?: string | null; created_by?: string | null; created_at?: string | null
 }
 
-export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'reason' | 'customer'
+export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'pop' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 /** gbps / fp / eq_* / unconv_* are RouteWise (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise

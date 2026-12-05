@@ -45,7 +45,7 @@ from .forecast_crm import get_settings
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
-Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "reason", "customer",
+Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "pop", "reason", "customer",
                    "customer_segment", "vertical", "owner", "architect"]
 # Groupings that name people or accounts: Forecasting / InfraDev only.
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
@@ -215,7 +215,7 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
         if site:
             out["lat"], out["lng"] = site.lat, site.lng
             out["target_site"] = True
-    elif group_by == "site" and g["key"].startswith("pop:"):
+    elif group_by in ("site", "pop") and g["key"].startswith("pop:"):
         node = net.nodes.get(g["key"][4:])
         if node:
             out["lat"], out["lng"] = node.lat, node.lng

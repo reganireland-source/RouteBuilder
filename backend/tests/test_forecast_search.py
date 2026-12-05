@@ -446,3 +446,20 @@ def test_pop_filter_and_facet_cover_where_circuits_terminate(client):
         return r.json()["deals"]
     assert sliced(pop=first) == 2 and sliced(pop="NOWHERE") == 0
     assert sliced() >= 2
+
+
+def test_pop_grouping_counts_each_service_once_at_each_node_it_terminates_at(client):
+    """group_by=pop: single-ended, one row per terminating node (the first and last node of the primary route), never a middle node."""
+    from tests.test_forecast_phase1 import _a_route
+    seg, route = _a_route(client)
+    first, last = route["nodes"][0], route["nodes"][-1]
+    _routed_deal(client)
+    r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "pop", "from": "2027-Q1", "to": "2027-Q4"})
+    assert r.status_code == 200, r.text
+    groups = {g["key"]: g for g in r.json()["groups"]}
+    assert {f"pop:{first}", f"pop:{last}"} <= set(groups)
+    for node in route["nodes"][1:-1]:
+        assert f"pop:{node}" not in groups                                   # passing through is not terminating
+    both = groups[f"pop:{first}"]["total"]["gbps"], groups[f"pop:{last}"]["total"]["gbps"]
+    assert both[0] == both[1] > 0                                            # the same circuit counted once at each end
+    assert "lat" in groups[f"pop:{first}"]                                    # placed on the map
