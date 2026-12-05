@@ -22,6 +22,7 @@ const KmlChopSourcePanel = lazy(() => import('./components/KmlChopImport').then(
 const KmlChopTablePanel = lazy(() => import('./components/KmlChopImport').then(m => ({ default: m.KmlChopTablePanel })))
 const KmlLibrary = lazy(() => import('./components/KmlLibrary').then(m => ({ default: m.KmlLibrary })))
 // Same reasoning: only an admin modeling a cable we don't own ever opens this.
+const CableWizard = lazy(() => import('./components/cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
 const CableImportWizard = lazy(() => import('./components/CableImportWizard').then(m => ({ default: m.CableImportWizard })))
 const ShipTrackerDialog = lazy(() => import('./components/ShipTrackerDialog').then(m => ({ default: m.ShipTrackerDialog })))
 const ShipFullView = lazy(() => import('./components/ShipFullView').then(m => ({ default: m.ShipFullView })))
@@ -755,6 +756,7 @@ export default function App() {
   const [kmlImportOpen, setKmlImportOpen] = useState(false)
   const [kmlLibraryOpen, setKmlLibraryOpen] = useState(false)
   const [cableImportOpen, setCableImportOpen] = useState(false)
+  const [cableWizardOpen, setCableWizardOpen] = useState(false)   // the Cable Wizard (new cable from scratch / Cable Review), from the Controls menu
   const [shipTrackerOpen, setShipTrackerOpen] = useState(false)
   // Geometry being examined during an import — drawn over the network so the
   // cuts can be checked against it, and never stored. `key` is bumped per
@@ -1987,6 +1989,9 @@ export default function App() {
                       // Admin-only for the same reason: it writes (new system/
                       // nodes/segments). Models a cable this org does not own —
                       // see CableImportWizard.tsx's own header comment.
+                      // Admin-only too: it publishes a whole cable (system, landings, segments). Builds non-public and
+                      // Prospective cables from scratch, and reviews an existing one — Cable Import is for public cables.
+                      ...(isAdmin ? [{ label: 'Cable Wizard', icon: '🧭', onClick: () => { setCableWizardOpen(true); setCtrlMenuOpen(false) } }] : []),
                       ...(isAdmin ? [{ label: 'Cable Import', icon: '🌊', onClick: () => { setCableImportOpen(true); setCtrlMenuOpen(false) } }] : []),
                       // Visible to everyone, like KML Library: knowing where
                       // the repair ships are is useful read-only. Add/remove
@@ -2644,6 +2649,12 @@ export default function App() {
             initialNoteFocus={refDataNoteFocus ?? undefined}
             onClose={() => { setRefDataOpen(false); setRefDataNoteFocus(null) }}
           />
+        </Suspense>
+      )}
+
+      {cableWizardOpen && (
+        <Suspense fallback={null}>
+          <CableWizard variant="modal" onClose={() => setCableWizardOpen(false)} onPublished={() => { void handleDataChange() }} />
         </Suspense>
       )}
 
