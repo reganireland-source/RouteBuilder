@@ -432,7 +432,7 @@ function PageBody(p: {
   const { page, viewer, identityKey: key } = p
   switch (page) {
     case 'dashboard': return <DashboardTab key={key} viewer={viewer} dv={p.dv} setDv={p.setDv} onShowDeals={p.showDeals} onGo={p.go} />
-    case 'map': return <MapPage renderMap={p.renderMap} dv={p.dv} setDv={p.setDv} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites} deal={p.openDeal} onClearDeal={() => p.setOpenDeal(null)} onOpenDeal={p.goDeal} onCarry={p.onCarry} />
+    case 'map': return <MapPage renderMap={p.renderMap} dv={p.dv} setDv={p.setDv} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites} deal={p.openDeal} onClearDeal={() => p.setOpenDeal(null)} onOpenDeal={p.goDeal} onCarry={p.onCarry} people={canSeeAll(viewer)} />
     case 'analytics': return (
       <AnalyticsTab key={key} viewer={viewer} nodes={p.nodes} segments={p.segments} systems={p.systems} sites={p.sites}
         currency={p.settings?.currency ?? 'USD'} onOpenDeal={p.goDeal} f={p.dv} setF={p.setDv} embedded onShowDeals={p.showDeals} />

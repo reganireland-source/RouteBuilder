@@ -78,7 +78,7 @@ const EXAMPLES: [string, string][] = [
   ['evidence:rumour', 'how sure we are the signal is real'],
 ]
 
-export function FilterBar({ filters, onChange, facets, blank, people, compact = false }: {
+export function FilterBar({ filters, onChange, facets, blank, people, compact = false, searchOnly = false }: {
   filters: DealFilters
   onChange: (patch: Partial<DealFilters>) => void
   facets: Facets
@@ -87,6 +87,8 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
   people: boolean
   /** Search plus one "Filters" button; the pickers open on request (for lists that need the room). */
   compact?: boolean
+  /** Just the smart search and the chips of what it picked — no pickers (the map's slicer). */
+  searchOnly?: boolean
 }) {
   const t = useTheme()
   useLeadCatalogue()                       // labels for the driver / type / evidence filters
@@ -96,7 +98,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState(false)
-  const showPickers = !compact || open
+  const showPickers = !searchOnly && (!compact || open)
   const shownPickers = PICKERS.filter(p => (people || !p.people) && (!p.more || more))
   const n = activeFilterCount(filters)
 
@@ -106,7 +108,7 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
           <SmartSearch filters={filters} onChange={onChange} facets={facets} />
           <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
-          {compact && (
+          {compact && !searchOnly && (
             <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...iconBtn(t, n ? t.blue : undefined), padding: '4px 10px', whiteSpace: 'nowrap' }}>
               Filters{n ? ` (${n})` : ''} {open ? '▴' : '▾'}
             </button>

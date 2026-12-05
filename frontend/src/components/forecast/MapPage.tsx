@@ -12,7 +12,7 @@ import { useTheme } from '../../theme'
 import type { DemandFocus, DemandLayerData } from '../DemandMapLayer'
 import { DemandMapControls } from './DemandMapControls'
 import type { CarryKind } from './DemandMapControls'
-import { cableLabels } from './forecastUi'
+import { MapSliceSearch } from './MapSliceSearch'
 import type { DemandViewFilters } from './demandView'
 import { dealBounds, useDemandMapLayer } from './useDemandMapLayer'
 
@@ -25,7 +25,7 @@ function hashKey(s: string): number {
   return Math.abs(h) + 1
 }
 
-export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites, deal, onClearDeal, onOpenDeal, onCarry }: {
+export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites, deal, onClearDeal, onOpenDeal, onCarry, people }: {
   /** The shared map, drawing the layer; `view` says whether to hide the network underneath and where to zoom. */
   renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
   dv: DemandViewFilters
@@ -40,6 +40,8 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   onOpenDeal: (id: string) => void
   /** Carry a picked cable across to the Deals list or the Dashboard/Analytics slice. */
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
+  /** May the viewer search deals by customer, seller and free text? (Forecasting and InfraDev NDA.) */
+  people: boolean
 }) {
   const t = useTheme()
   const [host, setHost] = useState<HTMLElement | null>(null)
@@ -61,56 +63,28 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
     const sys = seg ? systems.find(s => s.id === seg.system_id) : undefined
     return { label: seg?.name ?? key, systemId: seg?.system_id ?? null, systemLabel: sys?.name ?? seg?.system_id ?? null }
   }
-  // A cable already carried onto the demand view (from here, or set elsewhere) narrows this map too.
-  const carried = [...dv.slice.onSegment.map(v => ({ k: 'seg:' + v, text: 'On cable segment: ' + (cableLabels.get(v) ?? v), id: v, seg: true })),
-    ...dv.slice.onSystem.map(v => ({ k: 'sys:' + v, text: 'On cable: ' + (cableLabels.get(v) ?? v), id: v, seg: false }))]
-  const dropCarried = (c: { id: string; seg: boolean }) => setDv(prev => {
-    const slice = { ...prev.slice, onSegment: c.seg ? prev.slice.onSegment.filter(x => x !== c.id) : prev.slice.onSegment, onSystem: c.seg ? prev.slice.onSystem : prev.slice.onSystem.filter(x => x !== c.id) }
-    return { ...prev, slice, sliceKey: JSON.stringify(slice) }
-  })
+  const changeSlice = (p: Partial<DealFilters>) => setDv(prev => { const sl = { ...prev.slice, ...p }; return { ...prev, slice: sl, sliceKey: JSON.stringify(sl) } })
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
       {renderMap(layer, view)}
       <div ref={setHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
       <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked}
         onClearPick={() => setPicked(null)} onOpenDeal={onOpenDeal} dealName={dealName} describe={describe} onCarry={onCarry} />
-      {carried.length > 0 && (
-        <div style={{ position: 'absolute', left: 64, top: dealName ? 178 : 12, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {carried.map(c => (
-            <span key={c.k} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', padding: '5px 10px', borderRadius: 8, background: t.bgPanel + 'f2', border: `1px solid ${t.blue}88`, fontSize: 12, color: t.text }}>
-              <span>Map filtered — {c.text}</span>
-              <button type="button" onClick={() => dropCarried(c)} aria-label={`Remove ${c.text}`} style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 14 }}>×</button>
-            </span>
-          ))}
-        </div>
-      )}
-      {dealName && (
-        <div style={{ position: 'absolute', left: 64, top: 12, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)', fontSize: 12, color: t.text, width: 'min(380px, 58%)' }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Showing <b>{dealName}</b></span>
-            <button type="button" onClick={onClearDeal} aria-label="Stop showing this deal" style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 15, lineHeight: 1 }}>×</button>
+      {/* Top left, beside the zoom buttons and clear of the legend at the right: the slicer's search, then the deal being shown. */}
+      <div style={{ position: 'absolute', left: 64, top: 12, right: 380, maxWidth: 640, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>
+        <MapSliceSearch slice={dv.slice} onChange={changeSlice} people={people} />
+        {dealName && (
+          <div style={{ pointerEvents: 'auto', display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)', fontSize: 12, color: t.text, width: 'min(380px, 100%)' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Showing <b>{dealName}</b></span>
+              <button type="button" onClick={onClearDeal} aria-label="Stop showing this deal" style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 15, lineHeight: 1 }}>×</button>
+            </div>
+            <Seg t={t} label="Other demand" value={focus} onChange={setFocus} options={[['show', 'Show'], ['fade', 'Fade'], ['hide', 'Hide']]} />
+            <Seg t={t} label="Network" value={hideNetwork ? 'hide' : 'show'} onChange={v => setHideNetwork(v === 'hide')} options={[['show', 'Show'], ['hide', 'Hide']]} />
+            <button type="button" onClick={() => setZoomN(n => n + 1)} style={{ alignSelf: 'flex-start', padding: '5px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }}>⤢ Zoom to this deal</button>
           </div>
-          <Seg t={t} label="Other demand" value={focus} onChange={setFocus} options={[['show', 'Show'], ['fade', 'Fade'], ['hide', 'Hide']]} />
-          <Seg t={t} label="Network" value={hideNetwork ? 'hide' : 'show'} onChange={v => setHideNetwork(v === 'hide')} options={[['show', 'Show'], ['hide', 'Hide']]} />
-          <button type="button" onClick={() => setZoomN(n => n + 1)} style={{ alignSelf: 'flex-start', padding: '5px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }}>⤢ Zoom to this deal</button>
-        </div>
-      )}
-      {carried.length > 0 && (
-        <div style={{ position: 'absolute', left: 64, top: dealName ? 52 : 12, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {carried.map(c => (
-            <span key={c.k} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', padding: '5px 10px', borderRadius: 8, background: t.bgPanel + 'f2', border: `1px solid ${t.blue}88`, fontSize: 12, color: t.text }}>
-              <span>Map filtered — {c.text}</span>
-              <button type="button" onClick={() => dropCarried(c)} aria-label={`Remove ${c.text}`} style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 14 }}>×</button>
-            </span>
-          ))}
-        </div>
-      )}
-      {dealName && (
-        <div style={{ position: 'absolute', left: 64, top: 12, zIndex: 700, display: 'flex', gap: 8, alignItems: 'center', padding: '6px 10px', borderRadius: 8, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, fontSize: 12, color: t.text, maxWidth: 'min(420px, 60%)' }}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Showing <b>{dealName}</b></span>
-          <button type="button" onClick={onClearDeal} aria-label="Stop showing this deal" style={{ background: 'none', border: 'none', color: t.textMuted, cursor: 'pointer', fontSize: 14 }}>×</button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
