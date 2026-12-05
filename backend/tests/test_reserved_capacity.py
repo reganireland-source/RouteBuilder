@@ -99,7 +99,7 @@ def bulk_store(monkeypatch):
     rows = {"SEG1": _cap("SEG1", total=10, free=4, reserved=3)}
     saved = {}
     monkeypatch.setattr(bulk, "load_capacity", lambda: list(rows.values()))
-    monkeypatch.setattr(bulk, "load_segments", lambda: [type("S", (), {"id": s})() for s in ("SEG1", "SEG2")])
+    monkeypatch.setattr(bulk, "load_segments", lambda: [type("S", (), {"id": s, "system_id": "SYS"})() for s in ("SEG1", "SEG2")])
     monkeypatch.setattr(bulk, "save_capacity", lambda caps: saved.update({c.segment_id: c for c in caps}))
     return saved
 

@@ -39,11 +39,12 @@ import csv
 import io
 import json
 import logging
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Optional, get_args
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
+from .. import nda
 from ..id_utils import ID_MAX_LEN, ID_RULE_DESCRIPTION, ID_SAFE_RE, invalid_chars
 from ..data_loader import (
     load_capacity,
@@ -60,14 +61,19 @@ from ..models import (
     CableSegment,
     CableSystem,
     ColocationCapabilities,
+    EolStatus,
     Node,
     NodeCapabilities,
     NodeType,
     Ownership,
+    RfsStatus,
     SegmentCapacity,
     SegmentType,
     UnderlayCapabilities,
     VerificationStatus,
+    _QUARTER_PATTERN,
+    _check_eol_quarter,
+    _check_rfs_quarter,
     capacity_split_error,
 )
 
@@ -82,13 +88,19 @@ BulkMode = Literal["upsert", "add_only", "full_replace"]
 NODE_COLS = [
     "id", "name", "lat", "lng", "type", "country", "owner", "trading_name",
     "city", "street_address", "description", "verification_status", "last_verified_date",
+    "confidential",
 ]
 SEGMENT_COLS = [
     "id", "name", "system_id", "start_node_id", "end_node_id", "type",
     "length_km", "latency", "reliability", "cost_weight", "ownership",
     "verification_status", "last_verified_date",
+    "rfs_status", "rfs_quarter", "eol_status", "eol_quarter", "design_capacity_per_fp_t",
 ]
-SYSTEM_COLS   = ["id", "name", "description", "margin"]
+SYSTEM_COLS   = [
+    "id", "name", "description", "margin",
+    "rfs_status", "rfs_quarter", "eol_status", "eol_quarter", "fiber_pair_count", "consortium_owners",
+    "design_capacity_per_fp_t", "confidential", "code_name",
+]
 CAPACITY_COLS = ["segment_id", "total_capacity_t", "available_capacity_t", "reserved_capacity_t"]
 
 
@@ -374,16 +386,205 @@ def _apply_deletions(updated: dict, existing_keys: set, file_ids: set, mode: str
             applied["deleted"] = applied.get("deleted", 0) + 1
 
 
+# ── InfraDev NDA (spec §32) ────────────────────────────────────────────────────
+# A confidential cable, its segments, its landings and their capacity rows do not exist for a viewer without InfraDev NDA: the
+# exports leave them out, and an import that would create or change one — or point a segment at a confidential cable — is
+# refused with 403 (the same answer the single-record endpoints give). A full_replace never deletes what the viewer cannot see.
+
+def _sees_nda(request: Optional[Request]) -> bool:
+    """Whether the caller holds InfraDev NDA. No request (a direct call from Python, not over HTTP) means no."""
+    return request is not None and nda.sees_nda(request)
+
+
+class _NdaScope:
+    """What the caller may not see or touch. Empty for a viewer who holds InfraDev NDA."""
+
+    def __init__(self, request: Request):
+        self.allowed = _sees_nda(request)
+        if self.allowed:
+            self.systems = self.nodes = self.segments = frozenset()
+            return
+        self.systems = frozenset(nda.hidden_system_ids(load_systems()))
+        self.nodes = frozenset(n.id for n in load_nodes() if n.confidential)
+        self.segments = frozenset(s.id for s in load_segments() if s.system_id in self.systems)
+
+    def refuse(self, rid: str, why: str) -> None:
+        raise HTTPException(status_code=403, detail=f"Row '{rid}' {why}: only InfraDev NDA can create or change an InfraDev NDA "
+                                                    f"cable, its segments or its landings.")
+
+    def guard(self, kind: str, rid: str) -> None:
+        """Refuse a row whose id is a confidential `kind` ('systems', 'nodes' or 'segments') this viewer may not touch."""
+        if rid in getattr(self, kind):
+            self.refuse(rid, f"is an InfraDev NDA {kind[:-1]}")
+
+    def guard_system_ref(self, rid: str, system_id: str) -> None:
+        if (system_id or "").strip().upper() in self.systems:
+            self.refuse(rid, "belongs to an InfraDev NDA cable")
+
+
+# ── The optional columns added with the Cable Wizard (lifecycle, design capacity, NDA flags) ───
+# A column that is ABSENT from the file keeps the stored value (a CSV exported before these existed round-trips untouched); a
+# column that is present and blank clears a nullable field (quarters, fibre pairs, design capacity, consortium, code name) and
+# leaves a status or flag at its stored value / default.
+
+_LIFECYCLE_COLS = ("rfs_status", "rfs_quarter", "eol_status", "eol_quarter")
+_QUARTER_RE = _re.compile(_QUARTER_PATTERN)
+_TRUE, _FALSE = {"true", "1", "yes", "y"}, {"false", "0", "no", "n"}
+
+
+def _extra_cells(row: dict, cols: list[str]) -> tuple[dict, list[tuple[str, str, str]]]:
+    """Typed values for the optional columns of `cols` that this CSV row carries, and the problems found (field, raw, message)."""
+    values: dict = {}
+    problems: list[tuple[str, str, str]] = []
+    for col in cols:
+        if col not in row:
+            continue
+        raw = (row.get(col) or "").strip()
+        if col in ("rfs_status", "eol_status"):
+            allowed = _allowed_values(RfsStatus if col == "rfs_status" else EolStatus)
+            if not raw:
+                continue
+            if raw.lower() not in allowed:
+                problems.append((col, raw, f"Must be one of: {', '.join(sorted(allowed))}"))
+            else:
+                values[col] = raw.lower()
+        elif col in ("rfs_quarter", "eol_quarter"):
+            if raw and not _QUARTER_RE.match(raw):
+                problems.append((col, raw, "Must look like 2027-Q3"))
+            else:
+                values[col] = raw or None
+        elif col == "fiber_pair_count":
+            try:
+                n = int(raw) if raw else None
+                if n is not None and n < 0:
+                    raise ValueError
+                values[col] = n
+            except ValueError:
+                problems.append((col, raw, "Must be a whole number, 0 or more"))
+        elif col == "design_capacity_per_fp_t":
+            try:
+                v = float(raw) if raw else None
+                if v is not None and not v > 0:
+                    raise ValueError
+                values[col] = v
+            except ValueError:
+                problems.append((col, raw, "Must be a number greater than 0 (Tbps)"))
+        elif col == "consortium_owners":
+            values[col] = [o.strip() for o in raw.split(";") if o.strip()] or None
+        elif col == "confidential":
+            if not raw:
+                continue
+            if raw.lower() in _TRUE:
+                values[col] = True
+            elif raw.lower() in _FALSE:
+                values[col] = False
+            else:
+                problems.append((col, raw, "Must be true or false"))
+        elif col == "code_name":
+            values[col] = raw or None
+    return values, problems
+
+
+def _checked_cells(row: dict, cols: list[str]) -> dict:
+    """_extra_cells for an import: a bad cell fails its row (reported by _fail_row) instead of being dropped."""
+    values, problems = _extra_cells(row, cols)
+    if problems:
+        raise ValueError("; ".join(f"{fld} '{raw}': {msg}" for fld, raw, msg in problems))
+    return values
+
+
+def _lifecycle_problems(values: dict, existing) -> list[tuple[str, str, str]]:
+    """The rfs/eol status↔quarter rule (models._check_*_quarter) over the values a row carries on top of the stored record."""
+    def pick(col: str, default):
+        return values[col] if col in values else (getattr(existing, col, default) if existing is not None else default)
+
+    out: list[tuple[str, str, str]] = []
+    for kind, enum, default, check in (("rfs", RfsStatus, RfsStatus.in_service, _check_rfs_quarter),
+                                       ("eol", EolStatus, EolStatus.active, _check_eol_quarter)):
+        if not any(f"{kind}_{part}" in values for part in ("status", "quarter")):
+            continue
+        status = enum(_enum_val(pick(f"{kind}_status", default)))
+        try:
+            check(status, pick(f"{kind}_quarter", None))
+        except ValueError as exc:
+            out.append((f"{kind}_quarter", str(pick(f"{kind}_quarter", "") or ""), str(exc)))
+    return out
+
+
+def _cell(col: str, v: Any) -> Any:
+    """A stored value as it appears in the CSV (and in the validate diff)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, list):
+        return ";".join(str(x) for x in v)
+    return _enum_val(v)
+
+
+def _extra_diff(row: dict, cols: list[str], values: dict, existing) -> tuple[dict, dict]:
+    """(new, old) cell dicts for the diff of optional columns: a column the file lacks compares as unchanged."""
+    new: dict = {}
+    old: dict = {}
+    for col in cols:
+        if col not in row:
+            continue
+        shown = values[col] if col in values else (getattr(existing, col, None) if existing is not None else None)
+        new[col] = _cell(col, shown)
+        if existing is not None:
+            old[col] = _cell(col, getattr(existing, col, None))
+    return new, old
+
+
+def _report(errors: list, i: int, rid: str, problems: list[tuple[str, str, str]]) -> None:
+    for fld, raw, msg in problems:
+        errors.append(_err(i, rid, fld, raw, msg))
+
+
+def _refuse_nda_rows(scope: "_NdaScope", kind: str, rows: list[dict], id_col: str, flag_cols: list, existing: Optional[dict] = None) -> None:
+    """The import-side NDA gate, run before anything is written: refuse (403) a row that names a confidential `kind` record this
+    viewer may not touch, or that would make a landing / cable confidential (`flag_cols`), or — for systems — set a code name."""
+    if scope.allowed:
+        return
+    for row in rows:
+        rid = (row.get(id_col) or "").strip().upper()
+        if not rid:
+            continue
+        scope.guard(kind, rid)
+        if kind == "systems":
+            values, _ = _extra_cells(row, _SYSTEM_EXTRA)
+            _refuse_nda_system_cells(scope, rid, values, (existing or {}).get(rid))
+        for col, cols in flag_cols:
+            values, _ = _extra_cells(row, cols)
+            if values.get(col):
+                scope.refuse(rid, "would make a landing confidential")
+
+
+def _refuse_nda_system_cells(scope: "_NdaScope", rid: str, values: dict, existing) -> None:
+    """A viewer without InfraDev NDA may neither make a cable confidential nor set a code name (as PUT /api/systems says)."""
+    if values.get("confidential"):
+        scope.refuse(rid, "would make a cable an InfraDev NDA cable")
+    if values.get("code_name") and values["code_name"] != getattr(existing, "code_name", None):
+        scope.refuse(rid, "sets a code name")
+
+
+_NODE_EXTRA = ["confidential"]
+_SEGMENT_EXTRA = ["rfs_status", "rfs_quarter", "eol_status", "eol_quarter", "design_capacity_per_fp_t"]
+_SYSTEM_EXTRA = ["rfs_status", "rfs_quarter", "eol_status", "eol_quarter", "fiber_pair_count", "consortium_owners",
+                 "design_capacity_per_fp_t", "confidential", "code_name"]
+
+
 # ── Export ─────────────────────────────────────────────────────────────────────
 
 @router.get("/export/nodes")
-def export_nodes():
+def export_nodes(request: Request = None):  # type: ignore[assignment]
     """GET /api/bulk/export/nodes — every Node as a downloadable nodes.csv,
     columns per NODE_COLS. Optional fields are exported as "" rather than
     the string "None", and enum fields are exported as their plain string
-    value (not the Python enum repr) via _enum_val."""
+    value (not the Python enum repr) via _enum_val. Confidential landings
+    (InfraDev NDA) are left out for a viewer without InfraDev NDA."""
     rows = []
-    for n in load_nodes():
+    for n in nda.visible_nodes(load_nodes(), _sees_nda(request)):
         rows.append({
             "id": n.id, "name": n.name, "lat": n.lat, "lng": n.lng,
             "type": _enum_val(n.type), "country": n.country, "owner": n.owner or "",
@@ -393,20 +594,21 @@ def export_nodes():
             "description": n.description or "",
             "verification_status": _enum_val(n.verification_status) if n.verification_status else "draft",
             "last_verified_date": n.last_verified_date or "",
+            "confidential": _cell("confidential", n.confidential),
         })
     return _csv_stream(rows, NODE_COLS, "nodes.csv")
 
 
 @router.get("/export/segments")
-def export_segments():
+def export_segments(request: Request = None):  # type: ignore[assignment]
     """GET /api/bulk/export/segments — every CableSegment as segments.csv,
-    columns per SEGMENT_COLS. Note RFS/EOL lifecycle fields and waypoints are
-    NOT in SEGMENT_COLS and so are not exported here — this CSV format
-    predates those fields and only round-trips the columns it always has;
-    see _merged()'s use in import_segments for how those fields survive an
-    import that goes through this narrower CSV anyway."""
+    columns per SEGMENT_COLS (including the RFS/EOL lifecycle and design
+    capacity). Waypoints are NOT in SEGMENT_COLS and so are not exported;
+    see _merged()'s use in import_segments for how they survive an import.
+    Segments of an InfraDev NDA cable are left out for a viewer without
+    InfraDev NDA."""
     rows = []
-    for s in load_segments():
+    for s in nda.visible_segments(load_segments(), load_systems(), _sees_nda(request)):
         rows.append({
             "id": s.id, "name": s.name, "system_id": s.system_id,
             "start_node_id": s.start_node_id, "end_node_id": s.end_node_id,
@@ -416,30 +618,35 @@ def export_segments():
             "ownership": _enum_val(s.ownership),
             "verification_status": _enum_val(s.verification_status) if s.verification_status else "draft",
             "last_verified_date": s.last_verified_date or "",
+            **{col: _cell(col, getattr(s, col)) for col in _SEGMENT_EXTRA},
         })
     return _csv_stream(rows, SEGMENT_COLS, "segments.csv")
 
 
 @router.get("/export/systems")
-def export_systems():
+def export_systems(request: Request = None):  # type: ignore[assignment]
     """GET /api/bulk/export/systems — every CableSystem as systems.csv,
-    columns per SYSTEM_COLS. Like export_segments, this predates the RFS/EOL
-    and fiber_pair_count/consortium_owners fields and does not export them."""
+    columns per SYSTEM_COLS: the original four plus RFS/EOL, fibre pairs,
+    consortium owners (";"-separated), design capacity, confidential and
+    code name. InfraDev NDA cables are left out for a viewer without
+    InfraDev NDA."""
     rows = []
-    for s in load_systems():
+    for s in nda.visible_systems(load_systems(), _sees_nda(request)):
         rows.append({
             "id": s.id, "name": s.name, "description": s.description,
             "margin": s.margin if s.margin is not None else "",
+            **{col: _cell(col, getattr(s, col)) for col in _SYSTEM_EXTRA},
         })
     return _csv_stream(rows, SYSTEM_COLS, "systems.csv")
 
 
 @router.get("/export/capacity")
-def export_capacity():
+def export_capacity(request: Request = None):  # type: ignore[assignment]
     """GET /api/bulk/export/capacity — every SegmentCapacity as capacity.csv,
-    columns per CAPACITY_COLS."""
+    columns per CAPACITY_COLS. Rows of an InfraDev NDA cable's segments are
+    left out for a viewer without InfraDev NDA."""
     rows = []
-    for c in load_capacity():
+    for c in nda.visible_capacity(load_capacity(), load_segments(), load_systems(), _sees_nda(request)):
         rows.append({
             "segment_id": c.segment_id,
             "total_capacity_t": c.total_capacity_t,
@@ -450,15 +657,17 @@ def export_capacity():
 
 
 @router.get("/export/coverage")
-def export_coverage():
+def export_coverage(request: Request = None):  # type: ignore[assignment]
     """GET /api/bulk/export/coverage — every Node's product-coverage facet
     (NodeCapabilities) flattened to one row of coverage.csv, columns per
     COVERAGE_COLS. Nodes with no capabilities set still get a row, with every
     speed-list column as "" and colocation_category as "". Multi-value speed
     lists are joined into a single comma-separated cell (the inverse of the
-    split done by validate_coverage's parse_speeds / import_coverage's sp)."""
+    split done by validate_coverage's parse_speeds / import_coverage's sp).
+    Confidential landings (InfraDev NDA) are left out for a viewer without
+    InfraDev NDA."""
     rows = []
-    for n in load_nodes():
+    for n in nda.visible_nodes(load_nodes(), _sees_nda(request)):
         cap = n.capabilities
         bb   = cap.backbone   if cap and cap.backbone   else None
         ul   = cap.underlay   if cap and cap.underlay   else None
@@ -478,7 +687,7 @@ def export_coverage():
 # ── Validate ───────────────────────────────────────────────────────────────────
 
 @router.post("/validate/nodes")
-def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/validate/nodes — dry-run validate+diff a nodes CSV.
 
     Per row: checks id (via _validate_id, blocking on unsafe chars/length/
@@ -490,9 +699,13 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
     default at once. Diffs each valid row against the current node with that
     id via _changed_fields. Writes nothing; see the module docstring for the
     validate/import two-phase workflow and what `mode` changes.
+
+    InfraDev NDA: a row that is, or would make, a confidential landing is
+    refused with 403 for a viewer without InfraDev NDA (see _NdaScope).
     """
     rows = _read_csv(file)
     existing = {n.id: n for n in load_nodes()}
+    scope = _NdaScope(request)
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -514,6 +727,11 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
             errors.append(_err(i, rid, "id", rid, f"Duplicate id '{rid}' in file (after normalisation)"))
             continue
         seen.add(rid)
+        scope.guard("nodes", rid)
+        extra, extra_problems = _extra_cells(row, _NODE_EXTRA)
+        if extra.get("confidential"):
+            scope.refuse(rid, "would make a landing confidential")
+        _report(errors, i, rid, extra_problems)
 
         ntype = row.get("type", "").strip()
         if ntype not in VALID_NODE_TYPES:
@@ -550,6 +768,8 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
                 "verification_status": verif,
                 "last_verified_date": row.get("last_verified_date", "").strip() or None,
             }
+            extra_new, extra_old = _extra_diff(row, _NODE_EXTRA, extra, existing.get(rid))
+            new.update(extra_new)
         # This is a plain dict build, not model construction, so about the
         # only thing that can raise here is float() on lat/lng — already
         # validated above — so this is a defensive belt-and-braces catch: on
@@ -568,6 +788,7 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
                 "description": ex.description,
                 "verification_status": _enum_val(ex.verification_status) if ex.verification_status else "draft",
                 "last_verified_date": ex.last_verified_date,
+                **extra_old,
             }
             cf = _changed_fields(new, old)
             if cf:
@@ -579,7 +800,7 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
             changes.append({"status": "added", "id": rid, "data": new})
             added += 1
 
-    deleted_ids = set(existing) - seen
+    deleted_ids = set(existing) - seen - scope.nodes        # what the viewer cannot see is neither kept nor deleted
     deleted = len(deleted_ids) if mode == "full_replace" else 0
     kept    = len(deleted_ids) if mode != "full_replace" else 0
     if mode == "full_replace":
@@ -593,7 +814,7 @@ def validate_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
 
 
 @router.post("/validate/segments")
-def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/validate/segments — dry-run validate+diff a segments
     CSV. Per row, beyond the id check: `type` and `ownership` must be
     recognised enum values; `system_id` must reference an existing system OR
@@ -602,11 +823,18 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
     length_km/reliability/cost_weight must parse as numbers, with
     reliability additionally range-checked to [0, 1] and length_km to > 0.
     See validate_nodes for the verification_status fallback pattern (mirrored
-    here) and the module docstring for the two-phase workflow."""
+    here) and the module docstring for the two-phase workflow. The optional
+    rfs_*/eol_* and design_capacity_per_fp_t columns are validated when the
+    file carries them (a file without them leaves the stored values alone).
+
+    InfraDev NDA: a row that is a confidential cable's segment, or puts a
+    segment on a confidential cable, is refused with 403 for a viewer
+    without InfraDev NDA (see _NdaScope)."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_segments()}
     node_ids = {n.id for n in load_nodes()}
     sys_ids  = {s.id for s in load_systems()}
+    scope = _NdaScope(request)
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -628,6 +856,10 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
             errors.append(_err(i, rid, "id", rid, f"Duplicate id '{rid}' in file (after normalisation)"))
             continue
         seen.add(rid)
+        scope.guard("segments", rid)
+        scope.guard_system_ref(rid, row.get("system_id") or "")
+        extra, extra_problems = _extra_cells(row, _SEGMENT_EXTRA)
+        _report(errors, i, rid, extra_problems or _lifecycle_problems(extra, existing.get(rid)))
 
         stype = row.get("type", "").strip()
         if stype not in VALID_SEG_TYPES:
@@ -681,6 +913,8 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
                 "verification_status": seg_verif,
                 "last_verified_date": row.get("last_verified_date", "").strip() or None,
             }
+            extra_new, extra_old = _extra_diff(row, _SEGMENT_EXTRA, extra, existing.get(rid))
+            new.update(extra_new)
         except Exception:
             continue
 
@@ -694,6 +928,7 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
                 "ownership": _enum_val(ex.ownership),
                 "verification_status": _enum_val(ex.verification_status) if ex.verification_status else "draft",
                 "last_verified_date": ex.last_verified_date,
+                **extra_old,
             }
             cf = _changed_fields(new, old)
             if cf:
@@ -705,7 +940,7 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
             changes.append({"status": "added", "id": rid, "data": new})
             added += 1
 
-    deleted_ids = set(existing) - seen
+    deleted_ids = set(existing) - seen - scope.segments
     deleted = len(deleted_ids) if mode == "full_replace" else 0
     kept    = len(deleted_ids) if mode != "full_replace" else 0
     if mode == "full_replace":
@@ -717,14 +952,19 @@ def validate_segments(file: UploadFile = File(...), mode: BulkMode = Query("upse
 
 
 @router.post("/validate/systems")
-def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/validate/systems — dry-run validate+diff a systems CSV.
     Per row: name is required, and margin (if given) must parse as a number
-    in [1.0, 10.0]. No RFS/EOL or fiber_pair_count/consortium_owners fields
-    are handled here — this bulk CSV format predates them, matching
-    SYSTEM_COLS/export_systems (see that function's docstring)."""
+    in [1.0, 10.0]. The optional rfs_*/eol_*, fiber_pair_count,
+    consortium_owners, design_capacity_per_fp_t, confidential and code_name
+    columns are validated when the file carries them (a file without them
+    leaves the stored values alone).
+
+    InfraDev NDA: a row that is, or would make, a confidential cable (or sets
+    a code name) is refused with 403 for a viewer without InfraDev NDA."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_systems()}
+    scope = _NdaScope(request)
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -746,6 +986,10 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
             errors.append(_err(i, rid, "id", rid, f"Duplicate id '{rid}' in file (after normalisation)"))
             continue
         seen.add(rid)
+        scope.guard("systems", rid)
+        extra, extra_problems = _extra_cells(row, _SYSTEM_EXTRA)
+        _refuse_nda_system_cells(scope, rid, extra, existing.get(rid))
+        _report(errors, i, rid, extra_problems or _lifecycle_problems(extra, existing.get(rid)))
 
         if not row.get("name", "").strip():
             errors.append(_err(i, rid, "name", "", "name is required"))
@@ -764,10 +1008,12 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
             "id": rid, "name": row.get("name", "").strip(),
             "description": row.get("description", "").strip(), "margin": margin_val,
         }
+        extra_new, extra_old = _extra_diff(row, _SYSTEM_EXTRA, extra, existing.get(rid))
+        new.update(extra_new)
 
         if rid in existing:
             ex = existing[rid]
-            old = {"id": ex.id, "name": ex.name, "description": ex.description, "margin": ex.margin}
+            old = {"id": ex.id, "name": ex.name, "description": ex.description, "margin": ex.margin, **extra_old}
             cf = _changed_fields(new, old)
             if cf:
                 changes.append({"status": "modified", "id": rid, "data": new, "prev_data": old, "changed_fields": cf})
@@ -778,7 +1024,7 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
             changes.append({"status": "added", "id": rid, "data": new})
             added += 1
 
-    deleted_ids = set(existing) - seen
+    deleted_ids = set(existing) - seen - scope.systems
     deleted = len(deleted_ids) if mode == "full_replace" else 0
     kept    = len(deleted_ids) if mode != "full_replace" else 0
     if mode == "full_replace":
@@ -790,7 +1036,7 @@ def validate_systems(file: UploadFile = File(...), mode: BulkMode = Query("upser
 
 
 @router.post("/validate/capacity")
-def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/validate/capacity — dry-run validate+diff a capacity
     CSV, keyed by segment_id rather than a standalone id. Per row: segment_id
     must reference an existing segment; total/available/reserved must each
@@ -798,10 +1044,14 @@ def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upse
     total (checked only when total_val > 0, i.e. skipped for an all-zero/
     unparsed row rather than reported as an over-total error). A file with no
     reserved_capacity_t column at all (e.g. exported before Reserved existed)
-    keeps each segment's current reserved figure — see _reserved_from_row."""
+    keeps each segment's current reserved figure — see _reserved_from_row.
+
+    InfraDev NDA: a row for a confidential cable's segment is refused with
+    403 for a viewer without InfraDev NDA."""
     rows = _read_csv(file)
     existing = {c.segment_id: c for c in load_capacity()}
     seg_ids  = {s.id for s in load_segments()}
+    scope = _NdaScope(request)
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -823,6 +1073,7 @@ def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upse
             errors.append(_err(i, rid, "segment_id", rid, f"Duplicate segment_id '{rid}' in file (after normalisation)"))
             continue
         seen.add(rid)
+        scope.guard("segments", rid)
 
         if rid not in seg_ids:
             errors.append(_err(i, rid, "segment_id", rid, f"'{rid}' not found in Segments"))
@@ -864,7 +1115,7 @@ def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upse
             changes.append({"status": "added", "id": rid, "data": new})
             added += 1
 
-    deleted_ids = set(existing) - seen
+    deleted_ids = set(existing) - seen - scope.segments
     deleted = len(deleted_ids) if mode == "full_replace" else 0
     kept    = len(deleted_ids) if mode != "full_replace" else 0
     if mode == "full_replace":
@@ -876,7 +1127,7 @@ def validate_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upse
 
 
 @router.post("/validate/coverage")
-def validate_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def validate_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/validate/coverage — dry-run validate+diff a coverage
     CSV. Unlike the other validate_* endpoints, coverage never *adds* rows
     (a coverage row only ever modifies an existing node's capabilities, so
@@ -887,9 +1138,12 @@ def validate_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upse
     Each of ipt/epl/evpl_speeds and gid/ipvpn_speeds is a comma-separated
     list validated against its own allowed-speed set (VALID_BB_SPEEDS for
     backbone products, VALID_UL_SPEEDS for underlay), and
-    colocation_category must be an integer 1-5 if given."""
+    colocation_category must be an integer 1-5 if given. A row for a
+    confidential landing (InfraDev NDA) is refused with 403 for a viewer
+    without InfraDev NDA."""
     rows = _read_csv(file)
     existing = {n.id: n for n in load_nodes()}
+    scope = _NdaScope(request)
 
     errors, warnings, changes = [], [], []
     seen: set[str] = set()
@@ -911,6 +1165,7 @@ def validate_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upse
             errors.append(_err(i, rid, "node_id", rid, f"Duplicate node_id '{rid}' in file (after normalisation)"))
             continue
         seen.add(rid)
+        scope.guard("nodes", rid)
 
         if rid not in existing:
             errors.append(_err(i, rid, "node_id", rid, f"'{rid}' not found in Nodes"))
@@ -979,7 +1234,7 @@ def validate_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upse
 # ── Import ─────────────────────────────────────────────────────────────────────
 
 @router.post("/import/nodes")
-def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/import/nodes — actually apply a nodes CSV (see the
     module docstring for the validate/import two-phase workflow and what
     `mode` does). Builds each row via _merged(Node, ...) so any field a Node
@@ -988,9 +1243,13 @@ def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"))
     wiped. A row whose model fails to construct (bad enum value, etc.) is
     skipped and reported via _fail_row rather than aborting the whole
     import — see _import_result's docstring for the "partial" status this
-    produces."""
+    produces. A row that is, or would make, a confidential landing is
+    refused (403, nothing written) for a viewer without InfraDev NDA, and a
+    full_replace never deletes the landings that viewer cannot see."""
     rows = _read_csv(file)
     existing = {n.id: n for n in load_nodes()}
+    scope = _NdaScope(request)
+    _refuse_nda_rows(scope, "nodes", rows, "id", [("confidential", _NODE_EXTRA)])
     updated  = dict(existing)
     applied  = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,
                 "skipped": 0, "failed": 0}
@@ -1012,6 +1271,7 @@ def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"))
             continue
 
         try:
+            extra = _checked_cells(row, _NODE_EXTRA)
             verif_raw = row.get("verification_status", "").strip()
             ex_node = existing.get(rid)
             verif = verif_raw if verif_raw in VALID_VERIF_STATUS else (
@@ -1033,6 +1293,7 @@ def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"))
                 "capabilities": ex_node.capabilities if ex_node else None,
                 "verification_status": verif,
                 "last_verified_date": last_verified or None,
+                **extra,
             })
         except Exception as exc:
             # Finding #9: report the discarded row instead of swallowing it.
@@ -1045,13 +1306,13 @@ def import_nodes(file: UploadFile = File(...), mode: BulkMode = Query("upsert"))
             applied["added"] += 1
         updated[rid] = node
 
-    _apply_deletions(updated, set(existing), file_ids, mode, applied)
+    _apply_deletions(updated, set(existing) - scope.nodes, file_ids, mode, applied)
     save_nodes(list(updated.values()))
     return _import_result("nodes", mode, applied, row_errors)
 
 
 @router.post("/import/segments")
-def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/import/segments — actually apply a segments CSV. Like
     import_nodes, builds each row via _merged(CableSegment, ...) so fields
     this CSV doesn't carry — waypoints (explicitly preserved below) and the
@@ -1059,9 +1320,17 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
     reset to their model defaults. New rows (no existing record to merge
     onto) get sensible fallback defaults for missing columns (type="wet",
     reliability=1, cost_weight=1, ownership="offnet_resell") rather than
-    failing to construct."""
+    failing to construct. The optional rfs_*/eol_*/design_capacity_per_fp_t
+    columns are applied when the file carries them. A row that is a
+    confidential cable's segment, or puts one on a confidential cable, is
+    refused (403, nothing written) for a viewer without InfraDev NDA, and a
+    full_replace never deletes the segments that viewer cannot see."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_segments()}
+    scope = _NdaScope(request)
+    _refuse_nda_rows(scope, "segments", rows, "id", [])
+    for r in rows:
+        scope.guard_system_ref((r.get("id") or "").strip().upper(), r.get("system_id") or "")
     updated  = dict(existing)
     applied  = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,
                 "skipped": 0, "failed": 0}
@@ -1082,6 +1351,7 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
             continue
 
         try:
+            extra = _checked_cells(row, _SEGMENT_EXTRA)
             lat_raw = (row.get("latency") or "").strip()
             seg_verif_raw = row.get("verification_status", "").strip()
             ex_seg = existing.get(rid)
@@ -1105,6 +1375,7 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
                 "waypoints": ex_seg.waypoints if ex_seg else None,
                 "verification_status": seg_verif,
                 "last_verified_date": seg_last_verified or None,
+                **extra,
             })
         except Exception as exc:
             # Finding #9: report the discarded row instead of swallowing it.
@@ -1117,20 +1388,28 @@ def import_segments(file: UploadFile = File(...), mode: BulkMode = Query("upsert
             applied["added"] += 1
         updated[rid] = seg
 
-    _apply_deletions(updated, set(existing), file_ids, mode, applied)
+    _apply_deletions(updated, set(existing) - scope.segments, file_ids, mode, applied)
     save_segments(list(updated.values()))
     return _import_result("segments", mode, applied, row_errors)
 
 
 @router.post("/import/systems")
-def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/import/systems — actually apply a systems CSV. Builds
     each row via _merged(CableSystem, ...), so RFS/EOL and
     fiber_pair_count/consortium_owners — none of which this CSV format
     carries — survive an import untouched for an existing system, and take
-    their CableSystem defaults (in_service/active, None) for a new one."""
+    their CableSystem defaults (in_service/active, None) for a new one. The
+    optional rfs_*/eol_*, fiber_pair_count, consortium_owners,
+    design_capacity_per_fp_t, confidential and code_name columns are applied
+    when the file carries them. A row that is, or would make, a confidential
+    cable (or sets a code name) is refused (403, nothing written) for a
+    viewer without InfraDev NDA, and a full_replace never deletes the cables
+    that viewer cannot see."""
     rows = _read_csv(file)
     existing = {s.id: s for s in load_systems()}
+    scope = _NdaScope(request)
+    _refuse_nda_rows(scope, "systems", rows, "id", [], existing)
     updated  = dict(existing)
     applied  = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,
                 "skipped": 0, "failed": 0}
@@ -1151,11 +1430,13 @@ def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
             continue
 
         try:
+            extra = _checked_cells(row, _SYSTEM_EXTRA)
             margin_raw = (row.get("margin") or "").strip()
             sys = _merged(CableSystem, existing.get(rid), {
                 "id": rid, "name": row.get("name", "").strip(),
                 "description": row.get("description", "").strip(),
                 "margin": float(margin_raw) if margin_raw else None,
+                **extra,
             })
         except Exception as exc:
             # Finding #9: report the discarded row instead of swallowing it.
@@ -1168,20 +1449,24 @@ def import_systems(file: UploadFile = File(...), mode: BulkMode = Query("upsert"
             applied["added"] += 1
         updated[rid] = sys
 
-    _apply_deletions(updated, set(existing), file_ids, mode, applied)
+    _apply_deletions(updated, set(existing) - scope.systems, file_ids, mode, applied)
     save_systems(list(updated.values()))
     return _import_result("systems", mode, applied, row_errors)
 
 
 @router.post("/import/capacity")
-def import_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def import_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/import/capacity — actually apply a capacity CSV, keyed
     by segment_id. Unlike the other import_* endpoints this constructs
     SegmentCapacity directly (no _merged) since the model has only the two
     numeric fields the CSV always carries in full, so there is nothing a
-    partial CSV row could leave stale."""
+    partial CSV row could leave stale. A row for a confidential cable's
+    segment is refused (403, nothing written) for a viewer without InfraDev
+    NDA, and a full_replace never deletes the rows that viewer cannot see."""
     rows = _read_csv(file)
     existing = {c.segment_id: c for c in load_capacity()}
+    scope = _NdaScope(request)
+    _refuse_nda_rows(scope, "segments", rows, "segment_id", [])
     updated  = dict(existing)
     applied  = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,
                 "skipped": 0, "failed": 0}
@@ -1220,13 +1505,13 @@ def import_capacity(file: UploadFile = File(...), mode: BulkMode = Query("upsert
             applied["added"] += 1
         updated[rid] = cap
 
-    _apply_deletions(updated, set(existing), file_ids, mode, applied)
+    _apply_deletions(updated, set(existing) - scope.segments, file_ids, mode, applied)
     save_capacity(list(updated.values()))
     return _import_result("capacity", mode, applied, row_errors)
 
 
 @router.post("/import/coverage")
-def import_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upsert")):
+def import_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upsert"), request: Request = None):  # type: ignore[assignment]
     """POST /api/bulk/import/coverage — actually apply a coverage CSV. `mode`
     is accepted for signature consistency with the other import_* endpoints
     but unused: coverage rows only ever modify an existing node's
@@ -1236,8 +1521,11 @@ def import_coverage(file: UploadFile = File(...), mode: BulkMode = Query("upsert
     Rebuilds the node's whole NodeCapabilities from the row's speed/category
     cells (an empty cell clears that sub-block: `any([...])` is False, so
     backbone/underlay/colocation end up None), and merges only `capabilities`
-    onto the existing Node via _merged so every other node field survives."""
+    onto the existing Node via _merged so every other node field survives. A
+    row for a confidential landing is refused (403, nothing written) for a
+    viewer without InfraDev NDA."""
     rows = _read_csv(file)
+    _refuse_nda_rows(_NdaScope(request), "nodes", rows, "node_id", [])
     nodes_list = load_nodes()
     by_id = {n.id: n for n in nodes_list}
     applied = {"added": 0, "modified": 0, "unchanged": 0, "deleted": 0,

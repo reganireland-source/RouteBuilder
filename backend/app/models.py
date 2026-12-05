@@ -993,6 +993,19 @@ class ForecastAudit(BaseModel):
     after: Any = None
 
 
+class CableDraft(BaseModel):
+    """A half-built cable in the Cable Wizard (app/cable_wizard.py): a stored work
+    document, NOT part of the network, so it is never routed over or counted until
+    it is published. `doc` is the wizard document (WizardDoc) as plain JSON; it is
+    validated against WizardDoc by the API on every save, and kept here as a dict so
+    the storage layer needs no knowledge of the wizard."""
+    id: str
+    step: str = "cable"
+    author: str = ""
+    updated_at: str = ""
+    doc: dict = {}
+
+
 class ForecastSettings(BaseModel):
     """Forecast-wide settings (one document, id "default"). Bands apply to
     P(opportunity) × P(solution) (spec §6); crm_columns adds header names per

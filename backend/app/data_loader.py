@@ -57,7 +57,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from .models import Node, CableSystem, CableSegment, InterconnectRule, SegmentCapacity, SegmentOutage, InterfaceType, TechLookupItem, Project, SolutionNote, NoteCategory, TrackedShip, TargetSite, ForecastRole, ForecastAudit
+from .models import Node, CableSystem, CableSegment, InterconnectRule, SegmentCapacity, SegmentOutage, InterfaceType, TechLookupItem, Project, SolutionNote, NoteCategory, TrackedShip, TargetSite, ForecastRole, ForecastAudit, CableDraft
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 
@@ -166,7 +166,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "nodes", "systems", "segments", "capacity", "outages", "rules",
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
-    "target_sites", "forecast_roles", "forecast_audit", "username",
+    "target_sites", "forecast_roles", "forecast_audit", "username", "cable_drafts",
     "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
@@ -749,6 +749,28 @@ def delete_target_site_row(site_id: str) -> bool:
     if _use_db():
         return _db_delete_one("target_sites", "id", site_id)
     return _file_delete_one(DATA_DIR / "target_sites.json", "id", site_id)
+
+
+# Cable Wizard drafts: half-built cables, outside the network until published. Same
+# document pattern; a missing cable_drafts.json means "no drafts yet".
+def load_cable_drafts() -> list[CableDraft]:
+    return _load_simple("cable_drafts", "cable_drafts", "id", CableDraft, "cable_drafts.json")
+
+
+def upsert_cable_draft(draft: CableDraft) -> CableDraft:
+    _bust("cable_drafts")
+    if _use_db():
+        _db_upsert_one("cable_drafts", "id", draft.id, draft.model_dump())
+    else:
+        _file_upsert_one(DATA_DIR / "cable_drafts.json", "id", draft)
+    return draft
+
+
+def delete_cable_draft_row(draft_id: str) -> bool:
+    _bust("cable_drafts")
+    if _use_db():
+        return _db_delete_one("cable_drafts", "id", draft_id)
+    return _file_delete_one(DATA_DIR / "cable_drafts.json", "id", draft_id)
 
 
 def load_forecast_roles() -> list[ForecastRole]:

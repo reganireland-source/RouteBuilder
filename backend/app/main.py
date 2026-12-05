@@ -77,6 +77,7 @@ from .api import (
     forecast_sample,
     forecast_search,
     bulk,
+    cable_wizard,
     capacity,
     city_pairs,
     config,
@@ -925,6 +926,7 @@ app.include_router(outages.router, prefix="/api")
 # conditional on MARITIME_AISSTREAM_API_KEY; see shiptracker.py's own comment.
 app.include_router(shiptracker.router, prefix="/api")
 app.include_router(bulk.router, prefix="/api")
+app.include_router(cable_wizard.router, prefix="/api")
 app.include_router(interfaces.router, prefix="/api")
 app.include_router(projects.router, prefix="/api")
 app.include_router(forecast.router, prefix="/api")

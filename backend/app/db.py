@@ -387,6 +387,7 @@ CREATE TABLE IF NOT EXISTS tech_l1_settings   (id          TEXT PRIMARY KEY, dat
 CREATE TABLE IF NOT EXISTS feature_requests   (id          TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS ships              (mmsi        TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS target_sites       (id          TEXT PRIMARY KEY, data JSONB NOT NULL);
+CREATE TABLE IF NOT EXISTS cable_drafts       (id          TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_roles     (username    TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_audit     (id          TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_settings  (id          TEXT PRIMARY KEY, data JSONB NOT NULL);

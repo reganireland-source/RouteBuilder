@@ -2034,3 +2034,112 @@ export interface LeadAnalytics {
   stale: { deals: number; items: DealRow[] }
   conversion: { types: Record<string, ClassStats>; families: Record<string, ClassStats>; min_sample: number }
 }
+
+// ── Cable Wizard (backend app/api/cable_wizard.py; spec "Cable Wizard") ─────────────────────────
+
+/** The four cable types the wizard offers on step 1; each sets the default ownership of the cable's segments. */
+export type WizardCableType = 'contracted' | 'leasable' | 'prospective' | 'nda'
+export type WizardMode = 'new' | 'review'
+export type WizardStepId = 'cable' | 'landings' | 'segments' | 'review'
+
+export interface WizardSystem {
+  id: string
+  name: string
+  code_name: string | null
+  description: string
+  cable_type: WizardCableType
+  default_ownership: Ownership
+  rfs_status: RfsStatus
+  rfs_quarter: string | null
+  eol_status: EolStatus
+  eol_quarter: string | null
+  fiber_pair_count: number | null
+  design_capacity_per_fp_t: number | null
+  consortium_owners: string[]
+  margin: number | null
+}
+
+/** A landing: an existing node (`ref` = its id) or a new one (`ref` = a temporary id, `id` = the id it will get). */
+export interface WizardNode {
+  ref: string
+  existing: boolean
+  id: string
+  name: string
+  type: NodeType
+  country: string
+  city: string | null
+  lat: number
+  lng: number
+  owner: string
+  on_net: OnNet | null
+  confidential: boolean
+  description: string | null
+}
+
+export interface WizardSegment {
+  id: string
+  name: string
+  /** Node refs (see WizardNode.ref). */
+  start: string
+  end: string
+  type: SegmentType
+  /** null = the cable's default_ownership. */
+  ownership: Ownership | null
+  length_km: number
+  latency: number | null
+  cost_weight: number
+  reliability: number
+  waypoints: [number, number][] | null
+  rfs_status: RfsStatus
+  rfs_quarter: string | null
+  eol_status: EolStatus
+  eol_quarter: string | null
+  /** null = the cable's design capacity per fibre pair. */
+  design_capacity_per_fp_t: number | null
+  /** The numbers are the wizard's estimate, not confirmed. */
+  estimated: boolean
+}
+
+export interface WizardDoc {
+  mode: WizardMode
+  system: WizardSystem
+  nodes: WizardNode[]
+  segments: WizardSegment[]
+  /** Publishing also marks the touched nodes and segments verified. */
+  verify: boolean
+}
+
+export interface Issue {
+  step: WizardStepId
+  field: string | null
+  ref: string | null
+  message: string
+}
+
+export interface CheckResult { errors: Issue[]; warnings: Issue[] }
+
+export interface DraftSummary {
+  id: string
+  title: string
+  mode: WizardMode
+  cable_type: WizardCableType
+  system_id: string | null
+  author: string | null
+  updated_at: string
+  step: WizardStepId
+  errors: number
+  warnings: number
+}
+
+export interface Draft extends DraftSummary { doc: WizardDoc }
+
+export interface PublishResult {
+  system: CableSystem
+  created_nodes: string[]
+  updated_nodes: string[]
+  created_segments: string[]
+  updated_segments: string[]
+  warnings: Issue[]
+}
+
+export interface Estimate { length_km: number; latency: number; cost_weight: number; reliability: number }

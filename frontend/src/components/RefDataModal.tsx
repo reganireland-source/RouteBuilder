@@ -73,11 +73,15 @@ import { TechEnrichmentPanel } from './TechEnrichmentPanel'
 import { capacityParts, capacitySplitError, formatTbps } from '../utils/capacity'
 import { cableTypeOf } from '../utils/assetFilters'
 import { OWNERSHIP_OPTS } from './formFields'
+import type { WizardStart } from '../utils/cableWizard'
 import {
   CABLE_KEY_LABEL, groupSegmentsBySystem, systemCableKind, lifecycleSummary,
   systemEditDefaults, systemUpdateBody, systemCreateBody, systemFormError,
   segmentBody, segmentFormError, nodeUpdateBody,
 } from '../utils/refData'
+
+// The Cable Wizard (build or review a whole cable; lazy: only opened from the Systems tab).
+const CableWizard = lazy(() => import('./cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
 
 // The Outage Parser (reads a pasted / uploaded outage or planned-event table by rule — no AI; see
 // backend/app/outage_reader). Lazy-loaded: only admins who open it download it.
@@ -780,6 +784,8 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
   const [mapsStatus, setMapsStatus] = useState<'checking' | 'ok' | 'error'>('checking')                     // live reachability of the map provider (status light)
   const [capSegmentOpen, setCapSegmentOpen] = useState(false)
   const [outageParserOpen, setOutageParserOpen] = useState(false)
+  // The Cable Wizard (modal over this one): null = closed, else where it starts (the draft list, or a review of one cable).
+  const [wizard, setWizard] = useState<{ start?: WizardStart } | null>(null)
 
   // Probe whether the selected map provider is actually reachable, driving the
   // status light on the Config tab. For Google, poll for the async-loaded SDK;
@@ -954,10 +960,10 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
 
   /** Right-aligned Edit/Delete buttons for a table row (with inline delete
    *  confirm). Renders nothing for non-admins. */
-  function ActionsCell({ id, onEdit, onDelete }: { id: string; onEdit?: () => void; onDelete: () => void }) {
+  function ActionsCell({ id, onEdit, onDelete, onReview }: { id: string; onEdit?: () => void; onDelete: () => void; onReview?: () => void }) {
     if (!isAdmin) return null
     return (
-      <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', padding: '0 6px', flexShrink: 0, minWidth: 140 }}>
+      <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', padding: '0 6px', flexShrink: 0, minWidth: onReview ? 200 : 140 }}>
         {deleteConfirmId === id ? (
           <>
             <button style={actionBtn('confirm')} disabled={saving} onClick={onDelete}>Confirm</button>
@@ -965,6 +971,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
           </>
         ) : (
           <>
+            {onReview && <button style={actionBtn('edit')} onClick={onReview} title="Review this cable in the Cable Wizard">Review</button>}
             {onEdit && <button style={actionBtn('edit')} onClick={onEdit}>Edit</button>}
             <button style={actionBtn('delete')} onClick={() => { setEditId(null); setDeleteConfirmId(id) }}>Delete</button>
           </>
@@ -993,13 +1000,14 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
   /** Card layout used to render one data row on mobile (replacing the desktop
    *  table row): title/subtitle, a small key/value grid, edit/delete actions,
    *  and an optional expanded edit form as `children`. */
-  function MobileCard({ id, title, subtitle, fields, onEdit, onDelete, children }: {
+  function MobileCard({ id, title, subtitle, fields, onEdit, onDelete, onReview, children }: {
     id: string
     title: React.ReactNode
     subtitle?: React.ReactNode
     fields?: { label: string; value: React.ReactNode }[]
     onEdit?: () => void
     onDelete: () => void
+    onReview?: () => void
     children?: React.ReactNode
   }) {
     const isEditing = editId === id
@@ -1024,6 +1032,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                 </>
               ) : (
                 <>
+                  {onReview && !isEditing && isAdmin && <button style={{ ...actionBtn('edit'), padding: '5px 12px' }} onClick={onReview}>Review</button>}
                   {onEdit && <button style={{ ...actionBtn('edit'), padding: '5px 12px' }} onClick={onEdit}>{isEditing ? '✕' : 'Edit'}</button>}
                   {!isEditing && <button style={{ ...actionBtn('delete'), padding: '5px 10px' }} onClick={() => { setEditId(null); setDeleteConfirmId(id) }}>✕</button>}
                 </>
@@ -1478,6 +1487,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                 ]}
                 onEdit={() => editId === s.id ? setEditId(null) : startSysEdit(s)}
                 onDelete={() => confirmDelete(() => api.deleteSystem(s.id))}
+                onReview={() => setWizard({ start: { kind: 'review', systemId: s.id } })}
               >
                 {editId === s.id && sysEditForm(s)}
               </MobileCard>
@@ -1490,7 +1500,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
               <div style={colH(2.2)}>Cable type</div><div style={colH(0.6)}>Segs</div>
               <div style={colH(0.6)}>FPs</div><div style={colH(0.8)}>Tbps / FP</div>
               <div style={colH(1.4)}>Lifecycle</div><div style={colH(1.8)}>Owners</div><div style={colH(0.7)}>Margin</div>
-              <div style={{ width: 140 }} />
+              <div style={{ width: isAdmin ? 200 : 140 }} />
             </div>
             {filtered.map(s => (
               <div key={s.id} style={rowStyle(editId === s.id)}>
@@ -1505,7 +1515,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                   <div style={cell(1.4)}>{lifecycleSummary(s)}</div>
                   <div style={{ ...cell(1.8), color: t.textMuted }} title={owners(s)}>{owners(s)}</div>
                   <div style={{ ...cell(0.7), fontWeight: 700, color: margin(s).color }}>{margin(s).text}</div>
-                  <ActionsCell id={s.id} onEdit={() => startSysEdit(s)} onDelete={() => confirmDelete(() => api.deleteSystem(s.id))} />
+                  <ActionsCell id={s.id} onEdit={() => startSysEdit(s)} onDelete={() => confirmDelete(() => api.deleteSystem(s.id))} onReview={() => setWizard({ start: { kind: 'review', systemId: s.id } })} />
                 </div>
                 {editId === s.id && sysEditForm(s)}
               </div>
@@ -3107,6 +3117,9 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             {/* Outages has its own two type-specific "+ Add" buttons (Outage /
                 Planned Event) rendered inside OutagesTab itself — skip the
                 generic single button here to avoid a third, ambiguous one. */}
+            {isAdmin && tab === 'systems' && (
+              <button onClick={() => setWizard({})} style={{ ...actionBtn('add'), padding: '5px 12px', flexShrink: 0 }} title="Build a whole cable (landings, segments, rights) step by step">New cable wizard</button>
+            )}
             {isAdmin && tab !== 'outages' && (
               <button onClick={() => startAdd(addDefaults[tab as DataTab])} style={{ ...actionBtn('add'), padding: '5px 12px', flexShrink: 0 }}>
                 + Add {tab === 'rules' ? 'pair' : tab.slice(0, -1)}
@@ -3143,6 +3156,15 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         </div>
 
       </div>
+
+      {wizard && (
+        // The wizard sits inside this backdrop, whose click closes Reference Data: keep its clicks to itself.
+        <div role="presentation" onClick={e => e.stopPropagation()}>
+          <Suspense fallback={null}>
+            <CableWizard variant="modal" initial={wizard.start} onClose={() => setWizard(null)} onPublished={() => { void onDataChange() }} />
+          </Suspense>
+        </div>
+      )}
 
       {/* Outage Parser overlay (opened from the Outages tab) */}
       {outageParserOpen && (

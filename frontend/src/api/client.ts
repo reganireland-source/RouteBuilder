@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, CableExposure, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, CableExposure, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput, WizardDoc, WizardStepId, Issue, CheckResult, DraftSummary, Draft, PublishResult, Estimate, SegmentType } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -280,6 +280,30 @@ async function parseOutagesTable(text: string, files: File[], eventType: OutageE
     throw new Error(detail || `Request failed (${res.status})`)
   }
   return res.json()
+}
+
+/** POST /api/cable-wizard/drafts/{id}/publish refused the cable: the server's 422 carries the checks that failed. */
+export class WizardPublishError extends Error {
+  errors: Issue[]
+  warnings: Issue[]
+  constructor(errors: Issue[], warnings: Issue[]) {
+    super(`The cable cannot be published: ${errors.length} error${errors.length === 1 ? '' : 's'}`)
+    this.name = 'WizardPublishError'
+    this.errors = errors
+    this.warnings = warnings
+  }
+}
+
+/** The publish POST. Unlike post(), a 422 is a result, not a failure: its body (`{errors, warnings}`, or the same under FastAPI's `detail`) becomes a WizardPublishError. */
+async function publishDraft(id: string): Promise<PublishResult> {
+  const path = `/api/cable-wizard/drafts/${enc(id)}/publish`
+  const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: '{}' })
+  if (res.ok) return res.json()
+  const body = await res.json().catch(() => null) as { errors?: Issue[]; warnings?: Issue[]; detail?: unknown } | null
+  const found = Array.isArray(body?.errors) ? body : (body?.detail as { errors?: Issue[]; warnings?: Issue[] } | undefined)
+  if (res.status === 422 && Array.isArray(found?.errors)) throw new WizardPublishError(found.errors, found.warnings ?? [])
+  const detail = typeof body?.detail === 'string' ? body.detail : ''
+  throw new Error(detail ? `${res.status}: ${detail}` : String(res.status))
 }
 
 /**
@@ -597,6 +621,18 @@ export const api = {
   getForecastRoles:        () => get<ForecastRoleRecord[]>('/api/forecast/roles'),
   setForecastRoles:        (user: string, roles: ForecastRoleRecord['roles']) => put<ForecastRoleRecord>(`/api/forecast/roles/${enc(user)}`, { user, roles }),
   deleteForecastRoles:     (user: string) => del(`/api/forecast/roles/${enc(user)}`),
+
+  // Cable Wizard (backend app/api/cable_wizard.py). publishCableDraft rejects with a WizardPublishError on a 422.
+  cableWizardCheck:        (doc: WizardDoc) => post<CheckResult>('/api/cable-wizard/check', doc),
+  cableWizardDrafts:       () => get<DraftSummary[]>('/api/cable-wizard/drafts'),
+  createCableDraft:        (doc: WizardDoc, step: WizardStepId) => post<Draft>('/api/cable-wizard/drafts', { doc, step }),
+  getCableDraft:           (id: string) => get<Draft>(`/api/cable-wizard/drafts/${enc(id)}`),
+  saveCableDraft:          (id: string, doc: WizardDoc, step: WizardStepId) => put<Draft>(`/api/cable-wizard/drafts/${enc(id)}`, { doc, step }),
+  deleteCableDraft:        (id: string) => del(`/api/cable-wizard/drafts/${enc(id)}`),
+  publishCableDraft:       (id: string) => publishDraft(id),
+  cableWizardFromSystem:   (systemId: string) => get<WizardDoc>(`/api/cable-wizard/from-system/${enc(systemId)}`),
+  startCableReview:        (systemId: string, doc: WizardDoc, step: WizardStepId) => post<Draft>(`/api/cable-wizard/review/${enc(systemId)}`, { doc, step }),
+  cableWizardEstimate:     (start: { lat: number; lng: number }, end: { lat: number; lng: number }, type: SegmentType) => post<Estimate>('/api/cable-wizard/estimate', { start, end, type }),
 
   // Feature Requests
   getFeatureRequests:    ()                                                         => get<FeatureRequest[]>('/api/feature-requests'),

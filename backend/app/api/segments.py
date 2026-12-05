@@ -26,6 +26,15 @@ from ..id_utils import normalize_id
 router = APIRouter(prefix="/segments", tags=["segments"])
 
 
+def _confidential_systems() -> set[str]:
+    return nda.hidden_system_ids(load_systems())
+
+
+def _on_nda_cable(system_id) -> bool:
+    """Whether a segment's system_id names an InfraDev NDA cable (compared the way ids are stored: stripped and upper-cased)."""
+    return bool(system_id) and str(system_id).strip().upper() in _confidential_systems()
+
+
 @router.get("", response_model=list[CableSegment])
 def get_segments(request: Request):
     """GET /api/segments — list all cable segments.
@@ -40,7 +49,7 @@ def get_segments(request: Request):
 
 
 @router.post("", response_model=CableSegment, status_code=201)
-def create_segment(segment: CableSegment):
+def create_segment(segment: CableSegment, request: Request):
     """POST /api/segments — create a new cable segment.
 
     Params: request body is a CableSegment (id, system_id, start/end node ids,
@@ -51,7 +60,9 @@ def create_segment(segment: CableSegment):
     Auth: requires the x-admin-token header when ADMIN_KEY is set — enforced
     centrally by the admin_write_guard middleware in app/main.py, not here.
     """
-    # Normalise the id before the uniqueness check (same as nodes/systems).
+    # A segment of an InfraDev NDA cable is InfraDev NDA's to create (spec §32). Normalise the id before the uniqueness check
+    # (same as nodes/systems).
+    nda.require_nda_to_set(request, _on_nda_cable(segment.system_id))
     segment = segment.model_copy(update={"id": normalize_id(segment.id, "segment")})
     segments = load_segments()
     if any(s.id == segment.id for s in segments):
@@ -62,7 +73,7 @@ def create_segment(segment: CableSegment):
 
 
 @router.put("/{segment_id}", response_model=CableSegment)
-def update_segment(segment_id: str, updates: CableSegmentUpdate):
+def update_segment(segment_id: str, updates: CableSegmentUpdate, request: Request):
     """PUT /api/segments/{segment_id} — partially update a segment.
 
     Params:
@@ -81,8 +92,11 @@ def update_segment(segment_id: str, updates: CableSegmentUpdate):
     segments = load_segments()
     for i, seg in enumerate(segments):
         if seg.id == segment_id:
+            # A segment of an InfraDev NDA cable is InfraDev NDA's to change, and so is moving one onto such a cable.
+            changes = updates.model_dump(exclude_unset=True)
+            nda.require_nda_to_set(request, _on_nda_cable(seg.system_id) or _on_nda_cable(changes.get("system_id")))
             # Merge only supplied fields onto the existing segment.
-            updated = seg.model_copy(update=updates.model_dump(exclude_unset=True))
+            updated = seg.model_copy(update=changes)
             segments[i] = updated
             save_segments(segments)
             return updated
@@ -90,7 +104,7 @@ def update_segment(segment_id: str, updates: CableSegmentUpdate):
 
 
 @router.delete("/{segment_id}", status_code=204)
-def delete_segment(segment_id: str):
+def delete_segment(segment_id: str, request: Request):
     """DELETE /api/segments/{segment_id} — delete a segment.
 
     Params: segment_id (path) — which segment to remove.
@@ -103,6 +117,9 @@ def delete_segment(segment_id: str):
     # create_segment() stored (see update_segment above).
     segment_id = normalize_id(segment_id, "segment")
     segments = load_segments()
+    gone = next((s for s in segments if s.id == segment_id), None)
+    if gone is not None:
+        nda.require_nda_to_set(request, _on_nda_cable(gone.system_id))    # an NDA cable's segment is InfraDev NDA's
     new_segments = [s for s in segments if s.id != segment_id]
     # No rows removed => id did not exist.
     if len(new_segments) == len(segments):

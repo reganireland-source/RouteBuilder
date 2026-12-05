@@ -11,7 +11,7 @@
  * at a time using the full width:
  *   Overview   Dashboard · Map · Analytics
  *   Work       Deals · Enrichment queue · Pipeline · Linked deals · Signals & intel
- *   Reference  Target Sites
+ *   Reference  Target Sites · InfraDev NDA Cables · Cable wizard · Master export
  *   Admin      CRM import · Settings
  * The current page is kept in the URL hash, so a reload (or a link from RouteBuilder)
  * lands where you were.
@@ -49,11 +49,12 @@ const ImportTab = lazy(() => import('./ImportTab').then(m => ({ default: m.Impor
 const ExportTab = lazy(() => import('./ExportTab').then(m => ({ default: m.ExportTab })))
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
 const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTab })))
+const CableWizard = lazy(() => import('../cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'export' | 'import' | 'settings'
-const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'export', 'import', 'settings']
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'settings'
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'settings']
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
 const SAVED_KEY = 'rb.demandState'
@@ -123,6 +124,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
     { title: 'Reference', items: [
       { id: 'sites', label: 'Target Sites', show: true, badge: siteCount },
       { id: 'nda', label: 'InfraDev NDA Cables', show: seesNda },
+      { id: 'cables', label: 'Cable wizard', show: seesAll },
       { id: 'export', label: 'Master export', show: true },
     ] },
     { title: 'Admin', items: [
@@ -132,7 +134,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
   ]
 }
 
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide }: {
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onNetworkChanged }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
@@ -146,6 +148,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   onAddToSolution: (note: Omit<AddToSolutionNote, 'back'>) => void
   /** Open the guide's "How demand works" page. */
   onOpenGuide?: () => void
+  /** The network was changed here (the Cable Wizard published a cable): re-read nodes, segments and systems. */
+  onNetworkChanged?: () => void
 }) {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
@@ -226,7 +230,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
       focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
-      goDeal={goDeal} showDeals={showDeals} go={go} renderMap={renderMap} onViewRoute={viewRoute} onFullSelect={fullSelect} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
+      goDeal={goDeal} showDeals={showDeals} go={go} onNetworkChanged={onNetworkChanged} renderMap={renderMap} onViewRoute={viewRoute} onFullSelect={fullSelect} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
   )
 
   return (
@@ -254,7 +258,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 // every pixel, so theirs is there for screen readers only.
 const PAGE_TITLE: Record<Page, string> = {
   dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', pipeline: 'Pipeline',
-  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', export: 'Master export', import: 'CRM import', settings: 'Settings',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', settings: 'Settings',
 }
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
@@ -403,6 +407,7 @@ function PageBody(p: {
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
   onFiltersChange: (f: DealFilters) => void
   onFullSelect: (note: Omit<AddToSolutionNote, 'back'>) => void
+  onNetworkChanged?: () => void
 }) {
   const t = useTheme()
   const { page, viewer, identityKey: key } = p
@@ -423,6 +428,7 @@ function PageBody(p: {
     case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
     case 'sites': return <SitesTab t={t} phone={false} sites={p.sites} viewer={viewer} nodes={p.nodes} onChanged={p.setSites} />
     case 'nda': return <NdaCablesTab t={t} phone={false} viewer={viewer} />
+    case 'cables': return <CableWizard key={key} variant="page" onPublished={() => p.onNetworkChanged?.()} />
     case 'export': return <ExportTab key={key} viewer={viewer} />
     case 'import': return <ImportTab key={key} viewer={viewer} />
     default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />

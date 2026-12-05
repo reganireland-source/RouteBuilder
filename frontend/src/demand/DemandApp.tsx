@@ -50,11 +50,12 @@ export function DemandApp() {
   const [error, setError] = useState<string | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     Promise.all([api.getNodes(), api.getSegments(), api.getSystems(), api.getCapacity(), api.getConfig()])
       .then(([n, s, sys, c, cfg]) => { setNodes(n); setSegments(s); setSystems(sys); setCapacity(c); setConfig(cfg) })
       .catch(e => setError(e instanceof Error ? e.message : String(e)))
   }, [])
+  useEffect(() => { load() }, [load])
 
   // Same bridge to browser-native surfaces (focus ring, scrollbars) as RouteBuilder.
   useEffect(() => {
@@ -102,7 +103,7 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} onNetworkChanged={load} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
       {guideOpen && createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>

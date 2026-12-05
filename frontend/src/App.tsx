@@ -2218,6 +2218,7 @@ export default function App() {
                 countryHighlight={countryHighlight} onCountrySelect={setCountryHighlight}
                 selectedSystems={selectedSystems} onToggleSystem={handleToggleSystem}
                 editorState={editorState} dispatchEditor={dispatchEditor}
+                onCablePublished={() => { void handleDataChange() }}
               />
             )}
             {mode === 'outageviewer' && (

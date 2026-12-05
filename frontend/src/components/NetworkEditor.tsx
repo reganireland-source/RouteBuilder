@@ -21,7 +21,7 @@
  *
  * Mounted from: App.tsx, only when `mode === 'networkeditor' && isAdmin`.
  */
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { CableNode, CableSegment, CableSystem, CountryHighlight, SegmentCapacity, SelectedSystem, NodeType } from '../types'
 import type { EditorState, EditorAction, EditorSubMode } from '../state/editorState'
 import { emptySegmentDraft } from '../state/editorState'
@@ -32,6 +32,9 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { generateNodeId } from '../utils/editorGeo'
 import { LabeledInput, LabeledSelect, actionBtn } from './formFields'
 import { NewSegmentForm } from './NewSegmentForm'
+
+// The Cable Wizard (a whole cable: landings, segments, rights) opens as a modal; the editor stays for geographic and minor edits.
+const CableWizard = lazy(() => import('./cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
 
 /** Props for {@link NetworkEditor}. */
 interface Props {
@@ -51,6 +54,8 @@ interface Props {
    *  state/editorState.ts for the reducer and PendingChange shape. */
   editorState: EditorState
   dispatchEditor: (action: EditorAction) => void
+  /** Called after the Cable Wizard publishes a cable, so the host re-reads nodes, segments and systems. */
+  onCablePublished?: () => void
 }
 
 const SUBMODES: { id: EditorSubMode; label: string; icon: string }[] = [
@@ -81,10 +86,11 @@ const NODE_TYPE_OPTS: { value: NodeType; label: string }[] = [
  */
 export function NetworkEditor({
   nodes, segments, systems, capacity, countryHighlight, onCountrySelect,
-  selectedSystems, onToggleSystem, editorState, dispatchEditor,
+  selectedSystems, onToggleSystem, editorState, dispatchEditor, onCablePublished,
 }: Props) {
   const t = useTheme()
   const [filterOpen, setFilterOpen] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false)
 
   const selectedNode = editorState.selection?.kind === 'node' ? nodes.find(n => n.id === editorState.selection!.id) ?? null : null
   const selectedSegment = editorState.selection?.kind === 'segment' ? segments.find(s => s.id === editorState.selection!.id) ?? null : null
@@ -144,6 +150,12 @@ export function NetworkEditor({
       )}
 
       {editorState.subMode === 'create' && (
+        <button type="button" onClick={() => setWizardOpen(true)} style={actionBtn(t, 'ghost')} title="Build a whole cable (landings, segments, rights) step by step, saved as a draft until published">
+          New cable (wizard)
+        </button>
+      )}
+
+      {editorState.subMode === 'create' && (
         <CreatePanel
           nodes={nodes} segments={segments} systems={systems}
           editorState={editorState} dispatchEditor={dispatchEditor}
@@ -189,6 +201,11 @@ export function NetworkEditor({
           </div>
         )}
       </div>
+      {wizardOpen && (
+        <Suspense fallback={null}>
+          <CableWizard variant="modal" onClose={() => setWizardOpen(false)} onPublished={() => onCablePublished?.()} />
+        </Suspense>
+      )}
     </div>
   )
 }
