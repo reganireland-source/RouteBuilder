@@ -247,3 +247,6 @@ The UI has no automated component tests in the POC. What is covered: server beha
 * Segment and Vertical are free text (no controlled vocabulary).
 * The Cable wizard page is new: its behaviour is in [`../platform/cable-wizard.md`](../platform/cable-wizard.md); this document records only its place in the navigation.
 * "RouteForecaster" on the suite portal was a future-scope placeholder; a later, broader capacity or investment-case application would need its own card.
+
+### Downloading the guide as PDF
+Every page of the in-app guide (`UserGuide.tsx`) has a **↓ Download as PDF** button in its tab bar (the Feature Backlog, a live per-user form, does not); the hero buttons export the whole guide. The button renders a second, **light-theme** copy of the page into a print portal under `<body>` and opens the print dialog (choose "Save as PDF"); the injected print stylesheet hides the rest of the app and sets **A4, margins, a white canvas, page numbers ("n / N"), no break through a diagram or table and no heading stranded at a page foot**. The window title is set to the page name while printing so the saved file is named after it. A ready-made copy of the Demand Logic page is in `docs/routeforecaster/guides/Demand_Logic.pdf`.

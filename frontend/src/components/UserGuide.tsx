@@ -27,9 +27,9 @@
  * portal renders every page at once, off-screen, with nothing hovered.
  * ============================================================================
  */
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme } from '../theme'
+import { useTheme, ThemeContext, lightTheme } from '../theme'
 import { api } from '../api/client'
 import { ProductHistory } from './ProductHistory'
 import { DemandLogicGuide } from './DemandLogicGuide'
@@ -86,6 +86,10 @@ interface Props {
   systems: CableSystem[]
   /** Open on this page (the Demand Logic page is 11, Cables & Forecaster 12); defaults to the overview. */
   initialPage?: number
+  /** Internal: render only this page (or the whole guide) as a document to print, with no navigation — see `UserGuide` below. */
+  printOnly?: 'all' | Page
+  /** Internal: ask the wrapper to print this page (or the whole guide) as a PDF. */
+  onPrint?: (job: 'all' | Page) => void
 }
 
 /**
@@ -118,17 +122,11 @@ interface Props {
  * @returns The JSX for whichever guide page is currently selected (or, in
  *   print-all mode, a portal containing every page stacked for printing).
  */
-export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
+function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPrint }: Props) {
   const t = useTheme()
   const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 12 ? (initialPage as Page) : 1))
-  // When true, the component renders every page at once into an off-screen
-  // print portal and triggers window.print() — see the second useEffect and
-  // the "Print-all portal" branch near the end of this function.
-  const [printAll, setPrintAll] = useState(false)
-  // Currently unused for reading/measuring — kept attached to the print
-  // portal element as a hook point (e.g. for future scroll/measurement
-  // needs) without altering behaviour.
-  const printRef = useRef<HTMLDivElement>(null)
+  // True in the print copy of the guide (see `UserGuide` below): every page's content is built and the navigation is left out.
+  const printAll = printOnly !== undefined
   // Feature-request board state (Feature Backlog page, page 6): the list of
   // requests fetched from the backend, the controlled form for submitting a
   // new one, and its submit/success UI flags.
@@ -150,63 +148,8 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
     }
   }, [page])
 
-  // Drives the "print the whole guide as one PDF" flow triggered by
-  // `handlePrint` (which just sets `printAll` true). While `printAll` is
-  // true, every guide page is rendered into a single off-screen portal (see
-  // the end of this function) and this effect:
-  //   1. Injects a scoped @media print stylesheet that hides everything on
-  //      the page except the print portal, and forces the portal to lay out
-  //      as a normal static, full-width document (undoing the off-screen
-  //      fixed positioning used to keep it invisible on screen) with exact
-  //      colour reproduction and A4 page margins.
-  //   2. Calls window.print() after a short delay (see below) once the
-  //      style + portal have had a chance to paint.
-  //   3. Listens for the browser's 'afterprint' event to flip `printAll`
-  //      back off and remove the injected stylesheet once the print dialog
-  //      closes (whether printed or cancelled).
-  // The cleanup function guards against the effect re-running or the
-  // component unmounting mid-print: it clears the pending timer and removes
-  // both the event listener and the stylesheet so nothing is leaked.
-  useEffect(() => {
-    if (!printAll) return
-    const style = document.createElement('style')
-    style.id = 'rb-print-style'
-    style.textContent = `
-      @media print {
-        body > *:not(#rb-guide-print-portal) { display: none !important; }
-        body { overflow: visible !important; }
-        #rb-guide-print-portal {
-          display: block !important;
-          position: static !important;
-          left: auto !important;
-          top: auto !important;
-          width: 100% !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        @page { margin: 12mm 10mm; size: A4; }
-      }
-    `
-    document.head.appendChild(style)
-    const afterPrint = () => {
-      setPrintAll(false)
-      document.getElementById('rb-print-style')?.remove()
-    }
-    window.addEventListener('afterprint', afterPrint)
-    // 300ms delay gives React time to commit the print-portal DOM (every
-    // page rendered at once) and the browser time to paint it before the
-    // print dialog is invoked — calling window.print() synchronously risks
-    // printing a portal that hasn't finished rendering yet.
-    const timer = setTimeout(() => window.print(), 300)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('afterprint', afterPrint)
-      document.getElementById('rb-print-style')?.remove()
-    }
-  }, [printAll])
-
-  /** Kicks off the "print whole guide as PDF" flow — see the printAll useEffect above. */
-  const handlePrint = () => setPrintAll(true)
+  /** The hero "Export as PDF" buttons: the whole guide. (Each page's own "Download as PDF" is in the tab bar.) */
+  const handlePrint = () => onPrint?.('all')
 
   // Live counts interpolated into the guide's copy throughout (e.g. "an
   // {nodeCount}-node subsea network") so the marketing/product-facing text
@@ -540,6 +483,16 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
           {label}
         </button>
       ))}
+      {/* Every page can be downloaded as its own PDF — except the Feature Backlog, which is a live per-user form. */}
+      {page !== 6 && (
+        <button
+          onClick={() => onPrint?.(page)}
+          title="Save this page as an A4 PDF (opens the print dialog: choose “Save as PDF”)"
+          style={{ padding: '8px 18px', borderRadius: 24, cursor: 'pointer', fontSize: 12, fontWeight: 700, letterSpacing: '0.02em', border: `1px solid ${t.green}`, background: t.green + '22', color: t.green }}
+        >
+          ↓ Download as PDF
+        </button>
+      )}
     </div>
   )
 
@@ -3750,56 +3703,21 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
       </div>
     </div>
   )
-  // ── Print-all portal ──────────────────────────────────────────────────────
-  // When printAll is true, none of the `if (page === N && !printAll)` guards
-  // above fired, so execution falls all the way through to here with every
-  // page const (overview, arch, algo, dataModel, projectsGuide, backlogPage,
-  // itPage, algoEvalPage, historyPage, rebuildGuidePage, demandLogicPage, cablesPage) already built. This assembles them
-  // into one off-screen document and renders it via a portal so it lives
-  // outside this component's own DOM subtree, directly under <body> — which
-  // is what lets the @media print rule injected by the printAll useEffect
-  // (above) hide literally everything else on the page with a single
-  // `body > *:not(#rb-guide-print-portal)` selector.
+  // ── Print copy ────────────────────────────────────────────────────────────
+  // In the print copy (`printOnly` set) none of the `if (page === N && !printAll)` guards above fired, so execution falls through
+  // to here with every page const already built. Return just the requested page, or all of them (the Feature Backlog, a live
+  // per-user form, is left out of the whole-guide document) with a sheet break between pages.
   if (printAll) {
-    const printContent = (
-      <div
-        ref={printRef}
-        id="rb-guide-print-portal"
-        style={{
-          background: t.bgBase,
-          // Positioned two viewport-widths off to the left (not
-          // display:none) so it still renders and lays out normally on
-          // screen — necessary because a display:none element produces no
-          // printable content in most browsers. The injected print
-          // stylesheet overrides this back to `position: static` only
-          // inside the print media query, so on screen it stays invisible.
-          position: 'fixed', top: 0, left: '-200vw', width: '100vw',
-          WebkitPrintColorAdjust: 'exact',
-          printColorAdjust: 'exact',
-        } as React.CSSProperties}
-      >
-        {/* Each page is wrapped so print engines break to a new sheet
-            between pages (`page-break-after` + its standard `break-after`
-            equivalent, set for cross-browser support) — except the very
-            last one, which naturally ends the document without a trailing
-            blank page. Order here matches the page-tab order (1–12, skipping
-            6); note the Feature Backlog page (page 6 / `backlogPage`) is
-            deliberately NOT included — it holds the live, per-user
-            feature-request form, which has no sensible printed form. */}
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{overview}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{arch}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{algo}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{dataModel}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{projectsGuide}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{itPage}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{algoEvalPage}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{historyPage}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{rebuildGuidePage}</div>
-        <div style={{ pageBreakAfter: 'always', breakAfter: 'page' }}>{demandLogicPage}</div>
-        <div>{cablesPage}</div>
+    const byPage: Record<Page, React.ReactNode> = {
+      1: overview, 2: arch, 3: algo, 4: dataModel, 5: projectsGuide, 6: backlogPage, 7: itPage, 8: algoEvalPage, 9: historyPage, 10: rebuildGuidePage, 11: demandLogicPage, 12: cablesPage,
+    }
+    if (printOnly !== 'all') return <div>{byPage[printOnly]}</div>
+    const order: Page[] = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12]
+    return (
+      <div>
+        {order.map((p, i) => <div key={p} style={i < order.length - 1 ? { pageBreakAfter: 'always', breakAfter: 'page' } : undefined}>{byPage[p]}</div>)}
       </div>
     )
-    return createPortal(printContent, document.body)
   }
 
   // Default / fallback render path: reached only when printAll is false and
@@ -3808,4 +3726,69 @@ export function UserGuide({ nodes, segments, systems, initialPage }: Props) {
   // `overview` above for why there's no explicit `if (page === 1)` guard.
 
   return overview
+}
+
+const PAGE_TITLE: Record<Page, string> = {
+  1: 'Product Overview', 2: 'Architecture', 3: 'Search Algorithm', 4: 'Data Model', 5: 'Solution Projects', 6: 'Feature Backlog', 7: 'IT & Enterprise',
+  8: 'Algo Evaluation', 9: 'Product History', 10: 'Rebuild Guide', 11: 'Demand Logic', 12: 'Cables & Forecaster',
+}
+
+/** What the print dialog should lay out: A4, margins, light paper, and nothing cut through a diagram or a table. */
+const PRINT_CSS = `
+  @media print {
+    body > *:not(#rb-guide-print-portal) { display: none !important; }
+    :root { color-scheme: light !important; }
+    html, body { overflow: visible !important; background: #ffffff !important; }
+    #rb-guide-print-portal {
+      display: block !important; position: static !important; left: auto !important; top: auto !important; width: 100% !important;
+      -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; background: #ffffff !important;
+    }
+    #rb-guide-print-portal figure, #rb-guide-print-portal svg, #rb-guide-print-portal table, #rb-guide-print-portal tr,
+    #rb-guide-print-portal li, #rb-guide-print-portal pre { break-inside: avoid; page-break-inside: avoid; }
+    #rb-guide-print-portal h1, #rb-guide-print-portal h2, #rb-guide-print-portal h3 { break-after: avoid; page-break-after: avoid; }
+    #rb-guide-print-portal button { display: none !important; }
+    @page { size: A4; margin: 14mm 12mm 16mm; background: #ffffff; @bottom-center { content: counter(page) " / " counter(pages); font-size: 9pt; color: #6b7280; } }
+  }
+`
+
+/**
+ * UserGuide — the in-app guide. The interactive guide (`UserGuideBody`) is shown on screen. "Download as PDF" (one page, from the tab bar) and
+ * "Export as PDF" (the whole guide) render a second copy of it, in the LIGHT theme, into a print portal directly under <body> and open the
+ * print dialog; the injected print stylesheet hides everything else and sets A4, margins and page breaks. The window title is set while
+ * printing so the saved file is named after the page.
+ */
+export function UserGuide(props: Props) {
+  const [job, setJob] = useState<'all' | Page | null>(null)
+  useEffect(() => {
+    if (!job) return
+    const style = document.createElement('style')
+    style.id = 'rb-print-style'
+    style.textContent = PRINT_CSS
+    document.head.appendChild(style)
+    const title = document.title
+    document.title = job === 'all' ? 'RouteBuilder guide' : 'RouteBuilder — ' + PAGE_TITLE[job]
+    const done = () => { setJob(null) }
+    window.addEventListener('afterprint', done)
+    // Let React commit the print copy and the browser paint it before the dialog opens.
+    const timer = setTimeout(() => window.print(), 400)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('afterprint', done)
+      document.getElementById('rb-print-style')?.remove()
+      document.title = title
+    }
+  }, [job])
+  return (
+    <>
+      <UserGuideBody {...props} onPrint={setJob} />
+      {job && createPortal(
+        <div id="rb-guide-print-portal" style={{ position: 'fixed', top: 0, left: '-200vw', width: '100vw', background: '#ffffff', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as React.CSSProperties}>
+          <ThemeContext.Provider value={lightTheme}>
+            <UserGuideBody nodes={props.nodes} segments={props.segments} systems={props.systems} printOnly={job} />
+          </ThemeContext.Provider>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
 }
