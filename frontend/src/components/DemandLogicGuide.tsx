@@ -915,6 +915,73 @@ const CUE_ROWS: string[][] = [
   ['A country', 'Not an end — unless a cable is named', 'Include or avoid the country: no landing there will appear'],
 ]
 
+// ── The big idea: one language at every level of detail and every horizon ────
+
+/** Tiers of the pyramid, apex (fuzziest, furthest) to base (exact, nearest). */
+const SCALE_TIERS: { name: string; example: string; source: string; when: string; color: Tone; planned?: boolean }[] = [
+  { name: 'Region ↔ region', example: 'Asia ↔ North America · 2030 · 5 T', source: 'A market view or rumour, no deal yet (planned level)', when: '3–5 yrs', color: 'orange', planned: true },
+  { name: 'Country pair', example: 'Japan ↔ United States · 2029 · 2 T', source: 'A hand-entered signal or intel at country level', when: '2–4 yrs', color: 'yellow' },
+  { name: 'City pair', example: 'Tokyo ↔ Los Angeles · 2028-Q2 · 100 G', source: 'A CRM deal with no route yet — counts here', when: '1–2 yrs', color: 'blue' },
+  { name: 'Cable system · PoP', example: 'on Unity or Jupiter · handoff Tokyo', source: 'A circuit option picked, not yet verified to the segment', when: 'next year', color: 'blue' },
+  { name: 'Segments and backhauls', example: 'UNITY-CHK-HAW · JP06 backhaul', source: 'A real, verified deal on our own network', when: 'this quarter', color: 'green' },
+]
+
+function ScaleDiagram() {
+  const t = useTheme()
+  const top = 44, tierH = 66, gap = 6, cx = 345, apexW = 34, baseW = 470
+  const widthAt = (y: number) => apexW + ((y - top) / (5 * tierH + 4 * gap)) * (baseW - apexW)
+  const examples: { title: string; line: string; color: Tone }[] = [
+    { title: 'Fuzzy', line: 'Japan ↔ US · 2 T · 2029 · 20%', color: 'yellow' },
+    { title: 'In between', line: 'Tokyo ↔ Los Angeles · 100 G · 2028-Q2 · 50%', color: 'blue' },
+    { title: 'Exact', line: 'Chikura → Hawaii → LA · 100 G · 2027-Q1 · 90% · on UNITY-CHK-HAW, JP06', color: 'green' },
+  ]
+  return (
+    <Diagram uid="scale" w={1000} h={640} title="A pyramid of five levels of detail, from a region pair in three to five years down to the segments and backhauls of a verified deal this quarter; detail rolls up into the same language as fuzzy forecasts, and every macro number drills back down">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>HOW MANY LINES</Txt>
+      <Txt x={640} y={24} bold size={12} fill={t.textFaint}>WHAT IT IS</Txt>
+      <Txt x={928} y={24} bold size={12} fill={t.textFaint} anchor="middle">HORIZON</Txt>
+      {SCALE_TIERS.map((tier, i) => {
+        const y1 = top + i * (tierH + gap), y2 = y1 + tierH
+        const w1 = widthAt(y1), w2 = widthAt(y2)
+        const c = tone(t, tier.color)
+        return (
+          <g key={tier.name}>
+            <polygon points={`${cx - w1 / 2},${y1} ${cx + w1 / 2},${y1} ${cx + w2 / 2},${y2} ${cx - w2 / 2},${y2}`}
+              fill={c + (tier.planned ? '14' : '33')} stroke={c} strokeWidth={1.6} strokeDasharray={tier.planned ? '6 4' : undefined} />
+            <Txt x={cx} y={(y1 + y2) / 2 + 5} bold size={i < 2 ? 11 : 13} fill={t.text} anchor="middle">{i < 2 ? ['few', 'some'][i] : ['', '', 'many', 'more', 'most'][i]}</Txt>
+            <line x1={cx + w2 / 2 + 14} x2={634} y1={(y1 + y2) / 2} y2={(y1 + y2) / 2} stroke={t.border} strokeDasharray="2 4" />
+            <Txt x={640} y={(y1 + y2) / 2 - 8} bold size={13.5} fill={t.text}>{tier.name}{tier.planned ? '  (planned)' : ''}</Txt>
+            <Txt x={640} y={(y1 + y2) / 2 + 9} size={11.5} fill={c}>{tier.example}</Txt>
+            <Txt x={640} y={(y1 + y2) / 2 + 25} size={11}>{tier.source}</Txt>
+            <Pill x={884} y={(y1 + y2) / 2 - 13} w={88} h={26} label={tier.when} color={tier.color} />
+          </g>
+        )
+      })}
+      <Arrow d="M36 400 V70" color="blue" />
+      <Txt x={36} y={428} size={11} bold fill={t.blue} anchor="middle">EXACT</Txt>
+      <Txt x={36} y={60} size={11} bold fill={t.blue} anchor="middle">FUZZY</Txt>
+      <Arrow d="M80 400 V70" color="green" />
+      <Txt x={80} y={428} size={11} bold fill={t.green} anchor="middle">NOW</Txt>
+      <Txt x={80} y={60} size={11} bold fill={t.green} anchor="middle">LATER</Txt>
+      <Txt x={500} y={470} bold size={13} fill={t.green} anchor="middle">↑ AGGREGATE — detail rolls up into the same language as the fuzzy lines</Txt>
+      <Txt x={500} y={490} bold size={13} fill={t.pink} anchor="middle">↓ DRILL — every macro number opens to the deals, circuits and segments behind it</Txt>
+      <Txt x={20} y={528} bold size={12} fill={t.textFaint}>ONE KIND OF LINE, ANY PRECISION: from · to · how much · when · how likely</Txt>
+      {examples.map((e, i) => {
+        const x = 20 + i * 322
+        return (
+          <g key={e.title}>
+            <rect x={x} y={540} width={308} height={74} rx={9} fill={tone(t, e.color) + '1c'} stroke={tone(t, e.color)} strokeWidth={1.5} />
+            <Txt x={x + 12} y={562} bold size={12.5} fill={t.text}>{e.title}</Txt>
+            <foreignObject x={x + 10} y={568} width={288} height={44}>
+              <div style={{ fontSize: 11.5, lineHeight: '15px', color: t.textMuted }}>{e.line}</div>
+            </foreignObject>
+          </g>
+        )
+      })}
+    </Diagram>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export function DemandLogicGuide({ printMode = false }: { printMode?: boolean }) {
@@ -928,6 +995,18 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
           cable, segment or PoP and drill back down to the deal. This page shows the logic in pictures; the rules are in the RouteForecaster documentation.
         </P>
       </header>
+
+      <section style={{ marginTop: 26 }}>
+        <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: t.text }}>The big idea: one language, at every level of detail and every horizon</h2>
+        <P>
+          A forecast does not have to be detailed to count, and a detailed one is not wasted when all you want is the big picture. Every demand line says the same five things —
+          <b> from, to, how much, when, how likely</b> — and it can be as fuzzy as “Japan ↔ the US, 2 T, 2029, 20%” or as exact as the segments and backhauls of a verified deal on our own network this quarter. The same weighting and the same totals apply to both.
+        </P>
+        <ScaleDiagram />
+        <Callout kind="green" title="Detail rolls up:">a verified 100 G circuit that runs over five segments is also 100 G on its city pair, 100 G on its country pair and — when regions arrive — 100 G between its two regions. Aggregating detail lands it in exactly the language the fuzzy forecasts are already written in, so the two add up in one macro view without translation.</Callout>
+        <Callout kind="yellow" title="Fuzzy comes in:">a signal or a deal that is only known at city or country level still counts. It carries RouteWise (what we would sell) straight away; SegmentWise (what we would build) appears only as it gains a route, so the detailed demand grows out of the fuzzy as deals firm up — and nothing is double-counted while it does.</Callout>
+        <Callout kind="pink" title="Drill the other way:">every macro number opens back down — to the country pairs, the city pairs, the deals, their circuits and finally the segments and backhauls. The macro forecast and the network plan are one set of numbers cut at different depths.</Callout>
+      </section>
 
       <Section n={1} title="The whole pipeline, source to screen">
         <P>Two kinds of source feed deals: the weekly CRM import and signals entered by hand. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>

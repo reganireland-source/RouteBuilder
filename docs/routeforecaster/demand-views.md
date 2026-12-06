@@ -8,6 +8,24 @@ Related: [`data-model.md`](data-model.md) (opportunity, solution, circuit option
 
 ---
 
+## One language at every level of detail and every horizon (the big idea)
+
+Every demand line says the same five things — **from, to, how much, when, how likely** — and may be as fuzzy as "Japan ↔ the US, 2 T, 2029, 20%" or as exact as the segments and backhauls of a verified deal on our own network this quarter. The same weighting (BR-04, ALG-01) and the same totals apply to both, so:
+
+| Level of detail | Typical source | Horizon | Counted as |
+|---|---|---|---|
+| Region ↔ region *(planned — no region level yet)* | a market view or rumour | 3–5 years | RouteWise only |
+| Country pair | a hand-entered signal or intel | 2–4 years | RouteWise only (unrouted) |
+| City pair | a CRM deal with no route yet (a solution with no options counts at the pair between its ends — BR-16 as built) | 1–2 years | RouteWise only (unrouted) |
+| Cable system · PoP | a circuit option picked, not yet verified to the segment | next year | RouteWise + SegmentWise |
+| Segments and backhauls | a verified deal on our own network | this quarter | RouteWise + SegmentWise per segment |
+
+- **Detail rolls up.** A verified circuit over five segments is also the same RouteWise on its city pair and its country pair (and, when regions exist, its region pair): aggregating detail lands it in the language the fuzzy forecasts are already written in, so the two add in one macro view without translation.
+- **Fuzzy comes in.** A line known only at city or country level still counts: it carries RouteWise straight away; SegmentWise (what we would build) appears only as it gains a route (`test_unrouted_demand_has_routewise_but_no_segmentwise`). Detail grows out of the fuzzy as deals firm up, and nothing is double-counted while it does.
+- **Drill the other way.** Every macro number opens back to the deals, circuits and segments behind it (the drill-down).
+
+The in-app guide shows this as a pyramid at the top of "How demand works" (`frontend/src/components/DemandLogicGuide.tsx`, `ScaleDiagram`).
+
 ## 1. Purpose
 
 The business had a pipeline-shaped view of demand (opportunities, probabilities, free-text paths) that could not be summed by segment, cable system, site, city pair or country pair, and demand it could not serve was not captured at all. RouteForecaster turns every counted solution into **weighted bandwidth on real network paths** so one dataset answers both "where will demand exceed Free capacity, and when?" and "where do customers want what we cannot sell today, and why?".
