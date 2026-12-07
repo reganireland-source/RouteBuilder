@@ -1243,5 +1243,62 @@
    ],
    "unread": []
   }
+ },
+ {
+  "text": "IRU FP: Korea - Japan C2C (3C) - FP between Korea and Japan. IRU 8 years",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "PUCC · Busan C2C CLS",
+     "a_conf": "exact",
+     "z": "JSOM · Shima CLS (C2C, Arteria)",
+     "z_conf": "exact",
+     "service_type": "fibre",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "iru",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [
+      "C2C"
+     ],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Busan–Shima Dark Fibre"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Hong Kong FP: 2 FP dark fibre IRU",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Hong Kong (city)",
+     "z_conf": "exact",
+     "service_type": "fibre",
+     "bandwidth_gbps": null,
+     "spectrum_fraction": null,
+     "quantity": 2,
+     "protected": false,
+     "commercial": "iru",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Hong Kong Dark Fibre"
+    }
+   ],
+   "unread": []
+  }
  }
 ]

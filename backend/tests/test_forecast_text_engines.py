@@ -36,6 +36,8 @@ TEXTS = [
     "Perth to Los Angeles 400G no Russia no protection", "Perth to Darwin 100G unprotected", "Perth to Darwin 100G not protected but diverse", "Singapore to Hong Kong 100G shortest", "Singapore to Hong Kong 100G most capacity not through Hong Kong",
     "Singapore to USA using BiFrost", "Singapore to Los Angeles using BiFrost", "Singapore to USA", "Jakarta to Guam via BiFrost",
     "Tokyo to Singapore with APG", "Singapore to Japan using APG",
+    "IRU FP: Korea - Japan C2C (3C) - FP between Korea and Japan. IRU 8 years",
+    "Singapore to Hong Kong FP: 2 FP dark fibre IRU",
 ]
 
 
