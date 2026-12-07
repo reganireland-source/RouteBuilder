@@ -15,13 +15,15 @@
  * respects who is looking (NDA deals are quantities only). The slice at the top
  * narrows everything on the page to a segment, vertical, seller… exactly as in Analytics.
  */
+import { useState } from 'react'
 import { Kpi } from './Kpi'
 import { api } from '../../api/client'
-import type { CableExposure, DealFilters, DemandBand, DemandGroup, DemandMetric, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
+import type { CableExposure, DealFilters, DemandBand, DemandGroup, DemandMetric, DemandProjection, DemandView, ForecastViewer, LeadAnalytics, PipelineResult, UnmetView } from '../../types'
 import { useTheme } from '../../theme'
 import { scrollerStyle } from '../fullViewChrome'
 import { REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, BAND_LABEL } from './charts'
 import type { Series } from './charts'
+import { ProjectionToggle, overlayOf } from './projectionOverlay'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, rememberPops, swMetric } from './forecastUi'
@@ -193,6 +195,11 @@ function Attention({ t, d, onGo, onOpen }: { t: T; d: Data; onGo: Go; onOpen: (p
 function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const quarters = d.reasons.data?.quarters ?? []
   const groups = d.reasons.data?.groups ?? []
+  const [projecting, setProjecting] = useState(false)
+  const metrics = `${d.metric},${swMetric(d.metric)}`
+  const proj = useFetch<DemandProjection>(projecting ? () => api.getProjection(demandQuery(dv, { group_by: 'reason', metrics })) : null,
+    [projecting, metrics, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+  const shown = projecting ? proj.data : null
   const seriesOf = (metric: DemandMetric): Series[] => BANDS.filter(b => dv.bands.includes(b))
     .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: totalSeries(groups, metric, b, quarters.length) }))
   if (quarters.length === 0 || seriesOf(d.metric).length === 0) return <Empty t={t} loading={d.reasons.loading || !d.reasons.data} text="No counted demand in this slice yet." />
@@ -200,8 +207,11 @@ function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const what = d.fp ? 'fibre pairs' : 'capacity'
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <StackedBars title={`${BASIS_NAME.route} · cumulative demand as ${what}`} unitLabel="the end-to-end circuit, counted once — what we sell" quarters={quarters} series={seriesOf(d.metric)} format={format} height={200} />
-      <StackedBars title={`${BASIS_NAME.segment} · cumulative demand as ${what}`} unitLabel="every segment the circuits use, summed — what we build and plan" quarters={quarters} series={seriesOf(swMetric(d.metric))} format={format} height={200} />
+      <StackedBars title={`${BASIS_NAME.route} · cumulative demand as ${what}`} unitLabel="the end-to-end circuit, counted once — what we sell" quarters={quarters} series={seriesOf(d.metric)} format={format} height={200}
+        projection={overlayOf(shown, d.metric, 'cumulative')} />
+      <StackedBars title={`${BASIS_NAME.segment} · cumulative demand as ${what}`} unitLabel="every segment the circuits use, summed — what we build and plan" quarters={quarters} series={seriesOf(swMetric(d.metric))} format={format} height={200}
+        projection={overlayOf(shown, swMetric(d.metric), 'cumulative')} />
+      <ProjectionToggle t={t} on={projecting} onChange={setProjecting} p={proj.data} loading={proj.loading} />
       <div style={{ fontSize: 11, color: t.textFaint }}>{BASIS_EXAMPLE}</div>
     </div>
   )

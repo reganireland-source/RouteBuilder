@@ -12,6 +12,7 @@
 #                                      end-to-end circuit, what we sell) and
 #                                      SegmentWise (every segment it uses,
 #                                      what we build and plan), spec §30
+#   GET  /forecast/demand/projection   Monte Carlo low / expected / high per quarter for one group (the overlay on the bars)
 #   GET  /forecast/demand/drilldown    top contributing opportunities
 #   GET  /forecast/cable-exposure      per cable system: its type (Available / Prospective / InfraDev NDA) and the demand exposed
 #                                      to it, split LOCKED (no option avoids it) vs FUNGIBLE (another option exists), spec §32–33
@@ -37,7 +38,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, redaction, search
+from ..forecast import cable_types, demand, logic, projection, redaction, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -246,6 +247,31 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
         "deals": len({s.opp.id for s in svcs}),
         "coverage": demand.coverage(load_projects(), include_won=f.include_won),
     }
+
+
+@router.get("/demand/projection")
+def demand_projection(group_by: Grouping = "reason", key: Optional[str] = None, metrics: str = "eq_gbps",
+                      start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                      f: Filters = Depends(_filters)):
+    """The Projection for one group (or, with no `key`, for everything in the slice): per quarter and per requested metric the mean
+    (expected), median and the low / high percentiles of a Monte Carlo of deal win / lose and slip — both the new-each-quarter and
+    the cumulative bars. Settings: projection_runs / _slip / _low / _high."""
+    settings = get_settings()
+    wanted = [m for m in _split(metrics) if m in demand.METRICS]
+    if not wanted:
+        raise HTTPException(status_code=422, detail="Unknown metric")
+    try:
+        quarters = demand.window(start, end, settings.horizon_quarters)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    net = _network(f.viewer)
+    recs = _records(f, group_by, net, f.services(net))
+    if key is not None:
+        recs = [r for r in recs if r.key == key]
+    out = projection.simulate(recs, quarters, wanted, runs=settings.projection_runs, slip=settings.projection_slip,
+                              low=settings.projection_low, high=settings.projection_high, seed=f"{group_by}|{key}|{','.join(wanted)}")
+    out["group_by"], out["key"] = group_by, key
+    return out
 
 
 def _deal_label(p, viewer: Viewer, lines: list[str]) -> dict:

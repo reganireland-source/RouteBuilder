@@ -27,7 +27,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  DealFilters, CableNode, CableSegment, CableSystem, DemandBand, DemandGrouping, DemandGroup, DemandMetric, DemandView, Drilldown, ForecastCoverage,
+  DealFilters, CableNode, CableSegment, CableSystem, DemandBand, DemandGrouping, DemandGroup, DemandMetric, DemandProjection, DemandView, Drilldown, ForecastCoverage,
   ForecastViewer, PriceCurve, TargetSite, UnmetView,
 } from '../../types'
 import { useTheme } from '../../theme'
@@ -37,6 +37,7 @@ import {
   BAND_LABEL, Legend, PriceStaircase, REASON_LABEL, REASON_ORDER, RankBar, StackedBars, bandColor, reasonColor, shortQuarter,
 } from './charts'
 import type { Series } from './charts'
+import { ProjectionToggle, overlayOf } from './projectionOverlay'
 import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtSegTotal, fmtTotal, plural, quarterOptions, swMetric } from './forecastUi'
 import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
 import type { Basis } from './basis'
@@ -206,6 +207,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
   const [basis, setBasis] = useState<Basis>('route')
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
+  const [projecting, setProjecting] = useState(false)
   const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
@@ -249,7 +251,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
         </div>
       </div>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
-        {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} />}
+        {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} projecting={projecting} onProjecting={setProjecting} />}
         {current && data && qIndex != null && <DrilldownPanel t={t} f={f} groupBy={groupBy} basis={basis} g={current} quarter={data.quarters[qIndex]} onOpenDeal={onOpenDeal} onClose={() => setQIndex(null)} />}
       </div>
     </div>
@@ -293,10 +295,15 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
 }
 
-function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
+function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjecting }: {
   t: T; g: DemandGroup; view: DemandView; f: Filters; groupBy: DemandGrouping; qIndex: number | null; onQ: (i: number) => void
+  projecting: boolean; onProjecting: (v: boolean) => void
 }) {
   const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9 || g.total[swMetric(c.metric)] > 1e-9)
+  const wanted = charts.flatMap(c => [c.metric, swMetric(c.metric)]).join(',')
+  const proj = useFetch<DemandProjection>(projecting ? () => api.getProjection(query(f, { group_by: groupBy, key: g.key, metrics: wanted })) : null,
+    [projecting, wanted, g.key, groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  const shown = projecting ? proj.data : null
   const full = g.excess_gbps ?? []
   const firstFull = full.findIndex(x => x > 0)
   const unconverted = unconvertedOf(g, f.unit)
@@ -311,6 +318,8 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
         </div>
         <BasisLine t={t} totals={g.total} split={g.segment_split} unit={f.unit} style={{ display: 'block', fontSize: 12.5, color: t.text, marginTop: 3 }} />
         <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{BASIS_NOTE[groupBy]}</div>
+        <ProjectionToggle t={t} on={projecting} onChange={onProjecting} p={proj.data} loading={proj.loading} />
+        {projecting && proj.error && <div style={{ fontSize: 11.5, color: t.red, marginTop: 2 }}>⚠ {proj.error}</div>}
         {firstFull >= 0 && (
           <div style={{ fontSize: 12, color: t.red, fontWeight: 700, marginTop: 4 }}>
             ⚠ Demand passes Free capacity ({fmtGbps(g.free_gbps ?? 0)}) from {view.quarters[firstFull]} — over by {fmtGbps(Math.max(...full))} at the peak.
@@ -325,7 +334,8 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ }: {
         return (
           <StackedBars key={`${b}-${c.metric}`} title={title} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (b === 'segment' ? ', every segment used' : ', the circuit once')} quarters={view.quarters}
             series={bandSeries(t, g, metric, f.mode, f.includeWon, f.bands, f.includeWatchlist)} format={fmtKind(c.kind)}
-            line={f.mode === 'cumulative' && b === 'segment' ? freeLine(g, c.metric, c.kind) : null} selected={qIndex} onSelect={onQ} />
+            line={f.mode === 'cumulative' && b === 'segment' ? freeLine(g, c.metric, c.kind) : null}
+            projection={overlayOf(shown, metric, f.mode)} selected={qIndex} onSelect={onQ} />
         )
       }))}
     </div>

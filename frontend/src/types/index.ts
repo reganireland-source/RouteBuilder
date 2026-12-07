@@ -1579,6 +1579,11 @@ export interface ForecastSettings {
   crm_columns: Record<string, string[]>
   won_stages: string[]
   lost_stages: string[]
+  /** The Projection overlay (Monte Carlo): outcomes simulated, chance a winning deal slips, and the band's percentiles. */
+  projection_runs?: number
+  projection_slip?: number
+  projection_low?: number
+  projection_high?: number
 }
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
@@ -1809,6 +1814,18 @@ export interface DemandGroup {
   excess_gbps?: number[]
   // site grouping
   lat?: number; lng?: number; target_site?: boolean
+}
+
+/** The Projection overlay: a Monte Carlo of deal win / lose and quarter slip (backend forecast/projection.py). */
+export interface ProjectionBand { low: number[]; mean: number[]; median: number[]; high: number[] }
+export interface DemandProjection {
+  quarters: string[]
+  /** Simulated outcomes per quarter, the chance a winning deal slips, and the percentiles that edge the band. */
+  runs: number
+  slip: number
+  low: number
+  high: number
+  series: Record<string, { new: ProjectionBand; cumulative: ProjectionBand }>
 }
 
 export interface DemandView {

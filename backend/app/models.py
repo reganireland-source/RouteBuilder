@@ -1023,6 +1023,11 @@ class ForecastSettings(BaseModel):
     crm_columns: dict[str, list[str]] = {}
     won_stages: list[str] = ["closed won", "won"]
     lost_stages: list[str] = ["closed lost", "lost", "closed - lost", "dead", "no bid"]
+    # The Projection overlay on the analytics bars (forecast/projection.py): a Monte Carlo of win / lose and slip.
+    projection_runs: int = Field(default=2000, ge=200, le=10000)
+    projection_slip: float = Field(default=0.25, ge=0, le=1)     # chance a winning deal lands one or two quarters late
+    projection_low: float = Field(default=0.10, gt=0, lt=0.5)    # the lower edge of the band (a percentile)
+    projection_high: float = Field(default=0.90, gt=0.5, lt=1)   # the upper edge
 
     @model_validator(mode="after")
     def _bands_ordered(self):

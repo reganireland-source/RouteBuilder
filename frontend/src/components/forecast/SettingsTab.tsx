@@ -85,6 +85,10 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const [currency, setCurrency] = useState(s.currency)
   const [stale, setStale] = useState(String(s.stale_days ?? 45))
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
+  const [pRuns, setPRuns] = useState(String(s.projection_runs ?? 2000))
+  const [pSlip, setPSlip] = useState(String(Math.round((s.projection_slip ?? 0.25) * 100)))
+  const [pLow, setPLow] = useState(String(Math.round((s.projection_low ?? 0.1) * 100)))
+  const [pHigh, setPHigh] = useState(String(Math.round((s.projection_high ?? 0.9) * 100)))
   const [won, setWon] = useState(s.won_stages.join(', '))
   const [lost, setLost] = useState(s.lost_stages.join(', '))
   const [cols, setCols] = useState<Record<string, string>>(Object.fromEntries(Object.entries(s.crm_columns).map(([k, v]) => [k, v.join(', ')])))
@@ -97,6 +101,8 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
       const saved = await api.saveForecastSettings({
         ...s, band_firm: parsePercent(firm) ?? s.band_firm, band_likely: parsePercent(likely) ?? s.band_likely, horizon_quarters: Math.round(Number(horizon)) || 8,
         currency: currency.trim().toUpperCase(), stale_days: Math.max(7, Math.min(365, Math.round(Number(stale)) || 45)), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
+        projection_runs: Math.max(200, Math.min(10000, Math.round(Number(pRuns)) || 2000)), projection_slip: parsePercent(pSlip) ?? s.projection_slip,
+        projection_low: parsePercent(pLow) ?? s.projection_low, projection_high: parsePercent(pHigh) ?? s.projection_high,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
       onSaved(saved); setMsg('Saved.')
@@ -119,6 +125,15 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <input type="checkbox" disabled={ro} checked={routes} onChange={e => setRoutes(e.target.checked)} />
           Auto-enrichment also finds routes for high-confidence readings (so they count on segments and systems)
         </label>
+      </Section>
+      <Section t={t} title="Projection" hint={ro ? 'Only Forecasting Management can change these.' : 'The overlay on the Analytics bars.'}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+          <Labelled t={t} label="A winning deal slips %"><input disabled={ro} value={pSlip} onChange={e => setPSlip(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Band: low percentile"><input disabled={ro} value={pLow} onChange={e => setPLow(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Band: high percentile"><input disabled={ro} value={pHigh} onChange={e => setPHigh(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Simulated outcomes"><input disabled={ro} value={pRuns} onChange={e => setPRuns(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+        </div>
+        <div style={{ fontSize: 11.5, color: t.textMuted }}>Each simulated outcome wins or loses every deal as a whole (its probability), then each of its solutions on that solution's probability; a winning deal slips one or two quarters later with the chance above (a won deal never slips). The line is the average outcome; the band runs from the low to the high percentile (10 and 90 means 8 outcomes in 10 fall inside). More outcomes is steadier, slower (200–10,000).</div>
       </Section>
       <Section t={t} title="CRM stages" hint="Comma-separated. A stage containing one of these words is won or lost; anything else is open.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>

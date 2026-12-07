@@ -38,6 +38,9 @@ export const REASON_LABEL: Record<string, string> = {
 
 export function isLight(t: T): boolean { return t.themeId === 'light' }
 
+/** The Projection overlay (a Monte Carlo band): one violet that no band, reason or won colour uses. */
+export const projectionColor = (t: T): string => (isLight(t) ? '#7a3fd1' : '#c4a5f5')
+
 export function bandColor(t: T, band: DemandBand): string {
   return BAND_RAMP[isLight(t) ? 'light' : 'dark'][band]
 }
@@ -57,7 +60,7 @@ export function shortQuarter(q: string): string {
 /** A round axis maximum at or above `max`, with four even steps. */
 export function niceMax(max: number): { top: number; ticks: number[] } {
   if (max <= 0 || Number.isNaN(max)) return { top: 1, ticks: [0, 0.25, 0.5, 0.75, 1] }
-  const exp = Math.pow(10, Math.floor(Math.log10(max)))
+  const exp = Math.pow(10, Math.floor(Math.log10(max / 4)))      // a step is a quarter of the axis: sized from max / 4, or the top overshoots by up to 4×
   const step = [1, 2, 2.5, 5, 10].map(m => m * exp).find(s => s * 4 >= max) ?? 10 * exp
   const top = step * 4
   return { top, ticks: [0, 1, 2, 3, 4].map(i => (top / 4) * i) }
@@ -85,6 +88,9 @@ function useWidth(): [React.RefObject<HTMLDivElement>, number] {
 
 export interface Series { key: string; label: string; color: string; values: number[] }
 
+/** The Projection drawn over the bars: the expected line and the shaded band from the low to the high percentile. */
+export interface ProjectionOverlay { label: string; lowLabel: string; highLabel: string; low: number[]; mean: number[]; high: number[] }
+
 export function Legend({ t, items }: { t: T; items: { key: string; label: string; color: string; value?: string }[] }) {
   return (
     <ul style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
@@ -100,13 +106,15 @@ export function Legend({ t, items }: { t: T; items: { key: string; label: string
 
 // ── Stacked bars over quarters ───────────────────────────────────────────────
 
-export function StackedBars({ title, quarters, series, format, line, selected, onSelect, height = 220, unitLabel, xLabel }: {
+export function StackedBars({ title, quarters, series, format, line, projection, selected, onSelect, height = 220, unitLabel, xLabel }: {
   title: string
   quarters: string[]
   series: Series[]
   format: (v: number) => string
   /** A reference line, e.g. a segment's Free capacity. */
   line?: { label: string; value: number | number[]; color?: string } | null
+  /** The Projection overlay (expected line and low–high band), when it is switched on. */
+  projection?: ProjectionOverlay | null
   selected?: number | null
   onSelect?: (index: number) => void
   height?: number
@@ -124,7 +132,8 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
   const n = quarters.length
   const totals = quarters.map((_, i) => series.reduce((s, x) => s + (x.values[i] ?? 0), 0))
   const lineVals = lineValues(line, quarters.length)
-  const { top, ticks } = niceMax(Math.max(...totals, ...lineVals, 0))
+  const { top, ticks } = niceMax(Math.max(...totals, ...lineVals, ...(projection?.high ?? []), 0))
+  const pColor = projectionColor(t)
   const y = (v: number) => m.t + ih - (v / top) * ih
   const band = iw / Math.max(1, n)
   const barW = Math.min(56, band * 0.66)
@@ -146,12 +155,14 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
             <thead><tr>
               <th style={th(t)}>Quarter</th>{shown.map(s => <th key={s.key} style={{ ...th(t), textAlign: 'right' }}>{s.label}</th>)}<th style={{ ...th(t), textAlign: 'right' }}>Total</th>
               {line && <th style={{ ...th(t), textAlign: 'right' }}>{line.label}</th>}
+              {projection && [projection.lowLabel, projection.label, projection.highLabel].map(h => <th key={h} style={{ ...th(t), textAlign: 'right', color: pColor }}>{h}</th>)}
             </tr></thead>
             <tbody>{quarters.map((q, i) => (
               <tr key={q}>
                 <td style={td(t)}>{q}</td>{shown.map(s => <td key={s.key} style={{ ...td(t), textAlign: 'right' }}>{format(s.values[i] ?? 0)}</td>)}
                 <td style={{ ...td(t), textAlign: 'right', fontWeight: 700 }}>{format(totals[i])}</td>
                 {line && <td style={{ ...td(t), textAlign: 'right' }}>{format(lineVals[i])}</td>}
+                {projection && [projection.low[i], projection.mean[i], projection.high[i]].map((v, k) => <td key={k} style={{ ...td(t), textAlign: 'right' }}>{format(v ?? 0)}</td>)}
               </tr>
             ))}</tbody>
           </table>
@@ -185,6 +196,21 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
               </g>
             )
           })}
+          {projection && n > 0 && (
+            <g pointerEvents="none" aria-hidden>
+              {n > 1 && <polygon fill={pColor} fillOpacity={0.16}
+                points={[...quarters.map((_, i) => `${m.l + band * i + band / 2},${y(projection.high[i] ?? 0)}`), ...quarters.map((_, i) => n - 1 - i).map(i => `${m.l + band * i + band / 2},${y(projection.low[i] ?? 0)}`)].join(' ')} />}
+              {[projection.high, projection.low].map((vals, k) => (
+                <g key={k}>
+                  {n > 1 && <polyline fill="none" stroke={pColor} strokeWidth={1.25} strokeDasharray="3 3" points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(vals[i] ?? 0)}`).join(' ')} />}
+                  {quarters.map((q, i) => <line key={q} x1={m.l + band * i + band / 2 - 5} x2={m.l + band * i + band / 2 + 5} y1={y(vals[i] ?? 0)} y2={y(vals[i] ?? 0)} stroke={pColor} strokeWidth={1.5} />)}
+                </g>
+              ))}
+              {n > 1 && <polyline fill="none" stroke={surface} strokeWidth={5} strokeLinejoin="round" points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(projection.mean[i] ?? 0)}`).join(' ')} />}
+              {n > 1 && <polyline fill="none" stroke={pColor} strokeWidth={2.25} strokeLinejoin="round" points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(projection.mean[i] ?? 0)}`).join(' ')} />}
+              {quarters.map((q, i) => <circle key={q} cx={m.l + band * i + band / 2} cy={y(projection.mean[i] ?? 0)} r={3.5} fill={pColor} stroke={surface} strokeWidth={1.5} />)}
+            </g>
+          )}
           {line && lineVals.length > 0 && (
             <g pointerEvents="none">
               <polyline fill="none" stroke={line.color ?? t.text} strokeWidth={2} strokeDasharray="6 4"
@@ -210,10 +236,22 @@ export function StackedBars({ title, quarters, series, format, line, selected, o
             <span style={{ flex: 1, color: t.textMuted }}>Total</span><b>{format(totals[hover])}</b>
           </div>
           {line && <div style={{ display: 'flex' }}><span style={{ flex: 1, color: t.textMuted }}>{line.label}</span><b>{format(lineVals[hover])}</b></div>}
+          {projection && (
+            <div style={{ borderTop: `1px solid ${t.border}`, marginTop: 3, paddingTop: 3, color: pColor }}>
+              {([[projection.highLabel, projection.high], [projection.label, projection.mean], [projection.lowLabel, projection.low]] as const).map(([lab, vals]) => (
+                <div key={lab} style={{ display: 'flex' }}><span style={{ flex: 1 }}>{lab}</span><b>{format(vals[hover] ?? 0)}</b></div>
+              ))}
+            </div>
+          )}
           {onSelect && <div style={{ color: t.textFaint, marginTop: 3 }}>Click for the top deals</div>}
         </div>
       )}
-      {!asTable && shown.length >= 2 && <div style={{ marginTop: 6 }}><Legend t={t} items={shown.map(s => ({ key: s.key, label: s.label, color: s.color }))} /></div>}
+      {!asTable && (shown.length >= 2 || projection) && (
+        <div style={{ marginTop: 6 }}>
+          <Legend t={t} items={[...(shown.length >= 2 ? shown.map(s => ({ key: s.key, label: s.label, color: s.color })) : []),
+            ...(projection ? [{ key: 'projection', label: `${projection.label} · band ${projection.lowLabel}–${projection.highLabel}`, color: pColor }] : [])]} />
+        </div>
+      )}
     </figure>
   )
 }
