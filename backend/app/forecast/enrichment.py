@@ -15,15 +15,13 @@ ERROR_CAP = 50
 
 
 def skip_reason(p: Project) -> Optional[str]:
-    """Why this opportunity needs no reading, or None when it does. Verified work is never touched; a closed deal (won or lost) and
+    """Why this opportunity needs no reading, or None when it does. Verified work is never touched; a lost deal and
     an order that is not new demand (a renewal, say — 'Not counted: …') are imported and searchable but not read."""
     if auto_enrich.has_verified(p):
         return "verified by an architect"
     if p.status == "lost":
         return "closed lost"
-    if p.status == "won":
-        return "closed won"
-    if p.status != "open":
+    if p.status not in ("open", "won"):
         return f"{p.status}"
     if p.not_counted_reason:
         return p.not_counted_reason[0].lower() + p.not_counted_reason[1:]

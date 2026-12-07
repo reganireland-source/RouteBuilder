@@ -35,6 +35,7 @@ from .places import COUNTRY_NAMES
 
 PIPE_STAGES = ("pre_opportunity", "opp_no_feasibility", "opp_with_feasibility")
 MAX_OPPS_PER_CODE = 200          # stored opportunity ids per unmapped code (the count itself is exact)
+DESCRIBED = "description"        # number of a feasibility read from the CRM description (never stored on the deal)
 MAX_FALLBACKS = 600              # route-finder calls per import (gaps in a chain); the rest count at their ends only
 
 # ── The file ─────────────────────────────────────────────────────────────────
@@ -461,6 +462,14 @@ def _is_bh_word(t: str) -> bool:
 
 
 NODE_CODE_RE = re.compile(r"[A-Z0-9]{4}")
+_END_VIA_RE = re.compile(r"^(?P<node>[A-Z0-9]{4,6})\s*\(\s*[Vv]ia\s+(?P<cls>[A-Z0-9]{4})\s*\)$")
+_END_CABLE_RE = re.compile(r"^(?P<node>[A-Z0-9]{4,6})\s+[Vv]ia\s+(?P<cable>.+)$")
+_END_TEXT_RE = re.compile(r"^(?P<node>[A-Z0-9]{4})\b\s+(?P<rest>[A-Za-z].*)$")
+
+
+def _coded(t: str) -> bool:
+    """A 5–6 character code with a digit ('KIX56'): not one of our 4-character node ids, but plainly a site code."""
+    return bool(re.fullmatch(r"[A-Z0-9]{5,6}", t)) and bool(re.search(r"\d", t)) and bool(re.search(r"[A-Z]", t)) and not _is_bh_id(t)
 
 
 @dataclass
@@ -679,7 +688,7 @@ _ROLE_RE = re.compile(
 _CONT_RE = re.compile(
     r"^(?P<main>.*?)[\s,;.]*\b(?:if|in\s+case)\b.*?\b(?:not\s+available|unavailable|not\s+possible|not\s+feasible|cannot\s+be\s+used)\b"
     r"[\s,;:.\-]*(?:then\s+)?(?:please\s+)?(?:reserve|use|go\s+with|route\s+via|revert\s+to|switch\s+to)\s+(?P<alt>.+)$", re.I | re.S)
-_LEAD_RE = re.compile(r"(?i)^\s*(?:(?:existing\s+)?cable\s+path|path|routing|route|existing|via|using)\s*[:\-]?\s*(?:via\s+)?")
+_LEAD_RE = re.compile(r"(?i)^\s*(?:(?:existing\s+)?cable\s+path|(?:route|trail)\s*path|path|routing|route|trail|existing|via|using)\s*[:\-]?\s*(?:via\s+)?")
 COMMENT_WORDS = {"keep", "existing", "proposed", "new", "replacement", "modification", "change", "migration", "temporary", "tbc",
                  "tbd", "confirmed", "approved", "required", "optional", "customer", "preferred"}
 
@@ -704,6 +713,7 @@ class Leg:
     unresolved: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     protect_hint: bool = False
+    end_via: dict = field(default_factory=dict)                # {"a": CLS code, "z": CLS code} from "KIX5 (via JOS1)"
 
     @property
     def segment_ids(self) -> list[str]:
@@ -1078,7 +1088,11 @@ class PathParser:
         items = [i for i in items if i]
         prev_sys = None
         for idx, it in enumerate(items):
-            kind, val, notes = self._classify(it, prev_sys, edge=idx in (0, len(items) - 1))
+            edge = idx in (0, len(items) - 1)
+            it, cls, cable = self._split_end(it)
+            if cls:
+                leg.end_via["a" if idx == 0 else "z"] = cls
+            kind, val, notes = self._classify(it, prev_sys, edge=edge)
             leg.notes += notes
             if kind == "node":
                 leg.nodes.append(val)
@@ -1087,7 +1101,30 @@ class PathParser:
                 prev_sys = val[-1].system_id
             elif kind == "bad":
                 leg.unresolved.append(val)
+            if cable and kind == "node":
+                hops, bad, cnotes = self._cable_seq(cable, prev_sys)
+                leg.notes += cnotes
+                if bad:
+                    leg.unresolved.append(bad)
+                else:
+                    leg.hops += hops
+                    prev_sys = hops[-1].system_id if hops else prev_sys
         return leg
+
+    def _split_end(self, item: str) -> tuple[str, Optional[str], Optional[str]]:
+        """'KIX56 (via JOS1)' → the node and the landing station it is reached through; 'KSGG via C2C 3C+4' → the node and the
+        cable text that follows it; 'MRBC protected backhaul JP17' → the node (the words after it are not part of the path)."""
+        t = item.strip().rstrip(".;,")
+        m = _END_VIA_RE.match(t)
+        if m:
+            return m.group("node"), m.group("cls"), None
+        m = _END_CABLE_RE.match(t)
+        if m and (m.group("node") in self.cat.nodes or _coded(m.group("node"))):
+            return m.group("node"), None, m.group("cable").strip()
+        m = _END_TEXT_RE.match(t)
+        if m and (m.group("node") in self.cat.nodes or m.group("rest")[0].islower()):
+            return m.group("node"), None, None
+        return item, None, None
 
     def _classify(self, item: str, prev_sys, edge: bool):
         cat = self.cat
@@ -1112,6 +1149,8 @@ class PathParser:
                 return "cable", h, n
         if NODE_CODE_RE.fullmatch(head) and head == head.upper():
             return "node", head, []
+        if edge and _coded(head):
+            return "node", head, []                    # 'KIX56': a code of ours we do not have yet — kept as an unmapped code
         if edge and not re.search(r"\d\s*[+,]|\bseg\b", t, re.I):
             return "label", t, [f"end label {t[:40]}"]
         return "bad", t, notes
@@ -1254,6 +1293,45 @@ def build_route(trail: list[tuple[CableSegment, str, str]], route_id: str) -> Ro
                  total_latency=round(lat, 2), end_to_end_reliability=round(rel, 6), diversity_group=1)
 
 
+# ── Cable paths typed into the CRM description (deals with no feasibility) ───
+
+_BH_BIT = r"(?:[A-Za-z]{2}[ -]?\d{1,3}(?:-\d{1,3}){0,2}|[A-Za-z]{2}[ -]BH)"
+_PATH_START_RE = re.compile(r"(?<![A-Za-z0-9/])(?:[A-Z0-9]{4,6}\s*/\s*" + _BH_BIT + r"\s*/\s*)*[A-Z0-9]{3,6}\s*(?:<|-{2,})")
+_PATH_LABEL_RE = re.compile(r"(?i)^[^<>\n]{0,40}?\b(?:cable\s+path|trail\s*path|route\s*path|path|routing|route|trail)\s*:\s*")
+_ROLE_LINE_RE = re.compile(r"(?i)^\s*(?:worker|working|primary|protection|protect(?:ed)?(?:\s+path)?)\s*[:\-]")
+_PROTECT_LINE_RE = re.compile(r"(?i)^\s*protect")
+_NOT_A_PATH_RE = re.compile(r"(?i)@|\[email|^\s*(?:from|to|cc|sent|subject)\s*:")
+MAX_DESCRIBED = 4
+
+
+def description_paths(text: Optional[str]) -> list[str]:
+    """Lines of a CRM description that look like a node-level cable path ('PUCC<C2C 3C>KIX56 (via JOS1)'), each cut down to the
+    path itself. A worker line and a protect line are joined so the reader sees one protected path. Pure text rules."""
+    lines: list[str] = []
+    for raw in re.split(r"(?:_x000D_|\r|\n)+", text or ""):
+        line = raw.strip()
+        if not line or _NOT_A_PATH_RE.search(line) or not re.search(r"<[^<>]*>|-{2,}[^-]+-{2,}", line):
+            continue
+        role = _ROLE_LINE_RE.match(line)
+        label = _PATH_LABEL_RE.match(line)
+        if label and not role:
+            line = line[label.end():]
+        elif not role:
+            start = _PATH_START_RE.search(line)
+            if start is None:
+                continue
+            line = line[start.start():]
+        line = line.strip()
+        if line and line not in lines:
+            lines.append(line)
+    protect = [x for x in lines if _PROTECT_LINE_RE.match(x)]
+    worker = [x for x in lines if x not in protect]
+    if protect and worker:
+        first = next((x for x in worker if _ROLE_LINE_RE.match(x)), worker[0])
+        return [f"{first} / {protect[0]}"]
+    return lines[:MAX_DESCRIBED]
+
+
 # ── The importer ─────────────────────────────────────────────────────────────
 
 @dataclass
@@ -1286,7 +1364,7 @@ class Importer:
         self._route_cache: dict = {}
         self._comp: Optional[dict] = None
         self.stats = {"chained": 0, "fallbacks": 0, "fallback_found": 0, "fallback_failed": 0, "fallback_skipped": 0,
-                      "options": 0, "solutions": 0, "structured": 0, "text_fallback": 0, "no_bandwidth": 0, "no_pair": 0}
+                      "options": 0, "solutions": 0, "structured": 0, "described": 0, "text_fallback": 0, "no_bandwidth": 0, "no_pair": 0}
 
     # ── one feasibility
     def read_feasibility(self, f: Feasibility) -> FeasRead:
@@ -1323,6 +1401,13 @@ class Importer:
                 z_ep = ep if ep is not None else z_ep
                 if ep is None and how in ("open", "error"):
                     bad_codes.append(w.nodes[-1].upper())
+        if parsed is not None and parsed.options:
+            for i, side in enumerate(("a", "z")):
+                via = parsed.options[0].worker.end_via.get(side)
+                if via and cls_nodes[i] is None:
+                    ep, _how = cat.resolve_code(via)
+                    if ep is not None and ep.level == "pop":
+                        cls_nodes[i] = ep.node_id
         if parsed is not None:
             notes += parsed.notes
             if parsed.unresolved:
@@ -1340,21 +1425,49 @@ class Importer:
             "diverse_from": ai.diverse_from or zi.diverse_from})
         return FeasRead(out, a_ep, z_ep, cls_nodes[0], cls_nodes[1], parsed, list(dict.fromkeys(bad_codes)))
 
+    # ── a deal with no feasibility: the cable path may be typed into its description
+    def described(self, p: Project) -> list[Feasibility]:
+        """Feasibilities made up from the node-level cable paths in the description (never stored on the deal): the ends are the
+        path's first and last node. Only paths that name two ends are kept."""
+        out: list[Feasibility] = []
+        for i, line in enumerate(description_paths(p.description), 1):
+            pp = self.parser.parse(line)
+            if not pp.options:
+                continue
+            nodes = pp.options[0].worker.nodes
+            if len(nodes) < 2 or nodes[0] == nodes[-1]:
+                continue
+            out.append(Feasibility(number=f"{DESCRIBED}-{i}", a_code=nodes[0], z_code=nodes[-1], path_text=line))
+        return out
+
+    def codes_of(self, p: Project) -> list[str]:
+        """Every node code the deal's feasibilities (or, without any, its description's cable path) carry."""
+        out: list[str] = []
+        for f in p.feasibilities or self.described(p):
+            for c in end_codes(f, self.cat):
+                if c not in out:
+                    out.append(c)
+        return out
+
     # ── an opportunity
     def enrich(self, p: Project) -> Optional[Project]:
         """The project with fresh automatic solutions and circuit options, or None when an architect owns it (BR-19)."""
         if auto_enrich.has_verified(p):
             return None
-        if not p.feasibilities:
+        stored = bool(p.feasibilities)
+        feas_in = p.feasibilities if stored else self.described(p)
+        if not feas_in:
             return self._text_enrich(p, None)
         text = f"{p.name or ''} {p.description or ''}"
-        reads = [self.read_feasibility(f) for f in p.feasibilities]
-        feas = [r.f for r in reads]
+        reads = [self.read_feasibility(f) for f in feas_in]
+        feas = [r.f for r in reads] if stored else []
         counts, _reason, increase = order_verdict((p.crm_fields or {}).get("Order Type"), text)
         bw = opportunity_bandwidth([f.bandwidth_type for f in feas], text)
         if bw is not None and increase and bw.service_type == "lit":
             bw = Bw("lit", increase, quantity=1, source=bw.source)
         orphans = [c for c in p.circuits if c.solution_id not in {s.solution_id for s in p.solutions}]
+        if bw is None and not stored:
+            return self._text_enrich(p, None)
         if bw is None:
             self.stats["no_bandwidth"] += 1
             return p.model_copy(update={"feasibilities": feas, "solutions": [], "circuits": orphans, "updated_at": self.today})
@@ -1365,11 +1478,13 @@ class Importer:
             if r.a == r.z:
                 continue
             pairs.setdefault((r.a.model_dump_json(), r.z.model_dump_json()), []).append(r)
+        if not pairs and not stored:
+            return self._text_enrich(p, bw)
         if not pairs:
             self.stats["no_pair"] += 1
             out = self._text_enrich(p.model_copy(update={"feasibilities": feas}), bw)
             return out
-        self.stats["structured"] += 1
+        self.stats["structured" if stored else "described"] += 1
         commercial = "iru" if (p.crm_fields or {}).get("Products", "").strip().lower() == "iru" else "lease"
         terms = wizard.read_terms(text)
         sols: list[ForecastSolution] = []
@@ -1426,7 +1541,9 @@ class Importer:
         size = (fmt_gbps(bw.gbps) if bw.service_type == "lit" else "Dark Fibre" if bw.service_type == "fibre"
                 else f"{wizard._fraction_label(bw.fraction)} Spectrum")
         name = f"{self._label(a_ep)}–{self._label(z_ep)}{' Protected' if protected else ''} {size}".strip()
-        src = " · ".join(x for x in (f"Feasibility {group[0].f.number}", f"{group[0].f.a_code or ''} → {group[0].f.z_code or ''}",
+        first = group[0].f
+        src = " · ".join(x for x in ("Cable path in the CRM description" if first.number.startswith(DESCRIBED)
+                                     else f"Feasibility {first.number}", f"{group[0].f.a_code or ''} → {group[0].f.z_code or ''}",
                                      (group[0].f.path_text or "")[:200]) if x)
         sol = ForecastSolution(
             solution_id=f"auto-{uuid.uuid4().hex[:8]}", name=name, a_end=a_ep, z_end=z_ep, service_type=bw.service_type,
@@ -1609,13 +1726,12 @@ class Importer:
         by_code = {u.code.upper(): u for u in existing}
         uses: dict[str, list] = {}
         for p in projects:
-            if p.status == "merged" or not p.feasibilities:
+            if p.status == "merged":
                 continue
-            for f in p.feasibilities:
-                for c in end_codes(f, self.cat):
-                    e = uses.setdefault(c, [0, {}])
-                    e[0] += 1
-                    e[1][p.opportunity_id or p.id] = None
+            for c in self.codes_of(p):
+                e = uses.setdefault(c, [0, {}])
+                e[0] += 1
+                e[1][p.opportunity_id or p.id] = None
         out: list[UnmappedCode] = []
         for c, (n, ids) in uses.items():
             doc = by_code.get(c)

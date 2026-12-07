@@ -239,6 +239,55 @@ def test_an_unmapped_code_falls_back_to_the_text_for_the_ends():
     assert len(out.solutions) == 1 and out.solutions[0].bandwidth_gbps == 10      # the class sizes it, the text gives the cities
 
 
+# ── A deal with no feasibility: the cable path may be typed into the description ──
+
+@pytest.mark.parametrize("text,expected", [
+    ("Can we price 10G?\nPath: SYD1<AJC (SYD-GUM)>GUM1\n", ["SYD1<AJC (SYD-GUM)>GUM1"]),
+    ("Route Path: SIKO<JP-BH>MJLS<< NCP >>USFB<US-BH>UNSE protected backhaul JP17_x000D_", ["SIKO<JP-BH>MJLS<< NCP >>USFB<US-BH>UNSE protected backhaul JP17"]),
+    ("Line 1: TX platform via SYDO/AU06-02/SXAL<SX(A+B)>MRBC protected.", ["SYDO/AU06-02/SXAL<SX(A+B)>MRBC protected."]),
+    ("10G Protected EPL between ISTT<>JTAT", ["ISTT<>JTAT"]),
+    ("From: Pat Smith <[email removed]>\nPlease advise", []),
+    ("Worker: AAAA<X>BBBB\nProtect: AAAA<Y>BBBB", ["Worker: AAAA<X>BBBB / Protect: AAAA<Y>BBBB"]),
+    ("No path in this text", []),
+])
+def test_description_paths_are_cut_out_of_free_text(text, expected):
+    assert F.description_paths(text) == expected
+
+
+def test_a_deal_with_no_feasibility_is_read_from_the_path_in_its_description():
+    imp = _importer([])
+    p = _project([], name="Link", description="10G EPL. Path: SYD1<AJC (SYD-GUM)>GUM1")
+    out = imp.enrich(p)
+    assert out.feasibilities == []                                    # the pipe stage stays 'CRM opportunity' — nothing is invented
+    sol = out.solutions[0]
+    assert (sol.a_end.node_id, sol.z_end.node_id, sol.bandwidth_gbps) == ("SYD1", "GUM1", 10)
+    assert "CRM description" in sol.auto_source and imp.stats["described"] == 1 and imp.stats["chained"] == 1
+    assert out.circuits[0].route_snapshot["segments"][0]["system_id"] == "AJC"
+
+
+def test_a_description_path_with_an_unknown_end_falls_back_to_the_text_and_registers_the_code():
+    imp = _importer([])
+    p = _project([], name="Sydney Guam", description="10G Sydney to Guam. Path: SYD1<AJC (SYD-GUM)>KIX56 (via GUM1)")
+    out = imp.enrich(p)
+    assert imp.stats["described"] == 0 and out.solutions                     # the text path read the cities
+    assert imp.codes_of(p) == ["SYD1", "KIX56", "GUM1"] or "KIX56" in imp.codes_of(p)
+    docs = imp.registry([p], [])
+    assert [d.code for d in docs] == ["KIX56"] and docs[0].opportunity_count == 1
+
+
+def test_a_via_station_is_the_landing_station_of_that_end():
+    pp = F.PathParser(_catalog()).parse("SYD1<AJC (SYD-GUM)>GUM1 (via GUM1)")
+    assert pp.options[0].worker.end_via == {"z": "GUM1"}
+    pp = F.PathParser(_catalog()).parse("PUCC<C2C 3C>KIX56 (via JOS1)")
+    w = pp.options[0].worker
+    assert w.nodes == ["PUCC", "KIX56"] and w.end_via == {"z": "JOS1"} and w.segment_ids == ["C2C-S3C"]
+
+
+def test_won_deals_are_read_like_open_ones_and_lost_ones_are_not():
+    assert enrichment.skip_reason(_project([], status="won")) is None
+    assert enrichment.skip_reason(_project([], status="lost")) == "closed lost"
+
+
 # ── The file → opportunities ─────────────────────────────────────────────────
 
 HEADER = ["Opportunity ID", "New ASV (converted) Currency", "New ASV (converted)", "Account Name: Account Name", "Opportunity Name",

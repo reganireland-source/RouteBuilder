@@ -29,7 +29,7 @@ from ..forecast import auto_enrich, demand, enrichment, feasibility, logic
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from ..models import AliasRule, EnrichRun, ForecastEndpoint, Project, TargetSite, UnmappedCode
 from .forecast import _audit, _now, _today
-from .forecast_crm import _catalog, _require_all, make_importer
+from .forecast_crm import _require_all, make_importer
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
@@ -88,13 +88,13 @@ class ResolveIn(BaseModel):
 
 def requeue_users_of(code: str, viewer: Viewer) -> int:
     """Mark every opportunity that uses the code `pending` again (never one an architect has verified, nor one that needs no reading)."""
-    cat = _catalog()
+    imp = make_importer()
     today = _today()
     changed: list[Project] = []
     for p in load_projects():
-        if p.status == "merged" or not p.feasibilities or (p.nda and not viewer.sees_nda):
+        if p.status == "merged" or (p.nda and not viewer.sees_nda):
             continue
-        if not any(code in feasibility.end_codes(f, cat) for f in p.feasibilities):
+        if code not in imp.codes_of(p):
             continue
         out, kind, _ = enrichment.mark(p, today)
         if kind == "pending":
