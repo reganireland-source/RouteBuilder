@@ -32,7 +32,7 @@ Accepted by `GET /forecast/deals` and — the same names — by every analytics 
 
 | Parameter | Meaning |
 |---|---|
-| `q` (≤ 300 chars) | query language: words (AND), `"phrases"`, `field:value`, `-exclude`, `prob>=50`, `gbps>=400`, `fp>=1` — see [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md#search-and-filter-language) |
+| `q` (≤ 300 chars) | query language: words (AND), `"phrases"`, `field:value`, `-exclude`, `prob>=50`, `gbps>=400`, `fp>=1`, `asv>=100000` (ASV; a deal with none, or an NDA deal the viewer cannot see, never matches) — see [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md#search-and-filter-language) |
 | `owner`, `architect`, `stage`, `commit`, `customer` | seller, architect, CRM stage, commit status, customer |
 | `status`, `level`, `source` | `open/won/lost/absent/merged/retired`; `unenriched/auto_low/auto_high/verified`; `crm/pre_opportunity` |
 | `segment`, `vertical`, `close` (quarter), `service` (`lit/fibre/spectrum`) | CRM segment / vertical, close quarter, service type of any solution |
@@ -44,6 +44,8 @@ Accepted by `GET /forecast/deals` and — the same names — by every analytics 
 | `city_pair`, `country_pair` | "Perth ↔ Singapore" (either way round) |
 | `pop` | **Handoff PoP**: node ids a circuit terminates at (BR-72) |
 | `pop_route` | **Handoff or transit PoP**: node ids on a circuit's primary or protect route, end or transit, branching units excluded (BR-72); restricted like `pop` |
+| `pipe` | **Opportunity type** (BR-80): `pre_opportunity`, `opp_no_feasibility`, `opp_with_feasibility`; derived from the raw feasibilities; an open dimension (an NDA deal still matches) |
+| `enrich` | **Auto-enrichment state** (BR-81): `pending`, `done`, `skipped`, `failed`; a deal never marked is the blank bucket (`facet_blank.enrich`); an open dimension |
 
 Analytics endpoints (`/demand`, `/demand/drilldown`, `/unmet`, `/cable-exposure`, `/price-curve`, `/pipeline`, `/lead-analytics`, `/export/master`) add: `include_won` (bool), `service_type` and `commercial` (comma lists: `lit,fibre,spectrum`; `lease,iru`), `bands` (comma list of `firm,likely,speculative,won,watchlist`), `assume_sites`, `assume_cables` (comma lists, what-if), `include_watchlist`. Those endpoints require at least one persona, and a viewer without Forecasting gets **403** if the slice names `q`, `owner`, `architect`, `stage`, `commit` or `customer` (a seller must not read others' pipeline out of totals); aggregates otherwise cover every deal, NDA quantities included.
 
@@ -123,6 +125,11 @@ Analytics endpoints (`/demand`, `/demand/drilldown`, `/unmet`, `/cable-exposure`
 | POST | `/forecast/import/apply` | multipart `file` + form field `merges` = JSON `{crm_id: pre-opportunity project id}` (`""` = do not merge) | the `CrmImportBatch` (`added`, `changed`, `absent`, `reappeared`, `merged`, `auto_enriched`, `errors`) | Forecasting + identity. Writes once for the whole snapshot (bulk upsert) |
 | GET | `/forecast/import/history` | | last 50 batches, newest first | Forecasting |
 
+**The feasibility profile** (a header row with `Feasibility Number`; [`feasibility-import.md`](feasibility-import.md)) uses the same two endpoints:
+
+- `POST /forecast/import/validate` → the fields above plus `profile: "feasibility"`, `columns{field → header}`, `warnings[]`, `stages{pre_opportunity, opp_no_feasibility, opp_with_feasibility}`, `feasibilities{rows, with_path, with_both_pops, empty}`, `codes{distinct, mapped, unmapped[{code, uses}]}`, `paths{plain, sequence, alternates, node_level, narrative, contingency, off_net, resolved, unresolved}`, `unresolved_names[{name, uses}]` (25 most used), `bandwidth{readable, unknown}`, `status{open, won, lost}`, `order_types{counted{value → n}, not_counted{value → n}}`, `new_to_read`, `new_skipped`; `new[]` items add `asv`, `asv_currency`, `not_counted_reason`, `feasibilities`. No writes.
+- `POST /forecast/import/apply` is **flat** (nothing is read; about a second for the real file) → the `CrmImportBatch` with `profile: "feasibility"`, `queued_for_enrichment: n`, `skipped: {reason → n}` (`closed lost`, `closed won`, `not counted: renewal`, `verified by an architect` …) and `unmapped_codes: {open, total}`. There is no import job to poll. The older format (`profile: "crm"`) still reads new and changed deals as it applies them.
+
 File format and flow: [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md#crm-import-file).
 
 ### Merge, wizard, automatic enrichment
@@ -150,7 +157,7 @@ File format and flow: [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md#cr
 
 | Method | Path | Query | Response | Who |
 |---|---|---|---|---|
-| GET | `/forecast/deals` | the [shared deal filters](#shared-deal-filters) plus `scope=mine\|all` (default `all`), `sort` (`name, customer, owner, architect, stage, segment, vertical, probability, close, demand, level, updated`; default `updated`), `dir=asc\|desc`, `offset`, `limit` (1–200, default 50), `facets` (default true) | `{total, offset, limit, items[slim rows], totals{deals, by_level, weighted_gbps, weighted_fp, counted_gbps, counted_fp}, facets{dim → [{value, count, label?}]}, facet_blank{dim → n}}`. A row has no circuits or route snapshots; it carries `solution_count`, `top_systems[]` (BR-74), `watchlist`, `stale`, the lead class, and `crm_probability` / `probability_override` for edit-in-place (never for a hidden NDA deal) | any viewer: a seller sees own deals, Forecasting everything, NDA deals quantities-only (BR-29). Facet dimensions: `segment, vertical, owner, architect, stage, commit, status, level, source, quarter, service, lead_family, lead_type, evidence, customer, city_pair, country_pair, pop` |
+| GET | `/forecast/deals` | the [shared deal filters](#shared-deal-filters) plus `scope=mine\|all` (default `all`), `sort` (`name, customer, owner, architect, stage, segment, vertical, probability, close, demand, level, asv, updated`; default `updated`), `dir=asc\|desc`, `offset`, `limit` (1–200, default 50), `facets` (default true) | `{total, offset, limit, items[slim rows], totals{deals, by_level, weighted_gbps, weighted_fp, counted_gbps, counted_fp}, facets{dim → [{value, count, label?}]}, facet_blank{dim → n}}`. A row has no circuits or route snapshots; it carries `solution_count`, `top_systems[]` (BR-74), `pipe_stage`, `counts_demand`, `not_counted_reason`, `enrich_status`, `enrich_note`, `asv`, `asv_currency`, `contract_term_months`, `watchlist`, `stale`, the lead class, and `crm_probability` / `probability_override` for edit-in-place (never for a hidden NDA deal) | any viewer: a seller sees own deals, Forecasting everything, NDA deals quantities-only (BR-29). Facet dimensions: `segment, vertical, owner, architect, stage, commit, status, level, source, quarter, service, lead_family, lead_type, evidence, customer, city_pair, country_pair, pop` |
 
 ---
 
@@ -175,7 +182,7 @@ Every demand figure is returned in both bases, **RouteWise** (`gbps, fp, eq_gbps
 
 | Method | Path | Query / body | Response | Who / errors |
 |---|---|---|---|---|
-| GET | `/forecast/queue` | `architect=me\|<name>\|unassigned` (default `me`), `state=all\|not_started\|needs_completing\|ready`, `sort=priority\|close\|demand\|state`, `offset`, `limit` (1–200, default 50) | `{architect, unassigned, total, offset, limit, items[row + state, state_label, next_action, reasons[], priority, ready, architect], counts{not_started, needs_completing, ready}, progress{verified, open_deals, verified_last_7_days, share}, pending{gbps, fp}, ready_ids[≤ 200]}` | own queue, or Forecasting for anyone's and the unassigned bucket (`403` otherwise; `400` for `me` with no name) — BR-30, BR-31 |
+| GET | `/forecast/queue` | `architect=me\|<name>\|unassigned` (default `me`), `state=all\|not_started\|needs_completing\|ready`, `sort=priority\|close\|demand\|state\|asv`, `offset`, `limit` (1–200, default 50) | `{architect, unassigned, total, offset, limit, items[row + state, state_label, next_action, reasons[] (first: "ASV 600k" when the deal has an ASV; "Waiting for auto-enrichment" while pending), priority, ready, architect; the row carries asv, asv_currency], counts{not_started, needs_completing, ready}, progress{verified, open_deals, verified_last_7_days, share}, pending{gbps, fp}, ready_ids[≤ 200]}` | own queue, or Forecasting for anyone's and the unassigned bucket (`403` otherwise; `400` for `me` with no name) — BR-30, BR-31 |
 | GET | `/forecast/queue/architects` | | `{architects[{architect, open_deals, verified, not_started, needs_completing, ready, waiting, pending_gbps, pending_fp, earliest_close, verified_last_7_days, urgent, share}], totals}`, the unassigned row last | Forecasting (`403` otherwise) |
 | POST | `/forecast/queue/verify` | `{ids[1–200]}` | `{verified[ids], skipped[{id, reason}]}` — verifies only what can be confirmed as it stands (BR-32) | identity; per deal, the caller must be able to edit it |
 
@@ -183,7 +190,7 @@ Every demand figure is returned in both bases, **RouteWise** (`gbps, fp, eq_gbps
 
 | Method | Path | Query | Response | Who / errors |
 |---|---|---|---|---|
-| GET | `/forecast/pipeline` | `group_by=segment\|vertical\|close\|stage\|source\|owner\|architect` (default `segment`), `weeks` (4–52, default 12), the shared filters | `{group_by, totals{deals, by_level, verified_share, not_complete, waiting_gbps/fp, counted_gbps/fp, urgent_incomplete}, groups[{key, label, value, deals, by_level, verified_share, not_complete, waiting_*, urgent_incomplete, earliest_close}], weekly[{week, verified}], top_incomplete[10], as_of}`; `value` is the filter value for click-through (`null` for blank / NDA buckets) | any persona; `403` `owner` / `architect` breakdown or people slicing without Forecasting (BR-33) |
+| GET | `/forecast/pipeline` | `group_by=segment\|vertical\|close\|stage\|source\|owner\|architect` (default `segment`), `weeks` (4–52, default 12), the shared filters | `{group_by, totals{deals, by_level, verified_share, not_complete, asv, waiting_gbps/fp, counted_gbps/fp, urgent_incomplete}, groups[{key, label, value, deals, by_level, verified_share, not_complete, waiting_*, urgent_incomplete, earliest_close}], weekly[{week, verified}], top_incomplete[10], as_of}`; `value` is the filter value for click-through (`null` for blank / NDA buckets) | any persona; `403` `owner` / `architect` breakdown or people slicing without Forecasting (BR-33) |
 
 ## 7. `backend/app/api/forecast_groups.py` — Linked Groups (BR-08)
 
@@ -228,6 +235,35 @@ Prefix `/forecast/sample-data`. Fictional data only; remove before real data is 
 | GET | `/forecast/sample-data/crm-snapshot` | `week=1\|2` | the simulated weekly CRM export, `text/csv` attachment | Forecasting |
 
 The job status is in process memory (per worker); the data itself is in storage.
+
+---
+
+## 11. `backend/app/api/forecast_feasibility.py` — Unmapped Node Codes and the auto-enrichment run
+
+All endpoints: **Forecasting or InfraDev NDA** (`403` otherwise; writes also need an identity). Rules: BR-80 … BR-87; the design: [`feasibility-import.md`](feasibility-import.md).
+
+### Unmapped Node Codes (BR-84)
+
+| Method | Path | Query / body | Response | Who / errors |
+|---|---|---|---|---|
+| GET | `/forecast/unmapped-codes` | `status=open\|resolved\|all` (default `open`), `q` (substring of the code) | `{items[{code, status: open\|target_site\|mapped\|error, uses, opportunity_count, opportunities[{id, crm_id, name}] (≤ 5; "NDA deal" for a hidden one), first_seen, last_seen, resolution{action, node_id?, target_site_id?, by, at, note?, alias_rule_id?, created_site?} \| null}], counts{open, target_site, mapped, error}}`, open first then by `uses` | Forecasting |
+| POST | `/forecast/unmapped-codes/{code}/resolve` | `{action: target_site\|map\|error\|reopen, target_site_id?, new_target_site?{name, city, country (2 letters), lat, lng, facility?}, node_id?, note?}` | `{code, status, requeued: n}` — `map` creates an alias rule (kind `endpoint`, pattern = the code, a `pop` end point) and sets `mapped`; `target_site` links an existing site or creates one; `reopen` removes the alias rule (and a site the resolution created); every action marks the opportunities that use the code `pending` again — verified, closed and not-counted ones excluded (`requeued` counts them). Audited | identity + Forecasting. `404` the code is not in the list; `422` no such node (or a confidential one) for `map`, no site for `target_site` |
+
+### Auto-enrichment runs (BR-81, BR-82)
+
+An `EnrichRun` (as returned, without its internal queue): `{id, started_by, started_at, finished_at, state: running\|paused\|done\|cancelled\|failed\|interrupted, scope, total, done, remaining, outcomes{auto_high, auto_low, unenriched, kept_verified, skipped, failed}, current (name of the deal being read), errors[{opportunity_id, message}] (≤ 50), batch_size, stats{chained, fallbacks, fallback_found, fallback_failed, fallback_skipped, fallback_unreachable, options, solutions, structured, text_fallback, no_bandwidth, no_pair}, min_asv, limit}`.
+
+| Method | Path | Query / body | Response | Who / errors |
+|---|---|---|---|---|
+| GET | `/forecast/enrichment/status` | | `{counts{pending, done, skipped, failed, verified, total_open}, run: EnrichRun \| null (the running one, else the latest), history[EnrichRun] (last 10), by_stage{pre_opportunity, opp_no_feasibility, opp_with_feasibility: {pending, done}}}`. A run stored as `running` with no thread is reported `interrupted` | Forecasting |
+| POST | `/forecast/enrichment/start` | `{scope: pending\|failed\|all_unverified\|ids (default pending), ids?[], limit?, min_asv?, batch_size? (1–200, default 25)}` | the new `EnrichRun` (`state: running`; `done` with `total: 0` when nothing matches). Targets are put in priority order (BR-31: ASV × urgency × (0.5 + probability)) and cut by `min_asv` then `limit`; an NDA deal is included only for InfraDev NDA | identity + Forecasting. `409` a run is already running |
+| POST | `/forecast/enrichment/runs/{id}/pause` | | the run, `paused` (stops after the deal in hand; done work is committed) | `409` already finished; `404` |
+| POST | `/forecast/enrichment/runs/{id}/resume` | | the run, `running` — from `paused` or `interrupted`, continuing at `done` | `409` not paused / interrupted, or another run is running |
+| POST | `/forecast/enrichment/runs/{id}/cancel` | | the run, `cancelled`; what was not read stays `pending` | `409` already finished |
+| GET | `/forecast/enrichment/runs` | `limit` (1–100, default 20) | `[EnrichRun]`, newest first | Forecasting |
+| GET | `/forecast/enrichment/runs/{id}` | | `EnrichRun` (the live copy while running) | `404` |
+
+The older `POST /forecast/opportunities/{id}/auto-enrich` and `POST /forecast/auto-enrich` (§2) stay.
 
 ---
 

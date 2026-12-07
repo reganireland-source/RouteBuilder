@@ -100,6 +100,10 @@ CRM-owned fields an import writes: name, opportunity name, customer, owner, solu
 
 **Worked example.** `006B` appears on two rows (a 400G line Sydney → LAX and a quarter-spectrum line SG → HKG) → one opportunity with two line items → two proposals in the wizard. `006A` has no line items, only a description "Singapore to Hong Kong 2 x 100G protected IRU" → the wizard reads the description (ALG-09).
 
+### Feasibility import (the EPL flat file)
+
+**[Built 2026-12-07]** — one row per Engineering feasibility, a second import profile selected by a `Feasibility Number` header. Everything about it — the three-stage pipe (BR-80), the **flat** import that only marks deals for reading (BR-81), the resumable auto-enrichment run (BR-82), the structured path, the cable path grammar and the chained routes (BR-83, BR-84), the Unmapped Node Codes list (BR-85), order types (BR-86), ASV and contract term (BR-87) — is in [`feasibility-import.md`](feasibility-import.md); the queue's ASV priority is BR-31 above. In short: applying the file takes about a second and creates no solutions; **Auto-enrichment** then reads the pending deals in the same priority order as the architect queue, in committed batches, pausable and resumable. The older CRM format (above) is unchanged.
+
 ### Enrichment levels and the Enrichment Wizard
 
 **[Built]** — `backend/app/forecast/auto_enrich.py`, `wizard.py`, `backend/app/api/forecast_crm.py`.
@@ -141,7 +145,7 @@ Merge happens at import (explicit match, or ticked suggestion) or by hand (`POST
 | Needs completing | `auto_low` | read automatically but unsure | No |
 | Ready to verify | `auto_high` | exact matches; waiting for the architect to confirm | Yes |
 
-**Ordering** (BR-31): `priority = demand × urgency × (0.5 + probability)`; demand = weighted lit Gbps + 1,000 per fibre pair, at least 20 so a deal with nothing read yet is not buried; urgency 3 if it closes this quarter or is late, 2.5 next quarter, 1.8 the quarter after, else 1 (no close date = 1). Also sortable by close quarter, largest demand and ready-first. Each item carries up to five plain-words **reasons** ("A-end matched approximately", "no size stated", "service type guessed", "No route options yet" for a ready deal, "Nothing recognisable in the CRM text", "The CRM gave no description or line items").
+**Ordering** (BR-31): `priority = value × urgency × (0.5 + probability)`; value = the deal's ASV in thousands of currency units when it has one (a feasibility-profile file or an `ASV` / `Annual Sales Value` column), else demand = weighted lit Gbps + 1,000 per fibre pair; at least 20 either way so a deal with nothing read yet is not buried; urgency 3 if it closes this quarter or is late, 2.5 next quarter, 1.8 the quarter after, else 1 (no close date = 1). Also sortable by close quarter, largest demand, ready-first and largest ASV. Each item carries up to five plain-words **reasons** (the first is "ASV 600k" when the deal has an ASV; "Waiting for auto-enrichment" while a flat-imported deal is pending) ("A-end matched approximately", "no size stated", "service type guessed", "No route options yet" for a ready deal, "Nothing recognisable in the CRM text", "The CRM gave no description or line items").
 
 **Working the queue.** Opening a deal beside the list opens the Enrichment Wizard by itself for deals not yet ready; **Verify & next** confirms every reading and opens the next; **Skip** moves on; **Open in Deals** goes to the full list. Ready deals can be confirmed with an inline **Verify**, or all together with **Verify all N ready…** after an explicit confirmation ("you are confirming that the automatic readings are correct"). A deal can be verified only as it stands (BR-20); bulk verify (≤ 200) skips and reports any that cannot (BR-32). **Unassigned** deals show an "Assign an architect…" box that works only while the CRM leaves the architect blank (BR-26). Progress reads "8 of 24 open deals verified (33%) · 8 in the last 7 days" with the demand still waiting.
 
@@ -247,7 +251,7 @@ Fields: `id`/`code`, `name`, `customer`/`account`, `owner`/`seller`, `sa`/`archi
 
 ## API
 
-All endpoints are in [`api.md`](api.md): import — §2; wizard and alias rules — §2; deal list — §3; queue — §5; pipeline — §6; linked groups — §7; leads and intel — §8; sample data — §10.
+All endpoints are in [`api.md`](api.md): import — §2; Unmapped Node Codes and the auto-enrichment run — §11; wizard and alias rules — §2; deal list — §3; queue — §5; pipeline — §6; linked groups — §7; leads and intel — §8; sample data — §10.
 
 ## Code map
 
@@ -258,6 +262,7 @@ All endpoints are in [`api.md`](api.md): import — §2; wizard and alias rules 
 | Enrichment levels, route finder | `backend/app/forecast/auto_enrich.py` | |
 | Reading engine | `backend/app/forecast/wizard.py` (+ `lexicon.py`, `places.py`) | `frontend/src/utils/solutionText.ts` |
 | Queue | `backend/app/forecast/queue.py`, `api/forecast_queue.py` | `QueueTab.tsx` |
+| Feasibility import, enrichment run, Unmapped Node Codes | `backend/app/forecast/feasibility.py`, `enrichment.py`, `api/forecast_feasibility.py` | `ImportTab.tsx`, `EnrichmentStatusTab.tsx`, `UnmappedCodesTab.tsx` |
 | Pipeline | `backend/app/api/forecast_pipeline.py` | `PipelineTab.tsx`, `SliceBar.tsx`, `useFetch.ts` |
 | Leads and intel | `backend/app/forecast/lead_taxonomy.py`, `lead_stats.py`, `api/forecast_leads.py` | `LeadFields.tsx`, `LeadsTab.tsx`, `IntelPanel.tsx`, `leadCatalogue.ts` |
 | Linked deals | `backend/app/api/forecast_groups.py`, `forecast/logic.py` (`channel_errors`) | `LinkedTab.tsx` |

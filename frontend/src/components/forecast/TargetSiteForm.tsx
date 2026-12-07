@@ -39,15 +39,17 @@ function splitCoords(value: string): [string, string] | null {
   return parts.length === 2 && parts.every(isNum) ? [parts[0], parts[1]] : null
 }
 
-export function TargetSiteForm({ onCreated, onPickExisting, onCancel, initialCity }: {
+export function TargetSiteForm({ onCreated, onPickExisting, onCancel, initialCity, initialName }: {
   onCreated: (site: TargetSite) => void
   /** Offered beside each likely duplicate, e.g. to use it as an end point. */
   onPickExisting?: (site: TargetSite) => void
   onCancel: () => void
   initialCity?: { city: string; country: string }
+  /** A starting name (e.g. the node code the site is being made for). */
+  initialName?: string
 }) {
   const t = useTheme()
-  const [d, setD] = useState<Draft>({ ...EMPTY, city: initialCity?.city ?? '', country: initialCity?.country ?? '' })
+  const [d, setD] = useState<Draft>({ ...EMPTY, name: initialName ?? '', city: initialCity?.city ?? '', country: initialCity?.country ?? '' })
   const [check, setCheck] = useState<TargetSiteCheck | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)

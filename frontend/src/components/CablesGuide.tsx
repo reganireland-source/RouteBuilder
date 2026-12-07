@@ -76,7 +76,7 @@ const FORECASTER_GROUPS: { title: string; items: string[] }[] = [
     'Cable wizard — the same wizard, as a page (Forecasting and InfraDev NDA).',
     'Master export — one workbook or a zip of CSV files.',
   ] },
-  { title: 'Admin', items: ['CRM import and Settings.'] },
+  { title: 'Admin', items: ['CRM import, Unmapped Node Codes and Settings.'] },
 ]
 
 // ── Small building blocks ────────────────────────────────────────────────────

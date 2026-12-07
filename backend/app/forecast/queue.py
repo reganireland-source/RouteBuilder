@@ -18,7 +18,9 @@
 # PRIORITY (higher first):
 #     demand × urgency × (0.5 + probability)
 #   demand   weighted demand (lit Gbps + 1,000 per fibre pair), at least 20 so a
-#            deal with nothing read yet is not buried
+#            deal with nothing read yet is not buried. A deal that has an ASV (the
+#            CRM's Annual Sales Value) uses ASV in thousands of currency units
+#            instead (also at least 20): the money decides what is read first
 #   urgency  3 closing this quarter or already late, 2.5 next quarter,
 #            1.8 the one after, else 1
 # ─────────────────────────────────────────────────────────────────────────────
@@ -64,6 +66,9 @@ def reasons(p: Project, d: dict) -> list[str]:
     """Why this deal is not verified / not counted, in plain words."""
     out: list[str] = []
     n = d["n"]
+    if not n.solutions and p.enrich_status == "pending":
+        out.append("Waiting for auto-enrichment")
+        return out
     if not n.solutions:
         out.append("Nothing recognisable in the CRM text" if (p.description or p.crm_lines or p.crm_fields)
                    else "The CRM gave no description or line items")
@@ -107,8 +112,21 @@ def urgency(close_quarter: Optional[str], now_q: str) -> float:
     return {1: 2.5, 2: 1.8}.get(gap, 1.0)
 
 
+def asv_label(p: Project) -> str:
+    """'ASV 600k', 'ASV 1.2M' (the currency is on the item)."""
+    v = p.asv or 0.0
+    return f"ASV {v / 1e6:.1f}M".replace(".0M", "M") if v >= 1e6 else f"ASV {v / 1e3:.0f}k" if v >= 1e3 else f"ASV {v:g}"
+
+
+def value_of(p: Project, d: dict) -> float:
+    """The 'demand' term of the priority: ASV in thousands when the deal has one, else weighted demand (BR-31)."""
+    if p.asv is not None and p.asv > 0:
+        return max(p.asv / 1000.0, MIN_DEMAND)
+    return max(d["gbps"] + d["fp"] * 1000, MIN_DEMAND)
+
+
 def priority(p: Project, d: dict, now_q: str) -> float:
-    base = max(d["gbps"] + d["fp"] * 1000, MIN_DEMAND)
+    base = value_of(p, d)
     return round(base * urgency(p.close_quarter, now_q) * (0.5 + d["prob"]), 1)
 
 
@@ -118,7 +136,7 @@ def item(p: Project, viewer: Viewer, now_q: str) -> dict:
     row = search.build_row(p, viewer)
     return {
         **row, "state": state, "state_label": STATE_LABEL[state], "next_action": NEXT_ACTION[state],
-        "reasons": reasons(p, d), "priority": priority(p, d, now_q), "ready": can_verify(p) is None and state != "not_started",
+        "reasons": ([asv_label(p)] if p.asv else []) + reasons(p, d), "priority": priority(p, d, now_q), "ready": can_verify(p) is None and state != "not_started",
         "architect": architect_of(p) or None,
     }
 
@@ -127,6 +145,7 @@ SORTS = {
     "priority": lambda it: -it["priority"],
     "close": lambda it: (it.get("close_quarter") or "9999", -it["priority"]),
     "demand": lambda it: -(it["weighted_gbps"] + it["weighted_fp"] * 1000),
+    "asv": lambda it: -(it.get("asv") or 0.0),
     "state": lambda it: (["ready", "needs_completing", "not_started"].index(it["state"]), -it["priority"]),
 }
 

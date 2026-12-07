@@ -276,7 +276,7 @@ function presetStyle(t: T, on: boolean): React.CSSProperties {
 
 // ── Summary, table, paging ───────────────────────────────────────────────────
 
-const SORTS: [string, string][] = [['updated', 'Recently changed'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
+const SORTS: [string, string][] = [['updated', 'Recently changed'], ['asv', 'ASV (largest first)'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
 const SORT_FIRST_ASC = new Set(['name', 'customer', 'owner', 'architect', 'stage', 'segment'])
 
 function Summary({ t, r, busy, pageSize, onPageSize, sort, dir, onSort, onDir, onAutoEnrich }: {

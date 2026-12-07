@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type {
-  DealRow, ForecastAuditEvent, ForecastOpportunity, ForecastOpportunityInput, ForecastOptionInput, ForecastSolutionInput, ForecastViewer, Route,
+  DealRow, ForecastAuditEvent, ForecastOpportunity, ForecastOpportunityInput, ForecastOptionInput, ForecastSolutionInput, ForecastViewer, OpportunityFeasibility, PipeStage, Route,
 } from '../../types'
 import { useTheme } from '../../theme'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -30,7 +30,9 @@ import { useLeadCatalogue } from './leadCatalogue'
 import { ProbabilitySlider } from './ProbabilitySlider'
 import type { AddToSolutionNote } from '../../utils/demandHandoff'
 import { SaveStatus, useAutosave } from './useAutosave'
-import { ENRICHMENT, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase, weightedWorking } from './forecastUi'
+import { PipeBadge } from './PipeBadge'
+import { CODE_FONT } from './SegmentChain'
+import { ENRICHMENT, PIPE, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase, weightedWorking } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
@@ -260,6 +262,7 @@ function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; o
   )
   return (
     <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, background: t.blue + '14', border: `1px solid ${t.blue}44` }}>
+      <PipeTile t={t} opp={opp} />
       {stat('Weighted demand · RouteWise', fmtDemand(opp.summary.weighted_gbps, opp.summary.weighted_fp ?? 0), opp.solutions.length === 1 ? weightedWorking(opp.solutions[0], opp.summary.probability) : `${opp.solutions.length} solutions, added up`)}
       {stat('Probability used', pct(opp.summary.probability))}
       {stat('Close', opp.close_quarter ?? '—')}
@@ -428,6 +431,54 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   )
 }
 
+/** "1 feasibility" / "2 feasibilities" (just the word: the number is written beside it). */
+function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many
+}
+
+/** The pipe stage of a deal: the server's, else worked out from where it came from and whether feasibilities came with it. */
+function stageOf(opp: ForecastOpportunity): PipeStage {
+  if (opp.pipe_stage) return opp.pipe_stage
+  if (opp.source === 'pre_opportunity') return 'pre_opportunity'
+  return (opp.feasibilities?.length ?? 0) > 0 ? 'opp_with_feasibility' : 'opp_no_feasibility'
+}
+
+/** Top of the deal: what kind of record this is — a pre-opportunity or a CRM opportunity, and whether Engineering's feasibility came with it. */
+function PipeTile({ t, opp }: { t: T; opp: ForecastOpportunity }) {
+  const stage = stageOf(opp)
+  const n = opp.feasibilities?.length ?? 0
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxWidth: 260 }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Record type</span>
+      <span><PipeBadge stage={stage} large /></span>
+      <span style={{ fontSize: 11, color: t.textFaint }}>{PIPE[stage].line}{n > 0 && ` ${n} ${plural(n, 'feasibility', 'feasibilities')} included.`}</span>
+    </div>
+  )
+}
+
+/** The Engineering feasibilities that came with a CRM opportunity: number, the two PoP codes, the cable path as written, and whether it was all understood. */
+function FeasibilityList({ t, items }: { t: T; items: OpportunityFeasibility[] }) {
+  return (
+    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Feasibility · {items.length}</span>
+      <div tabIndex={0} role="region" aria-label="Feasibilities (scrolls)" style={{ maxHeight: 190, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {items.map(f => (
+          <div key={f.number} style={{ padding: '6px 9px', borderRadius: 6, background: t.bgDeep, border: `1px solid ${t.border}`, fontSize: 12, color: t.text, overflowWrap: 'anywhere' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <code style={{ fontFamily: CODE_FONT, fontSize: 11.5, color: t.blue }}>{f.number}</code>
+              <span style={{ fontFamily: CODE_FONT }}>{f.a_code || '?'} → {f.z_code || '?'}</span>
+              {f.created && <span style={{ color: t.textFaint }}>{f.created}</span>}
+              {f.resolved === false && <span title="Some of the PoP codes or the cable path could not be mapped to our network — see Unmapped Node Codes" style={{ fontSize: 11, fontWeight: 700, color: t.orange }}>not fully mapped</span>}
+            </div>
+            {f.path_text && <div style={{ color: t.textMuted, marginTop: 2 }}>{f.path_text}</div>}
+            {(f.a_info || f.z_info) && <div style={{ color: t.textFaint, marginTop: 2 }}>{[f.a_info && 'A: ' + f.a_info, f.z_info && 'Z: ' + f.z_info].filter(Boolean).join(' · ')}</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /** One raw CRM column by any of its likely names (case and punctuation aside), for the facts the import keeps in `crm_fields`. */
 function crmColumn(opp: ForecastOpportunity, ...names: string[]): string | null {
   const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -504,6 +555,7 @@ function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
         <Fact t={t} label="Contract term" value={contractTerm(opp)} />
       </div>
       {opp.description && <div style={{ marginTop: 10 }}><DescriptionBox t={t} text={opp.description} /></div>}
+      {(opp.feasibilities?.length ?? 0) > 0 && <FeasibilityList t={t} items={opp.feasibilities ?? []} />}
       {(lines.length > 0 || raw.length > 0) && (
         <>
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}

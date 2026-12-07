@@ -1094,6 +1094,9 @@ class CrmImportBatch(BaseModel):
     merged: list[str] = []
     auto_enriched: dict[str, int] = {}
     errors: list[str] = []
+    profile: str = "crm"                       # crm | feasibility
+    queued_for_enrichment: int = 0             # imported flat: opportunities now waiting for the auto-enrichment run
+    skipped: dict[str, int] = {}               # …and the ones that need no reading, by reason
 
 
 class LinkedMember(BaseModel):
@@ -1112,6 +1115,65 @@ class LinkedGroup(BaseModel):
     notes: Optional[str] = None
     created_by: Optional[str] = None
     created_at: Optional[str] = None
+
+
+class Feasibility(BaseModel):
+    """One Engineering feasibility of a CRM opportunity (docs/routeforecaster/feasibility-import.md): the raw cells of the
+    flat file's feasibility columns, kept so the opportunity can be re-read when a node code is mapped later. `resolved`
+    and `notes` are derived at import / re-read: resolved = both end codes AND the cable path were understood."""
+    number: str
+    created: Optional[str] = None            # ISO date the feasibility was created
+    a_code: Optional[str] = None             # "A End POP" — one of our node ids (or not yet)
+    z_code: Optional[str] = None             # "Z End POP (P2P only)"
+    path_text: Optional[str] = None          # "Cable Path (TX platform only)" as typed
+    a_info: Optional[str] = None             # "A End CLS / Backhaul / Diversity info"
+    z_info: Optional[str] = None
+    bandwidth_type: Optional[str] = None     # "Bandwidth Type" of this feasibility row
+    resolved: bool = False
+    notes: Optional[str] = None              # what the reader noted: comments, backhaul circuit ids, what could not be read
+    protected_backhaul: bool = False         # an info cell says "protected backhaul"
+    diverse_from: Optional[str] = None       # an info cell says "diverse from …"
+
+    def raw_key(self) -> tuple:
+        """What the file said (not what the reader derived) — the change detection of a re-import."""
+        return (self.number, self.created, self.a_code, self.z_code, self.path_text, self.a_info, self.z_info, self.bandwidth_type)
+
+
+class UnmappedCode(BaseModel):
+    """A node code from a feasibility that is none of our nodes, an alias rule or an earlier resolution (document table
+    `forecast_unmapped_codes`; id = the code). Resolved by a person on the Unmapped Node Codes page."""
+    id: str
+    code: str
+    status: Literal["open", "target_site", "mapped", "error"] = "open"
+    uses: int = 0                            # feasibility rows (end cells) that carry the code
+    opportunity_count: int = 0
+    opportunity_ids: list[str] = []          # CRM opportunity ids, capped (the count above is exact)
+    first_seen: Optional[str] = None
+    last_seen: Optional[str] = None
+    resolution: Optional[dict] = None        # {action, node_id, target_site_id, by, at, note, alias_rule_id, created_site}
+
+
+class EnrichRun(BaseModel):
+    """One run of the automatic enrichment (docs/routeforecaster/feasibility-import.md §9): a resumable background job that
+    reads the pending opportunities in priority order, in batches, committing after each batch. Stored in the document table
+    `forecast_enrich_runs`."""
+    id: str
+    started_by: str = ""
+    started_at: str = ""
+    finished_at: Optional[str] = None
+    state: Literal["running", "paused", "done", "cancelled", "failed", "interrupted"] = "running"
+    scope: str = "pending"
+    total: int = 0
+    done: int = 0
+    outcomes: dict[str, int] = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0, "skipped": 0, "failed": 0}
+    current: Optional[str] = None                 # name of the deal being read
+    errors: list[dict] = []                       # capped list of {opportunity_id, message}
+    batch_size: int = 25
+    stats: dict[str, int] = {}                    # route work: chained, fallbacks (route-finder calls), found, failed, skipped
+    ids: list[str] = []                           # the queue, in priority order (internal; not sent to the browser)
+    include_nda: bool = False                     # the starter may read NDA deals (InfraDev NDA)
+    min_asv: Optional[float] = None
+    limit: Optional[int] = None
 
 
 class Project(BaseModel):
@@ -1181,6 +1243,20 @@ class Project(BaseModel):
     vertical: Optional[str] = None
     crm_last_seen: Optional[str] = None
     merged_into: Optional[str] = None
+    # Feasibility import: the Engineering feasibilities of this CRM opportunity (raw, for re-reading), the CRM's Annual Sales
+    # Value (CRM-owned; prioritises the architect queue) and, for an order type that is not new demand (a renewal, say),
+    # why the deal is imported but not counted (in_forecast is then False).
+    feasibilities: list[Feasibility] = []
+    asv: Optional[float] = None
+    asv_currency: Optional[str] = None
+    not_counted_reason: Optional[str] = None
+    # Contract term in months (a future column of the flat file): stored for later, used in no calculation yet.
+    contract_term_months: Optional[int] = Field(default=None, ge=1)
+    # Automatic enrichment is a separate step from the import (feasibility-import.md §9): the import marks an opportunity
+    # `pending`; a run reads it and marks it done (or failed); `skipped` carries why no reading is needed.
+    enrich_status: Optional[Literal["pending", "done", "skipped", "failed"]] = None
+    enriched_at: Optional[str] = None
+    enrich_note: Optional[str] = None
     # Phase 4: the Linked Group this deal belongs to, if any.
     linked_group_id: Optional[str] = None
 

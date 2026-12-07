@@ -20,9 +20,10 @@ import type { DealRow, ForecastOpportunityInput } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { LeadBadges } from './LeadFields'
+import { PipeBadge } from './PipeBadge'
 import { ProbabilitySlider } from './ProbabilitySlider'
 import { SystemBadges } from './SystemBadges'
-import { ENRICHMENT, enrichmentColor, fmtDemand, pct, plural, quarterOptions, titleCase } from './forecastUi'
+import { ENRICHMENT, asvTitle, enrichmentColor, fmtAsv, fmtDemand, pct, plural, quarterOptions, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 export type Patch = ForecastOpportunityInput
@@ -240,10 +241,19 @@ function OverrideEditor({ t, d, a, onClose }: { t: T; d: DealRow; a: ListActions
   )
 }
 
+/** Auto-enrichment state in the flags: "queued" (muted) while the deal waits for the run, "failed" (orange) when it could not be read. */
+function EnrichFlag({ t, status }: { t: T; status: DealRow['enrich_status'] }) {
+  if (status === 'pending') return <span title="Waiting for auto-enrichment" style={{ fontSize: 11, fontWeight: 600, color: t.textFaint, whiteSpace: 'nowrap' }}>queued</span>
+  if (status === 'failed') return <span title="Auto-enrichment could not read this deal" style={{ fontSize: 11, fontWeight: 700, color: t.orange, whiteSpace: 'nowrap' }}>failed</span>
+  return null
+}
+
 function Flags({ t, d }: { t: T; d: DealRow }) {
   return (
     <>
       {d.nda && <span title="Under NDA">🔒</span>}
+      <PipeBadge stage={d.pipe_stage} />
+      <EnrichFlag t={t} status={d.enrich_status} />
       {d.commercials?.includes('iru') && (
         <span title={d.commercials.includes('lease') ? 'Holds both an IRU and a lease' : 'IRU — indefeasible right of use, paid up front'}
           style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color: t.orange, border: `1px solid ${t.orange}66`, background: t.orange + '1a' }}>
@@ -272,15 +282,17 @@ function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; nar
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
         <span aria-hidden title={lvl.label} style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: enrichmentColor(t, d.enrichment_status) }} />
         <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-        <span title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}
+        <span title={d.not_counted_reason ?? (lvl.counts ? 'Counted in the forecast' : 'Not counted until verified')}
           style={{ fontSize: 12.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: lvl.counts ? t.text : t.textFaint, textDecoration: lvl.counts ? 'none' : 'line-through', whiteSpace: 'nowrap' }}>
           {fmtDemand(d.weighted_gbps, d.weighted_fp)}
+          {d.not_counted_reason && <span aria-label={d.not_counted_reason} style={{ marginLeft: 4, fontSize: 11, fontWeight: 400, color: t.textFaint, textDecoration: 'none', display: 'inline-block' }}>ⓘ</span>}
         </span>
       </div>
       {narrow && <div style={{ paddingLeft: 16 }}><Flags t={t} d={d} /></div>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: narrow ? 'wrap' : 'nowrap', paddingLeft: 16 }}>
         {!narrow && <Flags t={t} d={d} />}
         <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: t.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who || <span style={{ color: t.textFaint }}>no customer</span>}</span>
+        {d.asv != null && <span title={asvTitle(d)} style={{ fontSize: 11.5, fontWeight: 700, color: t.textMuted, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>ASV {fmtAsv(d.asv)}</span>}
         <ArchitectCell t={t} d={d} a={a} />
         <CloseCell t={t} d={d} a={a} />
         <ProbCell t={t} d={d} a={a} onOverride={() => setOverride(o => !o)} />
@@ -320,7 +332,7 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><span style={MONO}>{d.code}</span>{d.headline ? ` · ${d.headline}` : ''}</span>
           </div>
         </div>
-        <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}</div></div>
+        <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}{d.asv != null && <span title={asvTitle(d)} style={{ marginLeft: 6, fontWeight: 700 }}>ASV {fmtAsv(d.asv)}</span>}</div></div>
         <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : '—'}<div><ArchitectCell t={t} d={d} a={a} flush /></div></div>
         <div role="cell" style={cell}>{d.stage ?? '—'}<div style={sub}>{d.commit_status ?? ''}</div></div>
         <div role="cell"><CloseCell t={t} d={d} a={a} flush /></div>
@@ -328,7 +340,10 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
         <div role="cell" title="Solutions in the deal" style={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.solution_count || '—'}</div>
         <div role="cell" style={cell}><SystemBadges systems={d.top_systems} /></div>
         <div role="cell" style={{ ...cell, textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: lvl.counts ? 'none' : 'line-through', color: lvl.counts ? t.text : t.textFaint }}
-          title={lvl.counts ? 'Counted in the forecast' : 'Not counted until verified'}>{fmtDemand(d.weighted_gbps, d.weighted_fp)}</div>
+          title={d.not_counted_reason ?? (lvl.counts ? 'Counted in the forecast' : 'Not counted until verified')}>
+          {fmtDemand(d.weighted_gbps, d.weighted_fp)}
+          {d.not_counted_reason && <div style={{ ...sub, fontWeight: 400, textDecoration: 'none', textAlign: 'right' }}>{d.not_counted_reason}</div>}
+        </div>
         <div role="cell"><LevelCell t={t} d={d} a={a} /></div>
         <div role="cell" style={{ textAlign: 'center' }}><CountToggle t={t} d={d} a={a} /></div>
       </div>

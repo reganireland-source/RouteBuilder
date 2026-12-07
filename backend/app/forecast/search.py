@@ -66,7 +66,7 @@ RESTRICTED = {"name", "customer", "code", "owner", "architect", "stage", "commit
 
 LEVEL_RANK = {"unenriched": 0, "auto_low": 1, "auto_high": 2, "verified": 3}
 
-_COMPARE = re.compile(r"^(prob|probability|gbps|fp)(>=|<=|>|<|=)(\d+(?:\.\d+)?)%?$", re.IGNORECASE)
+_COMPARE = re.compile(r"^(prob|probability|gbps|fp|asv)(>=|<=|>|<|=)(\d+(?:\.\d+)?)%?$", re.IGNORECASE)
 _TOKEN = re.compile(r'(-?)(?:([a-zA-Z]+):)?(?:"([^"]*)"?|(\S+))')
 
 
@@ -322,7 +322,7 @@ def _derive(p: Project) -> dict:
         "commercials": sorted({s.commercial for s in n.solutions}),
         "protected": any(s.protected for s in n.solutions),
         "options": len(n.circuits),
-        "elements": _elements(n), "ref_key": key,
+        "elements": _elements(n), "ref_key": key, "pipe": logic.pipe_stage(p),
     }
     d["segment_ids"], d["system_ids"] = _route_ids(n)
     ref = _reference()
@@ -416,6 +416,7 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         "crm_probability": None if hidden else p.crm_probability,
         "probability_override": None if hidden else p.probability_override,
         "watchlist": is_watchlist(p), "stale": is_stale(p, stale_days),
+        "pipe_stage": d["pipe"], "counts_demand": p.not_counted_reason is None, "enrich_status": p.enrich_status,
     }
     if hidden:
         # D1: city-level end points and the NDA cables on the route (by opaque id and code name) — nothing else about where it goes.
@@ -429,6 +430,8 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
     return {
         **base, "name": p.name, "customer": p.customer, "owner": p.owner, "architect": p.solution_architect,
         "stage": p.crm_stage, "commit_status": p.crm_commit_status, "segment": p.segment, "vertical": p.vertical,
+        "asv": p.asv, "asv_currency": p.asv_currency, "contract_term_months": p.contract_term_months,
+        "not_counted_reason": p.not_counted_reason, "enrich_note": p.enrich_note,
         "code": p.opportunity_id or p.pre_opportunity_id, "pre_opportunity_id": p.pre_opportunity_id,
         "opportunity_id": p.opportunity_id, "linked": bool(p.linked_group_id),
         "lead_family": p.lead_family, "lead_type": p.lead_type, "evidence": p.evidence,
@@ -492,6 +495,8 @@ class Filters:
     country_pair: list[str] = field(default_factory=list) # ... or between this pair of countries ("Australia ↔ Singapore")
     pop: list[str] = field(default_factory=list)          # a circuit option (or solution end) terminates at any of these PoP / node ids
     pop_route: list[str] = field(default_factory=list)    # ... or uses any of these on its route (primary or protect), end or transit
+    pipe: list[str] = field(default_factory=list)         # pipe stage: pre_opportunity | opp_no_feasibility | opp_with_feasibility
+    enrich: list[str] = field(default_factory=list)       # auto-enrichment run state: pending | done | skipped | failed ("" = none yet)
 
 
 # facet dimension → (the Filters attribute, value of a Project)
@@ -504,12 +509,13 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
         "customer": [p.customer or ""],
         "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""],
-        "pop": d["pops"] or [""], "pop_route": d["route_pops"] or [""],
+        "pop": d["pops"] or [""], "pop_route": d["route_pops"] or [""], "pipe": [d["pipe"]],
+        "enrich": [p.enrich_status or ""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop", "pop_route")
+              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop", "pop_route", "pipe", "enrich")
 # Who a deal is for, and which PoPs it uses, stay restricted for an NDA deal the viewer cannot see; where it goes does not — a redacted deal
 # shows its city-level end points (decision D1), so the city and country pairs are open.
 _DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",
@@ -562,7 +568,9 @@ def _pred_other(f: Filters, q: Query, p: Project, d: dict, hidden: bool) -> bool
         if f.on_system and not (systems & set(f.on_system)):
             return False
     for fld, op, val in q.compares:
-        have = {"prob": d["prob"] * 100, "gbps": d["gbps"], "fp": d["fp"]}[fld]
+        if fld == "asv" and (hidden or p.asv is None):
+            return False            # the value of an NDA deal is not for a viewer who cannot see it; a deal with none never matches
+        have = {"prob": d["prob"] * 100, "gbps": d["gbps"], "fp": d["fp"], "asv": p.asv or 0.0}[fld]
         if not _cmp(have, op, val):
             return False
     if q.terms:
@@ -638,8 +646,9 @@ SORTS = {
     "demand": lambda p, d: d["gbps"] + d["fp"] * 1000,
     "level": lambda p, d: LEVEL_RANK[d["level"]],
     "updated": lambda p, d: p.updated_at or "",
+    "asv": lambda p, d: p.asv or 0.0,
 }
-_RESTRICTED_SORT = {"name", "customer", "owner", "architect", "stage", "segment", "vertical"}
+_RESTRICTED_SORT = {"name", "customer", "owner", "architect", "stage", "segment", "vertical", "asv"}
 
 
 def sort_matched(matched: list, key: str, descending: bool) -> list:

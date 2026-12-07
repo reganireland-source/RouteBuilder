@@ -167,7 +167,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
     "target_sites", "forecast_roles", "forecast_audit", "username", "cable_drafts",
-    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel",
+    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel", "forecast_unmapped_codes", "forecast_enrich_runs",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
     "tech_l1_settings",
@@ -811,7 +811,8 @@ def append_forecast_audit(events: list[ForecastAudit]) -> None:
 
 # Phase 2–4 forecast documents share one shape: table == cache key ==
 # "<table>.json" in file mode, primary key "id".
-_FORECAST_DOC_TABLES = {"forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel"}
+_FORECAST_DOC_TABLES = {"forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel",
+                        "forecast_unmapped_codes", "forecast_enrich_runs"}
 
 
 def load_forecast_docs(table: str, model) -> list:
@@ -828,6 +829,19 @@ def upsert_forecast_doc(table: str, doc) -> None:
         _db_upsert_one(table, "id", doc.id, doc.model_dump())
     else:
         _file_upsert_one(DATA_DIR / f"{table}.json", "id", doc)
+
+
+def upsert_forecast_docs(table: str, docs: list) -> None:
+    """Create-or-update MANY documents of one forecast table in one write (the Unmapped Node Codes list after an import)."""
+    if table not in _FORECAST_DOC_TABLES:
+        raise ValueError(f"Unknown forecast table {table!r}")
+    if not docs:
+        return
+    _bust(table)
+    if _use_db():
+        _db_upsert_many(table, "id", docs)
+    else:
+        _file_upsert_many(DATA_DIR / f"{table}.json", "id", docs)
 
 
 def delete_forecast_doc(table: str, doc_id: str) -> bool:

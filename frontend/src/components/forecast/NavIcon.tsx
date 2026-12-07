@@ -5,6 +5,8 @@ const PATHS: Record<string, React.ReactNode> = {
   analytics: <><path d="M2 2v12h12" /><path d="M5.5 11V8M8.5 11V5M11.5 11V7" /></>,
   deals: <path d="M2 4h12M2 8h12M2 12h8" />,
   queue: <><circle cx="8" cy="8" r="6" /><path d="m5.3 8.2 2 2 3.5-4" /></>,
+  // Auto-enrichment: a gauge — a dial with its needle part-way round, the work in progress.
+  enrichment: <><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0" /><path d="M8 11.5 10.7 7.2" /><circle cx="8" cy="11.5" r="1" /></>,
   pipeline: <path d="M2 3h12l-4.5 5.5V13l-3-1.5V8.5z" />,
   linked: <><path d="M6.8 9.2a2.4 2.4 0 0 0 3.4 0l2.3-2.3a2.4 2.4 0 0 0-3.4-3.4l-.7.7" /><path d="M9.2 6.8a2.4 2.4 0 0 0-3.4 0L3.5 9.1a2.4 2.4 0 0 0 3.4 3.4l.7-.7" /></>,
   leads: <><circle cx="8" cy="8" r="1.4" /><path d="M4.6 4.6a4.8 4.8 0 0 0 0 6.8M11.4 4.6a4.8 4.8 0 0 1 0 6.8" /></>,
@@ -14,6 +16,8 @@ const PATHS: Record<string, React.ReactNode> = {
   cables: <><path d="M2 12c3 0 3-8 6-8s3 8 6 8" /><circle cx="2" cy="12" r="1" /><circle cx="14" cy="12" r="1" /></>,
   export: <><path d="M8 2.5V11M4.8 8 8 11.2 11.2 8" /><path d="M2.5 11.5v2h11v-2" /></>,
   import: <><path d="M8 11V2.5M4.8 5.5 8 2.3l3.2 3.2" /><path d="M2.5 10.5v3h11v-3" /></>,
+  // Unmapped Node Codes: angle brackets round a dot — a code that points at nothing yet.
+  codes: <><path d="M5.5 3 2.5 8l3 5M10.5 3l3 5-3 5" /><circle cx="8" cy="8" r="1" /></>,
   settings: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
 }
 

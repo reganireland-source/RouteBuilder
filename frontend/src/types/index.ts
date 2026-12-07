@@ -1435,10 +1435,27 @@ export interface ForecastSummary {
 /** An opportunity = a Project with forecasting added. `redacted` = an NDA
  *  deal seen without InfraDev NDA: names, customer, notes and people are
  *  removed by the server and `id` is an opaque token. */
+/** One Engineering feasibility on a CRM opportunity: its PoP node codes and cable path as imported, and whether they were all resolved. */
+export interface OpportunityFeasibility {
+  number: string
+  created?: string | null
+  a_code?: string | null
+  z_code?: string | null
+  path_text?: string | null
+  a_info?: string | null
+  z_info?: string | null
+  resolved?: boolean
+  notes?: string | null
+}
+
 export interface ForecastOpportunity {
   id: string
   name: string
   redacted: boolean
+  /** Where the deal is in the three-stage pipe (derived by the server); absent on a server that predates the feasibility import. */
+  pipe_stage?: PipeStage
+  /** Engineering feasibilities that came with the CRM opportunity (raw, as imported). */
+  feasibilities?: OpportunityFeasibility[]
   can_edit: boolean
   in_forecast: boolean
   source: 'crm' | 'pre_opportunity'
@@ -1566,7 +1583,25 @@ export interface ForecastSettings {
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
 
-export interface ImportPreview {
+/** The three stages of the pipe: derived by the server, never typed (docs/routeforecaster/feasibility-import.md §1). */
+export type PipeStage = 'pre_opportunity' | 'opp_no_feasibility' | 'opp_with_feasibility'
+
+/** What the feasibility profile adds to the preview (present only when `profile` is "feasibility"). */
+export interface FeasibilityPreviewParts {
+  /** Incoming opportunities per stage. */
+  stages: Record<PipeStage, number>
+  feasibilities: { rows: number; with_path: number; with_both_pops: number; empty: number }
+  codes: { distinct: number; mapped: number; unmapped: { code: string; uses: number }[] }
+  paths: { plain: number; sequence: number; alternates: number; node_level: number; resolved: number; unresolved: number }
+  bandwidth: { readable: number; unknown: number }
+  status: { open: number; won: number; lost: number }
+  /** Order types: those counted as new demand, and those imported but not counted (Renewal, Reconfiguration, Commercial Change, Relocation …). */
+  order_types?: { counted: Record<string, number>; not_counted: Record<string, number> }
+}
+
+export interface ImportPreview extends Partial<FeasibilityPreviewParts> {
+  /** "feasibility" for the EPL Opportunities flat file (header has Feasibility Number); absent or "crm" for the weekly CRM export. */
+  profile?: 'crm' | 'feasibility'
   filename: string
   rows: number
   opportunities: number
@@ -1585,10 +1620,123 @@ export interface ImportPreview {
   reappeared: (ImportDealRef & { crm_id: string })[]
 }
 
+/** A large apply runs in the background: POST /import/apply answers with the job's id. */
+export interface ImportJobStart { job_id: string }
+
+export interface ImportJob {
+  state: 'running' | 'done' | 'failed'
+  stage: string
+  done: number
+  total: number
+  result?: Partial<ImportBatch> | null
+  error?: string | null
+}
+
 export interface ImportBatch {
   id: string; uploaded_by: string; uploaded_at: string; filename: string; row_count: number; opportunities: number
   added: string[]; changed: string[]; absent: string[]; reappeared: string[]; merged: string[]; errors: string[]
   auto_enriched?: Partial<Record<EnrichmentLevel | 'kept_verified', number>>
+  /** Flat import: opportunities now waiting for auto-enrichment (`enrich_status` "pending"). */
+  queued_for_enrichment?: number
+  /** Flat import: opportunities that need no reading, by reason ("closed lost": 12). */
+  skipped?: Record<string, number>
+}
+
+// ── Unmapped Node Codes (feasibility import, docs/routeforecaster/feasibility-import.md §6–7) ──
+
+export type UnmappedCodeStatus = 'open' | 'target_site' | 'mapped' | 'error'
+
+export interface UnmappedCodeResolution {
+  action: 'target_site' | 'map' | 'error'
+  node_id?: string | null
+  target_site_id?: string | null
+  by: string
+  at: string
+  note?: string | null
+}
+
+export interface UnmappedCode {
+  code: string
+  status: UnmappedCodeStatus
+  /** Feasibility rows that use the code. */
+  uses: number
+  opportunity_count: number
+  /** Up to five of the opportunities that use it. */
+  opportunities: { id: string; name: string }[]
+  first_seen: string
+  last_seen: string
+  resolution: UnmappedCodeResolution | null
+}
+
+export interface UnmappedCodesResult {
+  items: UnmappedCode[]
+  counts: Record<UnmappedCodeStatus, number>
+}
+
+export interface ResolveCodeInput {
+  action: 'target_site' | 'map' | 'error' | 'reopen'
+  target_site_id?: string
+  new_target_site?: { name: string; city: string; country: string; lat: number; lng: number }
+  node_id?: string
+  note?: string
+}
+
+/** `requeued` = opportunities marked pending again for auto-enrichment (the resolve no longer re-reads at once). */
+export interface ResolveCodeResult { code: string; status: UnmappedCodeStatus; requeued: number }
+
+// ── Auto-enrichment (docs/routeforecaster/feasibility-import.md §9) ──
+
+/** Where an opportunity is in auto-enrichment (`Project.enrich_status`); absent on a server that predates it. */
+export type EnrichStatus = 'pending' | 'done' | 'skipped' | 'failed'
+
+export type EnrichRunState = 'running' | 'paused' | 'done' | 'cancelled' | 'failed' | 'interrupted'
+
+/** Which opportunities a run reads: the pending ones, the failed ones, every unverified one, or the given ids. */
+export type EnrichScope = 'pending' | 'failed' | 'all_unverified' | 'ids'
+
+export interface EnrichOutcomes {
+  auto_high: number; auto_low: number; unenriched: number; kept_verified: number; skipped: number; failed: number
+}
+
+export interface EnrichRunError {
+  opportunity_id: string
+  message: string
+  /** The opportunity's name, when the server sends it. */
+  name?: string | null
+}
+
+export interface EnrichRun {
+  id: string
+  started_by: string
+  started_at: string
+  finished_at?: string | null
+  state: EnrichRunState
+  scope: EnrichScope
+  total: number
+  done: number
+  outcomes: EnrichOutcomes
+  /** Name of the opportunity being read right now. */
+  current?: string | null
+  /** A capped list. */
+  errors: EnrichRunError[]
+  batch_size: number
+}
+
+export interface EnrichmentStatus {
+  counts: { pending: number; done: number; skipped: number; failed: number; verified: number; total_open: number }
+  /** The running run, else the latest one. */
+  run: EnrichRun | null
+  /** The last ten runs, newest first. */
+  history: EnrichRun[]
+  by_stage: Record<PipeStage, { pending: number; done: number }>
+}
+
+export interface StartEnrichmentInput {
+  scope: EnrichScope
+  ids?: string[]
+  /** Only the top N by priority (ASV x urgency x probability). */
+  limit?: number
+  min_asv?: number
 }
 
 export type WizardConfidence = 'alias' | 'exact' | 'fuzzy' | 'guessed' | 'missing'
@@ -1798,7 +1946,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop' | 'pop_route'
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop' | 'pop_route' | 'pipe' | 'enrich'
 /** `label` is set where the value alone reads badly (a PoP's node id comes with its name: "SGCH · Singapore Changi"). */
 export interface FacetValue { value: string; count: number; label?: string }
 
@@ -1816,6 +1964,15 @@ export interface DealRow {
   name: string
   headline: string
   source: 'crm' | 'pre_opportunity'
+  /** Where the deal is in the pipe (derived by the server); absent on a server that predates the feasibility import. */
+  pipe_stage?: PipeStage
+  /** Auto-enrichment state: "pending" is waiting for the run, "failed" could not be read; absent on an older server. */
+  enrich_status?: EnrichStatus | null
+  /** Annual Sales Value from the CRM (New ASV), used to prioritise enrichment; null when the CRM gave none. */
+  asv?: number | null
+  asv_currency?: string | null
+  /** Why the deal is imported but adds no demand (e.g. "Not counted: renewal"); null / absent when it counts. */
+  not_counted_reason?: string | null
   status: ForecastOpportunity['status']
   in_forecast: boolean
   close_quarter?: string | null
@@ -1898,6 +2055,10 @@ export interface DealFilters {
   pop: string[]
   /** Handoff or transit PoPs: node ids a circuit's route (primary or protect) ends at or passes through. */
   popRoute: string[]
+  /** Pipe stages (`pipe_stage`): pre_opportunity, opp_no_feasibility, opp_with_feasibility. */
+  pipe: string[]
+  /** Auto-enrichment state: pending (queued) | done | skipped | failed. */
+  enrich: string[]
 }
 
 // ── Architect enrichment work queue (spec §25) ──

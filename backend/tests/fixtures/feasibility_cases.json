@@ -1,0 +1,1287 @@
+{
+ "paths": [
+  {
+   "text": "ADC",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "ADC"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "TGA",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "TGA-SYD-AKL"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C S7",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S7"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EAC 2A1",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-2A1"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C (3C",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S3C"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C(4)",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S4"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "SX Next",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "SXNEXT"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "AAE-1",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "AAE1"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "RNAL EF",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "RNAL-E",
+       "RNAL-F"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "PC-1 South",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "PC1S-GRB-SHM"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "Unity",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "UNITY"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C (5+6) + UNITY",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S5",
+       "C2C-S6"
+      ],
+      "systems": [
+       "UNITY"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C Seg 6+5+4",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S6",
+       "C2C-S5",
+       "C2C-S4"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EAC Seg (D+F+K)",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-D",
+       "EAC-F1",
+       "EAC-F2",
+       "EAC-K"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EAC(DF+K+L)",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-D",
+       "EAC-F1",
+       "EAC-F2",
+       "EAC-K",
+       "EAC-L"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C 3C+S4",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S3C",
+       "C2C-S4"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "AAG+RNAL(EF)",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "RNAL-E",
+       "RNAL-F"
+      ],
+      "systems": [
+       "AAG"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C (S3c+S4)",
+   "shape": "plain",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S3C",
+       "C2C-S4"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EAC AB+L",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-A",
+       "EAC-B",
+       "EAC-L"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EAC 2A1 / C2C S7",
+   "shape": "alternates",
+   "flags": [
+    "bare_slash"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-2A1"
+      ],
+      "systems": []
+     },
+     "protect": {
+      "segments": [
+       "C2C-S7"
+      ],
+      "systems": []
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "Faster/PC-1 South",
+   "shape": "alternates",
+   "flags": [
+    "bare_slash"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "FASTER"
+      ]
+     },
+     "protect": {
+      "segments": [
+       "PC1S-GRB-SHM"
+      ],
+      "systems": []
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C/EAC",
+   "shape": "alternates",
+   "flags": [
+    "bare_slash"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "C2C"
+      ]
+     },
+     "protect": {
+      "segments": [],
+      "systems": [
+       "EAC"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C(5+6)+Faster/EAC(2B2+2B1+BA)+C2C(4)+Unity",
+   "shape": "alternates",
+   "flags": [
+    "bare_slash"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S5",
+       "C2C-S6"
+      ],
+      "systems": [
+       "FASTER"
+      ]
+     },
+     "protect": {
+      "segments": [
+       "EAC-2B2",
+       "EAC-2B1",
+       "EAC-B",
+       "EAC-A",
+       "C2C-S4"
+      ],
+      "systems": [
+       "UNITY"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "W: C2C 2AB/ P: EAC Seg DE (keep)",
+   "shape": "alternates",
+   "flags": [
+    "labelled"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S2A",
+       "C2C-S2B"
+      ],
+      "systems": []
+     },
+     "protect": {
+      "segments": [
+       "EAC-D",
+       "EAC-E"
+      ],
+      "systems": []
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [
+    "keep"
+   ],
+   "unresolved": []
+  },
+  {
+   "text": "Worker SX NEXT/ Protection Unity+AJC",
+   "shape": "alternates",
+   "flags": [
+    "labelled"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "SXNEXT"
+      ]
+     },
+     "protect": {
+      "segments": [],
+      "systems": [
+       "UNITY",
+       "AJC"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "Working : C2C 7+Faster / Protected path : AJC +PPC-1 (CTG will acquire it by themselves)",
+   "shape": "alternates",
+   "flags": [
+    "labelled"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S7"
+      ],
+      "systems": [
+       "FASTER"
+      ]
+     },
+     "protect": {
+      "segments": [],
+      "systems": [
+       "AJC",
+       "PPC1"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [
+    "CTG will acquire it by themselves"
+   ],
+   "unresolved": []
+  },
+  {
+   "text": "Worker: RNAL (F) - existing & no change  /  Protect: EAC (K) - proposed replacement to APCN2",
+   "shape": "alternates",
+   "flags": [
+    "labelled"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "RNAL-F"
+      ],
+      "systems": []
+     },
+     "protect": {
+      "segments": [
+       "EAC-K"
+      ],
+      "systems": []
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [
+    "existing & no change",
+    "proposed replacement to APCN2"
+   ],
+   "unresolved": []
+  },
+  {
+   "text": "BBG(W) / Echo (P)",
+   "shape": "alternates",
+   "flags": [
+    "bare_slash",
+    "tagged"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "BBG"
+      ]
+     },
+     "protect": {
+      "segments": [],
+      "systems": [
+       "ECHO"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "AJC+Faster (Worker)",
+   "shape": "sequence",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "AJC",
+       "FASTER"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "C2C (5+6) + UNITY if C2C (5+6) is not available, please reserve EAC(2A1)+EAC(AC)+C2C(4) or any equivalent",
+   "shape": "sequence",
+   "flags": [
+    "contingency"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S5",
+       "C2C-S6"
+      ],
+      "systems": [
+       "UNITY"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    },
+    {
+     "worker": {
+      "segments": [
+       "EAC-2A1",
+       "EAC-A",
+       "EAC-C",
+       "C2C-S4"
+      ],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": true
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "SYDO/AU06-02/SXAL<TGA>MRBC/US41-05/1WMR",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "TGA-SYD-AKL"
+      ],
+      "systems": [],
+      "nodes": [
+       "SYDO",
+       "SXAL",
+       "MRBC",
+       "1WMR"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "SYDO/AU06-02/SXAL<SX(A+B+C+D)>MRBC/US41-05/1WMR",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": false,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [],
+      "nodes": [
+       "SYDO",
+       "SXAL",
+       "MRBC",
+       "1WMR"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": [
+    "SX(A+B+C+D)"
+   ]
+  },
+  {
+   "text": "SGGS<SG01>SGCN<EAC 2A1>HKCK<HK02>HKMI",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-2A1"
+      ],
+      "systems": [],
+      "nodes": [
+       "SGGS",
+       "SGCN",
+       "HKCK",
+       "HKMI"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "EQHS<< C2C s6 >>SGCH<TW-BH>TPEI",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S6"
+      ],
+      "systems": [],
+      "nodes": [
+       "EQHS",
+       "SGCH",
+       "TPEI"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "ISTT<Echo>EQNX",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "ECHO"
+      ],
+      "nodes": [
+       "ISTT",
+       "EQNX"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "ISTT<< PEACE >>FMS1",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": false,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [],
+      "nodes": [
+       "ISTT",
+       "FMS1"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": [
+    "PEACE"
+   ]
+  },
+  {
+   "text": "EQHS<>CHCC<>CKKD--C2C(5+6) --SG BH-- EAC(2A1)--HKCK<>HKMI",
+   "shape": "node_level",
+   "flags": [],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "C2C-S5",
+       "C2C-S6",
+       "EAC-2A1"
+      ],
+      "systems": [],
+      "nodes": [
+       "EQHS",
+       "CHCC",
+       "CKKD",
+       "HKCK",
+       "HKMI"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "W: ISTT <> SGCN <> EAC 2A1 <>HKCK<> EAC AC<> JSOM <> 1WLT P: ISTT <> Bifrost <>  1WMR",
+   "shape": "node_level",
+   "flags": [
+    "labelled"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-2A1",
+       "EAC-A",
+       "EAC-C"
+      ],
+      "systems": [],
+      "nodes": [
+       "ISTT",
+       "SGCN",
+       "HKCK",
+       "JSOM",
+       "1WLT"
+      ]
+     },
+     "protect": {
+      "segments": [],
+      "systems": [
+       "BIFROST"
+      ],
+      "nodes": [
+       "ISTT",
+       "1WMR"
+      ]
+     },
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "1. JPN (EQHS-JAAJ via JP17+JP13) BH 2. Subsea: EAC Seg L (JAAJ-JSOM) - EAC Seg (A+C) (JSOM-HKCK) EAC Seg 2A1 (HKCK-SGCN) 3. SNG (SGCN-SGGS via SG24 (EX SG01)) BH",
+   "shape": "node_level",
+   "flags": [
+    "narrative"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "EAC-L",
+       "EAC-A",
+       "EAC-C",
+       "EAC-2A1"
+      ],
+      "systems": [],
+      "nodes": [
+       "JAAJ",
+       "JSOM",
+       "HKCK",
+       "SGCN"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": []
+  },
+  {
+   "text": "(TY2) ---- Offnet EPL (Juno via Shima CLS) ---- 1Wilshire",
+   "shape": "node_level",
+   "flags": [
+    "offnet"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": [
+       "JUNO"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [
+    "off-net (leased) via Shima CLS"
+   ],
+   "unresolved": []
+  },
+  {
+   "text": "SYEQ<< TGA Offnet Bearer >>AUMD",
+   "shape": "node_level",
+   "flags": [
+    "offnet"
+   ],
+   "resolved": true,
+   "options": [
+    {
+     "worker": {
+      "segments": [
+       "TGA-SYD-AKL"
+      ],
+      "systems": [],
+      "nodes": [
+       "SYEQ",
+       "AUMD"
+      ]
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [
+    "off-net (leased) link"
+   ],
+   "unresolved": []
+  },
+  {
+   "text": "Indigo",
+   "shape": "plain",
+   "flags": [],
+   "resolved": false,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": [
+    "Indigo"
+   ]
+  },
+  {
+   "text": "C2C 9",
+   "shape": "plain",
+   "flags": [],
+   "resolved": false,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": [
+    "C2C 9"
+   ]
+  },
+  {
+   "text": "nonsense cable XYZ",
+   "shape": "plain",
+   "flags": [],
+   "resolved": false,
+   "options": [
+    {
+     "worker": {
+      "segments": [],
+      "systems": []
+     },
+     "protect": null,
+     "contingency": false
+    }
+   ],
+   "notes": [],
+   "unresolved": [
+    "nonsense cable XYZ"
+   ]
+  },
+  {
+   "text": "",
+   "shape": "empty",
+   "flags": [],
+   "resolved": false,
+   "options": [],
+   "notes": [],
+   "unresolved": []
+  }
+ ],
+ "bandwidth": [
+  {
+   "type": "100 GIGE BASE-LAN",
+   "text": "",
+   "service": "lit",
+   "gbps": 100
+  },
+  {
+   "type": "OTU4",
+   "text": "",
+   "service": "lit",
+   "gbps": 100
+  },
+  {
+   "type": "10GIGE BASE-LAN",
+   "text": "",
+   "service": "lit",
+   "gbps": 10
+  },
+  {
+   "type": "10GIGE BASE-WAN",
+   "text": "",
+   "service": "lit",
+   "gbps": 10
+  },
+  {
+   "type": "OTU2",
+   "text": "",
+   "service": "lit",
+   "gbps": 10
+  },
+  {
+   "type": "OTU2e",
+   "text": "",
+   "service": "lit",
+   "gbps": 10
+  },
+  {
+   "type": "Other",
+   "text": "100G Japan to US",
+   "service": "lit",
+   "gbps": 100
+  },
+  {
+   "type": "",
+   "text": "2 x 10G Tokyo to Singapore",
+   "service": "lit",
+   "gbps": 10,
+   "quantity": 2
+  },
+  {
+   "type": "",
+   "text": "1T Sydney to Perth",
+   "service": "lit",
+   "gbps": 1000
+  },
+  {
+   "type": "Fibre Pair",
+   "text": "",
+   "service": "fibre"
+  },
+  {
+   "type": "Other",
+   "text": "EPL Sydney to Perth",
+   "service": null
+  },
+  {
+   "type": "",
+   "text": "",
+   "service": null
+  }
+ ],
+ "orders": [
+  {
+   "order_type": "New",
+   "counts": true
+  },
+  {
+   "order_type": "Upgrade",
+   "counts": true
+  },
+  {
+   "order_type": "Parallel Change",
+   "counts": true
+  },
+  {
+   "order_type": "Renewal",
+   "counts": false,
+   "reason": "Not counted: renewal"
+  },
+  {
+   "order_type": "Reconfiguration",
+   "counts": false,
+   "reason": "Not counted: reconfiguration"
+  },
+  {
+   "order_type": "Commercial Change",
+   "counts": false,
+   "reason": "Not counted: commercial change"
+  },
+  {
+   "order_type": "Relocation",
+   "counts": false,
+   "reason": "Not counted: relocation"
+  },
+  {
+   "order_type": "Upgrade and Renewal",
+   "text": "Upgrade 10G to 100G and renew",
+   "counts": true,
+   "increase_gbps": 90
+  },
+  {
+   "order_type": "Upgrade and Renewal",
+   "text": "Upgrade and renew",
+   "counts": false,
+   "reason": "Not counted: upgrade and renewal (no increase readable)"
+  },
+  {
+   "order_type": "",
+   "counts": true
+  }
+ ],
+ "terms": [
+  {
+   "cell": "12",
+   "months": 12
+  },
+  {
+   "cell": "24.0",
+   "months": 24
+  },
+  {
+   "cell": "36 months",
+   "months": 36
+  },
+  {
+   "cell": "1 year",
+   "months": 12
+  },
+  {
+   "cell": "2 yrs",
+   "months": 24
+  },
+  {
+   "cell": "",
+   "months": null
+  },
+  {
+   "cell": "a while",
+   "months": null,
+   "warn": true
+  },
+  {
+   "cell": "12.5",
+   "months": null,
+   "warn": true
+  }
+ ],
+ "info": [
+  {
+   "text": "SGCN",
+   "cls": "SGCN"
+  },
+  {
+   "text": "SGGS<SG01>SGCN",
+   "cls": "SGCN",
+   "backhaul": [
+    "SG01"
+   ]
+  },
+  {
+   "text": "Protected backhaul",
+   "protected_backhaul": true
+  },
+  {
+   "text": "diverse from Path B",
+   "diverse_from": "diverse from Path B"
+  },
+  {
+   "text": "n/a"
+  },
+  {
+   "text": "",
+   "cls": null
+  }
+ ]
+}

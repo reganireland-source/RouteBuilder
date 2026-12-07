@@ -70,7 +70,7 @@ def pipeline(group_by: GroupBy = "segment", weeks: int = Query(12, ge=4, le=52),
     now_q = demand.current_quarter()
     allowed = f.allowed_ids()
     totals = {"deals": 0, "by_level": {lvl: 0 for lvl in LEVELS}, "waiting_gbps": 0.0, "waiting_fp": 0.0,
-              "counted_gbps": 0.0, "counted_fp": 0.0, "urgent_incomplete": 0}
+              "counted_gbps": 0.0, "counted_fp": 0.0, "urgent_incomplete": 0, "asv": 0.0}
     groups: dict[str, dict] = {}
     weekly: dict[date, int] = {}
     incomplete: list[tuple[float, object]] = []
@@ -84,6 +84,8 @@ def pipeline(group_by: GroupBy = "segment", weeks: int = Query(12, ge=4, le=52),
         hidden = p.nda and not f.viewer.sees_nda
         totals["deals"] += 1
         totals["by_level"][lvl] += 1
+        asv = 0.0 if hidden else (p.asv or 0.0)          # the value of an NDA deal is not shown to a viewer who cannot see it
+        totals["asv"] += asv
         urgent = lvl != "verified" and queue.urgency(p.close_quarter, now_q) >= 2.5
         if lvl in logic.COUNTED_ENRICHMENT:
             totals["counted_gbps"] += d["gbps"]
@@ -101,8 +103,9 @@ def pipeline(group_by: GroupBy = "segment", weeks: int = Query(12, ge=4, le=52),
         key, label, value = _group(p, group_by, hidden)
         g = groups.setdefault(key, {"key": key, "label": label, "value": value, "deals": 0,
                                     "by_level": {x: 0 for x in LEVELS}, "waiting_gbps": 0.0, "waiting_fp": 0.0,
-                                    "urgent_incomplete": 0, "earliest_close": None})
+                                    "urgent_incomplete": 0, "earliest_close": None, "asv": 0.0})
         g["deals"] += 1
+        g["asv"] += asv
         g["by_level"][lvl] += 1
         if lvl != "verified":
             g["waiting_gbps"] += d["gbps"]

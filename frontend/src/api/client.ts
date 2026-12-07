@@ -42,7 +42,7 @@
  * requests). Request/response shapes are the interfaces in ../types.
  */
 
-import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, CableExposure, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput, WizardDoc, WizardStepId, Issue, CheckResult, DraftSummary, Draft, PublishResult, Estimate, SegmentType } from '../types'
+import type { AppConfig, CableNode, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, ImportJob, ImportJobStart, UnmappedCodesResult, ResolveCodeInput, ResolveCodeResult, EnrichRun, EnrichmentStatus, StartEnrichmentInput, WizardProposal, SolutionParseResult, AliasRule, DemandView, Drilldown, UnmetView, CableExposure, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput, WizardDoc, WizardStepId, Issue, CheckResult, DraftSummary, Draft, PublishResult, Estimate, SegmentType } from '../types'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -168,7 +168,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(`${res.status}${detail ? ': ' + detail : ''}`)
   }
   return res.json()
 }
@@ -181,7 +181,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`PUT ${path} failed: ${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(`PUT ${path} failed: ${res.status}${detail ? ': ' + detail : ''}`)
   }
   return res.json()
 }
@@ -192,7 +192,7 @@ async function del(path: string): Promise<void> {
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`DELETE ${path} failed: ${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(`DELETE ${path} failed: ${res.status}${detail ? ': ' + detail : ''}`)
   }
 }
 
@@ -206,7 +206,7 @@ async function delJson<T>(path: string): Promise<T> {
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`DELETE ${path} failed: ${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(`DELETE ${path} failed: ${res.status}${detail ? ': ' + detail : ''}`)
   }
   return res.json()
 }
@@ -256,7 +256,7 @@ async function uploadFile<T>(path: string, file: File): Promise<T> {
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
-    throw new Error(`${res.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(`${res.status}${detail ? ': ' + detail : ''}`)
   }
   return res.json()
 }
@@ -541,13 +541,30 @@ export const api = {
   getForecastSettings:     () => get<ForecastSettings>('/api/forecast/settings'),
   saveForecastSettings:    (body: ForecastSettings) => put<ForecastSettings>('/api/forecast/settings', body),
   validateCrmImport:       (file: File) => uploadFile<ImportPreview>('/api/forecast/import/validate', file),
+  /** A small file is applied at once (the batch); a big one starts a background job ({job_id}) to poll with getImportJob. */
   applyCrmImport:          (file: File, merges: Record<string, string>) => {
     const form = new FormData()
     form.append('file', file)
     form.append('merges', JSON.stringify(merges))
-    return uploadForm<ImportBatch>('/api/forecast/import/apply', form)
+    return uploadForm<ImportBatch | ImportJobStart>('/api/forecast/import/apply', form)
   },
+  getImportJob:            (id: string) => get<ImportJob>(`/api/forecast/import/jobs/${enc(id)}`),
   getImportHistory:        () => get<ImportBatch[]>('/api/forecast/import/history'),
+  /** The Unmapped Node Codes list. `limit` is a courtesy for the navigation badge (only the counts are wanted). */
+  getUnmappedCodes:        (status: 'open' | 'resolved' | 'all', q = '', limit?: number) => {
+    const p = new URLSearchParams({ status })
+    if (q.trim()) p.set('q', q.trim())
+    if (limit != null) p.set('limit', String(limit))
+    return get<UnmappedCodesResult>(`/api/forecast/unmapped-codes?${p.toString()}`)
+  },
+  resolveUnmappedCode:     (code: string, body: ResolveCodeInput) => post<ResolveCodeResult>(`/api/forecast/unmapped-codes/${enc(code)}/resolve`, body),
+  // Auto-enrichment: a resumable background run over the opportunities the flat import queued (feasibility-import.md §9).
+  getEnrichmentStatus:     () => get<EnrichmentStatus>('/api/forecast/enrichment/status'),
+  startEnrichment:         (body: StartEnrichmentInput) => post<EnrichRun>('/api/forecast/enrichment/start', body),
+  pauseEnrichment:         (id: string) => post<EnrichRun>(`/api/forecast/enrichment/runs/${enc(id)}/pause`, {}),
+  resumeEnrichment:        (id: string) => post<EnrichRun>(`/api/forecast/enrichment/runs/${enc(id)}/resume`, {}),
+  cancelEnrichment:        (id: string) => post<EnrichRun>(`/api/forecast/enrichment/runs/${enc(id)}/cancel`, {}),
+  getEnrichmentRuns:       () => get<EnrichRun[]>('/api/forecast/enrichment/runs'),
   verifyForecastSolutions: (id: string, solutionIds: string[] = []) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/verify`, { solution_ids: solutionIds }),
   autoEnrichOpportunity:   (id: string) => post<ForecastOpportunity>(`/api/forecast/opportunities/${enc(id)}/auto-enrich`, {}),
   autoEnrichAll:           (ids: string[] = []) => post<Record<string, number>>('/api/forecast/auto-enrich', { ids }),

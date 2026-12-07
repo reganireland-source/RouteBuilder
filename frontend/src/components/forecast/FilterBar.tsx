@@ -18,7 +18,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { FacetPicker } from './FacetPicker'
 import { SmartSearch } from './SmartSearch'
-import { EMPTY_FILTERS, ENRICHMENT, activeFilterCount, cableLabels, filtersActive, popLabel, rememberPops, titleCase } from './forecastUi'
+import { EMPTY_FILTERS, ENRICHMENT, activeFilterCount, cableLabels, enrichRunLabel, filtersActive, pipeLabel, popLabel, rememberPops, titleCase } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 import { SearchRefsContext } from './searchRefs'
 
@@ -51,7 +51,9 @@ const PICKERS: PickerDef[] = [
   { dim: 'owner', key: 'owner', label: 'Seller', format: titleCase, people: true, tag: 'CRM' },
   { dim: 'architect', key: 'architect', label: 'Architect', format: titleCase, people: true },
   { dim: 'stage', key: 'stage', label: 'Stage', people: true, tag: 'CRM' },
+  { dim: 'pipe', key: 'pipe', label: 'Pipe stage', format: pipeLabel, tag: 'RB' },
   { dim: 'level', key: 'level', label: 'Enrichment', format: LEVEL_FORMAT, tag: 'RB' },
+  { dim: 'enrich', key: 'enrich', label: 'Auto-enrichment', format: enrichRunLabel, tag: 'RB' },
   { dim: 'quarter', key: 'quarter', label: 'Close quarter', tag: 'CRM' },
   { dim: 'commit', key: 'commit', label: 'Commit', people: true, more: true, tag: 'CRM' },
   { dim: 'status', key: 'status', label: 'Status', format: v => STATUS_LABEL[v] ?? v, more: true, tag: 'CRM' },

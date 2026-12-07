@@ -43,7 +43,7 @@ def _target(viewer: Viewer, architect: str) -> str:
 
 @router.get("/queue")
 def get_queue(request: Request, architect: str = "me", state: Literal["all", "not_started", "needs_completing", "ready"] = "all",
-              sort: Literal["priority", "close", "demand", "state"] = "priority",
+              sort: Literal["priority", "close", "demand", "state", "asv"] = "priority",
               offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
     viewer = viewer_from_request(request)
     who = _target(viewer, architect)

@@ -3,7 +3,7 @@
  * Formatting, quarter lists, end-point labels and route summaries — no React.
  * Spec: docs/demand-forecasting/DEMAND_FORECASTING_SPEC.md.
  */
-import type { CableNode, CableSystem, DemandMetric, ForecastEndpoint, ForecastRole, Route, TargetSite } from '../../types'
+import type { CableNode, CableSystem, DemandMetric, ForecastEndpoint, ForecastRole, PipeStage, Route, TargetSite } from '../../types'
 import { readable } from '../../utils/contrast'
 
 export const ROLE_LABEL: Record<ForecastRole, string> = {
@@ -321,6 +321,60 @@ export function fmtMoney(v: number | null | undefined, currency = 'USD'): string
   }
 }
 
+/** Annual Sales Value, compact: 600000 → "600k", 1200000 → "1.2M", 850 → "850". */
+export function fmtAsv(v: number | null | undefined): string {
+  if (v == null) return '—'
+  const a = Math.abs(v)
+  const k = Math.round(a / 1e3)
+  const sign = v < 0 ? '-' : ''
+  if (k >= 1000) return `${sign}${Math.round(a / 1e5) / 10}M`
+  if (a >= 1e3) return `${sign}${k}k`
+  return `${sign}${Math.round(a)}`
+}
+
+/** The tooltip for an ASV figure: the exact amount and its currency. */
+export function asvTitle(d: { asv?: number | null; asv_currency?: string | null }): string {
+  if (d.asv == null) return 'No ASV in the CRM'
+  return `Annual Sales Value ${Math.round(d.asv).toLocaleString()}${d.asv_currency ? ' ' + d.asv_currency : ''}`
+}
+
+// ── The three-stage pipe (docs/routeforecaster/feasibility-import.md §1) ────
+
+export const PIPE_ORDER: PipeStage[] = ['pre_opportunity', 'opp_no_feasibility', 'opp_with_feasibility']
+
+/** `short` is the badge in the deals list, `label` the full name (tooltip, facet, filter chip), `line` the one-line way it is read, `how` the longer one. */
+export const PIPE: Record<PipeStage, { short: string; label: string; line: string; how: string }> = {
+  pre_opportunity: {
+    short: 'Pre-opp', label: 'Pre-opportunity', line: 'Hand-entered signal — read as entered.',
+    how: 'A hand-entered signal: read as entered (lead families, evidence, watchlist).',
+  },
+  opp_no_feasibility: {
+    short: 'CRM opp', label: 'CRM opportunity — no feasibility', line: 'Text path — name and description read by the rule-based engine.',
+    how: 'Text path: the name and description are read by the rule-based engine — cities to landing stations, cables, constraints. Counts at the city pair when it cannot be routed.',
+  },
+  opp_with_feasibility: {
+    short: 'CRM opp + feas.', label: 'CRM opportunity — with feasibility', line: 'Structured path — PoP codes and cable path mapped to our nodes, systems and segments.',
+    how: 'Structured path: PoP node codes and the cable path are mapped to our nodes, systems and segments, starting at high confidence. Anything that does not resolve goes to a queue instead of being guessed.',
+  },
+}
+
+/** Where a deal is in auto-enrichment (`enrich_status`): queued, read, skipped or failed. */
+export const ENRICH_RUN: Record<string, string> = { pending: 'Queued', done: 'Read by auto-enrichment', skipped: 'Skipped', failed: 'Failed' }
+export function enrichRunLabel(v: string): string {
+  return ENRICH_RUN[v] ?? v
+}
+
+/** The facet / chip text for a stored `pipe` value. */
+export function pipeLabel(v: string): string {
+  return v in PIPE ? PIPE[v as PipeStage].label : v
+}
+
+/** Theme colour per stage, lifted until it reads on the card surface (it is used for small text). */
+export function pipeColor(t: { orange: string; blue: string; green: string; bgCard: string }, stage: PipeStage): string {
+  const c = { pre_opportunity: t.orange, opp_no_feasibility: t.blue, opp_with_feasibility: t.green }[stage]
+  return readable(c, t.bgCard)
+}
+
 // ── Enrichment levels (spec §4a) ─────────────────────────────────────────────
 
 export const ENRICHMENT: Record<'unenriched' | 'auto_low' | 'auto_high' | 'verified', { icon: string; label: string; counts: boolean; hint: string }> = {
@@ -349,7 +403,7 @@ import type { DealFilters } from '../../types'
 export const EMPTY_FILTERS: DealFilters = {
   q: '', scope: 'all', owner: [], architect: [], stage: [], commit: [], status: [], level: [], source: [], segment: [],
   vertical: [], quarter: [], service: [], probMin: '', probMax: '', nda: '', linked: '', inForecast: '', protectedOnly: '',
-  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [], pop: [], popRoute: [],
+  leadFamily: [], leadType: [], evidence: [], watchlist: '', stale: '', onSegment: [], onSystem: [], customer: [], place: [], cityPair: [], countryPair: [], pop: [], popRoute: [], pipe: [], enrich: [],
 }
 
 /** "SGCH · Singapore Changi" for a PoP's node id, as the facets and the PoP suggestions name them (the bare id until one is known). */
@@ -366,7 +420,7 @@ export const popLabel = (id: string): string => popLabels.get(id) ?? id
 /** Readable names for cable segments / systems picked on the map (ids alone mean nothing on a filter chip). */
 export const cableLabels = new Map<string, string>()
 
-const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence', 'customer'] as const
+const MULTI = ['owner', 'architect', 'stage', 'commit', 'status', 'level', 'source', 'segment', 'vertical', 'service', 'evidence', 'customer', 'pipe', 'enrich'] as const
 
 const TRI = [['nda', 'nda'], ['linked', 'linked'], ['inForecast', 'in_forecast'], ['protectedOnly', 'protected'], ['watchlist', 'watchlist'], ['stale', 'stale']] as const
 

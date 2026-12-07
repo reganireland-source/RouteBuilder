@@ -2,9 +2,9 @@
 
 Code comments, tests and type definitions cite the archived single-file spec by section (`spec §32`), by business rule (`BR-62`) and by algorithm (`ALG-05`). The spec is kept unchanged at [`archive/DEMAND_FORECASTING_SPEC_v1.14.md`](archive/DEMAND_FORECASTING_SPEC_v1.14.md); its numbers must keep resolving. This file resolves **every** `§`, `BR-nn` and `ALG-nn` that appears in `backend/`, `frontend/src` and `frontend/scripts` (checked by grep, §6), every section and sub-section of the archive, and every business rule and algorithm id.
 
-Conventions: `§n` is an archive section; "doc §n.m" is a numbered section of a document in this folder; a heading in quotes is a heading in a document owned by another author (a best-effort pointer: open the file and find the heading). Documents: [`README.md`](README.md), [`business-rules.md`](business-rules.md), [`data-model.md`](data-model.md), [`algorithms.md`](algorithms.md), [`api.md`](api.md), [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md) ("deals-ingest"), [`demand-views.md`](demand-views.md), [`cables-and-nda.md`](cables-and-nda.md), [`option-finder-and-parsers.md`](option-finder-and-parsers.md) ("finder"), [`ui-and-pages.md`](ui-and-pages.md) ("ui"), [`rebuild-guide.md`](rebuild-guide.md), [`changelog.md`](changelog.md); platform: [`../platform/architecture.md`](../platform/architecture.md), [`../platform/reference-data.md`](../platform/reference-data.md), [`../platform/cable-wizard.md`](../platform/cable-wizard.md), [`../platform/security-and-nda.md`](../platform/security-and-nda.md), [`../platform/core-changes.md`](../platform/core-changes.md).
+Conventions: `§n` is an archive section; "doc §n.m" is a numbered section of a document in this folder; a heading in quotes is a heading in a document owned by another author (a best-effort pointer: open the file and find the heading). Documents: [`README.md`](README.md), [`business-rules.md`](business-rules.md), [`data-model.md`](data-model.md), [`algorithms.md`](algorithms.md), [`api.md`](api.md), [`deals-ingest-and-scale.md`](deals-ingest-and-scale.md) ("deals-ingest"), [`demand-views.md`](demand-views.md), [`cables-and-nda.md`](cables-and-nda.md), [`option-finder-and-parsers.md`](option-finder-and-parsers.md) ("finder"), [`ui-and-pages.md`](ui-and-pages.md) ("ui"), [`rebuild-guide.md`](rebuild-guide.md), [`changelog.md`](changelog.md), [`feasibility-import.md`](feasibility-import.md) ("feasibility", the EPL flat-file importer; not in the archive spec); platform: [`../platform/architecture.md`](../platform/architecture.md), [`../platform/reference-data.md`](../platform/reference-data.md), [`../platform/cable-wizard.md`](../platform/cable-wizard.md), [`../platform/security-and-nda.md`](../platform/security-and-nda.md), [`../platform/core-changes.md`](../platform/core-changes.md).
 
-Ids are stable: BR-01 to BR-63 and ALG-01 to ALG-12 are the spec's own; **BR-64 to BR-78 were assigned later** (in `business-rules.md`) to rules the spec stated without an id. **BR-23 and BR-25 were never defined.**
+Ids are stable: BR-01 to BR-63 and ALG-01 to ALG-12 are the spec's own; **BR-64 to BR-79 were assigned later** (in `business-rules.md`) to rules the spec stated without an id. **BR-23 and BR-25 were never defined.**
 
 ---
 
@@ -247,6 +247,7 @@ Normative text and enforcement are in [`business-rules.md`](business-rules.md) (
 | BR-76 | Cable Wizard: drafts and one-write publish (appendix) | 11 | cable-wizard.md |
 | BR-77 | Cable Review ends in "Mark verified" (appendix) | 11 | cable-wizard.md |
 | BR-78 | Cables Under Discussion (spec §29, [Designed]) | 11 | cables-and-nda §4.7 |
+| BR-80 … BR-87 | Feasibility import (pipe stage, flat import, enrichment run, structured path, path grammar, Unmapped Node Codes, order type, ASV / contract term) — **not in the archive spec**, new 2026-12-07 | 13 | feasibility-import.md; deals-ingest "Feasibility import" |
 
 ---
 

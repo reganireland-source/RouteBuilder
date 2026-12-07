@@ -28,18 +28,20 @@ from pydantic import BaseModel, Field
 
 from ..data_loader import (
     delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
-    append_forecast_audit, load_target_sites, upsert_forecast_doc, upsert_project, upsert_projects,
+    append_forecast_audit, load_target_sites, upsert_forecast_doc, upsert_forecast_docs, upsert_project, upsert_projects,
 )
-from ..forecast import auto_enrich, crm_import, logic, wizard
+from ..forecast import auto_enrich, crm_import, enrichment, feasibility, logic, wizard
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import (
     AliasRule, CrmImportBatch, ForecastAudit, ForecastEndpoint, ForecastSettings, ForecastSolution, Project, ProjectCircuit,
+    UnmappedCode,
 )
 from .forecast import SolutionIn, _audit, _check_endpoints, _editable, _now, _out, _save, _today
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
+RUN_CANDIDATE_POOL = 100          # candidate paths per route search in an enrichment run (the one-off wizard asks for 1,000)
 
 
 def get_settings() -> ForecastSettings:
@@ -103,11 +105,71 @@ def _existing_label(p: Project, viewer: Viewer) -> dict:
     return {"id": p.id, "name": p.name, "customer": p.customer, "nda": p.nda}
 
 
+def _plan_profile(filename: str, content: bytes):
+    """The feasibility profile: rows → opportunities with their feasibilities → the usual new / changed / unchanged plan."""
+    try:
+        header, rows = feasibility.read_table(filename, content)
+        read = feasibility.read_profile(header, rows, get_settings())
+    except crm_import.CrmFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    projects = load_projects()
+    return read, crm_import.plan(read.incoming, projects), projects
+
+
+def _catalog() -> feasibility.Catalog:
+    return feasibility.Catalog(load_nodes(), load_segments(), load_systems(), load_forecast_docs("forecast_alias_rules", AliasRule),
+                               load_target_sites(), load_forecast_docs("forecast_unmapped_codes", UnmappedCode))
+
+
+def make_importer(finder: Optional[auto_enrich.RouteFinder] = None, max_fallbacks: int = feasibility.MAX_FALLBACKS) -> feasibility.Importer:
+    """The feasibility reader on today's reference data (nodes, systems, segments, alias rules, code resolutions)."""
+    use_finder = (finder or _finder(RUN_CANDIDATE_POOL)) if get_settings().auto_enrich_routes else None
+    return feasibility.Importer(_catalog(), _gazetteer(), use_finder, _today(), max_fallbacks=max_fallbacks)
+
+
+def _validate_feasibility(viewer: Viewer, filename: str, content: bytes) -> dict:
+    read, plan, _ = _plan_profile(filename, content)
+    hidden = lambda p: p.nda and not viewer.sees_nda  # noqa: E731
+    out = make_importer().analyse(read.incoming)
+    new = []
+    for inc in plan.new:
+        item = {"crm_id": inc.crm_id, **{k: inc.fields.get(k) for k in ("name", "customer", "crm_stage", "status",
+                "crm_probability", "close_quarter", "owner", "crm_commit_status", "asv", "asv_currency", "not_counted_reason")},
+                "nda": inc.nda, "lines": len(inc.feasibilities or []), "feasibilities": len(inc.feasibilities or [])}
+        m = plan.matches.get(inc.crm_id)
+        if m is not None:
+            pre, why = m
+            item["match"] = {**_existing_label(pre, viewer), "pre_opportunity_id": None if hidden(pre) else pre.pre_opportunity_id,
+                             "why": why, "explicit": not why.startswith("similar")}
+        new.append(item)
+    to_read = skipped = 0
+    for inc in plan.new:
+        to_read += 1 if inc.fields.get("status") == "open" and not inc.fields.get("not_counted_reason") else 0
+    skipped = len(plan.new) - to_read
+    return {
+        "profile": "feasibility", "filename": filename, "rows": read.rows, "opportunities": len(read.incoming),
+        "mapping": read.columns, "columns": read.columns, "unmapped": read.unmapped_columns, "errors": read.errors,
+        "warnings": read.warnings,
+        "counts": {"new": len(plan.new), "changed": len(plan.changed), "unchanged": len(plan.unchanged),
+                   "absent": len(plan.absent), "reappeared": len(plan.reappeared), "matches": len(plan.matches)},
+        **out,
+        "new_to_read": to_read, "new_skipped": skipped,
+        "new": new,
+        "changed": [{"crm_id": inc.crm_id, **_existing_label(p, viewer),
+                     "diffs": [] if hidden(p) else [d for d in diffs if d["field"] != "crm_fields"], "details_hidden": hidden(p)}
+                    for p, inc, diffs in plan.changed],
+        "absent": [{"crm_id": p.opportunity_id, **_existing_label(p, viewer)} for p in plan.absent],
+        "reappeared": [{"crm_id": inc.crm_id, **_existing_label(p, viewer)} for p, inc in plan.reappeared],
+    }
+
+
 @router.post("/import/validate")
 async def validate_import(request: Request, file: UploadFile = File(...)):
     viewer = viewer_from_request(request)
     _require_all(viewer)
     filename, content = await _read_upload(file)
+    if feasibility.detect(filename, content):
+        return _validate_feasibility(viewer, filename, content)
     rows, mapping, unmapped, incoming, errors, plan, _ = _plan_for(filename, content)
     hidden = lambda p: p.nda and not viewer.sees_nda  # noqa: E731
     new = []
@@ -152,10 +214,43 @@ async def apply_import(request: Request, file: UploadFile = File(...), merges: s
 
 def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[str, str], id_prefix: str = "",
                finder: Optional[auto_enrich.RouteFinder] = None) -> dict:
-    """Apply one snapshot (shared by the upload endpoint and sample data)."""
+    """Apply one snapshot (shared by the upload endpoint and sample data). The feasibility profile imports FLAT (nothing is read:
+    each opportunity is only marked pending / skipped for the separate enrichment run, §9); the older CRM format still reads
+    new and changed deals as it is applied."""
+    if feasibility.detect(filename, content):
+        read, plan, projects = _plan_profile(filename, content)
+        today = _today()
+        flat = {"queued": 0, "skipped": {}}
+
+        def mark(p: Project) -> Project:
+            out, kind, reason = enrichment.mark(p, today)
+            if kind == "pending":
+                flat["queued"] += 1
+            else:
+                flat["skipped"][reason] = flat["skipped"].get(reason, 0) + 1
+            return out
+
+        def reread(diffs: list[dict]) -> bool:
+            for d in diffs:
+                if d["field"] in ("crm_lines", "name", "description", "feasibilities", "status", "not_counted_reason"):
+                    return True
+                if d["field"] == "crm_fields" and any((d["before"] or {}).get(k) != (d["after"] or {}).get(k)
+                                                      for k in ("Order Type", "Products")):
+                    return True
+            return False
+        batch = _apply_plan(viewer, filename, read.rows, read.incoming, read.errors, plan, projects, confirmed, id_prefix,
+                            mark, reread, tally=False)
+        batch.profile = "feasibility"
+        batch.queued_for_enrichment, batch.skipped = flat["queued"], flat["skipped"]
+        batch.errors = [*batch.errors, *[f"Warning: {w}" for w in read.warnings]]
+        upsert_forecast_doc("forecast_imports", batch)
+        # the Unmapped Node Codes list: every code that is none of our nodes, an alias rule or an earlier resolution
+        codes = make_importer().registry(load_projects(), load_forecast_docs("forecast_unmapped_codes", UnmappedCode))
+        upsert_forecast_docs("forecast_unmapped_codes", codes)
+        out = batch.model_dump()
+        out["unmapped_codes"] = {"open": sum(1 for c in codes if c.status == "open"), "total": len(codes)}
+        return out
     rows, _, _, incoming, errors, plan, projects = _plan_for(filename, content)
-    today = _today()
-    by_id = {p.id: p for p in projects}
     enricher = _enricher(finder)
     tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
 
@@ -168,8 +263,19 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
         tally[logic.enrichment_status(out)] += 1
         return out
 
+    batch = _apply_plan(viewer, filename, len(rows), incoming, errors, plan, projects, confirmed, id_prefix, enrich,
+                        lambda diffs: any(d["field"] in ("crm_lines", "name", "description") for d in diffs), tally=tally)
+    return batch.model_dump()
+
+
+def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, errors: list[str], plan, projects: list[Project],
+                confirmed: dict[str, str], id_prefix: str, enrich, reread, tally) -> CrmImportBatch:
+    """Write a plan. `enrich(project)` is what happens to a new / changed / reappeared deal (read now, or mark pending);
+    `reread(diffs)` says whether a changed deal needs it."""
+    today = _today()
+    by_id = {p.id: p for p in projects}
     batch = CrmImportBatch(id=id_prefix + uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
-                           filename=filename, row_count=len(rows), opportunities=len(incoming), errors=errors)
+                           filename=filename, row_count=row_count, opportunities=len(incoming), errors=list(errors))
     # One write for the whole snapshot, not one per deal (a real export has thousands).
     pending: dict[str, Project] = {}
     events: list[ForecastAudit] = []
@@ -202,7 +308,7 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
         batch.added.append(inc.crm_id)
     for p, inc, diffs in plan.changed:
         new = crm_import.apply_incoming(p, inc, today)
-        if any(d["field"] in ("crm_lines", "name", "description") for d in diffs):
+        if reread(diffs):
             new = enrich(logic.normalise(new))
         save(new)
         batch.changed.append(inc.crm_id)
@@ -221,9 +327,10 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
         note(p.id, [("status", p.status, "absent")])
     upsert_projects(list(pending.values()))
     append_forecast_audit(events)
-    batch.auto_enriched = tally
+    if tally is not False:
+        batch.auto_enriched = tally
     upsert_forecast_doc("forecast_imports", batch)
-    return batch.model_dump()
+    return batch
 
 
 @router.get("/import/history")
@@ -264,16 +371,26 @@ def _gazetteer() -> wizard.Gazetteer:
                             load_forecast_docs("forecast_alias_rules", AliasRule), load_segments())
 
 
-def _finder() -> auto_enrich.RouteFinder:
-    return auto_enrich.RouteFinder(load_nodes(), {s.id: s for s in load_target_sites()}, load_segments(), load_systems())
+def _finder(candidate_pool: Optional[int] = None) -> auto_enrich.RouteFinder:
+    return auto_enrich.RouteFinder(load_nodes(), {s.id: s for s in load_target_sites()}, load_segments(), load_systems(),
+                                   candidate_pool=candidate_pool)
 
 
 def _enricher(finder: Optional[auto_enrich.RouteFinder] = None):
-    """project → auto-enriched project, or None if an architect owns it."""
+    """project → auto-enriched project, or None if an architect owns it. A deal with feasibilities is read on the structured
+    path (the feasibility importer), any other on the text path."""
     gaz = _gazetteer()
     finder = (finder or _finder()) if get_settings().auto_enrich_routes else None
     today = _today()
-    return lambda p: auto_enrich.auto_enrich(p, gaz, finder, today)
+    structured: list = []
+
+    def run(p: Project):
+        if p.feasibilities:
+            if not structured:
+                structured.append(make_importer(finder))
+            return structured[0].enrich(p)
+        return auto_enrich.auto_enrich(p, gaz, finder, today)
+    return run
 
 
 @router.post("/wizard/{project_id}")

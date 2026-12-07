@@ -46,6 +46,8 @@ OPP_FIELDS = {
     "probability": ["probability", "probability %", "probability (%)", "prob", "win probability"],
     "close_date": ["close date", "expected close date", "close", "close quarter", "fiscal period"],
     "nda": ["nda", "under nda", "confidential", "nda deal"],
+    "asv": ["asv", "annual sales value", "annual sales value asv", "new asv converted", "new asv"],
+    "asv_currency": ["asv currency", "annual sales value currency", "new asv converted currency"],
     "pre_opportunity_id": ["routebuilder id", "pre opportunity id", "pre-opportunity id", "rb id",
                            "routebuilder pre opportunity"],
 }
@@ -68,7 +70,8 @@ ALL_FIELDS = {**OPP_FIELDS, **LINE_FIELDS}
 
 # CRM-owned opportunity fields an import may write (BR-02).
 CRM_OWNED = ("name", "opportunity_name", "customer", "owner", "solution_architect", "crm_stage",
-             "crm_probability", "close_quarter", "status", "crm_commit_status", "description", "segment", "vertical")
+             "crm_probability", "close_quarter", "status", "crm_commit_status", "description", "segment", "vertical",
+             "asv", "asv_currency", "contract_term_months", "not_counted_reason")
 
 
 def norm_header(h: object) -> str:
@@ -213,6 +216,7 @@ class IncomingOpp:
     pre_opportunity_id: Optional[str]
     raw: dict                       # first row, all columns (strings)
     lines: list[dict] = field(default_factory=list)
+    feasibilities: Optional[list] = None      # the feasibility profile: this opportunity's Feasibility records (None = not that profile)
 
 
 def read_rows(rows: list[dict], mapping: dict[str, str], settings: ForecastSettings) -> tuple[dict[str, IncomingOpp], list[str]]:
@@ -257,6 +261,11 @@ def read_rows(rows: list[dict], mapping: dict[str, str], settings: ForecastSetti
             "segment": _text(get(row, "segment")) or None,
             "vertical": _text(get(row, "vertical")) or None,
         }
+        if "asv" in mapping:
+            asv_raw = _text(get(row, "asv"))
+            m = re.search(r"-?\d[\d,]*(?:\.\d+)?", asv_raw)
+            fields["asv"] = float(m.group().replace(",", "")) if m else None
+            fields["asv_currency"] = (_text(get(row, "asv_currency")) or ("USD" if m and "asv_currency" not in mapping else None)) or None
         opps[crm_id] = IncomingOpp(
             crm_id=crm_id, fields=fields, nda=parse_bool(get(row, "nda")),
             pre_opportunity_id=(_text(get(row, "pre_opportunity_id")).upper() or None),
@@ -304,6 +313,12 @@ def _diff(p: Project, inc: IncomingOpp) -> list[dict]:
         out.append({"field": "nda", "before": False, "after": True})
     if (inc.lines or []) != (p.crm_lines or []):
         out.append({"field": "crm_lines", "before": len(p.crm_lines or []), "after": len(inc.lines)})
+    if inc.feasibilities is not None:
+        # the feasibility profile: the raw feasibilities and the extra CRM columns are part of what the CRM states
+        if [f.raw_key() for f in sorted(p.feasibilities, key=lambda f: f.number)] != [f.raw_key() for f in inc.feasibilities]:
+            out.append({"field": "feasibilities", "before": len(p.feasibilities), "after": len(inc.feasibilities)})
+        if (p.crm_fields or {}) != (inc.raw or {}):
+            out.append({"field": "crm_fields", "before": p.crm_fields, "after": inc.raw})
     return out
 
 
@@ -356,6 +371,9 @@ def apply_incoming(p: Project, inc: IncomingOpp, today: str) -> Project:
     """Write CRM-owned fields only (BR-02)."""
     upd = {f: v for f, v in inc.fields.items() if not (f in ("owner", "solution_architect") and v is None)}
     upd.update(crm_fields=inc.raw, crm_lines=inc.lines, crm_last_seen=today, updated_at=today)
+    if inc.feasibilities is not None and [f.raw_key() for f in sorted(p.feasibilities, key=lambda f: f.number)] != \
+            [f.raw_key() for f in inc.feasibilities]:
+        upd["feasibilities"] = inc.feasibilities       # unchanged ones keep what the reader derived (resolved, notes)
     if inc.nda:
         upd["nda"] = True              # an import can flag NDA, never clear it
     return p.model_copy(update=upd)

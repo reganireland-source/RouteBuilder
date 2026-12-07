@@ -102,7 +102,7 @@ class Filters:
                     or d.vertical or d.quarter or d.service or d.prob_min is not None or d.prob_max is not None
                     or d.nda is not None or d.linked is not None or d.in_forecast is not None or d.protected is not None
                     or d.lead_family or d.lead_type or d.evidence or d.watchlist is not None or d.stale is not None
-                    or d.on_segment or d.on_system or d.customer or d.place or d.city_pair or d.country_pair or d.pop or d.pop_route)
+                    or d.on_segment or d.on_system or d.customer or d.place or d.city_pair or d.country_pair or d.pop or d.pop_route or d.pipe or d.enrich)
 
     def allowed_ids(self) -> Optional[set]:
         """Opportunity ids the deal filters keep, or None when not slicing.
@@ -162,7 +162,7 @@ def _filters(
     on_segment: list[str] = Query([]), on_system: list[str] = Query([]),
     customer: list[str] = Query([]), place: list[str] = Query([]),
     city_pair: list[str] = Query([]), country_pair: list[str] = Query([]), pop: list[str] = Query([]),
-    pop_route: list[str] = Query([]),
+    pop_route: list[str] = Query([]), pipe: list[str] = Query([]), enrich: list[str] = Query([]),
 ) -> Filters:
     deal = search.Filters(q=q, owner=owner, architect=architect, stage=stage, commit=commit, status=status, level=level,
                           source=source, segment=segment, vertical=vertical, quarter=close, service=service,
@@ -170,7 +170,7 @@ def _filters(
                           protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                           watchlist=watchlist, stale=stale, stale_days=get_settings().stale_days,
                           on_segment=on_segment, on_system=on_system, customer=customer, place=place,
-                          city_pair=city_pair, country_pair=country_pair, pop=pop, pop_route=pop_route)
+                          city_pair=city_pair, country_pair=country_pair, pop=pop, pop_route=pop_route, pipe=pipe, enrich=enrich)
     f = Filters(request, include_won, service_type, commercial, bands, assume_sites, assume_cables, deal)
     f.include_watchlist = include_watchlist
     return f

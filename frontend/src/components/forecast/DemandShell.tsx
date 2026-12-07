@@ -10,9 +10,9 @@
  * Layout: a header (app name, suite links, who you are), a navigation rail, and one page
  * at a time using the full width:
  *   Overview   Dashboard · Map · Analytics
- *   Work       Deals · Enrichment queue · Pipeline · Linked deals · Signals & intel
+ *   Work       Deals · Enrichment queue · Auto-enrichment · Pipeline · Linked deals · Signals & intel
  *   Reference  Target Sites · InfraDev NDA Cables · Cable wizard · Master export
- *   Admin      CRM import · Settings
+ *   Admin      CRM import · Unmapped Node Codes · Settings
  * The current page is kept in the URL hash, so a reload (or a link from RouteBuilder)
  * lands where you were.
  *
@@ -52,11 +52,13 @@ const ExportTab = lazy(() => import('./ExportTab').then(m => ({ default: m.Expor
 const LinkedTab = lazy(() => import('./LinkedTab').then(m => ({ default: m.LinkedTab })))
 const LeadsTab = lazy(() => import('./LeadsTab').then(m => ({ default: m.LeadsTab })))
 const CableWizard = lazy(() => import('../cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
+const EnrichmentStatusTab = lazy(() => import('./EnrichmentStatusTab').then(m => ({ default: m.EnrichmentStatusTab })))
+const UnmappedCodesTab = lazy(() => import('./UnmappedCodesTab').then(m => ({ default: m.UnmappedCodesTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
 type T = ReturnType<typeof useTheme>
-export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'settings'
-const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'settings']
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'enrichment' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'codes' | 'settings'
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'enrichment', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'codes', 'settings']
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
 const SAVED_KEY = 'rb.demandState'
@@ -109,7 +111,31 @@ function useForecastData(name: string, viewAs: string) {
   return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
 }
 
-function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, siteCount: number): NavGroup[] {
+/** How many node codes from the feasibility import are still unmapped (the badge on the Unmapped Node Codes page); only for those who see it. */
+function useOpenCodes(seesAll: boolean, identityKey: string) {
+  const [open, setOpen] = useState<number | null>(null)
+  useEffect(() => {
+    if (!seesAll) return
+    let alive = true
+    api.getUnmappedCodes('open', '', 1).then(r => { if (alive) setOpen(r.counts.open) }).catch(() => { if (alive) setOpen(null) })
+    return () => { alive = false }
+  }, [seesAll, identityKey])
+  return [seesAll ? open : null, setOpen] as const
+}
+
+/** How many opportunities wait for auto-enrichment (the badge on the Auto-enrichment page); only for those who see it. */
+function usePendingEnrichment(seesAll: boolean, identityKey: string) {
+  const [pending, setPending] = useState<number | null>(null)
+  useEffect(() => {
+    if (!seesAll) return
+    let alive = true
+    api.getEnrichmentStatus().then(r => { if (alive) setPending(r.counts.pending) }).catch(() => { if (alive) setPending(null) })
+    return () => { alive = false }
+  }, [seesAll, identityKey])
+  return [seesAll ? pending : null, setPending] as const
+}
+
+function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, siteCount: number, codesOpen: number | null, pending: number | null): NavGroup[] {
   return [
     { title: 'Overview', items: [
       { id: 'dashboard', label: 'Dashboard', show: true },
@@ -119,6 +145,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
     { title: 'Work', items: [
       { id: 'deals', label: 'Deals', show: true },
       { id: 'queue', label: 'Enrichment queue', show: true, badge: queueCount },
+      { id: 'enrichment', label: 'Auto-enrichment', show: seesAll, badge: pending },
       { id: 'pipeline', label: 'Pipeline', show: true },
       { id: 'linked', label: 'Linked deals', show: seesAll },
       { id: 'leads', label: 'Signals & intel', show: true },
@@ -131,6 +158,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
     ] },
     { title: 'Admin', items: [
       { id: 'import', label: 'CRM import', show: seesAll },
+      { id: 'codes', label: 'Unmapped Node Codes', show: seesAll, badge: codesOpen },
       { id: 'settings', label: 'Settings', show: true },
     ] },
   ]
@@ -210,9 +238,11 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
   }
   const seesAll = canSeeAll(viewer)
-  const status = <StatusFooter dataLoaded={nodes.length > 0} mapsProvider={mapsProvider} />
-  const nav = navFor(seesAll, !!viewer?.roles.includes('infradev_nda'), queueCount, sites.filter(s => !s.promoted_to_node_id).length)
   const identityKey = identityKeyOf(viewer)
+  const [codesOpen, setCodesOpen] = useOpenCodes(seesAll, identityKey)
+  const [pendingEnrich, setPendingEnrich] = usePendingEnrichment(seesAll, identityKey)
+  const status = <StatusFooter dataLoaded={nodes.length > 0} mapsProvider={mapsProvider} />
+  const nav = navFor(seesAll, !!viewer?.roles.includes('infradev_nda'), queueCount, sites.filter(s => !s.promoted_to_node_id).length, codesOpen, pendingEnrich)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
   // "Back to RouteForecaster" there lands exactly here.
   const leaveForRouteBuilder = () => {
@@ -234,7 +264,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const body = viewer && (
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
-      focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount}
+      focusDeal={focusDeal} dealFilters={dealFilters} openDeal={openDeal} setOpenDeal={setOpenDeal} setQueueCount={setQueueCount} setCodesOpen={setCodesOpen} setPendingEnrich={setPendingEnrich}
       goDeal={goDeal} showDeals={showDeals} go={go} onNetworkChanged={onNetworkChanged} renderMap={renderMap} onViewRoute={viewRoute} onFullSelect={fullSelect} onCarry={carry} onFiltersChange={f => { liveFilters.current = f }} />
   )
 
@@ -263,8 +293,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 // Every page has one heading. The Dashboard draws its own (beside its controls); the Map and Deals pages need
 // every pixel, so theirs is there for screen readers only.
 const PAGE_TITLE: Record<Page, string> = {
-  dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', pipeline: 'Pipeline',
-  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', settings: 'Settings',
+  dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', enrichment: 'Auto-enrichment', pipeline: 'Pipeline',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', codes: 'Unmapped Node Codes', settings: 'Settings',
 }
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
@@ -420,6 +450,8 @@ function PageBody(p: {
   focusDeal: string | null; dealFilters: DealFilters | null
   openDeal: ForecastOpportunity | null; setOpenDeal: (o: ForecastOpportunity | null) => void
   setQueueCount: (n: number | null) => void
+  setCodesOpen: (n: number | null) => void
+  setPendingEnrich: (n: number | null) => void
   goDeal: (id: string) => void; showDeals: (f: DealFilters) => void; go: (p: Page) => void
   renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
   onViewRoute: (route: Route, label: string) => void
@@ -442,6 +474,7 @@ function PageBody(p: {
         onShowOnMap={() => p.go('map')} onViewRoute={p.onViewRoute} onFiltersChange={p.onFiltersChange} onFullSelect={p.onFullSelect} />
     )
     case 'queue': return <QueueTab key={key} viewer={viewer} ctx={p.ctx} onCount={p.setQueueCount} onOpenDeal={p.goDeal} />
+    case 'enrichment': return <EnrichmentStatusTab key={key} viewer={viewer} onOpenDeal={p.goDeal} onPending={p.setPendingEnrich} />
     case 'pipeline': return <PipelineTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
     case 'linked': return <LinkedTab key={key} />
     case 'leads': return <LeadsTab key={key} viewer={viewer} onShowDeals={p.showDeals} onOpenDeal={p.goDeal} />
@@ -449,7 +482,8 @@ function PageBody(p: {
     case 'nda': return <NdaCablesTab t={t} phone={false} viewer={viewer} onNetworkChanged={p.onNetworkChanged} />
     case 'cables': return <CableWizard key={key} variant="page" onPublished={() => p.onNetworkChanged?.()} />
     case 'export': return <ExportTab key={key} viewer={viewer} />
-    case 'import': return <ImportTab key={key} viewer={viewer} />
+    case 'import': return <ImportTab key={key} viewer={viewer} onCodesOpen={p.setCodesOpen} onReviewCodes={() => p.go('codes')} onEnrichment={() => p.go('enrichment')} onPending={p.setPendingEnrich} />
+    case 'codes': return <UnmappedCodesTab key={key} viewer={viewer} nodes={p.nodes} sites={p.sites} onSites={p.setSites} onOpenDeal={p.goDeal} onCount={p.setCodesOpen} onEnrichment={() => p.go('enrichment')} />
     default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />
   }
 }

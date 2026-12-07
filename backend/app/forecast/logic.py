@@ -37,10 +37,22 @@ _NDA_OPPORTUNITY_FIELDS = (
     "crm_fields", "crm_lines", "merged_into", "linked_group_id", "crm_commit_status", "segment", "vertical",
     "lead_family", "lead_type", "evidence", "evidence_source", "heard_on", "date_basis", "decision_date",
     "need_by_date", "source_intel_id", "retired_reason", "retired_on", "competitors",
+    "feasibilities", "asv", "asv_currency", "not_counted_reason", "enrich_note",
 )
 # Commercial detail stripped from each solution of a redacted NDA deal.
 _NDA_SOLUTION_FIELDS = ("channel_partner", "duplicates_solution", "target_price", "win_price",
                         "auto_source", "verified_by", "routing", "auto_confidence")
+
+
+PIPE_STAGES = ("pre_opportunity", "opp_no_feasibility", "opp_with_feasibility")
+
+
+def pipe_stage(project: Project) -> str:
+    """The pipe stage of a deal (derived, never typed): a hand-entered signal, a CRM opportunity with no Engineering feasibility
+    (read from its text), or one with at least one (read from its PoP codes and cable path). feasibility-import.md §1."""
+    if project.source == "pre_opportunity":
+        return "pre_opportunity"
+    return "opp_with_feasibility" if project.feasibilities else "opp_no_feasibility"
 
 
 # ── Migration (ALG-10) ───────────────────────────────────────────────────────
@@ -279,6 +291,7 @@ def redact(project: Project, nodes: dict, sites: dict) -> dict:
     }
     doc["enrichment_status"] = enrichment_status(project)
     doc["routing_status"] = routing_status(project)
+    doc["pipe_stage"] = pipe_stage(project)
     doc["can_edit"] = False
     return doc
 
@@ -294,6 +307,8 @@ def present(project: Project, viewer: Viewer, nodes: dict, sites: dict) -> Optio
     doc["summary"] = summary(project)
     doc["enrichment_status"] = enrichment_status(project)
     doc["routing_status"] = routing_status(project)
+    doc["pipe_stage"] = pipe_stage(project)
+    doc["counts_demand"] = project.not_counted_reason is None
     doc["can_edit"] = can_edit(project, viewer)
     doc["redacted"] = False
     return doc

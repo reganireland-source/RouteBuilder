@@ -27,7 +27,7 @@ import { useNarrow } from './narrow'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { OpportunityEditor } from './OpportunityEditor'
-import { enrichmentColor, errText, fmtDemand, pct, plural, titleCase } from './forecastUi'
+import { asvTitle, enrichmentColor, errText, fmtAsv, fmtDemand, pct, plural, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
@@ -38,7 +38,7 @@ const STATE_FILTERS: { id: 'all' | QueueState; label: string }[] = [
   { id: 'needs_completing', label: 'Needs completing' }, { id: 'not_started', label: 'Not started' },
 ]
 const STATE_LEVEL: Record<QueueState, 'unenriched' | 'auto_low' | 'auto_high'> = { not_started: 'unenriched', needs_completing: 'auto_low', ready: 'auto_high' }
-const SORTS = [{ id: 'priority', label: 'Priority' }, { id: 'close', label: 'Closing soonest' }, { id: 'demand', label: 'Largest demand' }, { id: 'state', label: 'Ready first' }]
+const SORTS = [{ id: 'asv', label: 'ASV (largest first)' }, { id: 'priority', label: 'Priority' }, { id: 'close', label: 'Closing soonest' }, { id: 'demand', label: 'Largest demand' }, { id: 'state', label: 'Ready first' }]
 
 export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   viewer: ForecastViewer
@@ -52,7 +52,8 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   const [mode, setMode] = useState<Mode>('queue')
   const [architect, setArchitect] = useState('me')
   const [state, setState] = useState<'all' | QueueState>('all')
-  const [sort, setSort] = useState('priority')
+  // null = not chosen yet: largest ASV first, falling back to Priority when the CRM gave no ASV.
+  const [sort, setSort] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
   const [result, setResult] = useState<QueueResult | null>(null)
   const [workload, setWorkload] = useState<WorkloadResult | null>(null)
@@ -68,9 +69,15 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   useEffect(() => {
     if (mode !== 'queue') return
     let alive = true
-    const q = new URLSearchParams({ architect, state, sort, offset: String(offset), limit: '50' })
+    const q = new URLSearchParams({ architect, state, sort: sort ?? 'asv', offset: String(offset), limit: '50' })
     api.getQueue(q.toString())
-      .then(r => { if (alive) { setResult(r); setError(null); if (architect === 'me') onCount(r.counts.not_started + r.counts.needs_completing + r.counts.ready) } })
+      .then(r => {
+        if (!alive) return
+        setResult(r); setError(null)
+        // Nothing carries an ASV: the default order falls back to Priority.
+        if (sort === null && !r.items.some(i => i.asv != null)) setSort('priority')
+        if (architect === 'me') onCount(r.counts.not_started + r.counts.needs_completing + r.counts.ready)
+      })
       .catch(e => { if (alive) setError(errText(e)) })
     return () => { alive = false }
   }, [mode, architect, state, sort, offset, reload, onCount])
@@ -145,7 +152,7 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <label style={{ fontSize: 11.5, color: t.textMuted, display: 'flex', gap: 6, alignItems: 'center' }}>
                     Order
-                    <select value={sort} onChange={e => { setSort(e.target.value); setOffset(0); choose(null) }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+                    <select value={sort ?? 'asv'} onChange={e => { setSort(e.target.value); setOffset(0); choose(null) }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
                       {SORTS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                     </select>
                   </label>
@@ -313,6 +320,7 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
       <button type="button" onClick={onOpen} style={{ background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', textAlign: 'left', color: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 3 }}>
         <span style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
           <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: t.text }}>{item.nda ? '🔒 ' : ''}{item.name}</span>
+          {item.asv != null && <span title={asvTitle(item)} style={{ fontSize: 13, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>ASV {fmtAsv(item.asv)}</span>}
           <span title="Priority: demand × urgency × probability" style={{ fontSize: 11, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>#{Math.round(item.priority)}</span>
         </span>
         <span style={{ fontSize: 11.5, color: t.textMuted }}>{[item.customer, item.segment, item.vertical].filter(Boolean).join(' · ')}</span>

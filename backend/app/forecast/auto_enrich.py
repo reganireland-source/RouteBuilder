@@ -76,8 +76,12 @@ class RouteFinder:
     """Route options for a proposal (ALG-09 step 6), cached per end-point
     pair so a snapshot with many similar deals searches each route once."""
 
-    def __init__(self, nodes: list[Node], sites: dict, segments: list, systems: list, cache: Optional[dict] = None):
+    def __init__(self, nodes: list[Node], sites: dict, segments: list, systems: list, cache: Optional[dict] = None,
+                 candidate_pool: Optional[int] = None):
         self.nodes, self.sites = nodes, sites
+        # How many candidate paths each search enumerates before ranking (None = the search's default of 1,000). A long
+        # automatic run asks for fewer: it keeps one route per distinct wet core, so it never needs a thousand variants.
+        self.candidate_pool = candidate_pool
         self.connected = {x for s in segments for x in (s.start_node_id, s.end_node_id)}
         self.node_systems: dict[str, set] = {}      # which cable systems land at each node (a named system picks its CLS)
         for s in segments:
@@ -121,7 +125,8 @@ class RouteFinder:
             more = {**extra, "must_avoid_segments": sorted({*extra.get("must_avoid_segments", []), *avoid})}
             req = RouteRequest(start_node_id=start.id, end_node_id=end.id,
                                must_include_systems=sorted({*rc.must_include_systems, *hint}),
-                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, include_assumed_loops=True, **more)
+                               diversity=diversity, include_target_cables=include_target or rc.include_target_cables, include_assumed_loops=True,
+                               candidate_pool=self.candidate_pool, **more)
             try:
                 return search_routes(req)
             except HTTPException:
@@ -190,12 +195,17 @@ def has_verified(project: Project) -> bool:
 
 
 def auto_enrich(project: Project, gaz: wizard.Gazetteer, finder: Optional[RouteFinder],
-                today: str) -> Optional[Project]:
+                today: str, tweak: Optional[Callable[[dict], None]] = None) -> Optional[Project]:
     """The project with fresh automatic solutions, or None when it must not
-    be touched (an architect has verified part of it)."""
+    be touched (an architect has verified part of it). `tweak` may adjust each
+    proposal before it is classified (the feasibility import applies the
+    Bandwidth Type class and the Products commercial construct)."""
     if has_verified(project):
         return None
     props = wizard.propose(project, gaz, crm_import.parse_quarter)
+    if tweak is not None:
+        for prop in props:
+            tweak(prop)
     sols, circuits = [], [c for c in project.circuits
                           if c.solution_id not in {s.solution_id for s in project.solutions}]
     for prop in props:
