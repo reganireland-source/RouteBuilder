@@ -428,12 +428,57 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   )
 }
 
+/** One raw CRM column by any of its likely names (case and punctuation aside), for the facts the import keeps in `crm_fields`. */
+function crmColumn(opp: ForecastOpportunity, ...names: string[]): string | null {
+  const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const wanted = names.map(norm)
+  const hit = Object.entries(opp.crm_fields ?? {}).find(([k, v]) => v && wanted.includes(norm(k)))
+  return hit ? String(hit[1]) : null
+}
+
+/** The contract term in months, when the CRM supplies one (a later column): "24 months". */
+function contractTerm(opp: ForecastOpportunity): string | null {
+  const v = crmColumn(opp, 'contract term', 'contract term months', 'term')
+  return v === null ? null : v.replace(/\.0+$/, '') + ' months'
+}
+
+/** The CRM's key-deal flag (1 / 0) in words, or null when the column is absent. */
+function keyDeal(opp: ForecastOpportunity): string | null {
+  const v = crmColumn(opp, 'key deal')
+  if (v === null) return null
+  return v === '1' ? 'Yes' : 'No'
+}
+
+/** Annual sales value as the CRM states it: "USD 600,000". */
+function fmtAnnualValue(opp: ForecastOpportunity): string | null {
+  const raw = crmColumn(opp, 'asv', 'new asv', 'new asv converted', 'annual sales value')
+  if (raw === null) return null
+  const n = Number(raw.replace(/,/g, ''))
+  if (Number.isNaN(n)) return raw
+  const cur = crmColumn(opp, 'new asv converted currency', 'asv currency', 'currency')
+  return (cur ? cur + ' ' : '') + n.toLocaleString()
+}
+
+/** The CRM description in a box of its own: long-winded text and technical jargon scroll inside it instead of stretching the deal. */
+function DescriptionBox({ t, text }: { t: T; text: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Description</span>
+      <div tabIndex={0} role="region" aria-label="CRM description (scrolls)"
+        style={{ maxHeight: 150, overflowY: 'auto', padding: '8px 10px', borderRadius: 6, background: t.bgDeep, border: `1px solid ${t.border}`, fontSize: 12, lineHeight: 1.55, color: t.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {text}
+      </div>
+    </div>
+  )
+}
+
 /** What the weekly CRM snapshot says about this deal. Read-only: the CRM is
  *  the source of truth and replaces every one of these at the next import. */
 function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
   const [open, setOpen] = useState(false)
   const lines = opp.crm_lines ?? []
   const raw = Object.entries(opp.crm_fields ?? {}).filter(([, v]) => v)
+  const asv = fmtAnnualValue(opp)
   return (
     <div style={panelStyle(t, t.textFaint)}>
       <PanelHead t={t} kind="crm" note={<>Replaced by every weekly import{opp.crm_last_seen ? ` (last seen ${opp.crm_last_seen})` : ''}. Change these in the CRM, not here.
@@ -451,16 +496,22 @@ function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
         <Fact t={t} label="Close quarter" value={opp.close_quarter} />
         <Fact t={t} label="Status" value={opp.status} />
         <Fact t={t} label="CRM opportunity ID" value={opp.opportunity_id} />
+        {asv && <Fact t={t} label="Annual sales value (ASV)" value={asv} />}
+        <Fact t={t} label="Order type" value={crmColumn(opp, 'order type')} />
+        <Fact t={t} label="Product" value={crmColumn(opp, 'products', 'product')} />
+        <Fact t={t} label="Key deal" value={keyDeal(opp)} />
+        <Fact t={t} label="Created" value={crmColumn(opp, 'created date')} />
+        <Fact t={t} label="Contract term" value={contractTerm(opp)} />
       </div>
-      {(opp.description || lines.length > 0 || raw.length > 0) && (
+      {opp.description && <div style={{ marginTop: 10 }}><DescriptionBox t={t} text={opp.description} /></div>}
+      {(lines.length > 0 || raw.length > 0) && (
         <>
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
             style={{ marginTop: 8, background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer', padding: 0 }}>
-            {open ? 'Hide' : 'Show'} the CRM description, line items and every column{open ? ' ▴' : ' ▾'}
+            {open ? 'Hide' : 'Show'} the CRM line items and every column{open ? ' ▴' : ' ▾'}
           </button>
           {open && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, color: t.text, marginTop: 6 }}>
-              {opp.description && <div style={{ whiteSpace: 'pre-wrap' }}>{opp.description}</div>}
               {lines.length > 0 && (
                 <div style={{ overflowX: 'auto' }}>
                   <table style={{ borderCollapse: 'collapse', fontSize: 11.5, minWidth: 420 }}>
@@ -472,7 +523,7 @@ function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
                 </div>
               )}
               {raw.length > 0 && (
-                <dl style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, max-content) 1fr', gap: '2px 12px', margin: 0, fontSize: 11.5 }}>
+                <dl tabIndex={0} aria-label="Every CRM column (scrolls)" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, max-content) 1fr', gap: '2px 12px', margin: 0, fontSize: 11.5, maxHeight: 220, overflowY: 'auto' }}>
                   {raw.map(([k, v]) => [
                     <dt key={k + 'k'} style={{ color: t.textFaint }}>{k}</dt>,
                     <dd key={k + 'v'} style={{ margin: 0, overflowWrap: 'anywhere' }}>{v}</dd>,
