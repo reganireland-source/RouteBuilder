@@ -21,7 +21,7 @@ export function PipeBadge({ stage, large = false }: { stage?: PipeStage; large?:
   return (
     <span title={`${info.label}. ${info.how}`} aria-label={`Pipe stage: ${info.label}`}
       style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: large ? 12 : 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase',
-        padding: large ? '3px 10px' : '1px 7px', borderRadius: 4, whiteSpace: 'nowrap', color: filled ? '#04121f' : color, border: `1.5px solid ${color}`, background: filled ? color : color + '1f' }}>
+        padding: large ? '3px 10px' : '1px 7px', borderRadius: 4, whiteSpace: large ? 'normal' : 'nowrap', lineHeight: 1.25, color: filled ? '#04121f' : color, border: `1.5px solid ${color}`, background: filled ? color : color + '1f' }}>
       <span aria-hidden>{SYMBOL[stage]}</span>{large ? info.label : info.short}
     </span>
   )

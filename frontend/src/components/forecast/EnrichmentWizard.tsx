@@ -20,9 +20,10 @@ import type { ForecastEndpoint, ForecastOpportunity, ForecastServiceType, Wizard
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { RoutingChips } from './RoutingChips'
+import { SegmentChain } from './SegmentChain'
 import { EndpointPicker } from './EndpointPicker'
 import type { SolutionCard } from './SolutionCard'
-import { SPECTRUM_FRACTIONS, commercialOf, errText, fmtGbps, plural, quarterOptions } from './forecastUi'
+import { SPECTRUM_FRACTIONS, commercialOf, errText, fmtGbps, plural, quarterOptions, routeSegmentIds } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
@@ -265,8 +266,12 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
         {!optionsDropped && p.options.map((o, k) => (
           <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text, padding: '5px 8px', borderRadius: 6, background: t.bgDeep }}>
             <input type="checkbox" checked={d.options[k]} onChange={e => onChange({ options: d.options.map((v, j) => (j === k ? e.target.checked : v)) })} />
-            <span style={{ flex: 1 }}>{o.label}</span>
-            <span style={{ color: t.textFaint, fontSize: 11 }}>{o.length_km.toLocaleString()} km</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {/* The route as a solution card shows it: its segments in order, in the code face (hover a code for the full name). */}
+              <div title={o.label}><SegmentChain t={t} ids={routeSegmentIds(o.route_snapshot)} names={ctx.segmentNames} /></div>
+              {o.protect_route_snapshot && <SegmentChain t={t} ids={routeSegmentIds(o.protect_route_snapshot)} names={ctx.segmentNames} protect />}
+            </div>
+            <span style={{ color: t.textFaint, fontSize: 11, whiteSpace: 'nowrap' }}>{o.length_km.toLocaleString()} km</span>
           </label>
         ))}
         {p.systems_hint.length > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>Systems mentioned: {p.systems_hint.join(', ')}</div>}
