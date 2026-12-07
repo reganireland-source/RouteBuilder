@@ -88,3 +88,25 @@ Resolving re-reads every opportunity that uses the code (not the ones an archite
 ## 8. Tests (`backend/tests/test_feasibility_import.py`, golden file `backend/tests/fixtures/feasibility_cases.json`)
 
 Path grammar (every shape above, incl. the node-level `/`), plain system / segment names, bandwidth classes, grouping into solutions and options, stage classification, unmapped-code store and each resolution (re-read, alias created), status and date mapping, optional Segment / Vertical, large-file background job.
+
+## 9. Import is flat; enrichment is a separate, long-running job (decision 2026-12-07)
+
+The CRM data cannot be changed, but cleaning up solutions and enrichment is long-running work. So the two are **separate steps**:
+
+1. **Import (fast, flat).** Applying a file writes the CRM opportunities exactly as the CRM states them — all CRM columns, status, stage, probability, close quarter, ASV, and the **raw feasibilities** (codes, path text, info) — creates **no solutions**, stores unmapped node codes, and marks every new or changed opportunity that needs reading `enrich_status = "pending"` (closed lost / won opportunities that need none are `skipped` with a reason). It returns in seconds, with the counts and "N opportunities are waiting for enrichment". Verified work is never touched.
+2. **Auto-enrichment (a resumable background run).** Started from the **Auto-enrichment** page (or "Start" after an import), it works through the pending opportunities **in priority order — ASV × urgency × probability (BR-31)** — reading each one (text path or structured path), creating its solutions and circuit options, assigning confidence levels (`auto_high` / `auto_low` / `unenriched`) and recording the outcome. It runs in batches and commits after each batch, so the screen shows real progress, a stop or crash loses at most one batch, and it can be **paused, resumed and cancelled**; a run interrupted by a restart is marked `interrupted` and can be resumed.
+3. **Review / enrichment queue.** What the run produced (and what needs help) lands in the existing architect queue (Not started / Needs completing / Ready to verify), now prioritised by ASV.
+
+Resolving an unmapped node code (§6) no longer re-reads synchronously: it marks every opportunity that uses the code `pending` again and offers "Run auto-enrichment now".
+
+### Data
+- `Project.enrich_status: Optional[Literal["pending","done","skipped","failed"]]`, `enriched_at: Optional[str]`, `enrich_note: Optional[str]` (why skipped / failed / the one-line outcome).
+- Document table `forecast_enrich_runs` (`EnrichRun`): `id`, `started_by`, `started_at`, `finished_at`, `state` (`running|paused|done|cancelled|failed|interrupted`), `scope`, `total`, `done`, `outcomes {auto_high, auto_low, unenriched, kept_verified, skipped, failed}`, `current` (name of the deal being read), `errors` (capped list of `{opportunity_id, message}`), `batch_size`.
+
+### API (`/api/forecast`, Forecasting and InfraDev NDA only)
+- `GET /enrichment/status` → `{counts: {pending, done, skipped, failed, verified, total_open}, run: EnrichRun|null (the running one, else the latest), history: [EnrichRun] (last 10), by_stage: {pre_opportunity, opp_no_feasibility, opp_with_feasibility: {pending, done}}}`.
+- `POST /enrichment/start` body `{scope: "pending"|"failed"|"all_unverified"|"ids", ids?: [], limit?: n, min_asv?: n}` → `EnrichRun`; `409` if a run is already running.
+- `POST /enrichment/runs/{id}/pause` · `/resume` · `/cancel` → `EnrichRun`.
+- `GET /enrichment/runs` → `[EnrichRun]`.
+- `POST /import/apply` is **flat** (no enrichment): its result gains `queued_for_enrichment: n` and `skipped: {reason: n}`; no background job is needed for the import itself (a large file may still stream, but it only parses and writes).
+- The old per-deal and selected-deal `/auto-enrich` endpoints stay (an architect can enrich one deal now).
