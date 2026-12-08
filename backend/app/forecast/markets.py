@@ -47,3 +47,16 @@ def market_for_city(table: dict[tuple[str, str], str], city: Optional[str], coun
     """The market of a city named in a deal or on a Target Site; a city no node maps stays as it is."""
     c = (city or "").strip()
     return table.get((c.lower(), country or ""), c or "?")
+
+
+def place_of(node) -> str:
+    """How a node is named where its exact place may not be shown (a redacted deal, a text search): its MARKET — for a confidential landing
+    the level the business can share without exposing the station or the town. With no market set it falls back to the city (decision D1:
+    redacted deals show city-level ends), else the country for a confidential node / the name for any other."""
+    market = getattr(node, "market", None)
+    if market:
+        return market
+    city = getattr(node, "city", None)
+    if city:
+        return city
+    return (getattr(node, "country", None) if getattr(node, "confidential", False) else getattr(node, "name", None)) or "?"

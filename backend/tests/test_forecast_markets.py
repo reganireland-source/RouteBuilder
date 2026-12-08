@@ -86,9 +86,24 @@ def test_the_seed_gives_every_listed_town_its_market():
     assert {"US West Coast North", "US West Coast South"} <= us and "Los Angeles" not in us and "Seattle" not in us
 
 
-def test_a_confidential_landing_shows_no_market_to_anyone_without_infradev_nda():
+def test_a_confidential_landing_shows_its_market_but_never_its_town():
+    """The market is the level the business can share (BR-91): it lets the work progress without exposing the exact landing or town."""
     from app.forecast.redaction import Cloak
     from app.models import Node
     node = Node(id="SECRET1", name="Real Name", lat=1.0, lng=2.0, type="landing_station", country="JP", city="Chikura", market=markets.GREATER_TOKYO, confidential=True)
     shown = Cloak(nodes=[node], active=True).nodes([node])[0]
-    assert shown.city == "NDA" and shown.market is None
+    assert shown.name == "NDA landing" and shown.city == "Greater Tokyo" and shown.market == "Greater Tokyo"
+    assert markets.place_of(node) == "Greater Tokyo"
+    bare = node.model_copy(update={"market": None})
+    assert markets.place_of(bare) == "Chikura"                              # no market set: the city, as before (decision D1) — set a market to share less
+    assert Cloak(nodes=[bare], active=True).nodes([bare])[0].city == "NDA"
+    assert markets.place_of(bare.model_copy(update={"city": None})) == "JP"
+    plain = node.model_copy(update={"confidential": False, "market": None})
+    assert markets.place_of(plain) == "Chikura"                             # an ordinary node with no market reads as its city
+
+
+def test_a_redacted_deal_shows_the_market_of_a_confidential_landing():
+    from app.forecast import logic
+    node = SimpleNamespace(id="SECRET1", name="Real", city="Chikura", country="JP", market=markets.GREATER_TOKYO, confidential=True)
+    end = logic._city_end(_pop("SECRET1"), {"SECRET1": node}, {})
+    assert end == {"level": "city", "node_id": None, "target_site_id": None, "city": "Greater Tokyo", "country": "JP"}

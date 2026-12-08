@@ -205,7 +205,7 @@ def _end_place(ref: dict, ep) -> tuple[str, str]:
         return "", ""
     if ep.level == "pop":
         n = ref["nodes"].get(ep.node_id)
-        return ((n.market or n.city or ("" if n.confidential else n.name)), n.country) if n else ("", "")      # a confidential landing is placed, never named
+        return (markets.place_of(n), n.country) if n else ("", "")      # a confidential landing is placed by its market, never named
     if ep.level == "target_site":
         s = ref["sites"].get(ep.target_site_id)
         if s is None:

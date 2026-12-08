@@ -20,7 +20,7 @@ from difflib import SequenceMatcher
 from typing import Optional
 
 from ..models import ForecastEndpoint, ForecastSolution, Node, Project, ProjectCircuit, TargetSite
-from . import redaction
+from . import markets, redaction
 from .access import Viewer
 
 SHARE_EPSILON = 1e-9
@@ -228,8 +228,8 @@ def _endpoint_label(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) ->
     node = nodes.get(ep.node_id)
     if node is None:
         return ep.node_id or "?"
-    # A confidential landing is never named, only placed: its city, else its country.
-    return (node.city or (node.country if node.confidential else node.name)) or "?"
+    # A confidential landing is never named, only placed by its MARKET (forecast/markets.py), else its country.
+    return markets.place_of(node)
 
 
 def _city_end(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) -> Optional[dict]:
@@ -243,7 +243,7 @@ def _city_end(ep: Optional[ForecastEndpoint], nodes: dict, sites: dict) -> Optio
         city, country = (site.city, site.country) if site else (None, None)
     else:
         node = nodes.get(ep.node_id)
-        city, country = (((node.city or (node.country if node.confidential else node.name)), node.country) if node else (None, None))
+        city, country = (markets.place_of(node), node.country) if node else (None, None)
     if not (city or country):
         return None
     return {"level": "city", "node_id": None, "target_site_id": None, "city": city or country, "country": country}
