@@ -80,6 +80,24 @@ def test_a_backhaul_block_is_per_country_of_the_segment():
     assert {b["label"] for b in out["blocks"]} == {"Backhaul · AU", "Backhaul · JP"}
 
 
+def test_backhaul_counts_only_for_the_circuits_of_that_city_pair():
+    """Looking at Sydney ↔ Tokyo must not pick up the backhaul of a circuit that is Sydney ↔ Osaka, or any other pair."""
+    sydney_tokyo = _svc(100, deal="a")
+    sydney_osaka = _svc(7, deal="b", z=("Osaka", "JP"), paths=[("primary", [("T-JP", "T", "owned")])])
+    out = pyramid.build([sydney_tokyo, sydney_osaka], _net(), [Q], "sw_gbps")
+    tokyo = next(c for c in out["cities"] if "Tokyo" in c["label"])
+    jp = next(b for b in out["blocks"] if b["parent"] == tokyo["key"] and b["label"] == "Backhaul · JP")
+    assert jp["value"] == pytest.approx(100)                                  # not 107
+    osaka = next(c for c in out["cities"] if "Osaka" in c["label"])
+    assert [b["value"] for b in out["blocks"] if b["parent"] == osaka["key"]] == [pytest.approx(7)]
+
+
+def test_in_segmentwise_the_bottom_tier_adds_up_to_its_city_pair_so_it_can_line_up_under_it():
+    out = pyramid.build([_svc(100, deal="a"), _svc(40, deal="b", z=("Osaka", "JP"))], _net(), [Q], "sw_gbps")
+    for city in out["cities"]:
+        assert sum(b["value"] for b in out["blocks"] if b["parent"] == city["key"]) == pytest.approx(city["value"])
+
+
 def test_the_endpoint_returns_the_pyramid_and_rejects_an_unknown_metric(client):
     r = client.get("/api/forecast/demand/pyramid?metric=sw_eq_gbps", headers=INFRADEV)
     assert r.status_code == 200 and {"total", "countries", "cities", "blocks"} <= set(r.json())

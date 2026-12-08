@@ -12,8 +12,12 @@
 #
 # Both bases come from the same records as the rest of Analytics: RouteWise counts a circuit once wherever it appears (so the
 # first three tiers each add up to the total); SegmentWise counts every segment it uses (so each tier adds up to the SegmentWise
-# total, which is larger). The bottom tier's blocks are overlapping views of the same circuits — a circuit shows under every wet
-# segment it crosses and under the backhaul of each country it touches — so that tier does not add up to the tier above.
+# total, which is larger). The caller asks for the metric of each tier: the screen shows the first three in the chosen basis and
+# ALWAYS the bottom tier in SegmentWise (a RouteWise share of a segment would mean nothing), so in RouteWise it asks twice. In
+# SegmentWise the bottom tier adds up to its city pair, so it can line up under it.
+#
+# Everything is scoped to the circuit's own country pair and city pair: a block lives under the city pair of the circuits that
+# use it, so the backhaul of a Sydney ↔ Osaka circuit is never counted under Sydney ↔ Tokyo.
 # ─────────────────────────────────────────────────────────────────────────────
 from collections import Counter
 from typing import Optional

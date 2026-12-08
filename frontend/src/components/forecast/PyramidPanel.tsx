@@ -3,9 +3,13 @@
  *   Total demand → Country pair → City pair → Wet segments + country backhaul.
  * Cable systems are not a tier (a legacy ring spans several country pairs, so it would not nest); segments do.
  *
- * RouteWise counts a circuit once, so the first three tiers each add up to the total; the bottom tier shows the full circuit under
- * every wet segment and every country's backhaul it uses, so it overlaps and says so. SegmentWise counts every segment a circuit
- * uses, so every tier adds up to the (larger) SegmentWise total. Click a block to drill: the tier below shows what is inside it.
+ * Drawn to scale: every block's width is its share of the total, and a tier sits directly under the block it breaks down, so where
+ * the breakdowns line up the picture is a square, not a taper. Click a country pair or a city pair to drill into it.
+ *
+ * RouteWise counts a circuit once, so total → country pair → city pair add up and line up. The bottom tier changes basis: it is
+ * always SegmentWise (every segment a circuit uses, summed — a RouteWise share of a segment would mean nothing), so in RouteWise
+ * it is marked as such and uses the full width, because its total is larger than the city pair above and cannot line up with it.
+ * In SegmentWise every tier is SegmentWise and the bottom tier lines up under its city pair again.
  */
 import { useState } from 'react'
 import { api } from '../../api/client'
@@ -24,9 +28,8 @@ type Kind = 'gbps' | 'fp'
 
 const SHOWN = 7
 const SHOWN_PHONE = 4
-const WIDTHS = [0.36, 0.56, 0.78, 1]
-const PHONE_WIDTHS = [0.6, 0.8, 0.9, 1]
-const fmtOf = (kind: Kind) => (kind === 'fp' ? fmtFp : fmtGbps)
+const ROW_H = 46
+const fmtOf = (metric: string) => (metric.endsWith('fp') ? fmtFp : fmtGbps)
 
 function metricOf(basis: Basis, kind: Kind, unit: Filters['unit']): string {
   let base: string = unit === 'fp' ? 'eq_fp' : 'eq_gbps'
@@ -36,7 +39,7 @@ function metricOf(basis: Basis, kind: Kind, unit: Filters['unit']): string {
 
 interface Shown { key: string; label: string; value: number; kind?: string; selectable: boolean }
 
-/** The largest few blocks, the rest folded into one "Other" block. */
+/** The largest few blocks, the rest folded into one "Other" block (kept in proportion, last). */
 function topBlocks(rows: PyramidBlock[], limit: number): Shown[] {
   const head: Shown[] = rows.slice(0, limit).map(r => ({ key: r.key, label: r.label, value: r.value, kind: r.kind, selectable: true }))
   const rest = rows.slice(limit)
@@ -44,41 +47,55 @@ function topBlocks(rows: PyramidBlock[], limit: number): Shown[] {
   return [...head, { key: '~other', label: `Other (${rest.length})`, value: rest.reduce((s, r) => s + r.value, 0), selectable: false }]
 }
 
-function tierColor(t: T, basis: Basis, tier: number, kind?: string): string {
-  if (kind === 'backhaul') return t.green
-  return basisColor(t, basis) + ['ff', 'd9', 'b3', '8c'][tier]
+const sumOf = (rows: PyramidBlock[]) => rows.reduce((s, r) => s + r.value, 0)
+
+/** Where a block starts, as a share of the whole width: the span's start plus the blocks before it. */
+function startOf(shown: Shown[], key: string, denom: number, span: number, start: number): number {
+  let before = 0
+  for (const b of shown) {
+    if (b.key === key) break
+    before += b.value
+  }
+  return denom > 0 ? start + (before / denom) * span : start
 }
 
-function Block({ t, b, color, fmt, share, selected, onClick }: {
-  t: T; b: Shown; color: string; fmt: (v: number) => string; share: number; selected: boolean; onClick: () => void
+function tierColor(t: T, basis: Basis, tier: number, kind?: string): string {
+  if (kind === 'backhaul') return t.green
+  return basisColor(t, basis) + ['ff', 'e6', 'cc', 'b3'][tier]
+}
+
+function Block({ t, b, color, fmt, share, left, width, selected, onClick }: {
+  t: T; b: Shown; color: string; fmt: (v: number) => string; share: number; left: number; width: number; selected: boolean; onClick: () => void
 }) {
   return (
-    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)} · ${Math.round(share * 100)}% of this tier`}
+    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)} · ${Math.round(share * 100)}% of its parent`}
       style={{
-        flex: `${Math.max(b.value, 1e-9)} 1 0`, minWidth: 34, padding: '6px 6px', textAlign: 'left', fontFamily: 'inherit', color: '#fff', background: color,
-        border: `2px solid ${selected ? t.text : t.bgCard}`, borderRadius: 4, cursor: b.selectable ? 'pointer' : 'default', overflow: 'hidden',
+        position: 'absolute', top: 0, bottom: 0, left: `${left * 100}%`, width: `${width * 100}%`, boxSizing: 'border-box', padding: '5px 5px',
+        textAlign: 'left', fontFamily: 'inherit', color: '#fff', background: color, border: `1px solid ${t.bgCard}`, borderRadius: 3,
+        boxShadow: selected ? `inset 0 0 0 2px ${t.text}` : 'none', cursor: b.selectable ? 'pointer' : 'default', overflow: 'hidden',
         opacity: b.selectable ? 1 : 0.6,
       }}>
       <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.label}</div>
-      <div style={{ fontSize: 11, opacity: 0.92, whiteSpace: 'nowrap' }}>{fmt(b.value)}</div>
+      <div style={{ fontSize: 11, opacity: 0.92, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt(b.value)}</div>
     </button>
   )
 }
 
-function Tier({ t, basis, tier, title, note, rows, selected, onSelect, fmt, phone, overlaps = false }: {
+/** One tier: its blocks laid out to scale inside `span` (a share of the full width) starting at `start`. */
+function Tier({ t, basis, tier, title, note, rows, selected, onSelect, fmt, phone, start, span, denom }: {
   t: T; basis: Basis; tier: number; title: string; note: string; rows: PyramidBlock[]; selected: string | null
-  onSelect: (key: string) => void; fmt: (v: number) => string; phone: boolean; overlaps?: boolean
+  onSelect: (key: string) => void; fmt: (v: number) => string; phone: boolean; start: number; span: number; denom: number
 }) {
   const shown = topBlocks(rows, phone ? SHOWN_PHONE : SHOWN)
-  const sum = rows.reduce((s, r) => s + r.value, 0)
-  const tierSum = overlaps ? 'overlapping' : fmt(sum)
-  const width = phone ? PHONE_WIDTHS[tier] : WIDTHS[tier]
   return (
-    <section style={{ width: `${Math.round(width * 100)}%`, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <div style={{ fontSize: 11, color: t.textMuted, textAlign: 'center' }}><b style={{ color: t.text }}>{title}</b> · {note}{rows.length > 0 ? ` · ${tierSum}` : ''}</div>
-      <div style={{ display: 'flex', gap: 2, minHeight: 46 }}>
-        {shown.length === 0 && <div style={{ flex: 1, fontSize: 12, color: t.textFaint, textAlign: 'center', padding: 12 }}>Nothing here.</div>}
-        {shown.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} share={sum > 0 ? b.value / sum : 0} selected={b.key === selected} onClick={() => onSelect(b.key)} />)}
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>{title}</b> · {note}</div>
+      <div style={{ position: 'relative', height: ROW_H }}>
+        {shown.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 12 }}>Nothing here.</div>}
+        {shown.map(b => (
+          <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} share={denom > 0 ? b.value / denom : 0}
+            left={startOf(shown, b.key, denom, span, start)} width={denom > 0 ? (b.value / denom) * span : 0} selected={b.key === selected} onClick={() => onSelect(b.key)} />
+        ))}
       </div>
     </section>
   )
@@ -89,23 +106,67 @@ function pick(rows: PyramidBlock[], chosen: string | null): string | null {
   return rows.find(r => r.key === chosen)?.key ?? rows[0]?.key ?? null
 }
 
+/** Where the drilled-into block of a tier sits: its start and its share of the whole width. */
+function spanOf(rows: PyramidBlock[], key: string | null, denom: number, span: number, start: number, limit: number): { start: number; span: number } {
+  const row = rows.find(r => r.key === key)
+  if (!row || denom <= 0) return { start, span: 0 }
+  return { start: startOf(topBlocks(rows, limit), row.key, denom, span, start), span: (row.value / denom) * span }
+}
+
+/** Everything the chart draws, worked out from the two fetches and the drill-down choices. */
+function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, chosen: { country: string | null; city: string | null }) {
+  const metric = metricOf(basis, kind, f.unit)
+  const segMetric = metricOf('segment', kind, f.unit)
+  const route = basis === 'route'
+  const deps = [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey]
+  const top = useFetch<DemandPyramid>(() => api.getPyramid(query(f, { metric })), [metric, ...deps])
+  const seg = useFetch<DemandPyramid>(route ? () => api.getPyramid(query(f, { metric: segMetric })) : null, [segMetric, route, ...deps])
+  const data = top.data
+  const bottom = route ? seg.data : data      // the segment tier is always SegmentWise
+  const limit = phone ? SHOWN_PHONE : SHOWN
+  const total = data?.total.value ?? 0
+  const countryKey = data ? pick(data.countries, chosen.country) : null
+  const cities = (data?.cities ?? []).filter(c => c.parent === countryKey)
+  const cityKey = pick(cities, chosen.city)
+  const countryAt = data ? spanOf(data.countries, countryKey, total, 1, 0, limit) : { start: 0, span: 0 }
+  const cityAt = spanOf(cities, cityKey, sumOf(cities), countryAt.span, countryAt.start, limit)
+  const blocks = (bottom?.blocks ?? []).filter(b => b.parent === cityKey)
+  return {
+    metric, segMetric, route, data, total, countryKey, cities, cityKey, countryAt, blocks, blockTotal: sumOf(blocks),
+    cityRoute: cities.find(c => c.key === cityKey)?.value ?? 0,
+    bottomAt: route ? { start: 0, span: 1 } : cityAt,
+    error: top.error ?? (route ? seg.error : null),
+    loading: (top.loading && !data) || (route && seg.loading && !seg.data),
+  }
+}
+
+const labelOf = (rows: PyramidBlock[] | undefined, key: string | null) => rows?.find(r => r.key === key)?.label ?? ''
+
+function Swatch({ color, children }: { color: string; children: React.ReactNode }) {
+  return <li><span aria-hidden style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: color, marginRight: 5 }} />{children}</li>
+}
+
+function Explanation({ t, route }: { t: T; route: boolean }) {
+  const text = route
+    ? 'Drawn to scale: a block’s width is its share of the total, and each tier sits under the block it breaks down. The bottom tier is SegmentWise — every segment a circuit uses, summed (a protect path adds its own) — because a share of a segment would mean nothing. Its total is larger than the city pair above, so it uses the full width.'
+    : 'Drawn to scale: a block’s width is its share of the SegmentWise total, and each tier sits under the block it breaks down: every segment a circuit uses is counted (a protect path adds its own).'
+  return (
+    <div style={{ fontSize: 11.5, color: t.textFaint }}>
+      {text} Backhaul counts only circuits of the city pair above it. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a country pair or a city pair to drill in.
+    </div>
+  )
+}
+
 export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters }) {
   const [basis, setBasis] = useState<Basis>('route')
   const [kind, setKind] = useState<Kind>('gbps')
-  const [country, setCountry] = useState<string | null>(null)
-  const [city, setCity] = useState<string | null>(null)
-  const metric = metricOf(basis, kind, f.unit)
-  const { data, error, loading } = useFetch<DemandPyramid>(() => api.getPyramid(query(f, { metric })),
-    [metric, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
-  const fmt = fmtOf(metric.endsWith('fp') ? 'fp' : 'gbps')
-  const countryKey = data ? pick(data.countries, country) : null
-  const cities = (data?.cities ?? []).filter(c => c.parent === countryKey)
-  const cityKey = pick(cities, city)
-  const blocks = (data?.blocks ?? []).filter(b => b.parent === cityKey)
-  const countryLabel = data?.countries.find(c => c.key === countryKey)?.label ?? ''
-  const cityLabel = cities.find(c => c.key === cityKey)?.label ?? ''
-  const total = data?.total.value ?? 0
-  const overlap = basis === 'route'
+  const [chosen, setChosen] = useState<{ country: string | null; city: string | null }>({ country: null, city: null })
+  const v = usePyramid(f, basis, kind, phone, chosen)
+  const fmt = fmtOf(v.metric)
+  const segFmt = fmtOf(v.segMetric)
+  const segColor = basisColor(t, 'segment')
+  const bottomNote = `SegmentWise · for ${labelOf(v.cities, v.cityKey)} · ${segFmt(v.blockTotal)}`
+  const bottomExtra = v.route ? ` (its RouteWise is ${fmt(v.cityRoute)})` : ''
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -119,28 +180,34 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
         )}
         <span style={{ fontSize: 12, color: t.textMuted, flex: '1 1 260px' }}>{BASIS_HINT[basis]}</span>
       </div>
-      {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
-      {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
-      {data && data.countries.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No counted demand in this window.</div>}
-      {data && data.countries.length > 0 && (
-        <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
-          <div style={{ width: `${Math.round((phone ? PHONE_WIDTHS[0] : WIDTHS[0]) * 100)}%`, minWidth: 0 }}>
-            <div style={{ fontSize: 11, color: t.textMuted, textAlign: 'center' }}><b style={{ color: t.text }}>Total demand</b> · {data.total.deals} deal{data.total.deals === 1 ? '' : 's'}</div>
-            <div style={{ background: tierColor(t, basis, 0), color: '#fff', borderRadius: 4, padding: '8px 6px', textAlign: 'center', fontSize: 15, fontWeight: 800, minHeight: 46, boxSizing: 'border-box' }}>{fmt(total)}</div>
-          </div>
-          <Tier t={t} basis={basis} tier={1} title="Country pair" note="all" rows={data.countries} selected={countryKey} onSelect={k => { setCountry(k); setCity(null) }} fmt={fmt} phone={phone} />
-          <Tier t={t} basis={basis} tier={2} title="City pair" note={`in ${countryLabel}`} rows={cities} selected={cityKey} onSelect={setCity} fmt={fmt} phone={phone} />
-          <Tier t={t} basis={basis} tier={3} title="Wet segments + country backhaul" note={`for ${cityLabel}`} rows={blocks} selected={null} onSelect={() => undefined} fmt={fmt} phone={phone} overlaps={overlap} />
+      {v.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {v.error}</div>}
+      {v.loading && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
+      {v.data && v.data.countries.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No counted demand in this window.</div>}
+      {v.data && v.data.countries.length > 0 && (
+        <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>Total demand</b> · {BASIS_NAME[basis]} · {v.data.total.deals} deal{v.data.total.deals === 1 ? '' : 's'}</div>
+            <div style={{ background: tierColor(t, basis, 0), color: '#fff', borderRadius: 3, padding: '0 8px', display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 800, height: ROW_H }}>{fmt(v.total)}</div>
+          </section>
+          <Tier t={t} basis={basis} tier={1} title="Country pair" note={`${BASIS_NAME[basis]} · all`} rows={v.data.countries} selected={v.countryKey}
+            onSelect={k => setChosen({ country: k, city: null })} fmt={fmt} phone={phone} start={0} span={1} denom={v.total} />
+          <Tier t={t} basis={basis} tier={2} title="City pair" note={`${BASIS_NAME[basis]} · in ${labelOf(v.data.countries, v.countryKey)}`} rows={v.cities} selected={v.cityKey}
+            onSelect={k => setChosen(c => ({ ...c, city: k }))} fmt={fmt} phone={phone} start={v.countryAt.start} span={v.countryAt.span} denom={sumOf(v.cities)} />
+          {v.route && (
+            <div role="separator" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, color: segColor }}>
+              <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
+              Basis changes here: RouteWise above, SegmentWise below
+              <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
+            </div>
+          )}
+          <Tier t={t} basis="segment" tier={3} title="Wet segments + country backhaul" note={bottomNote + bottomExtra} rows={v.blocks} selected={null}
+            onSelect={() => undefined} fmt={segFmt} phone={phone} start={v.bottomAt.start} span={v.bottomAt.span} denom={v.blockTotal} />
           <ul style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
-            <li><span aria-hidden style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: basisColor(t, basis), marginRight: 5 }} />Wet segment, country pair, city pair</li>
-            <li><span aria-hidden style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: t.green, marginRight: 5 }} />Country backhaul total (all terrestrial in that country)</li>
+            <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, country pair, city pair</Swatch>
+            <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
+            <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for this city pair’s circuits only)</Swatch>
           </ul>
-          <div style={{ fontSize: 11.5, color: t.textFaint, alignSelf: 'stretch' }}>
-            {overlap
-              ? 'RouteWise: the first three tiers each add up to the total (every circuit counted once). The bottom tier overlaps: a circuit shows in full under every wet segment and every country’s backhaul it uses, so it reads “how much of what we sell rides this”, and does not add up.'
-              : 'SegmentWise: every tier adds up to the SegmentWise total — each segment a circuit uses is counted (a protect path adds its own), wet segments one by one and terrestrial backhaul together per country.'}
-            {' '}Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to see what is inside it.
-          </div>
+          <Explanation t={t} route={v.route} />
         </div>
       )}
     </div>
