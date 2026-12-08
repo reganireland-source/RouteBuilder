@@ -121,3 +121,10 @@ export const MODE_NOTE: Record<MapMode, string> = {
   demand: 'How much is wanted: line thickness is SegmentWise demand — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise). Colour carries no judgement.',
   serviceability: 'Can the network carry it: supply less demand. Colour is the verdict against each segment’s Free capacity; thickness is how much headroom (or shortfall) it has. Segments with no demand are not drawn.',
 }
+
+/** The US West Coast market a place gets from where it is when none is set — the same rule as the backend (forecast/markets.py geo_market). */
+export function geoMarket(country: string | undefined, lat: number | null | undefined, lng: number | null | undefined): string | null {
+  if (country !== 'US' || lat == null || lng == null) return null
+  if (lng < -125 || lng > -117 || lat < 32.3 || lat > 49.1) return null
+  return lat >= 42 ? 'US West Coast North' : 'US West Coast South'
+}

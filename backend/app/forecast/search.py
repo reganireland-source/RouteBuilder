@@ -210,7 +210,7 @@ def _end_place(ref: dict, ep) -> tuple[str, str]:
         s = ref["sites"].get(ep.target_site_id)
         if s is None:
             return "", ""
-        return markets.market_for_city(ref["markets"], s.city, s.country), s.country
+        return markets.market_for_city(ref["markets"], s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country
     return markets.market_for_city(ref["markets"], ep.city, ep.country) if ep.city else "", ep.country or ""
 
 

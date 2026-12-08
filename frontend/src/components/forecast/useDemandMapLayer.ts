@@ -18,7 +18,7 @@ import type { DealLeg, DealPoint, DemandCircle, DemandLayerData, DemandLine } fr
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
-import { demandLook, headroomGbps, serviceLook } from './mapModes'
+import { demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
 import type { MapGrain, MapMode, ServiceAs } from './mapModes'
 import { useFetch } from './useFetch'
 
@@ -120,7 +120,7 @@ function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, no
 function placesOf(nodes: CableNode[], grain: MapGrain): Map<string, { lat: number; lng: number }> {
   const sums = new Map<string, { lat: number; lng: number; n: number }>()
   for (const n of nodes) {
-    const name = grain === 'country_pair' ? n.country : (n.market || n.city)      // a city pair is a MARKET pair (Greater Tokyo, not Chikura)
+    const name = grain === 'country_pair' ? n.country : (n.market || geoMarket(n.country, n.lat, n.lng) || n.city)      // a city pair is a MARKET pair (Greater Tokyo, not Chikura)
     if (!name || n.lat == null || n.lng == null) continue
     const e = sums.get(name) ?? { lat: 0, lng: 0, n: 0 }
     sums.set(name, { lat: e.lat + n.lat, lng: e.lng + normalizeLng(n.lng), n: e.n + 1 })

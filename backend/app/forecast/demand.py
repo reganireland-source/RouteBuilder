@@ -105,11 +105,11 @@ class Network:
     capacity: dict          # segment id → SegmentCapacity
     _markets: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
 
-    def market_for(self, city: Optional[str], country: Optional[str]) -> str:
+    def market_for(self, city: Optional[str], country: Optional[str], lat: Optional[float] = None, lng: Optional[float] = None) -> str:
         """The market of a city named in a deal or on a Target Site (forecast/markets.py): the market of the nodes in that city, else the city."""
         if self._markets is None:
             self._markets = markets.lookup(self.nodes.values())
-        return markets.market_for_city(self._markets, city, country)
+        return markets.market_for_city(self._markets, city, country, lat, lng)
 
     def design_t(self, seg_id: str) -> Optional[float]:
         seg = self.segments.get(seg_id)
@@ -148,8 +148,8 @@ def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
         if s.promoted_to_node_id:            # BR-12: demand follows the site to its PoP
             n = net.nodes.get(s.promoted_to_node_id)
             return End(f"pop:{s.promoted_to_node_id}", f"{s.promoted_to_node_id} · {n.name if n else s.name}",
-                       net.market_for(s.city, s.country), s.country, None)
-        return End(f"site:{s.id}", f"{s.id} · {s.name}", net.market_for(s.city, s.country), s.country, s.id)
+                       net.market_for(s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country, None)
+        return End(f"site:{s.id}", f"{s.id} · {s.name}", net.market_for(s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country, s.id)
     return End(f"city:{ep.city}|{ep.country}", f"{ep.city} (city)", net.market_for(ep.city, ep.country), ep.country or "?", None)
 
 

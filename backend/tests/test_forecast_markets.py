@@ -107,3 +107,26 @@ def test_a_redacted_deal_shows_the_market_of_a_confidential_landing():
     node = SimpleNamespace(id="SECRET1", name="Real", city="Chikura", country="JP", market=markets.GREATER_TOKYO, confidential=True)
     end = logic._city_end(_pop("SECRET1"), {"SECRET1": node}, {})
     assert end == {"level": "city", "node_id": None, "target_site_id": None, "city": "Greater Tokyo", "country": "JP"}
+
+
+def test_an_unlisted_west_coast_town_gets_its_market_from_where_it_is():
+    """Monterey is not in the seed table: its position puts it on the US West Coast South (BR-91). The line between the two is 42°N."""
+    monterey = SimpleNamespace(id="MRY1", name="Monterey CLS", city="Monterey", country="US", market=None, lat=36.6, lng=-121.9)
+    portland = SimpleNamespace(id="PDX9", name="Portland x", city="Pdx", country="US", market=None, lat=45.5, lng=-122.7)
+    honolulu = SimpleNamespace(id="HNL1", name="Honolulu", city="Honolulu", country="US", market=None, lat=21.3, lng=-157.9)
+    dallas = SimpleNamespace(id="DAL1", name="Dallas", city="Dallas", country="US", market=None, lat=32.8, lng=-96.8)
+    net = _net(monterey, portland, honolulu, dallas)
+    assert demand.resolve_end(_pop("MRY1"), net).city == "US West Coast South"
+    assert demand.resolve_end(_pop("PDX9"), net).city == "US West Coast North"
+    assert demand.resolve_end(_pop("HNL1"), net).city == "Honolulu"
+    assert demand.resolve_end(_pop("DAL1"), net).city == "Dallas"
+    # the same town named in a deal's text, and a Target Site there
+    assert demand.resolve_end(ForecastEndpoint(level="city", city="Monterey", country="US"), net).city == "US West Coast South"
+    site = SimpleNamespace(id="TS9", name="Hall", city="Monterey", country="US", promoted_to_node_id=None, lat=36.6, lng=-121.9)
+    assert demand.resolve_end(ForecastEndpoint(level="target_site", target_site_id="TS9"), _net(sites=[site])).city == "US West Coast South"
+    assert markets.geo_market("AU", -33.0, 151.0) is None
+
+
+def test_a_listed_monterey_and_the_rest_of_the_coast_are_in_the_seed_table():
+    for town in ("Monterey", "Morro Bay", "Hermosa Beach", "Portland", "Hillsboro"):
+        assert ("US", town) in markets.TOWN_MARKETS
