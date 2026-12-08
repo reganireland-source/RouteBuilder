@@ -749,6 +749,7 @@ def init_db() -> None:
             _once(cur, 'm061', _run_migration_061)   # backfill eol_status='active' on systems/segments
             _once(cur, 'm062', _run_migration_062)   # add segment_kml.source (upload vs submarinecablemap)
             _once(cur, 'm063', _run_migration_063)   # add CableSystem.fiber_pair_count / consortium_owners
+            _once(cur, 'm064', _run_migration_064)   # seed Node.market (Greater Tokyo, US West Coast North …) for demand grouping
             # ↑ ADD NEW MIGRATIONS HERE (m064, m065, ...) — see the
             #   "HOW TO ADD A NEW MIGRATION" comment at the top of this list.
         conn.commit()
@@ -3483,3 +3484,18 @@ def _run_migration_063(cur) -> None:
     """
     cur.execute("UPDATE systems SET data = jsonb_set(data, '{fiber_pair_count}', 'null'::jsonb)")
     cur.execute("UPDATE systems SET data = jsonb_set(data, '{consortium_owners}', 'null'::jsonb)")
+
+
+def _run_migration_064(cur) -> None:
+    """Seed Node.market — the market a node's demand is grouped under (forecast/markets.py, BR-91).
+
+    Only the towns that are part of a bigger market get one (Chikura → Greater Tokyo, Lantau → Hong Kong, Mukilteo → US West Coast North);
+    every other node keeps no market and reads as its city. Never overwrites a market someone has already set in Reference Data.
+    """
+    from .forecast.markets import TOWN_MARKETS
+    for (country, city), market in TOWN_MARKETS.items():
+        cur.execute(
+            "UPDATE nodes SET data = jsonb_set(data, '{market}', to_jsonb(%s::text)) "
+            "WHERE data->>'country' = %s AND data->>'city' = %s AND COALESCE(data->>'market', '') = ''",
+            (market, country, city),
+        )

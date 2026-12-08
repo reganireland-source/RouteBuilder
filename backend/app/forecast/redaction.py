@@ -132,7 +132,7 @@ class Cloak:
     def nodes(self, nodes: list) -> list:
         if not self.active:
             return nodes
-        return [n.model_copy(update={"id": self._node[_norm(n.id)][1], "name": "NDA landing", "city": "NDA", "trading_name": None, "description": None,
+        return [n.model_copy(update={"id": self._node[_norm(n.id)][1], "name": "NDA landing", "city": "NDA", "market": None, "trading_name": None, "description": None,
                                      "street_address": None, "lat": None, "lng": None})
                 if _norm(n.id) in self._node else n for n in nodes]
 

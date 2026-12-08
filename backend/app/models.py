@@ -194,6 +194,8 @@ class Node(BaseModel):
     owner: str = "Telstra"
     trading_name: Optional[str] = None
     city: Optional[str] = None
+    # The market the node's demand belongs to (Greater Tokyo, US West Coast North…): groups city pairs. Blank = the city. forecast/markets.py
+    market: Optional[str] = None
     street_address: Optional[str] = None
     description: Optional[str] = None
     capabilities: Optional[NodeCapabilities] = None
@@ -567,6 +569,7 @@ class NodeUpdate(BaseModel):
     owner: Optional[str] = None
     trading_name: Optional[str] = None
     city: Optional[str] = None
+    market: Optional[str] = None
     street_address: Optional[str] = None
     description: Optional[str] = None
     capabilities: Optional[NodeCapabilities] = None

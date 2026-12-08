@@ -150,6 +150,8 @@ export interface CableNode {
   country: string
   owner?: string
   trading_name?: string
+  /** The market its demand is grouped under (Greater Tokyo, US West Coast North…); blank = the city. */
+  market?: string | null
   city?: string
   street_address?: string
   description?: string

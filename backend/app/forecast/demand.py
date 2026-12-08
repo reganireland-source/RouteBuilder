@@ -56,6 +56,7 @@ from typing import Iterable, Optional
 
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
+from . import markets
 from .local_loops import LOOP_SYSTEM, is_loop, loop_ends
 
 BANDS = ("firm", "likely", "speculative", "won", "watchlist")
@@ -102,6 +103,13 @@ class Network:
     systems: dict
     sites: dict
     capacity: dict          # segment id → SegmentCapacity
+    _markets: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
+
+    def market_for(self, city: Optional[str], country: Optional[str]) -> str:
+        """The market of a city named in a deal or on a Target Site (forecast/markets.py): the market of the nodes in that city, else the city."""
+        if self._markets is None:
+            self._markets = markets.lookup(self.nodes.values())
+        return markets.market_for_city(self._markets, city, country)
 
     def design_t(self, seg_id: str) -> Optional[float]:
         seg = self.segments.get(seg_id)
@@ -132,7 +140,7 @@ def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
     if ep.level == "pop":
         n = net.nodes.get(ep.node_id)
         return End(f"pop:{ep.node_id}", f"{ep.node_id} · {n.name}" if n else str(ep.node_id),
-                   (n.city or n.name) if n else "?", n.country if n else "?", None)
+                   markets.market_of(n) if n else "?", n.country if n else "?", None)
     if ep.level == "target_site":
         s = net.sites.get(ep.target_site_id)
         if s is None:
@@ -140,9 +148,9 @@ def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
         if s.promoted_to_node_id:            # BR-12: demand follows the site to its PoP
             n = net.nodes.get(s.promoted_to_node_id)
             return End(f"pop:{s.promoted_to_node_id}", f"{s.promoted_to_node_id} · {n.name if n else s.name}",
-                       s.city, s.country, None)
-        return End(f"site:{s.id}", f"{s.id} · {s.name}", s.city, s.country, s.id)
-    return End(f"city:{ep.city}|{ep.country}", f"{ep.city} (city)", ep.city or "?", ep.country or "?", None)
+                       net.market_for(s.city, s.country), s.country, None)
+        return End(f"site:{s.id}", f"{s.id} · {s.name}", net.market_for(s.city, s.country), s.country, s.id)
+    return End(f"city:{ep.city}|{ep.country}", f"{ep.city} (city)", net.market_for(ep.city, ep.country), ep.country or "?", None)
 
 
 # ── Services (demand lines before grouping) ──────────────────────────────────

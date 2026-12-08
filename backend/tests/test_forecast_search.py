@@ -389,11 +389,11 @@ def test_city_pair_and_country_pair_filters_and_facets(client):
     assert _names(res) == sorted(["Perth to SG", "Secret Perth", "SG to Perth"])
     assert _names(_deals(client, INFRADEV, country_pair="Australia ↔ Singapore")) == sorted(["Perth to SG", "Secret Perth", "SG to Perth"])
     assert _names(_deals(client, INFRADEV, country_pair="Japan ↔ Singapore")) == ["Tokyo to SG"]
-    assert len(_deals(client, INFRADEV, city_pair=["Perth ↔ Singapore", "Singapore ↔ Tokyo"])["items"]) == 4      # several pairs: any of them
+    assert len(_deals(client, INFRADEV, city_pair=["Perth ↔ Singapore", "Greater Tokyo ↔ Singapore"])["items"]) == 4      # several pairs: any of them
 
     facets = _deals(client, INFRADEV, facets="true")["facets"]
     assert {"value": "Perth ↔ Singapore", "count": 3} in facets["city_pair"]
-    assert {"value": "Singapore ↔ Tokyo", "count": 1} in facets["city_pair"]
+    assert {"value": "Greater Tokyo ↔ Singapore", "count": 1} in facets["city_pair"]      # a city pair is a MARKET pair (BR-91)
     assert {"value": "Australia ↔ Singapore", "count": 3} in facets["country_pair"]
 
     # Decision D1: a redacted NDA deal shows city-level end points, so it matches a city / country pair and is counted in the picker
@@ -403,8 +403,8 @@ def test_city_pair_and_country_pair_filters_and_facets(client):
     assert {"value": "Australia ↔ Singapore", "count": 3} in _deals(client, FORECASTING, facets="true")["facets"]["country_pair"]
 
     # The demand views slice by the same pairs (a seller may: a pair names no person).
-    view = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "city_pair", "city_pair": "Singapore ↔ Tokyo"})
-    assert view.status_code == 200 and [g["label"] for g in view.json()["groups"]] == ["Singapore ↔ Tokyo"]
+    view = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "city_pair", "city_pair": "Greater Tokyo ↔ Singapore"})
+    assert view.status_code == 200 and [g["label"] for g in view.json()["groups"]] == ["Greater Tokyo ↔ Singapore"]
 
 
 # ── PoP filter and facet (where circuits terminate) ──────────────────────────

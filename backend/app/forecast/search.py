@@ -44,7 +44,7 @@ from ..models import ForecastEndpoint, Project
 from .local_loops import LOOP_SYSTEM
 from . import lead_taxonomy as lead
 from .places import country_name, country_text
-from . import logic, redaction
+from . import logic, markets, redaction
 from .access import Viewer
 
 FIELD_ALIASES = {
@@ -110,7 +110,7 @@ def _cmp(a: float, op: str, b: float) -> bool:
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
 _derived: dict[str, tuple[Project, dict]] = {}
-_ref_cache: dict = {"key": None, "nodes": {}, "segments": {}, "systems": {}, "sites": {}}
+_ref_cache: dict = {"key": None, "nodes": {}, "segments": {}, "systems": {}, "sites": {}, "markets": {}}
 
 
 def _reference() -> dict:
@@ -121,7 +121,7 @@ def _reference() -> dict:
     key = (id(nodes), id(segs), id(systems), id(sites))
     if _ref_cache["key"] != key:
         _ref_cache.update(key=key, nodes={n.id: n for n in nodes}, segments={s.id: s for s in segs},
-                          systems={s.id: s for s in systems}, sites={s.id: s for s in sites})
+                          systems={s.id: s for s in systems}, sites={s.id: s for s in sites}, markets=markets.lookup(nodes))
     return _ref_cache
 
 
@@ -205,13 +205,13 @@ def _end_place(ref: dict, ep) -> tuple[str, str]:
         return "", ""
     if ep.level == "pop":
         n = ref["nodes"].get(ep.node_id)
-        return ((n.city or ("" if n.confidential else n.name)), n.country) if n else ("", "")      # a confidential landing is placed, never named
+        return ((n.market or n.city or ("" if n.confidential else n.name)), n.country) if n else ("", "")      # a confidential landing is placed, never named
     if ep.level == "target_site":
         s = ref["sites"].get(ep.target_site_id)
         if s is None:
             return "", ""
-        return s.city, s.country
-    return ep.city or "", ep.country or ""
+        return markets.market_for_city(ref["markets"], s.city, s.country), s.country
+    return markets.market_for_city(ref["markets"], ep.city, ep.country) if ep.city else "", ep.country or ""
 
 
 def _pair_label(a: str, b: str) -> str:

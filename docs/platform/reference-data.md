@@ -64,6 +64,7 @@ Only the properties the forecaster **added or depends on** are described in full
 | `name`, `country` (ISO-2), `lat` (−90…90), `lng` (−180…180), `type` (`NodeType`) | | | |
 | `owner` | str | `Telstra` | who owns the site; read by `our_owners` matching (R10). A blank owner means "ours unless off-net" |
 | `trading_name`, `city`, `street_address`, `description`, `capabilities` | | null | `city` is what forecast city-ends and assumed loops match on |
+| `market` | str | null | The market the node's demand is grouped under (Greater Tokyo, US West Coast North …); blank = the city. Every forecast "city pair" is a market pair (BR-91). Seeded by migration m064; edited in the node editor |
 | **`confidential`** (added) | bool | false | a landing or PoP that belongs to an InfraDev NDA cable; hidden from anyone without InfraDev NDA; never routed over for them. Only InfraDev NDA may set it or change such a node |
 | `verification_status`, `last_verified_date` | `draft`\|`under_verification`\|`verified`, date | `draft`, null | informational data-quality state |
 | `on_net` | `on_net`\|`off_net`\|null | null | feeds the "nearest on-net PoP" for Target Sites and the loop "ours" test |

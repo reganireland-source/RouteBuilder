@@ -1102,7 +1102,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
   function NodeTab() {
     const q = filter.toLowerCase()
     const filtered = nodes.filter(n =>
-      !filter || [n.id, n.name, n.country, n.type, n.owner ?? '', n.trading_name ?? '', n.city ?? '', n.street_address ?? '', n.description ?? ''].some(v => v.toLowerCase().includes(q))
+      !filter || [n.id, n.name, n.country, n.type, n.owner ?? '', n.trading_name ?? '', n.city ?? '', n.market ?? '', n.street_address ?? '', n.description ?? ''].some(v => v.toLowerCase().includes(q))
     )
     const editForm = (n: CableNode) => (
       <div style={{ ...editFormRow }}>
@@ -1115,6 +1115,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         <Field label="Lng"          k="lng"          src={editValues} setSrc={setEditValues} type="number" pairedKey="lat" pairedFirst={false} />
         <Field label="Trading Name"   k="trading_name"   src={editValues} setSrc={setEditValues} />
         <Field label="City"           k="city"           src={editValues} setSrc={setEditValues} />
+        <Field label="Market (demand grouping; blank = city)" k="market" src={editValues} setSrc={setEditValues} />
         <Field label="Street Address" k="street_address" src={editValues} setSrc={setEditValues} />
         <Field label="Description"    k="description"    src={editValues} setSrc={setEditValues} />
         <NdaFields src={editValues} setSrc={setEditValues} label="InfraDev NDA (confidential)" />
@@ -1124,7 +1125,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         />
       </div>
     )
-    const editDefaults = (n: CableNode) => ({ name: n.name, country: n.country, type: n.type, lat: n.lat, lng: n.lng, owner: n.owner ?? '', trading_name: n.trading_name ?? '', city: n.city ?? '', street_address: n.street_address ?? '', description: n.description ?? '', on_net: n.on_net ?? '', confidential: !!n.confidential })
+    const editDefaults = (n: CableNode) => ({ name: n.name, country: n.country, type: n.type, lat: n.lat, lng: n.lng, owner: n.owner ?? '', trading_name: n.trading_name ?? '', city: n.city ?? '', market: n.market ?? '', street_address: n.street_address ?? '', description: n.description ?? '', on_net: n.on_net ?? '', confidential: !!n.confidential })
     return (
       <>
         {adding && (
@@ -1139,6 +1140,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             <Field label="Lng"          k="lng"          src={addValues} setSrc={setAddValues} type="number" pairedKey="lat" pairedFirst={false} />
             <Field label="Trading Name"   k="trading_name"   src={addValues} setSrc={setAddValues} />
             <Field label="City"           k="city"           src={addValues} setSrc={setAddValues} />
+            <Field label="Market (demand grouping; blank = city)" k="market" src={addValues} setSrc={setAddValues} />
             <Field label="Street Address" k="street_address" src={addValues} setSrc={setAddValues} />
             <Field label="Description"    k="description"    src={addValues} setSrc={setAddValues} />
             <NdaFields src={addValues} setSrc={setAddValues} label="InfraDev NDA (confidential)" />
