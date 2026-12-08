@@ -18,8 +18,8 @@ import { DEAL_COLOR } from './useDemandMapLayer'
 import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
 import { useState } from 'react'
-import { MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
-import type { MapMode, ServiceAs } from './mapModes'
+import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
+import type { MapGrain, MapMode, ServiceAs } from './mapModes'
 
 /** A gradient swatch (the demand ramp) is wider, so the colours can be read along it. */
 const swatchWidth = (color: string, round: boolean): number => {
@@ -31,7 +31,7 @@ const swatchWidth = (color: string, round: boolean): number => {
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -42,6 +42,8 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   setMode: (m: MapMode) => void
   serviceAs: ServiceAs
   setServiceAs: (a: ServiceAs) => void
+  grain: MapGrain
+  setGrain: (g: MapGrain) => void
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
@@ -59,6 +61,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
     border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted,
   })
   const q = state.quarters[state.qi]
+  const lineWord = state.grain === 'segment' ? 'cables' : 'pairs'
   const swatch = (color: string, label: string, round = false) => (
     <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: t.textMuted }}>
       <span aria-hidden style={{ width: swatchWidth(color, round), height: round ? 9 : 5, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
@@ -71,7 +74,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <b style={{ fontSize: 13 }}>{MODE_TITLE[mode]}</b>
-        <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} cables · ${state.siteCount} sites`}</span>
+        <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
       </div>
       <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
         {([['demand', 'Demand'], ['serviceability', 'Serviceability']] as [MapMode, string][]).map(([m, label]) => (
@@ -80,6 +83,15 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
         ))}
       </div>
       <div style={{ fontSize: 11, color: t.textFaint }}>{MODE_NOTE[mode]}</div>
+      {mode === 'demand' && (
+        <div role="group" aria-label="Group demand by" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
+          Lines show
+          {(['segment', 'city_pair', 'country_pair'] as MapGrain[]).map(g => (
+            <button key={g} type="button" aria-pressed={grain === g} onClick={() => setGrain(g)} style={chip(grain === g)}>{GRAIN_LABEL[g]}</button>
+          ))}
+        </div>
+      )}
+      {mode === 'demand' && grain !== 'segment' && <div style={{ fontSize: 11, color: t.textFaint }}>{GRAIN_NOTE[grain]}</div>}
       {mode === 'serviceability' && (
         <div role="group" aria-label="Show serviceability as" style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 11, color: t.textMuted }}>
           Show as

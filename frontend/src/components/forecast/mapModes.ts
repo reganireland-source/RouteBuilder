@@ -19,6 +19,16 @@ export type MapMode = 'demand' | 'serviceability'
 /** Serviceability as headroom in capacity (default) or as the percentage of Free capacity in use. */
 export type ServiceAs = 'abs' | 'pct'
 
+/** What one demand line stands for: a real segment (the default), or all the demand between two cities or two countries drawn as one
+ *  aggregate line between them (RouteWise: a fictitious line, not a physical route). */
+export type MapGrain = 'segment' | 'city_pair' | 'country_pair'
+export const GRAIN_LABEL: Record<MapGrain, string> = { segment: 'Segments', city_pair: 'City pairs', country_pair: 'Country pairs' }
+export const GRAIN_NOTE: Record<MapGrain, string> = {
+  segment: '',
+  city_pair: 'One thick line per city pair: the RouteWise capacity of every circuit between the two cities, drawn straight between them — an aggregate, not a physical route.',
+  country_pair: 'One thick line per country pair: the RouteWise capacity of every circuit between the two countries, drawn between their centres — an aggregate, not a physical route.',
+}
+
 export interface LineLook { color: string; weight: number; detail: string }
 
 const TIGHT_FROM = 0.5     // above half of Free in use: tight
@@ -55,9 +65,10 @@ export function demandColor(share: number): string {
 export const DEMAND_GRADIENT = `linear-gradient(90deg, ${DEMAND_RAMP.join(', ')})`
 
 /** Demand: the biggest segment is about ten times as thick as the smallest, and the colour climbs the ramp with it. */
-export function demandLook(_t: T, v: number, max: number, fmt: (v: number) => string): LineLook {
+export function demandLook(_t: T, v: number, max: number, fmt: (v: number) => string, grain: MapGrain = 'segment'): LineLook {
   const share = v / max
-  return { color: demandColor(share), weight: 2 + 22 * Math.pow(share, 0.6), detail: `${fmt(v)} demand` }
+  const [floor, span] = grain === 'segment' ? [2, 22] : [4, 28]      // an aggregate line is bolder: it stands for many circuits
+  return { color: demandColor(share), weight: floor + span * Math.pow(share, 0.6), detail: `${fmt(v)} demand` }
 }
 
 /** The headroom of a segment in Gbps, or null when it cannot be worked out (no capacity record, a Prospective Cable, no design capacity). */

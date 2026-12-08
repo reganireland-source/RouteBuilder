@@ -19,7 +19,7 @@ import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
 import { demandLook, headroomGbps, serviceLook } from './mapModes'
-import type { MapMode, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, ServiceAs } from './mapModes'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -34,6 +34,8 @@ export interface MapLayerState {
   loading: boolean
   error: string | null
   segmentCount: number
+  /** What a line stands for now (segments, or pairs when aggregated). */
+  grain: MapGrain
   siteCount: number
 }
 
@@ -92,7 +94,7 @@ export function dealOverlay(opp: ForecastOpportunity, nodes: CableNode[], segmen
 }
 
 interface Fmt { fp: boolean; fmt: (v: number) => string }
-interface Look { mode: MapMode; as: ServiceAs }
+interface Look { mode: MapMode; as: ServiceAs; grain: MapGrain }
 
 function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
@@ -114,6 +116,40 @@ function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, no
   return lines
 }
 
+/** Where a city or a country is: the middle of its nodes (longitudes taken in the map's Pacific-normalised space). */
+function placesOf(nodes: CableNode[], grain: MapGrain): Map<string, { lat: number; lng: number }> {
+  const sums = new Map<string, { lat: number; lng: number; n: number }>()
+  for (const n of nodes) {
+    const name = grain === 'country_pair' ? n.country : n.city
+    if (!name || n.lat == null || n.lng == null) continue
+    const e = sums.get(name) ?? { lat: 0, lng: 0, n: 0 }
+    sums.set(name, { lat: e.lat + n.lat, lng: e.lng + normalizeLng(n.lng), n: e.n + 1 })
+  }
+  return new Map([...sums].map(([k, e]) => [k, { lat: e.lat / e.n, lng: e.lng / e.n }]))
+}
+
+/** One aggregate line per city pair or country pair: the RouteWise capacity between the two places. */
+function pairLines(t: T, view: DemandView, qi: number, f: Fmt, grain: MapGrain, nodes: CableNode[]): DemandLine[] {
+  const metric = f.fp ? 'eq_fp' : 'eq_gbps'
+  const places = placesOf(nodes, grain)
+  const rows = view.groups.map(g => {
+    const [a, b] = g.key.split('|')
+    return { g, v: valueAt(g, view.bands, metric, qi), a: places.get(a), b: places.get(b), same: a === b }
+  }).filter(r => r.v > 1e-9 && r.a && r.b && !r.same)
+  const max = Math.max(...rows.map(r => r.v), 1e-9)
+  return rows.map(({ g, v, a, b }) => ({
+    id: g.key, paths: geoLines(a!.lat, a!.lng, b!.lat, b!.lng), weight: demandLook(t, v, max, f.fmt, grain).weight,
+    color: demandLook(t, v, max, f.fmt, grain).color, label: g.label,
+    detail: `${f.fmt(v)} between the two (RouteWise) · ${plural(g.deals, 'deal')} · an aggregate line, not a physical route`,
+  }))
+}
+
+function linesOf(t: T, view: DemandView | null, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
+  if (!view) return []
+  if (look.grain !== 'segment') return pairLines(t, view, qi, f, look.grain, nodes)
+  return segmentLines(t, view, qi, f, look, nodes, segments, onPick)
+}
+
 function siteCircles(t: T, view: DemandView, qi: number, f: Fmt): DemandCircle[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const rows = view.groups.filter(g => g.target_site && g.lat != null).map(g => ({ g, v: valueAt(g, view.bands, metric, qi) })).filter(r => r.v > 1e-9)
@@ -133,7 +169,7 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
-export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs' }: {
+export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment' }: {
   enabled: boolean
   dv: DemandViewFilters
   qiWanted: number | null
@@ -145,14 +181,17 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   /** What the lines show: how much is wanted (Demand), or whether the network can carry it (Serviceability). */
   mode?: MapMode
   serviceAs?: ServiceAs
+  /** Segments (default), or the demand between city pairs or country pairs as one thick aggregate line each (Demand mode only). */
+  grain?: MapGrain
 }): MapLayerState {
+  const shown: MapGrain = mode === 'demand' ? grain : 'segment'      // serviceability is judged per segment
   const t = useTheme()
   const load = enabled ? () => Promise.all([
-    api.getDemand(demandQuery(dv, { group_by: 'segment', limit: 2000 })),
+    api.getDemand(demandQuery(dv, { group_by: shown, limit: 2000 })),
     api.getDemand(demandQuery(dv, { group_by: 'site', limit: 500 })),
   ]) : null
   const { data, error, loading } = useFetch<[DemandView, DemandView]>(load,
-    [enabled, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+    [enabled, shown, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
 
   const quarters = data?.[0].quarters ?? []
   const qi = quarters.length ? Math.max(0, Math.min(qiWanted ?? 3, quarters.length - 1)) : 0
@@ -162,14 +201,14 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
     const fp = dv.unit === 'fp'
     const f: Fmt = { fp, fmt: (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v)) }
     return {
-      lines: data ? segmentLines(t, data[0], qi, f, { mode, as: serviceAs }, nodes, segments, onPickSegment) : [],
+      lines: linesOf(t, data?.[0] ?? null, qi, f, { mode, as: serviceAs, grain: shown }, nodes, segments, onPickSegment),
       circles: data ? siteCircles(t, data[1], qi, f) : [],
       deal: selected ? dealOverlay(selected, nodes, segments, sites) : null,
     }
-  }, [enabled, data, qi, dv.unit, mode, serviceAs, nodes, segments, sites, selected, t, onPickSegment])
+  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment])
 
   return {
     layer, quarters, qi, loading, error,
-    segmentCount: layer?.lines.length ?? 0, siteCount: layer?.circles.length ?? 0,
+    grain: shown, segmentCount: layer?.lines.length ?? 0, siteCount: layer?.circles.length ?? 0,
   }
 }
