@@ -82,7 +82,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
             style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
         ))}
       </div>
-      <div style={{ fontSize: 11, color: t.textFaint }}>{MODE_NOTE[mode]}</div>
+      {(mode === 'serviceability' || grain === 'segment') && <div style={{ fontSize: 11, color: t.textFaint }}>{MODE_NOTE[mode]}</div>}
       {mode === 'demand' && (
         <div role="group" aria-label="Group demand by" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
           Lines show
