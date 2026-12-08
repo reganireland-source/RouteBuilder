@@ -36,8 +36,28 @@ function writer(g: DemandGroup, fp: boolean): (gbps: number) => string {
   return fmtGbps
 }
 
-export function demandLook(t: T, v: number, max: number, fmt: (v: number) => string): LineLook {
-  return { color: t.blue, weight: 3 + 11 * Math.sqrt(v / max), detail: `${fmt(v)} demand` }
+/** Demand colours, small to large: light blue → blue → indigo → violet → purple. None of them is a serviceability colour (green / yellow / red). */
+const DEMAND_RAMP = ['#9bd8ff', '#3b8dff', '#5b5cf0', '#8a3fd6', '#b01fb0']
+
+function lerpHex(a: string, b: string, k: number): string {
+  const n = (h: string, i: number) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16)
+  const c = (i: number) => Math.round(n(a, i) + (n(b, i) - n(a, i)) * k).toString(16).padStart(2, '0')
+  return `#${c(0)}${c(1)}${c(2)}`
+}
+
+/** The colour of a share (0–1) of the largest demand, stretched (square root) so the many smaller segments still show a difference. */
+export function demandColor(share: number): string {
+  const x = Math.sqrt(Math.max(0, Math.min(1, share))) * (DEMAND_RAMP.length - 1)
+  const i = Math.min(DEMAND_RAMP.length - 2, Math.floor(x))
+  return lerpHex(DEMAND_RAMP[i], DEMAND_RAMP[i + 1], x - i)
+}
+
+export const DEMAND_GRADIENT = `linear-gradient(90deg, ${DEMAND_RAMP.join(', ')})`
+
+/** Demand: the biggest segment is about ten times as thick as the smallest, and the colour climbs the ramp with it. */
+export function demandLook(_t: T, v: number, max: number, fmt: (v: number) => string): LineLook {
+  const share = v / max
+  return { color: demandColor(share), weight: 2 + 22 * Math.pow(share, 0.6), detail: `${fmt(v)} demand` }
 }
 
 /** The headroom of a segment in Gbps, or null when it cannot be worked out (no capacity record, a Prospective Cable, no design capacity). */
@@ -76,7 +96,7 @@ export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; a
 
 /** The legend of each mode: what the colours and thickness mean. */
 export function legendOf(t: T, mode: MapMode): { key: string; label: string; color: string }[] {
-  if (mode === 'demand') return [{ key: 'd', label: 'segment with demand (thicker = more)', color: t.blue }]
+  if (mode === 'demand') return [{ key: 'd', label: 'demand: small → large (thicker and further along the colour = more)', color: DEMAND_GRADIENT }]
   return [
     { key: 'g', label: 'spare (under half of Free used)', color: t.green },
     { key: 'y', label: 'tight (over half of Free)', color: t.yellow },

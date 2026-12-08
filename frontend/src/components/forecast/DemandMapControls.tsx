@@ -21,6 +21,12 @@ import { useState } from 'react'
 import { MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
 import type { MapMode, ServiceAs } from './mapModes'
 
+/** A gradient swatch (the demand ramp) is wider, so the colours can be read along it. */
+const swatchWidth = (color: string, round: boolean): number => {
+  if (round) return 9
+  return color.startsWith('linear-gradient') ? 48 : 14
+}
+
 /** What a picked cable can be carried across to: where, and the cable it belongs to. */
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
@@ -55,7 +61,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   const q = state.quarters[state.qi]
   const swatch = (color: string, label: string, round = false) => (
     <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: t.textMuted }}>
-      <span aria-hidden style={{ width: round ? 9 : 14, height: round ? 9 : 4, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
+      <span aria-hidden style={{ width: swatchWidth(color, round), height: round ? 9 : 5, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
     </span>
   )
   return createPortal(
