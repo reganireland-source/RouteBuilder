@@ -1092,6 +1092,78 @@ function MaturityDepthDiagram() {
   )
 }
 
+function RealTimeDiagram() {
+  const t = useTheme()
+  const asks: { text: string; color: Tone }[] = [
+    { text: 'Demand by country pair, market, cable, segment or PoP', color: 'blue' },
+    { text: 'Can we serve it today? What is unmet?', color: 'blue' },
+    { text: 'What is locked to a cable we do not have?', color: 'orange' },
+    { text: 'How much of the pipeline is verified, right now?', color: 'green' },
+  ]
+  const bar: { label: string; w: number; color: Tone }[] = [
+    { label: 'Verified', w: 0.4, color: 'green' }, { label: 'Auto-read, high confidence', w: 0.45, color: 'blue' }, { label: 'Not counted yet', w: 0.15, color: 'orange' },
+  ]
+  let x0 = 400
+  return (
+    <Diagram uid="realtime" w={1000} h={330} title="The monthly pack is built by hand once a month and is out of date when sent; with RouteForecaster a decision maker asks the question now and sees how complete the pipeline verification is, live">
+      <Box x={20} y={84} w={300} h={162} title="The monthly pack" color="text" dashed
+        lines={['Built by hand, once a month', 'Out of date the day it is sent', 'A new question means a new pack', 'How complete it is, is a guess']} />
+      <Arrow d="M326 165 H382" color="green" />
+      <Txt x={354} y={152} size={11} bold fill={t.green} anchor="middle">now</Txt>
+      <rect x={390} y={40} width={590} height={250} rx={9} fill={t.green + '10'} stroke={t.green} strokeWidth={1.5} />
+      <Txt x={410} y={64} bold size={13} fill={t.text}>RouteForecaster — ask it, get it, as it stands</Txt>
+      {asks.map((a, i) => (
+        <g key={a.text}>
+          <rect x={404 + (i % 2) * 288} y={76 + Math.floor(i / 2) * 54} width={278} height={46} rx={9} fill={tone(t, a.color) + '1c'} stroke={tone(t, a.color)} strokeWidth={1.3} />
+          <foreignObject x={412 + (i % 2) * 288} y={80 + Math.floor(i / 2) * 54} width={262} height={40}>
+            <div style={{ fontSize: 12, lineHeight: '16px', color: t.text, display: 'flex', alignItems: 'center', height: 38 }}>{a.text}</div>
+          </foreignObject>
+        </g>
+      ))}
+      <Txt x={410} y={206} bold size={11.5} fill={t.textFaint}>PIPELINE VERIFICATION, LIVE (illustrative)</Txt>
+      {bar.map(b => {
+        const w = b.w * 566, x = x0
+        x0 += w
+        return (
+          <g key={b.label}>
+            <rect x={x + 2} y={214} width={w - 4} height={22} rx={5} fill={tone(t, b.color) + '66'} stroke={tone(t, b.color)} strokeWidth={1.2} />
+            <Txt x={x + w / 2} y={254} size={11} anchor="middle">{b.label}</Txt>
+          </g>
+        )
+      })}
+      <Txt x={683} y={278} size={11} anchor="middle">on the Dashboard and above every Analytics page — it moves as architects verify</Txt>
+    </Diagram>
+  )
+}
+
+function CadenceDiagram() {
+  const t = useTheme()
+  const steps: { who: string; title: string; lines: string[]; color: Tone }[] = [
+    { who: 'SALES', title: 'Keep the CRM current', lines: ['stage, probability,', 'close date, value'], color: 'blue' },
+    { who: 'THE IMPORT', title: 'Refresh and queue', lines: ['who, when, how likely;', 'deals needing a reading', 'join the work queue'], color: 'green' },
+    { who: 'SOLUTIONS', title: 'Enrich and verify', lines: ['work the queue,', 'highest value and', 'soonest close first'], color: 'pink' },
+    { who: 'BOTH', title: 'Review the numbers', lines: ['how much is verified?', 'what needs attention?'], color: 'yellow' },
+  ]
+  return (
+    <Diagram uid="cadence" w={1000} h={300} title="A standing rhythm between Sales and Solutions: Sales keeps the CRM current, the import refreshes and queues, Solutions enriches and verifies, both review completeness and accuracy, then agree what to enrich next">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>THE FORECASTING CADENCE — SALES AND SOLUTIONS, EVERY CYCLE</Txt>
+      {steps.map((st, i) => {
+        const x = 20 + i * 246, c = tone(t, st.color)
+        return (
+          <g key={st.title}>
+            <Txt x={x + 105} y={54} bold size={11} fill={c} anchor="middle">{st.who}</Txt>
+            <Box x={x} y={62} w={210} h={112} title={st.title} lines={st.lines} color={st.color} />
+            {i < steps.length - 1 && <Arrow d={`M${x + 214} 118 H${x + 242}`} color={st.color} />}
+          </g>
+        )
+      })}
+      <Arrow d="M878 178 V222 H125 V180" color="pink" />
+      <Txt x={500} y={214} size={12} bold fill={t.pink} anchor="middle">agree what to enrich next, then go round again</Txt>
+      <Pill x={330} y={246} w={340} label="a standing rhythm, kept with operational discipline" color="green" />
+    </Diagram>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export function DemandLogicGuide({ printMode = false }: { printMode?: boolean }) {
@@ -1130,6 +1202,12 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <P>RouteForecaster brings together demand at <b>every phase of deal maturity and every level of technical depth</b> — from a one-line signal about two cities to the verified circuit of a won order.</P>
         <MaturityDepthDiagram />
         <Callout kind="green" title="Analytics is instant and built in:">because every phase lands in the same demand lines, nothing is exported, joined or rebuilt. The Dashboard, Analytics by country pair, market pair, cable, system, segment or PoP, the Pyramid, the map (Demand and Serviceability) and the Projection all read the same lines the moment an architect saves. Even with all demand mapped, this is the analytics platform that would otherwise still have had to be built.</Callout>
+        <P>That also changes how decisions are made. <b>Decision makers can query and pull their information in real time</b> — they do not wait for a monthly pack or update.</P>
+        <RealTimeDiagram />
+        <Callout kind="green" title="Completeness is live too:">how far the pipeline’s verification has got is not reported afterwards — it is counted as it stands: the deals that are verified, the deals read automatically at high confidence, and the deals not yet counted. It is on the Dashboard and in the strip above every Analytics page, so anyone can see how much to trust a number at the moment they use it.</Callout>
+        <P><b>Solutions and Sales run a forecasting cadence</b> — a regular rhythm to track enrichment and accuracy with operational discipline.</P>
+        <CadenceDiagram />
+        <Callout kind="yellow" title="What the rhythm tracks:">how much of the pipeline is modelled, how much of it is verified by an architect rather than only read automatically, and what needs attention — deals that are ready to verify, incomplete and closing soon, or stale. These are the Dashboard’s “Needs attention” line and the architects’ work queue, so whether the cadence is being kept shows in the numbers.</Callout>
       </Section>
 
       <Section n={2} title="The whole pipeline, source to screen">
