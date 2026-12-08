@@ -18,6 +18,8 @@ import type { DealLeg, DealPoint, DemandCircle, DemandLayerData, DemandLine } fr
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
+import { demandLook, headroomGbps, serviceLook } from './mapModes'
+import type { MapMode, ServiceAs } from './mapModes'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -37,15 +39,6 @@ export interface MapLayerState {
 
 function valueAt(g: DemandGroup, bands: string[], metric: 'eq_gbps' | 'eq_fp', qi: number): number {
   return bands.reduce((s, b) => s + (b === 'won' ? 0 : g.series.cumulative[metric][b as 'firm']?.[qi] ?? 0), 0)
-}
-
-function headroom(t: T, g: DemandGroup, v: number, fp: boolean): { color: string; note: string } {
-  if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, note: 'no capacity record, or a Prospective Cable' }
-  let demandG = v
-  if (fp) demandG = g.design_t ? v * g.design_t * 1000 : 0
-  if (demandG > g.free_gbps) return { color: t.red, note: 'over Free capacity' }
-  if (demandG > g.free_gbps / 2) return { color: t.orange, note: 'over half of Free' }
-  return { color: t.blue, note: 'within Free capacity' }
 }
 
 /** Where an end point is: a PoP, a Target Site, or the middle of a city's nodes. */
@@ -99,23 +92,23 @@ export function dealOverlay(opp: ForecastOpportunity, nodes: CableNode[], segmen
 }
 
 interface Fmt { fp: boolean; fmt: (v: number) => string }
+interface Look { mode: MapMode; as: ServiceAs }
 
-function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
+function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
   const segById = Object.fromEntries(segments.map(s => [s.id, s]))
   const rows = view.groups.map(g => ({ g, v: valueAt(g, view.bands, metric, qi), seg: segById[g.key] })).filter(r => r.v > 1e-9 && r.seg)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
+  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, f.fp) ?? 0)), 1e-9)
   const lines: DemandLine[] = []
   for (const { g, v, seg } of rows) {
     const a = nodesById[seg.start_node_id]; const b = nodesById[seg.end_node_id]
     if (!a || !b) continue
-    const h = headroom(t, g, v, f.fp)
-    const free = g.free_gbps == null ? '' : ` · Free ${fmtGbps(g.free_gbps)}`
+    const l = look.mode === 'demand' ? demandLook(t, v, max, f.fmt) : serviceLook(t, g, v, { fp: f.fp, as: look.as, maxHead })
     lines.push({
-      id: g.key, paths: geoLines(a.lat, a.lng, b.lat, b.lng, seg.waypoints), weight: 3 + 11 * Math.sqrt(v / max), color: h.color,
-      dashed: g.ownership === 'target', label: g.label, detail: `${f.fmt(v)} demand · ${h.note}${free}`,
-      onClick: onPick ? () => onPick(g.key) : undefined,
+      id: g.key, paths: geoLines(a.lat, a.lng, b.lat, b.lng, seg.waypoints), weight: l.weight, color: l.color,
+      dashed: g.ownership === 'target', label: g.label, detail: l.detail, onClick: onPick ? () => onPick(g.key) : undefined,
     })
   }
   return lines
@@ -140,7 +133,7 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
-export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment }: {
+export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs' }: {
   enabled: boolean
   dv: DemandViewFilters
   qiWanted: number | null
@@ -149,6 +142,9 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   sites: TargetSite[]
   selected: ForecastOpportunity | null
   onPickSegment?: (key: string) => void
+  /** What the lines show: how much is wanted (Demand), or whether the network can carry it (Serviceability). */
+  mode?: MapMode
+  serviceAs?: ServiceAs
 }): MapLayerState {
   const t = useTheme()
   const load = enabled ? () => Promise.all([
@@ -166,11 +162,11 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
     const fp = dv.unit === 'fp'
     const f: Fmt = { fp, fmt: (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v)) }
     return {
-      lines: data ? segmentLines(t, data[0], qi, f, nodes, segments, onPickSegment) : [],
+      lines: data ? segmentLines(t, data[0], qi, f, { mode, as: serviceAs }, nodes, segments, onPickSegment) : [],
       circles: data ? siteCircles(t, data[1], qi, f) : [],
       deal: selected ? dealOverlay(selected, nodes, segments, sites) : null,
     }
-  }, [enabled, data, qi, dv.unit, nodes, segments, sites, selected, t, onPickSegment])
+  }, [enabled, data, qi, dv.unit, mode, serviceAs, nodes, segments, sites, selected, t, onPickSegment])
 
   return {
     layer, quarters, qi, loading, error,

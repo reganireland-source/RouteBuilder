@@ -18,18 +18,24 @@ import { DEAL_COLOR } from './useDemandMapLayer'
 import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
 import { useState } from 'react'
+import { MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
+import type { MapMode, ServiceAs } from './mapModes'
 
 /** What a picked cable can be carried across to: where, and the cable it belongs to. */
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
   state: MapLayerState
   setQi: (n: number) => void
   picked: string | null
+  mode: MapMode
+  setMode: (m: MapMode) => void
+  serviceAs: ServiceAs
+  setServiceAs: (a: ServiceAs) => void
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
@@ -58,10 +64,23 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
       padding: '10px 12px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)', color: t.text,
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <b style={{ fontSize: 13 }}>Demand on the map</b>
+        <b style={{ fontSize: 13 }}>{MODE_TITLE[mode]}</b>
         <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} cables · ${state.siteCount} sites`}</span>
       </div>
-      <div style={{ fontSize: 11, color: t.textFaint }}>Line thickness is SegmentWise — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise).</div>
+      <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
+        {([['demand', 'Demand'], ['serviceability', 'Serviceability']] as [MapMode, string][]).map(([m, label]) => (
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+            style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: t.textFaint }}>{MODE_NOTE[mode]}</div>
+      {mode === 'serviceability' && (
+        <div role="group" aria-label="Show serviceability as" style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 11, color: t.textMuted }}>
+          Show as
+          <button type="button" aria-pressed={serviceAs === 'abs'} onClick={() => setServiceAs('abs')} style={chip(serviceAs === 'abs')}>Headroom</button>
+          <button type="button" aria-pressed={serviceAs === 'pct'} onClick={() => setServiceAs('pct')} style={chip(serviceAs === 'pct')}>% of Free used</button>
+        </div>
+      )}
       {state.error && <div style={{ fontSize: 11.5, color: t.red }}>⚠ {state.error}</div>}
       {state.quarters.length > 0 && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
@@ -82,7 +101,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, onCle
           title="Guesses and rumours kept off the firm forecast">+ Watchlist</button>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {swatch(t.blue, 'within Free')}{swatch(t.orange, 'over half of Free')}{swatch(t.red, 'over Free')}{swatch(t.textFaint, 'unknown / Prospective Cable')}
+        {legendOf(t, mode).map(i => swatch(i.color, i.label))}
         {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
       {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}

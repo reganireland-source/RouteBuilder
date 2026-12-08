@@ -1,0 +1,92 @@
+/**
+ * The two things the demand map can show — kept apart because they measure different things.
+ *
+ *   Demand          how much is wanted on each segment (SegmentWise, cumulative to the chosen quarter). Thickness = the amount;
+ *                   one colour, no judgement about the network.
+ *   Serviceability  whether the network can carry it: supply less demand, i.e. the segment's Free capacity less that demand
+ *                   (headroom). Colour = the verdict (spare / tight / short / unknown); thickness = how much headroom or shortfall
+ *                   (or, shown as a percentage, how much of Free is used).
+ *
+ * Pure functions: the core map layer and the Analytics map both draw from them, so the two always agree.
+ */
+import type { DemandGroup } from '../../types'
+import type { useTheme } from '../../theme'
+import { fmtFp, fmtGbps } from './forecastUi'
+
+type T = ReturnType<typeof useTheme>
+
+export type MapMode = 'demand' | 'serviceability'
+/** Serviceability as headroom in capacity (default) or as the percentage of Free capacity in use. */
+export type ServiceAs = 'abs' | 'pct'
+
+export interface LineLook { color: string; weight: number; detail: string }
+
+const TIGHT_FROM = 0.5     // above half of Free in use: tight
+const SHORT_FROM = 1       // above Free: short
+
+/** Demand in Gbps, to set against Free capacity (fibre pairs go through the cable's design capacity; none = cannot compare). */
+function demandGbps(g: DemandGroup, v: number, fp: boolean): number | null {
+  if (!fp) return v
+  return g.design_t ? v * g.design_t * 1000 : null
+}
+
+/** Gbps written in the chosen unit (as fibre pairs when the cable has a design capacity per pair). */
+function writer(g: DemandGroup, fp: boolean): (gbps: number) => string {
+  if (fp && g.design_t) return (x: number) => fmtFp(x / (g.design_t! * 1000))
+  return fmtGbps
+}
+
+export function demandLook(t: T, v: number, max: number, fmt: (v: number) => string): LineLook {
+  return { color: t.blue, weight: 3 + 11 * Math.sqrt(v / max), detail: `${fmt(v)} demand` }
+}
+
+/** The headroom of a segment in Gbps, or null when it cannot be worked out (no capacity record, a Prospective Cable, no design capacity). */
+export function headroomGbps(g: DemandGroup, v: number, fp: boolean): number | null {
+  if (g.ownership === 'target' || g.free_gbps == null) return null
+  const d = demandGbps(g, v, fp)
+  return d === null ? null : g.free_gbps - d
+}
+
+/** Thickness of a serviceability line: how much headroom or shortfall (capacity view), or how full the segment is (percentage view). */
+function serviceWeight(as: ServiceAs, used: number, spare: number, maxHead: number): number {
+  if (as === 'pct') return 3 + (11 * Math.min(used, 2)) / 2
+  return 3 + 11 * Math.sqrt(Math.min(Math.abs(spare) / (maxHead || 1), 1))
+}
+
+const percent = (used: number): string => (Number.isFinite(used) ? `${Math.round(used * 100)}%` : '∞%')
+
+function verdictOf(spare: number, write: (gbps: number) => string): string {
+  return spare >= 0 ? `${write(spare)} spare` : `short by ${write(-spare)}`
+}
+
+export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; as: ServiceAs; maxHead: number }): LineLook {
+  if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, weight: 3, detail: 'no capacity record, or a Prospective Cable' }
+  const d = demandGbps(g, v, o.fp)
+  if (d === null) return { color: t.textFaint, weight: 3, detail: 'no design capacity per fibre pair, so it cannot be compared with Free' }
+  const write = writer(g, o.fp)
+  const spare = g.free_gbps - d
+  const used = g.free_gbps > 0 ? d / g.free_gbps : Number.POSITIVE_INFINITY
+  let color = t.green
+  if (used > SHORT_FROM) color = t.red
+  else if (used > TIGHT_FROM) color = t.yellow
+  const weight = serviceWeight(o.as, used, spare, o.maxHead)
+  const head = o.as === 'pct' ? `${percent(used)} of Free used` : verdictOf(spare, write)
+  return { color, weight, detail: `${head} · ${write(d)} demand against Free ${write(g.free_gbps)}` }
+}
+
+/** The legend of each mode: what the colours and thickness mean. */
+export function legendOf(t: T, mode: MapMode): { key: string; label: string; color: string }[] {
+  if (mode === 'demand') return [{ key: 'd', label: 'segment with demand (thicker = more)', color: t.blue }]
+  return [
+    { key: 'g', label: 'spare (under half of Free used)', color: t.green },
+    { key: 'y', label: 'tight (over half of Free)', color: t.yellow },
+    { key: 'r', label: 'short (demand over Free)', color: t.red },
+    { key: 'n', label: 'unknown / Prospective Cable', color: t.textFaint },
+  ]
+}
+
+export const MODE_TITLE: Record<MapMode, string> = { demand: 'Demand on the map', serviceability: 'Serviceability on the map' }
+export const MODE_NOTE: Record<MapMode, string> = {
+  demand: 'How much is wanted: line thickness is SegmentWise demand — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise). Colour carries no judgement.',
+  serviceability: 'Can the network carry it: supply less demand. Colour is the verdict against each segment’s Free capacity; thickness is how much headroom (or shortfall) it has. Segments with no demand are not drawn.',
+}

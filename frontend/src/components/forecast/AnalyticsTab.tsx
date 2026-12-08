@@ -524,10 +524,6 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
   if (data[0].groups.length === 0) return <Message t={t}>No routed demand to draw yet.</Message>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ fontSize: 11.5, color: t.textMuted }}>
-        Segment thickness is <b style={{ color: basisColor(t, 'segment') }}>SegmentWise</b> demand — the capacity on that segment, what we build and plan. It is not the
-        end-to-end circuit size (RouteWise): one circuit is drawn on every segment it uses.
-      </div>
       <DemandMap view={data[0]} sites={data[1]} nodes={nodes} segments={segments} unit={f.unit === 'fp' ? 'fp' : 'gbps'} />
     </div>
   )

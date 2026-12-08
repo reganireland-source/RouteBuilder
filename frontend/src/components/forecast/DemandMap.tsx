@@ -21,6 +21,8 @@ import type { CableNode, CableSegment, DemandGroup, DemandView } from '../../typ
 import { useTheme } from '../../theme'
 import { Legend, shortQuarter } from './charts'
 import { fmtGbps } from './forecastUi'
+import { MODE_NOTE, MODE_TITLE, demandLook, headroomGbps, legendOf, serviceLook } from './mapModes'
+import type { MapMode, ServiceAs } from './mapModes'
 
 /** Segment geometry: start, its ocean waypoints (lat/lng), end — with
  *  longitudes unwrapped so a trans-Pacific line crosses the antimeridian the
@@ -50,6 +52,8 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
 }) {
   const t = useTheme()
   const [qi, setQi] = useState(Math.min(3, view.quarters.length - 1))
+  const [mode, setMode] = useState<MapMode>('demand')
+  const [serviceAs, setServiceAs] = useState<ServiceAs>('abs')
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const segById = useMemo(() => Object.fromEntries(segments.map(s => [s.id, s])), [segments])
   const metric = unit === 'fp' ? 'eq_fp' : 'eq_gbps'
@@ -61,27 +65,28 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
   const siteMax = Math.max(...siteRows.map(r => r.v), 1e-9)
   const fmt = (v: number) => (unit === 'fp' ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
 
-  const colourOf = (g: DemandGroup, v: number): { color: string; label: string } => {
-    if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, label: 'no capacity record / Prospective Cable' }
-    let demandG = v
-    if (unit === 'fp') demandG = g.design_t ? v * g.design_t * 1000 : 0
-    if (demandG > g.free_gbps) return { color: t.red, label: 'over Free capacity' }
-    if (demandG > g.free_gbps / 2) return { color: t.orange, label: 'over half of Free' }
-    return { color: t.blue, label: 'within Free capacity' }
-  }
+  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, unit === 'fp') ?? 0)), 1e-9)
+  const lookOf = (g: DemandGroup, v: number) => (mode === 'demand' ? demandLook(t, v, max, fmt) : serviceLook(t, g, v, { fp: unit === 'fp', as: serviceAs, maxHead }))
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden' }}>
+          {([['demand', 'Demand'], ['serviceability', 'Serviceability']] as [MapMode, string][]).map(([m, label]) => (
+            <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+              style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
+          ))}
+        </div>
+        {mode === 'serviceability' && (
+          <select aria-label="Show serviceability as" value={serviceAs} onChange={e => setServiceAs(e.target.value as ServiceAs)} style={{ fontSize: 12 }}>
+            <option value="abs">Headroom</option><option value="pct">% of Free used</option>
+          </select>
+        )}
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text, flex: '1 1 260px' }}>
           Cumulative demand to <b style={{ minWidth: 60 }}>{shortQuarter(view.quarters[qi])}</b>
           <input type="range" min={0} max={view.quarters.length - 1} value={qi} onChange={e => setQi(Number(e.target.value))} aria-label="Quarter" style={{ flex: 1 }} />
         </label>
-        <Legend t={t} items={[
-          { key: 'a', label: 'within Free', color: t.blue }, { key: 'b', label: 'over half of Free', color: t.orange },
-          { key: 'c', label: 'over Free', color: t.red }, { key: 'd', label: 'unknown / Prospective Cable', color: t.textFaint },
-          { key: 'e', label: 'Target Site demand', color: t.green },
-        ]} />
+        <Legend t={t} items={[...legendOf(t, mode), { key: 'e', label: 'Target Site demand', color: t.green }]} />
       </div>
       <div style={{ height: 460, borderRadius: 8, overflow: 'hidden', border: `1px solid ${t.border}` }}>
         <MapContainer center={[10, 130]} zoom={3} minZoom={2} style={{ height: '100%', width: '100%', background: t.bgDeep }} worldCopyJump>
@@ -89,13 +94,12 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
           {rows.sort((a, b) => a.v - b.v).map(({ g, v, seg }) => {
             const a = nodesById[seg.start_node_id], b = nodesById[seg.end_node_id]
             if (!a || !b) return null
-            const c = colourOf(g, v)
+            const c = lookOf(g, v)
             return (
               <Polyline key={g.key} positions={segmentPath(seg, a, b)}
-                pathOptions={{ color: c.color, weight: 2 + 12 * Math.sqrt(v / max), opacity: 0.85, dashArray: g.ownership === 'target' ? '2 6' : undefined }}>
+                pathOptions={{ color: c.color, weight: c.weight, opacity: 0.85, dashArray: g.ownership === 'target' ? '2 6' : undefined }}>
                 <Tooltip sticky>
-                  <b>{g.label}</b><br />{fmt(v)} demand · {c.label}
-                  {g.free_gbps != null && <><br />Free {fmtGbps(g.free_gbps)}</>}
+                  <b>{g.label}</b><br />{c.detail}
                 </Tooltip>
               </Polyline>
             )
@@ -109,6 +113,7 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
         </MapContainer>
       </div>
       <div style={{ fontSize: 11, color: t.textFaint }}>
+        <b>{MODE_TITLE[mode]}.</b> {MODE_NOTE[mode]}{' '}
         {rows.length} segments carry demand by {shortQuarter(view.quarters[qi])}. Lines follow each segment's ocean waypoints where they exist, otherwise run straight between nodes — a planning view.
       </div>
     </div>
