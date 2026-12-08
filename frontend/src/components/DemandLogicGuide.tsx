@@ -2,21 +2,22 @@
  * DemandLogicGuide — the "Demand Logic" page of the in-app guide (UserGuide page 11).
  *
  * A diagram-first explanation of how RouteForecaster works:
- *   1  the whole pipeline, source to screen
- *   2  one set of demand signals, four questions (three supply-side decisions that overlap)
- *   3  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
- *   4  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
- *   5  from a deal to weighted demand (probabilities, option shares, bands, units)
- *   6  RouteWise and SegmentWise (what you sell, what you build and plan)
- *   7  aggregation (one service counted at every level; quarters)
- *   8  disaggregation (from a total back to the deal, solution, circuit and segments)
- *   9  "can we serve it today?" (the serviceability decision)
- *  10  the four cable types, assumed local loops, and locked vs fungible demand
- *  11  real, target and future sites and cables (and where an InfraDev NDA cable fits)
- *  12  finding circuit options: the staged Option Finder
- *  13  describing a solution in words: the Solution Parser
+ *   1  why RouteForecaster: the gaps it fills, the solution architect's role, every maturity and depth, instant analytics
+ *   2  the whole pipeline, source to screen
+ *   3  one set of demand signals, four questions (three supply-side decisions that overlap)
+ *   4  CRM → enrichment (what an import owns, the enrichment ladder, the weekly cycle)
+ *   5  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
+ *   6  from a deal to weighted demand (probabilities, option shares, bands, units)
+ *   7  RouteWise and SegmentWise (what you sell, what you build and plan)
+ *   8  aggregation (one service counted at every level; quarters)
+ *   9  disaggregation (from a total back to the deal, solution, circuit and segments)
+ *  10  "can we serve it today?" (the serviceability decision)
+ *  11  the four cable types, assumed local loops, and locked vs fungible demand
+ *  12  real, target and future sites and cables (and where an InfraDev NDA cable fits)
+ *  13  finding circuit options: the staged Option Finder
+ *  14  describing a solution in words: the Solution Parser
  *
- * Section 5 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
+ * Section 6 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
  *
  * Everything is static SVG / HTML: the guide's print path renders every page at once, off-screen,
  * so nothing here may depend on hover or a click. Diagrams take their colours from the theme.
@@ -902,7 +903,7 @@ function CityEndDiagram() {
     <Diagram uid="cend" w={1000} h={226} title="A city is a complete end point and always ends at a cable landing station; naming a cable picks its landing station; a city with none of its own uses the nearest in its country; a country is an end only when a cable is named">
       <Txt x={14} y={22} bold size={11} fill={t.textFaint}>A CITY ENDS AT A LANDING STATION — so you never have to pick a PoP</Txt>
       {CITY_END_BOXES.map(c => <Box key={c.title} x={c.x} y={34} w={228} h={134} title={c.title} lines={c.lines} color={c.color} size={11} />)}
-      <Txt x={14} y={196} size={11.5}>The Option Finder then tries each end’s landing stations (up to four) and finds the wet cores between them, as in section 12.</Txt>
+      <Txt x={14} y={196} size={11.5}>The Option Finder then tries each end’s landing stations (up to four) and finds the wet cores between them, as in section 13.</Txt>
       <Txt x={14} y={214} size={11.5}>A Target Site cannot be routed via or around; a PoP named as an end is itself.</Txt>
     </Diagram>
   )
@@ -982,6 +983,115 @@ function ScaleDiagram() {
   )
 }
 
+// ── 1. Why RouteForecaster ───────────────────────────────────────────────────
+
+const GAPS: { title: string; line: string; role: 0 | 1 | 2 }[] = [
+  { title: 'Salesforce CRM is a commercial tool', line: 'It tracks the sale. It cannot show a detailed solution, or a probabilistic likelihood of the demand.', role: 0 },
+  { title: 'We should not build on CloudSense CPQO', line: 'Its long-term usability is in question, so augmenting Salesforce with it is not advisable.', role: 0 },
+  { title: 'Feasibility is a resource check, not demand capture', line: 'It is getting more granular but is still not deep enough, and it draws on engineering resource, so it cannot capture demand alone.', role: 1 },
+  { title: 'An opportunity is too heavy for an early signal', line: 'Even upgraded, opening and maintaining one is a commitment: it does not suit speculative, long-term or early-phase demand.', role: 1 },
+  { title: 'Mapping all the demand is not the end', line: 'Even with every demand mapped, the analytics platform still has to be built.', role: 2 },
+]
+
+function GapsDiagram() {
+  const t = useTheme()
+  const roles: { title: string; lines: string[]; color: Tone; y: number; h: number }[] = [
+    { title: 'Solution enrichment tool', lines: ['Turns CRM text into solutions, circuit', 'options and probabilities — built', 'beside Salesforce, not inside it'], color: 'blue', y: 36, h: 146 },
+    { title: 'Demand speculation capability', lines: ['Early, long-term and uncertain demand', 'with a probability, and no ask of', 'engineering resource to record it'], color: 'yellow', y: 192, h: 146 },
+    { title: 'Analytics engine', lines: ['Built in and instant, at every level', 'from country pair to segment'], color: 'green', y: 348, h: 68 },
+  ]
+  const colors: Tone[] = ['blue', 'yellow', 'green']
+  return (
+    <Diagram uid="gaps" w={1000} h={432} title="Five gaps in the existing tools — the CRM is commercial, CloudSense CPQO is not a safe base, feasibility is a resource check, an opportunity is too heavy for early signals, and the analytics platform is still to build — answered by RouteForecaster as a solution enrichment tool, a demand speculation capability and an analytics engine">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>THE GAPS</Txt>
+      <Txt x={700} y={24} bold size={12} fill={t.textFaint}>WHAT ROUTEFORECASTER IS</Txt>
+      {GAPS.map((g, i) => {
+        const y = 36 + i * 78, c = tone(t, colors[g.role])
+        return (
+          <g key={g.title}>
+            <rect x={20} y={y} width={520} height={68} rx={9} fill={t.bgCard} stroke={t.border} strokeWidth={1.4} />
+            <rect x={20} y={y} width={6} height={68} rx={3} fill={c} />
+            <Txt x={38} y={y + 22} bold size={13} fill={t.text}>{g.title}</Txt>
+            <foreignObject x={36} y={y + 28} width={494} height={40}>
+              <div style={{ fontSize: 11.5, lineHeight: '15px', color: t.textMuted }}>{g.line}</div>
+            </foreignObject>
+            <Arrow d={`M544 ${y + 34} H696`} color={colors[g.role]} />
+          </g>
+        )
+      })}
+      {roles.map(r => <Box key={r.title} x={700} y={r.y} w={280} h={r.h} title={r.title} lines={r.lines} color={r.color} />)}
+    </Diagram>
+  )
+}
+
+function ArchitectDiagram() {
+  const t = useTheme()
+  const steps: { title: string; lines: string[] }[] = [
+    { title: '1 · Say it in words', lines: ['Type or paste the solution;', 'the Parser builds it', 'as you type'] },
+    { title: '2 · Check the ends', lines: ['Cities or PoPs, how much,', 'when, how likely'] },
+    { title: '3 · Pick the circuit', lines: ['The Option Finder proposes', 'real routes; choose the', 'one or more that apply'] },
+    { title: '4 · Verify', lines: ['Verified work counts in full', 'and a re-import never', 'overwrites it'] },
+  ]
+  return (
+    <Diagram uid="architect" w={1000} h={290} title="What a solution architect does for each deal: say the solution in words, check the ends, pick the circuit, verify — about two minutes — and it is counted at once in the forecast, the map, the Pyramid, the Projection and the analytics">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>WHAT A SOLUTION ARCHITECT DOES, PER DEAL</Txt>
+      <Box x={20} y={64} w={180} h={130} title="Solution architect" color="pink" lines={['Knows what is being', 'bought and where it', 'should run — the one role', 'that can confirm it']} />
+      <Pill x={500} y={40} w={200} label="about two minutes" color="green" />
+      <Arrow d="M216 128 H232" color="pink" />
+      {steps.map((st, i) => {
+        const x = 236 + i * 188
+        return (
+          <g key={st.title}>
+            <Box x={x} y={78} w={170} h={102} title={st.title} lines={st.lines} color="blue" size={11} />
+            {i < steps.length - 1 && <Arrow d={`M${x + 172} 129 H${x + 186}`} color="blue" />}
+          </g>
+        )
+      })}
+      <Arrow d="M590 184 V212" color="green" />
+      <Box x={236} y={216} w={726} h={58} title="Counted at once" color="green" lines={['Forecast · map · Pyramid · Projection · analytics at every level — nothing to export or rebuild']} size={11.5} />
+    </Diagram>
+  )
+}
+
+const MATURITY = ['Signal', 'Pre-opportunity', 'CRM opportunity', 'Won']
+const DEPTH: { name: string; sub: string }[] = [
+  { name: 'City pair', sub: 'markets only' }, { name: 'PoP', sub: 'handoff known' }, { name: 'Routed circuit', sub: 'on real cables' }, { name: 'Verified', sub: 'architect-checked' },
+]
+const MD_CELLS: string[][] = [
+  ['Japan ↔ US · 2 T · 2029 · 20%', 'Tokyo ↔ LA, from a conversation', 'CRM text only: “Sydney to Auckland”', 'Won, not yet designed'],
+  ['Two PoPs named, no cable yet', 'PoPs agreed with the customer', 'Ends mapped from a feasibility', 'PoPs fixed for the order'],
+  ['Option on a Prospective cable', 'Cable chosen, e.g. Unity', 'Routed from the feasibility path', 'Circuit routed'],
+  ['Architect-verified signal', 'Architect-verified: firm', 'Architect-verified: firm', 'Verified: won demand'],
+]
+
+function MaturityDepthDiagram() {
+  const t = useTheme()
+  const alpha = ['14', '22', '32', '44']
+  return (
+    <Diagram uid="matdepth" w={1000} h={420} title="A grid of deal maturity across (signal, pre-opportunity, CRM opportunity, won) against technical depth down (city pair, PoP, routed circuit, verified): every one of the sixteen cells is accepted and weighted by its probability">
+      <Txt x={160} y={22} bold size={12} fill={t.textFaint}>DEAL MATURITY →</Txt>
+      <Txt x={20} y={58} bold size={12} fill={t.textFaint}>TECHNICAL DEPTH ↓</Txt>
+      {MATURITY.map((m, c) => <Pill key={m} x={160 + c * 206} y={34} w={200} label={m} color="blue" />)}
+      {DEPTH.map((d, r) => (
+        <g key={d.name}>
+          <Txt x={20} y={104 + r * 76} bold size={13} fill={t.text}>{d.name}</Txt>
+          <Txt x={20} y={122 + r * 76} size={11}>{d.sub}</Txt>
+          {MATURITY.map((m, c) => (
+            <g key={m}>
+              <rect x={160 + c * 206} y={78 + r * 76} width={200} height={68} rx={9} fill={t.blue + alpha[Math.min(3, Math.floor((r + c) / 2))]} stroke={t.blue} strokeWidth={1.2} />
+              <foreignObject x={168 + c * 206} y={84 + r * 76} width={186} height={56}>
+                <div style={{ fontSize: 11.5, lineHeight: '15px', color: t.text, display: 'flex', alignItems: 'center', height: 56 }}>{MD_CELLS[r][c]}</div>
+              </foreignObject>
+            </g>
+          ))}
+        </g>
+      ))}
+      <Txt x={500} y={392} bold size={13} fill={t.green} anchor="middle">All sixteen cells count, weighted by their probability — none waits for a CRM opportunity or an engineering feasibility</Txt>
+      <Txt x={500} y={410} size={11.5} anchor="middle">the same demand lines at every depth, so the analytics read all of them together</Txt>
+    </Diagram>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export function DemandLogicGuide({ printMode = false }: { printMode?: boolean }) {
@@ -1008,68 +1118,82 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="pink" title="Drill the other way:">every macro number opens back down — to the country pairs, the city pairs, the deals, their circuits and finally the segments and backhauls. The macro forecast and the network plan are one set of numbers cut at different depths.</Callout>
       </section>
 
-      <Section n={1} title="The whole pipeline, source to screen">
+      <Section n={1} title="Why RouteForecaster, and the solution architect’s role">
+        <P>Demand has to be captured somewhere before it can be forecast. None of the tools we already have can hold all of it, and each gap is a reason RouteForecaster exists.</P>
+        <GapsDiagram />
+        <Callout kind="blue" title="The CRM stays the source of truth for who and when:">RouteForecaster does not replace Salesforce. It holds what Salesforce is not built to hold — the solution, how likely it is, and what it does to the network — and reads the CRM every week for the rest.</Callout>
+        <P>It is three things in one tool: a <b>demand speculation capability</b> (early, long-term and uncertain demand with a probability, without opening an opportunity or asking engineering for a feasibility), a <b>solution enrichment tool</b> (the technical solution, its circuit options and its probability, kept beside the CRM) and an <b>analytics engine</b> (every view of that demand, built in). Because it is one tool, a piece of demand is entered once and used everywhere.</P>
+        <P>The <b>solution architect</b> is the person who knows what is actually being bought and where it should run. RouteForecaster puts that knowledge to work in about two minutes per deal.</P>
+        <ArchitectDiagram />
+        <Callout kind="green" title="Part of the solution architect’s OKRs:">modelling their demand in RouteForecaster is part of each solution architect’s objectives and key results — stated as an outcome rather than a task: every open deal and every credible early signal in their patch is modelled, and the ones that matter are verified.</Callout>
+        <Callout kind="yellow" title="Why the two minutes matter:">the import and the auto-enrichment read what they can from CRM text, but only an architect can confirm a circuit. Verified work is never overwritten, so a deal is modelled once and stays right.</Callout>
+        <P>RouteForecaster brings together demand at <b>every phase of deal maturity and every level of technical depth</b> — from a one-line signal about two cities to the verified circuit of a won order.</P>
+        <MaturityDepthDiagram />
+        <Callout kind="green" title="Analytics is instant and built in:">because every phase lands in the same demand lines, nothing is exported, joined or rebuilt. The Dashboard, Analytics by country pair, market pair, cable, system, segment or PoP, the Pyramid, the map (Demand and Serviceability) and the Projection all read the same lines the moment an architect saves. Even with all demand mapped, this is the analytics platform that would otherwise still have had to be built.</Callout>
+      </Section>
+
+      <Section n={2} title="The whole pipeline, source to screen">
         <P>Two kinds of source feed deals: the weekly CRM import and signals entered by hand. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>
         <PipelineDiagram />
         <Callout title="Remember:">a solution with no route yet is not lost — it counts at the city pair between its ends, and moves onto real segments as soon as a circuit option is added.</Callout>
-        <Callout kind="pink" title="Demand on a cable we do not hold:">is not a separate source. It is an ordinary solution whose circuit option runs over a Prospective or InfraDev NDA cable (section 10). A confidential project is an InfraDev NDA cable, not a separate kind of record.</Callout>
+        <Callout kind="pink" title="Demand on a cable we do not hold:">is not a separate source. It is an ordinary solution whose circuit option runs over a Prospective or InfraDev NDA cable (section 11). A confidential project is an InfraDev NDA cable, not a separate kind of record.</Callout>
       </Section>
 
-      <Section n={2} title="One set of demand signals, four questions">
-        <P>Everything in section 1 ends in one place: a single, consolidated set of demand signals — every deal’s weighted demand, with its probability, landed on real cables. That one set is used to answer <b>four questions</b>. The first three guide <b>supply-side</b> decisions (where to invest, lease or buy); the fourth checks that the whole picture is credible.</P>
+      <Section n={3} title="One set of demand signals, four questions">
+        <P>Everything in section 2 ends in one place: a single, consolidated set of demand signals — every deal’s weighted demand, with its probability, landed on real cables. That one set is used to answer <b>four questions</b>. The first three guide <b>supply-side</b> decisions (where to invest, lease or buy); the fourth checks that the whole picture is credible.</P>
         <FourQuestionsDiagram />
-        <P>Which basis to read follows the question: you sell RouteWise and you build and plan SegmentWise (section 6). Question 1 reads mostly SegmentWise — how loaded is this segment? Questions 2 and 3 read RouteWise — how much do customers want to go between these places?</P>
+        <P>Which basis to read follows the question: you sell RouteWise and you build and plan SegmentWise (section 7). Question 1 reads mostly SegmentWise — how loaded is this segment? Questions 2 and 3 read RouteWise — how much do customers want to go between these places?</P>
         <Callout kind="orange" title="Be clear about what is built:">questions 1 and 3 are served directly today — Analytics → Cables (per-cable exposure, locked vs fungible demand and “disappears if this is not built”), Unmet demand (Prospective Cables wanted, Owned but full) and the Dashboard. Question 2 (pools of similar demand) and the industry comparison in question 4 do not yet have a dedicated view: today the Analytics slices serve them, and the dedicated views are <b>planned</b>.</Callout>
         <P>The three supply decisions are not separate choices. They overlap, because the same demand can be met in more than one way.</P>
         <SupplyVennDiagram />
         <Callout kind="pink" title="One view, not one forecast per decision:">supply and demand are all interlinked. Buying a new cable (3) changes the demand that still needs our current assets (1); taking down a new bulk lease (2) serves demand that could have been served by existing capacity (1) or by a new cable (3). If each decision had its own forecast, the same demand would be counted — and invested against — more than once. So there is one consolidated view of demand and its probability, and every question is a different cut of it.</Callout>
       </Section>
 
-      <Section n={3} title="CRM → enrichment">
+      <Section n={4} title="CRM → enrichment">
         <P>The CRM is the source of truth for who and when; RouteBuilder is the source of truth for what is bought and where it runs. A weekly import refreshes the first and never touches the second.</P>
         <ImportDiagram />
         <P>CRM text is rarely precise enough to use as-is, so each deal is <b>enriched</b> into solutions. Only enriched, trustworthy readings count towards demand.</P>
         <LadderDiagram />
       </Section>
 
-      <Section n={4} title="Pre-opportunity types">
+      <Section n={5} title="Pre-opportunity types">
         <P>Demand is visible long before it is in the CRM. A hand-entered signal is described along independent dimensions — what drives it, how sure we are, how certain the date is — rather than one “type”.</P>
         <FamiliesDiagram />
         <SignalFlowDiagram />
         <Callout kind="orange" title="Watchlist:">weak or speculative signals and rumour-grade evidence stay visible but out of the firm forecast, and can be included on purpose as upside.</Callout>
       </Section>
 
-      <Section n={5} title="From a deal to weighted demand">
+      <Section n={6} title="From a deal to weighted demand">
         <P>Every demand line is weighted by how likely it is. The same figure is split across circuit options, banded by confidence, and kept in the unit the customer buys.</P>
         <WeightDiagram />
         <P>What the customer buys has two independent parts: the <b>service type</b> sets the unit (Lit in Gbps, Dark and Spectrum in fibre pairs), and the <b>commercial construct</b> says how it is paid (Lease monthly, IRU up front).</P>
         <ServiceUnitsDiagram />
       </Section>
 
-      <Section n={6} title="Two numbers: RouteWise and SegmentWise">
+      <Section n={7} title="Two numbers: RouteWise and SegmentWise">
         <P>Every demand figure comes in two bases that are never merged. <b>RouteWise</b> is the capacity of the end-to-end circuit, counted once — it is what you <i>sell</i>. <b>SegmentWise</b> is the capacity of every segment the circuit uses, summed (wet and terrestrial shown apart) — it is what you <i>build and plan</i>.</P>
         <BasisDiagram />
         <Callout title="Where you see them:">the Dashboard tiles, the Analytics rankings and charts, the drill-down, unmet demand, the map and the Master Export all name both. Rank the Analytics list by either with the <b>Rank by</b> switch; on a single segment the two figures are the same, which is why the segment rows add up to SegmentWise, never to RouteWise.</Callout>
       </Section>
 
-      <Section n={7} title="How it aggregates">
+      <Section n={8} title="How it aggregates">
         <P>One service is counted differently at each level. Segment, cable-system and PoP levels measure <i>load</i> (the service uses all of them); pair and country levels measure <i>volume</i> (the service counts once).</P>
         <AggregateDiagram />
         <P>Demand is also laid out in time, by the quarter each solution is needed.</P>
         <QuartersDiagram />
       </Section>
 
-      <Section n={8} title="How it disaggregates">
+      <Section n={9} title="How it disaggregates">
         <P>Nothing is a dead end. Every number opens to the lines behind it, and the same slice can be applied to every page.</P>
         <DrillDiagram />
       </Section>
 
-      <Section n={9} title="Can we serve it today?">
+      <Section n={10} title="Can we serve it today?">
         <P>Each service is classed by three questions asked in order. Everything that is not serviceable is unmet demand.</P>
         <ServiceDiagram />
       </Section>
 
-      <Section n={10} title="Four cable types, local loops, and locked vs fungible demand">
+      <Section n={11} title="Four cable types, local loops, and locked vs fungible demand">
         <P>Every cable system is one of four types: <b>Available · contracted</b> (we hold rights), <b>Available · leasable</b> (we could readily lease it), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). The type decides whether a cable is routed in a solution and how its demand is reported.</P>
         <CableTypesDiagram />
         <DataTable head={['Type', 'For routing', 'For reporting']} rows={CABLE_TYPE_ROWS} minWidth={760} />
@@ -1081,7 +1205,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="blue" title="Why one consolidated, probability-weighted view matters here:">a solution’s options are alternatives — the customer picks one — so its weighted demand is shared across them by their shares, and counted once. Judge it per decision and the same 60 G is “at risk” on the new cable, “served” by a lease and “load” on our own segment, all at once. The probability decides how much is actually at risk: a 35% deal puts 35% of its demand behind a cable that may not be built.</Callout>
       </Section>
 
-      <Section n={11} title="Real, target, future — sites and cables">
+      <Section n={12} title="Real, target, future — sites and cables">
         <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
         <SitesDiagram />
         <CablesDiagram />
@@ -1089,7 +1213,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="pink" title="InfraDev NDA replaces “cable under discussion”:">a confidential project is simply an InfraDev NDA cable, with a code name, and a publicly known one is a Prospective Cable. Both gather demand through ordinary solutions. There is no automatic promotion: when we sign, an InfraDev NDA cable is edited into an Available one by hand.</Callout>
       </Section>
 
-      <Section n={12} title="Finding circuit options: the staged Option Finder">
+      <Section n={13} title="Finding circuit options: the staged Option Finder">
         <P>A solution says where it starts and ends; the Option Finder proposes the routes to add to it, without asking you to pick a PoP. A city pair is a question about subsea cable, so it looks at the subsea first and adds backhaul only afterwards.</P>
         <FinderStagesDiagram />
         <P>The options it offers are different <b>wet cores</b> — different submarine segments — not the same cable with another tail.</P>
@@ -1097,7 +1221,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="orange" title="A protected solution:">is searched with diversity, so each result is a primary route plus a matching protect path. “Choose the PoPs myself” and “Full select in RouteBuilder ↗” stay available for one specific pair or a long list.</Callout>
       </Section>
 
-      <Section n={13} title="Describing a solution in words: the Solution Parser">
+      <Section n={14} title="Describing a solution in words: the Solution Parser">
         <P>Type a solution in plain words and see it built as you type. It is a rule reader, not an AI: it knows the network’s own names, abbreviations, cable systems and the cue words that turn a place into a constraint.</P>
         <ParserDiagram />
         <P>What you name decides what it becomes. A cue word — <b>via, through, over, using, including</b> to require; <b>avoid, avoiding, without, excluding, except</b> to forbid — turns a thing into a constraint. Technical phrases are read too: wet or terrestrial diversity, “at most 2 wet hops”, “lowest latency”, “include Prospective cables”.</P>
