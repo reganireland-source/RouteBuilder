@@ -247,6 +247,7 @@ Normative text and enforcement are in [`business-rules.md`](business-rules.md) (
 | BR-76 | Cable Wizard: drafts and one-write publish (appendix) | 11 | cable-wizard.md |
 | BR-77 | Cable Review ends in "Mark verified" (appendix) | 11 | cable-wizard.md |
 | BR-78 | Cables Under Discussion (spec §29, [Designed]) | 11 | cables-and-nda §4.7 |
+| BR-89 | The Demand Pyramid (total → country pair → city pair → wet segments + country backhaul; both bases) — **not in the archive spec**, new 2026-12-08 | 13 | business-rules.md BR-89; api.md `/demand/pyramid` |
 | BR-88 | The Projection overlay on the Analytics bars (Monte Carlo win / lose and slip) — **not in the archive spec**, new 2026-12-07 | 13 | business-rules.md BR-88; api.md `/demand/projection` |
 | BR-80 … BR-87 | Feasibility import (pipe stage, flat import, enrichment run, structured path, path grammar, Unmapped Node Codes, order type, ASV / contract term) — **not in the archive spec**, new 2026-12-07 | 13 | feasibility-import.md; deals-ingest "Feasibility import" |
 

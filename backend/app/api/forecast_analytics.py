@@ -13,6 +13,7 @@
 #                                      SegmentWise (every segment it uses,
 #                                      what we build and plan), spec §30
 #   GET  /forecast/demand/projection   Monte Carlo low / expected / high per quarter for one group (the overlay on the bars)
+#   GET  /forecast/demand/pyramid      the Demand Pyramid: total → country pair → city pair → wet segments + country backhaul (BR-89)
 #   GET  /forecast/demand/drilldown    top contributing opportunities
 #   GET  /forecast/cable-exposure      per cable system: its type (Available / Prospective / InfraDev NDA) and the demand exposed
 #                                      to it, split LOCKED (no option avoids it) vs FUNGIBLE (another option exists), spec §32–33
@@ -38,7 +39,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, projection, redaction, search
+from ..forecast import cable_types, demand, logic, projection, pyramid, redaction, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -247,6 +248,22 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
         "deals": len({s.opp.id for s in svcs}),
         "coverage": demand.coverage(load_projects(), include_won=f.include_won),
     }
+
+
+@router.get("/demand/pyramid")
+def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                   f: Filters = Depends(_filters)):
+    """The Demand Pyramid in one metric: RouteWise (`eq_gbps`, `eq_fp`, `gbps`, `fp`) or SegmentWise (`sw_*`). Each tier is a list of
+    blocks with a parent key and a value; the first three tiers add up to the total, the segment / backhaul tier overlaps (BR-89)."""
+    if metric not in demand.METRICS:
+        raise HTTPException(status_code=422, detail="Unknown metric")
+    settings = get_settings()
+    try:
+        quarters = demand.window(start, end, settings.horizon_quarters)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    net = _network(f.viewer)
+    return pyramid.build(f.services(net), net, quarters, metric)
 
 
 @router.get("/demand/projection")

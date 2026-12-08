@@ -1816,6 +1816,18 @@ export interface DemandGroup {
   lat?: number; lng?: number; target_site?: boolean
 }
 
+/** The Demand Pyramid (backend forecast/pyramid.py): total → country pair → city pair → wet segments + country backhaul. */
+export interface PyramidBlock { key: string; label: string; parent: string | null; value: number; deals: number; kind?: 'wet' | 'backhaul' | 'none' }
+export interface DemandPyramid {
+  metric: DemandMetric
+  quarters: string[]
+  total: { value: number; deals: number }
+  countries: PyramidBlock[]
+  cities: PyramidBlock[]
+  /** Wet segments and one backhaul block per country, under their city pair. These overlap in RouteWise (a circuit shows under every block it uses). */
+  blocks: PyramidBlock[]
+}
+
 /** The Projection overlay: a Monte Carlo of deal win / lose and quarter slip (backend forecast/projection.py). */
 export interface ProjectionBand { low: number[]; mean: number[]; median: number[]; high: number[] }
 export interface DemandProjection {

@@ -42,6 +42,7 @@ import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtSegTotal, fmtTotal, plural, qu
 import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
 import type { Basis } from './basis'
 import { CablesPanel } from './CablesPanel'
+import { PyramidPanel } from './PyramidPanel'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -51,7 +52,7 @@ import type { UnitMode } from './forecastUi'
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
 type T = ReturnType<typeof useTheme>
-type View = 'demand' | 'unmet' | 'cables' | 'map' | 'price'
+type View = 'demand' | 'pyramid' | 'unmet' | 'cables' | 'map' | 'price'
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
@@ -105,7 +106,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
+          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
               style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
               {label}
@@ -114,6 +115,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         </div>
         <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
           {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} />}
+          {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
           {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
           {view === 'cables' && <CablesPanel f={f} />}
           {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
