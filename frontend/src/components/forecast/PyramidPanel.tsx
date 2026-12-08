@@ -14,7 +14,7 @@
  * it is marked as such and uses the full width, because its total is larger than the city pair above and cannot line up with it.
  * In SegmentWise every tier is SegmentWise and the bottom tier lines up under its city pair again.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { DemandPyramid, PyramidBlock } from '../../types'
 import { useTheme } from '../../theme'
@@ -45,13 +45,18 @@ function tierColor(t: T, basis: Basis, tier: number, kind?: string): string {
   return basisColor(t, basis) + ['ff', 'e6', 'cc', 'b3'][tier]
 }
 
-function Block({ t, b, color, fmt, selected, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; selected: boolean; onClick: () => void }) {
+function cursorOf(b: Laid, zoomable: boolean): string {
+  if (zoomable) return 'zoom-in'
+  return b.selectable ? 'pointer' : 'default'
+}
+
+function Block({ t, b, color, fmt, selected, zoomable, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; selected: boolean; zoomable: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)}`}
+    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)}${zoomable ? ' · click again to zoom in' : ''}`}
       style={{
         position: 'absolute', top: 0, bottom: 0, left: `${b.left * 100}%`, width: `${b.width * 100}%`, boxSizing: 'border-box', padding: '5px 5px',
         textAlign: 'left', fontFamily: 'inherit', color: '#fff', background: color, border: `1px solid ${t.bgCard}`, borderRadius: 3,
-        boxShadow: selected ? `inset 0 0 0 2px ${t.text}` : 'none', cursor: b.selectable ? 'pointer' : 'default', overflow: 'hidden',
+        boxShadow: selected ? `inset 0 0 0 2px ${t.text}` : 'none', cursor: cursorOf(b, zoomable), overflow: 'hidden',
         opacity: b.selectable ? b.strength : b.strength * 0.6,
       }}>
       <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.label}</div>
@@ -61,8 +66,8 @@ function Block({ t, b, color, fmt, selected, onClick }: { t: T; b: Laid; color: 
 }
 
 /** One tier: its blocks, already laid out to scale. */
-function Tier({ t, basis, tier, title, note, blocks, selected, onSelect, fmt }: {
-  t: T; basis: Basis; tier: number; title: string; note: string; blocks: Laid[]; selected: (string | null)[]
+function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect, fmt }: {
+  t: T; basis: Basis; tier: number; title: string; note: string; blocks: Laid[]; selected: (string | null)[]; canZoom: boolean
   onSelect: (b: Laid) => void; fmt: (v: number) => string
 }) {
   return (
@@ -70,7 +75,7 @@ function Tier({ t, basis, tier, title, note, blocks, selected, onSelect, fmt }: 
       <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>{title}</b> · {note}</div>
       <div style={{ position: 'relative', height: ROW_H }}>
         {blocks.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 12 }}>Nothing here.</div>}
-        {blocks.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} selected={selected.includes(b.key)} onClick={() => onSelect(b)} />)}
+        {blocks.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} selected={selected.includes(b.key)} zoomable={canZoom && selected.includes(b.key)} onClick={() => onSelect(b)} />)}
       </div>
     </section>
   )
@@ -109,7 +114,7 @@ function Explanation({ t, route }: { t: T; route: boolean }) {
     : 'Drawn to scale: a block’s width is its share of the SegmentWise total, and each tier sits under the block it breaks down: every segment a circuit uses is counted (a protect path adds its own).'
   return (
     <div style={{ fontSize: 11.5, color: t.textFaint }}>
-      {text} Backhaul counts only circuits of the city pair above it. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to pick it (the rest fades); Zoom in stretches it across the width.
+      {text} Backhaul counts only circuits of the city pair above it. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to highlight it (the rest fades), click it again to zoom in, and Back to return.
     </div>
   )
 }
@@ -118,23 +123,34 @@ const linkBtn = (t: T, on = true): React.CSSProperties => ({
   background: 'none', border: 'none', padding: '2px 4px', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, cursor: on ? 'pointer' : 'default', color: on ? t.blue : t.text,
 })
 
-/** Where you are (All demand › country pair › city pair), with the zoom and clear controls. */
-function Trail({ t, pick, labels, zoom, onZoom, onClear }: {
-  t: T; pick: Pick; labels: { country: string; city: string }; zoom: Zoom; onZoom: (z: Zoom) => void; onClear: () => void
+/** What the next click does, in words — the whole interaction is: click to highlight, click again to zoom, Back to undo. */
+function hintOf(pick: Pick, zoom: Zoom): string {
+  if (zoom > 0) return 'Zoomed in. Back returns to the wider view.'
+  if (pick.country || pick.city) return 'Highlighted. Click it again to zoom in, or click another block.'
+  return 'Click a block to highlight it, click it again to zoom in.'
+}
+
+/** The way back: one step out each time (zoom out, then un-highlight), with the trail of where you are. */
+function Trail({ t, pick, labels, zoom, onBack, onCrumb }: {
+  t: T; pick: Pick; labels: { country: string; city: string }; zoom: Zoom; onBack: () => void; onCrumb: (z: Zoom | 'all') => void
 }) {
-  let next: Zoom | null = null
-  if (zoom === 0 && pick.country) next = 1
-  if (zoom === 1 && pick.city) next = 2
-  const target = next === 2 ? labels.city : labels.country
+  const active = zoom > 0 || pick.country !== null
+  let backTo = 'all demand'
+  if (zoom === 2) backTo = labels.country
+  if (zoom === 0 && pick.city) backTo = labels.country
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', fontSize: 12, color: t.textMuted }}>
-      <button type="button" style={linkBtn(t, zoom > 0)} disabled={zoom === 0} onClick={() => onZoom(0)}>All demand</button>
-      {pick.country && <><span aria-hidden>›</span><button type="button" style={linkBtn(t, zoom === 2)} disabled={zoom < 2} onClick={() => onZoom(1)}>{labels.country}</button></>}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: t.textMuted, minHeight: 30 }}>
+      {active && (
+        <button type="button" onClick={onBack} title="Back (Esc)"
+          style={{ ...linkBtn(t), border: `1px solid ${t.blue}`, borderRadius: 16, padding: '4px 12px 4px 9px', background: t.blue + '1f', fontSize: 12.5 }}>
+          ← Back{zoom > 0 || pick.city ? ` to ${backTo}` : ''}
+        </button>
+      )}
+      <button type="button" style={linkBtn(t, active)} disabled={!active} onClick={() => onCrumb('all')}>All demand</button>
+      {pick.country && <><span aria-hidden>›</span><button type="button" style={linkBtn(t, zoom === 2)} disabled={zoom < 2} onClick={() => onCrumb(1)}>{labels.country}</button></>}
       {pick.city && <><span aria-hidden>›</span><span style={{ fontWeight: 700, color: t.text, padding: '2px 4px' }}>{labels.city}</span></>}
       <span style={{ flex: 1 }} />
-      {next !== null && <button type="button" onClick={() => onZoom(next)} style={{ ...linkBtn(t), border: `1px solid ${t.blue}`, borderRadius: 14, padding: '3px 10px' }}>Zoom in to {target}</button>}
-      {zoom > 0 && <button type="button" onClick={() => onZoom((zoom - 1) as Zoom)} style={{ ...linkBtn(t), border: `1px solid ${t.border}`, borderRadius: 14, padding: '3px 10px' }}>Zoom out</button>}
-      {pick.country && <button type="button" onClick={onClear} style={{ ...linkBtn(t), color: t.textMuted, fontWeight: 600 }}>Clear</button>}
+      <span style={{ fontSize: 11.5, color: t.textFaint }}>{hintOf(pick, zoom)}</span>
     </div>
   )
 }
@@ -151,9 +167,28 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const cityLabel = labelOf(v.data?.cities, v.cityKey)
   const routeExtra = v.route ? ` (its RouteWise is ${fmt(v.cityRoute)})` : ''
   const bottomNote = `SegmentWise · for ${cityLabel} · ${segFmt(v.blockTotal)}${routeExtra}`
-  const clickCountry = (b: Laid) => { setPick(p => (p.country === b.key ? { country: null, city: null } : { country: b.key, city: null })); setZoom(0) }
-  const clickCity = (b: Laid) => setPick(p => (p.city === b.key ? { country: b.parent, city: null } : { country: b.parent, city: b.key }))
-  const clear = () => { setPick({ country: null, city: null }); setZoom(0) }
+  // The click loop: click a block to highlight it; click it again to zoom in; Back undoes the last step.
+  const clickCountry = (b: Laid) => {
+    if (pick.country !== b.key) { setPick({ country: b.key, city: null }); setZoom(0) } else if (v.zoom === 0) setZoom(1)
+  }
+  const clickCity = (b: Laid) => {
+    if (pick.city !== b.key) { setPick({ country: b.parent, city: b.key }); if (v.zoom === 2) setZoom(1) } else if (v.zoom < 2) setZoom(2)
+  }
+  const back = () => {
+    if (v.zoom > 0) setZoom((v.zoom - 1) as Zoom)
+    else if (pick.city) setPick({ country: pick.country, city: null })
+    else setPick({ country: null, city: null })
+  }
+  const crumb = (z: Zoom | 'all') => {
+    if (z === 'all') { setPick({ country: null, city: null }); setZoom(0) } else setZoom(z)
+  }
+  const active = v.zoom > 0 || pick.country !== null
+  useEffect(() => {
+    if (!active) return undefined
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') back() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
   const trail = { country: labelOf(v.data?.countries, pick.country), city: labelOf(v.data?.cities, pick.city) }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -173,15 +208,15 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
       {v.data && v.data.countries.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No counted demand in this window.</div>}
       {v.data && v.data.countries.length > 0 && (
         <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Trail t={t} pick={pick} labels={trail} zoom={v.zoom} onZoom={setZoom} onClear={clear} />
+          <Trail t={t} pick={pick} labels={trail} zoom={v.zoom} onBack={back} onCrumb={crumb} />
           {v.zoom === 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>Total demand</b> · {BASIS_NAME[basis]} · {v.data.total.deals} deal{v.data.total.deals === 1 ? '' : 's'}</div>
               <div style={{ background: tierColor(t, basis, 0), color: '#fff', borderRadius: 3, padding: '0 8px', display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 800, height: ROW_H }}>{fmt(v.total)}</div>
             </section>
           )}
-          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Country pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.t1} selected={[pick.country]} onSelect={clickCountry} fmt={fmt} />}
-          <Tier t={t} basis={basis} tier={2} title="City pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.t2} selected={[pick.city]} onSelect={clickCity} fmt={fmt} />
+          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Country pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.t1} selected={[pick.country]} canZoom={v.zoom === 0} onSelect={clickCountry} fmt={fmt} />}
+          <Tier t={t} basis={basis} tier={2} title="City pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.t2} selected={[pick.city]} canZoom={v.zoom < 2} onSelect={clickCity} fmt={fmt} />
           {v.route && (
             <div role="separator" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, color: segColor }}>
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
@@ -189,7 +224,7 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
             </div>
           )}
-          <Tier t={t} basis="segment" tier={3} title="Wet segments + country backhaul" note={bottomNote} blocks={v.t3} selected={[]} onSelect={() => undefined} fmt={segFmt} />
+          <Tier t={t} basis="segment" tier={3} title="Wet segments + country backhaul" note={bottomNote} blocks={v.t3} selected={[]} canZoom={false} onSelect={() => undefined} fmt={segFmt} />
           <ul style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
             <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, country pair, city pair</Swatch>
             <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
