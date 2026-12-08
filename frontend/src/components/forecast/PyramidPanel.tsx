@@ -66,13 +66,16 @@ function Block({ t, b, color, fmt, selected, zoomable, onClick }: { t: T; b: Lai
 }
 
 /** One tier: its blocks, already laid out to scale. */
-function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect, fmt }: {
+function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect, fmt, action }: {
   t: T; basis: Basis; tier: number; title: string; note: string; blocks: Laid[]; selected: (string | null)[]; canZoom: boolean
-  onSelect: (b: Laid) => void; fmt: (v: number) => string
+  onSelect: (b: Laid) => void; fmt: (v: number) => string; action?: React.ReactNode
 }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>{title}</b> · {note}</div>
+      <div style={{ fontSize: 11, color: t.textMuted, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span><b style={{ color: t.text }}>{title}</b> · {note}</span>
+        {action && <span style={{ marginLeft: 'auto' }}>{action}</span>}
+      </div>
       <div style={{ position: 'relative', height: ROW_H }}>
         {blocks.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 12 }}>Nothing here.</div>}
         {blocks.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} selected={selected.includes(b.key)} zoomable={canZoom && selected.includes(b.key)} onClick={() => onSelect(b)} />)}
@@ -85,7 +88,7 @@ const zoomNote = (basis: Basis, zoomedIn: boolean) => BASIS_NAME[basis] + (zoome
 const labelOf = (rows: PyramidBlock[] | undefined, key: string | null) => rows?.find(r => r.key === key)?.label ?? ''
 
 /** Everything the chart draws: the two fetches, then the layout. */
-function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: Pick, zoomWanted: Zoom) {
+function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: Pick, zoomWanted: Zoom, showBackhaul: boolean) {
   const metric = metricOf(basis, kind, f.unit)
   const segMetric = metricOf('segment', kind, f.unit)
   const route = basis === 'route'
@@ -95,7 +98,7 @@ function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: 
   const data = top.data
   const bottom = route ? seg.data : data      // the segment tier is always SegmentWise
   const tiers = tiersOf({ countries: data?.countries ?? [], cities: data?.cities ?? [], blocks: bottom?.blocks ?? [], total: data?.total.value ?? 0 },
-    { phone, route, pick, zoomWanted })
+    { phone, route, pick, zoomWanted, showBackhaul })
   return {
     ...tiers, metric, segMetric, route, data, total: data?.total.value ?? 0,
     cityRoute: data?.cities.find(c => c.key === tiers.cityKey)?.value ?? 0,
@@ -122,6 +125,23 @@ function Explanation({ t, route }: { t: T; route: boolean }) {
 const linkBtn = (t: T, on = true): React.CSSProperties => ({
   background: 'none', border: 'none', padding: '2px 4px', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, cursor: on ? 'pointer' : 'default', color: on ? t.blue : t.text,
 })
+
+/** Show or hide the backhaul blocks: SegmentWise backhaul can dwarf the subsea, so hiding it lets the wet segments fill the row. */
+function BackhaulToggle({ t, on, onChange }: { t: T; on: boolean; onChange: (v: boolean) => void }) {
+  const btn = (active: boolean): React.CSSProperties => ({
+    padding: '2px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none',
+    background: active ? t.green + '33' : 'transparent', color: active ? t.green : t.textMuted,
+  })
+  return (
+    <span role="group" aria-label="Backhaul" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span style={{ fontSize: 11, color: t.textFaint }}>Backhaul</span>
+      <span style={{ display: 'inline-flex', border: `1px solid ${t.border}`, borderRadius: 12, overflow: 'hidden' }}>
+        <button type="button" aria-pressed={on} onClick={() => onChange(true)} style={btn(on)}>Show</button>
+        <button type="button" aria-pressed={!on} onClick={() => onChange(false)} style={btn(!on)}>Hide</button>
+      </span>
+    </span>
+  )
+}
 
 /** What the next click does, in words — the whole interaction is: click to highlight, click again to zoom, Back to undo. */
 function hintOf(pick: Pick, zoom: Zoom): string {
@@ -160,13 +180,15 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const [kind, setKind] = useState<Kind>('gbps')
   const [pick, setPick] = useState<Pick>({ country: null, city: null })
   const [zoomWanted, setZoom] = useState<Zoom>(0)
-  const v = usePyramid(f, basis, kind, phone, pick, zoomWanted)
+  const [showBackhaul, setShowBackhaul] = useState(true)
+  const v = usePyramid(f, basis, kind, phone, pick, zoomWanted, showBackhaul)
   const fmt = fmtOf(v.metric)
   const segFmt = fmtOf(v.segMetric)
   const segColor = basisColor(t, 'segment')
   const cityLabel = labelOf(v.data?.cities, v.cityKey)
   const routeExtra = v.route ? ` (its RouteWise is ${fmt(v.cityRoute)})` : ''
-  const bottomNote = `SegmentWise · for ${cityLabel} · ${segFmt(v.blockTotal)}${routeExtra}`
+  const wetOnly = showBackhaul ? '' : ' · wet segments only, rescaled'
+  const bottomNote = `SegmentWise · for ${cityLabel} · ${segFmt(v.blockTotal)}${wetOnly}${routeExtra}`
   // The click loop: click a block to highlight it; click it again to zoom in; Back undoes the last step.
   const clickCountry = (b: Laid) => {
     if (pick.country !== b.key) { setPick({ country: b.key, city: null }); setZoom(0) } else if (v.zoom === 0) setZoom(1)
@@ -224,11 +246,12 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
             </div>
           )}
-          <Tier t={t} basis="segment" tier={3} title="Wet segments + country backhaul" note={bottomNote} blocks={v.t3} selected={[]} canZoom={false} onSelect={() => undefined} fmt={segFmt} />
+          <Tier t={t} basis="segment" tier={3} title={showBackhaul ? 'Wet segments + country backhaul' : 'Wet segments'} note={bottomNote} blocks={v.t3} selected={[]} canZoom={false} onSelect={() => undefined} fmt={segFmt}
+            action={<BackhaulToggle t={t} on={showBackhaul} onChange={setShowBackhaul} />} />
           <ul style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
             <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, country pair, city pair</Swatch>
             <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
-            <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for this city pair’s circuits only)</Swatch>
+            {showBackhaul && <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for this city pair’s circuits only)</Swatch>}
           </ul>
           <Explanation t={t} route={v.route} />
         </div>

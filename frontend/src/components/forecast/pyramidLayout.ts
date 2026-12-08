@@ -94,17 +94,18 @@ export function windowOf(zoom: Zoom, t1: Laid[], t2: Laid[], pick: Pick): { star
 export interface Tiers { t1: Laid[]; t2: Laid[]; t3: Laid[]; cityKey: string | null; blockTotal: number; zoom: Zoom }
 
 interface Rows { countries: PyramidBlock[]; cities: PyramidBlock[]; blocks: PyramidBlock[]; total: number }
-export interface Shape { phone: boolean; route: boolean; pick: Pick; zoomWanted: Zoom }
+export interface Shape { phone: boolean; route: boolean; pick: Pick; zoomWanted: Zoom; showBackhaul: boolean }
 
 /** All three tiers, laid out, faded by the pick and zoomed. `blocks` are the SegmentWise segment / backhaul blocks. */
-export function tiersOf({ countries, cities, blocks, total }: Rows, { phone, route, pick, zoomWanted }: Shape): Tiers {
+export function tiersOf({ countries, cities, blocks, total }: Rows, { phone, route, pick, zoomWanted, showBackhaul }: Shape): Tiers {
   const limit = phone ? 4 : 7
   const t1 = lay(countries, limit, 0, 1, total)
   const t2 = layCities(t1, cities, phone ? 2 : 4)
   // the bottom tier shows the picked city pair, else the biggest one under the picked (or biggest) country pair
   const countryKey = pick.country ?? countries[0]?.key ?? null
   const cityKey = pick.city ?? t2.find(b => b.parent === countryKey && b.selectable)?.key ?? null
-  const under = blocks.filter(b => b.parent === cityKey)
+  // Backhaul can dwarf the subsea in SegmentWise; hiding it rescales the wet segments across the whole row so they can be read
+  const under = blocks.filter(b => b.parent === cityKey && (showBackhaul || b.kind !== 'backhaul'))
   const cityAt = spanOfKey(t2, cityKey)
   const t3 = lay(under, limit, route ? 0 : cityAt.start, route ? 1 : cityAt.span)
   const zoom = effectiveZoom(zoomWanted, pick)
