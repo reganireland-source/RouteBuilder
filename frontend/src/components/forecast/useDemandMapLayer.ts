@@ -264,10 +264,16 @@ function useMarketRows(enabled: boolean, overlay: MarketOverlay, year: number, d
   return market.data
 }
 
+/** Where Segment use starts: the wet segment with the most demand (a subsea one is the usual question), else the busiest of all. */
+function defaultFocus(view: DemandView | null, segments: CableSegment[]): string | null {
+  const wet = new Set(segments.filter(x => String(x.type) === 'wet').map(x => x.id))
+  return view?.groups.find(g => wet.has(g.key))?.key ?? view?.groups[0]?.key ?? null
+}
+
 /** The consumption or the affinity of the focus segment, whichever view is on. */
 function useSegmentUse(focusKey: string | null, segView: SegView, dv: Query): { use: SegmentUse | null; aff: SegmentAffinity | null; loading: boolean } {
   const metric = dv.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
-  const deps = [focusKey, metric, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
+  const deps = [focusKey, segView, metric, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
   const use = useFetch<SegmentUse>(focusKey && segView === 'by' ? () => api.getSegmentUse(demandQuery(dv, { segment_id: focusKey, metric })) : null, deps)
   const aff = useFetch<SegmentAffinity>(focusKey && segView === 'with' ? () => api.getSegmentAffinity(demandQuery(dv, { segment_id: focusKey, metric, wet_only: 'true', limit: 40, min_share: 0.05 })) : null, deps)
   return { use: use.data, aff: aff.data, loading: use.loading || aff.loading }
@@ -308,7 +314,7 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   const subPlaces = useSubregionPlaces(enabled, shown)
   const overlay = shown === 'subregion_pair' ? marketOverlay : 'off'
   const market = useMarketRows(enabled, overlay, year, dv)
-  const focusKey = mode === 'segmentuse' ? (segFocus ?? data?.[0].groups[0]?.key ?? null) : null
+  const focusKey = mode === 'segmentuse' ? (segFocus ?? defaultFocus(data?.[0] ?? null, segments)) : null
   const segUse = useSegmentUse(focusKey, segView, dv)
 
   const layer = useMemo<DemandLayerData | null>(() => {
