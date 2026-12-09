@@ -295,7 +295,7 @@ function ForecasterMap() {
           <Bullets items={[
             'In a deal, “Describe a solution in plain words” reads your sentence live, by rule — places, size, protection, Lease or IRU, quarter, and via / avoid.',
             '+ Add circuit option opens the Option Finder: subsea landing station to landing station first, then the primary PoP and backhaul, then Search deeper. Available, Prospective and InfraDev NDA tabs are searched in the background.',
-            'Both are explained with pictures on the Demand Logic page, sections 13 and 14.',
+            'Both are explained with pictures on the Demand Logic page, sections 14 and 15.',
           ]} />
         </Block>
       </div>

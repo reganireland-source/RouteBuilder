@@ -9,13 +9,14 @@
  *   5  pre-opportunity types (families, evidence, dates, where a hand-entered signal goes)
  *   6  from a deal to weighted demand (probabilities, option shares, bands, units)
  *   7  RouteWise and SegmentWise (what you sell, what you build and plan)
- *   8  aggregation (one service counted at every level; quarters)
- *   9  disaggregation (from a total back to the deal, solution, circuit and segments)
- *  10  "can we serve it today?" (the serviceability decision)
- *  11  the four cable types, assumed local loops, and locked vs fungible demand
- *  12  real, target and future sites and cables (and where an InfraDev NDA cable fits)
- *  13  finding circuit options: the staged Option Finder
- *  14  describing a solution in words: the Solution Parser
+ *   8  endpoint demand vs segment demand (end to end / one end / through) and segment affinity
+ *   9  aggregation (one service counted at every level; quarters)
+ *  10  disaggregation (from a total back to the deal, solution, circuit and segments)
+ *  11  "can we serve it today?" (the serviceability decision)
+ *  12  the four cable types, assumed local loops, and locked vs fungible demand
+ *  13  real, target and future sites and cables (and where an InfraDev NDA cable fits)
+ *  14  finding circuit options: the staged Option Finder
+ *  15  describing a solution in words: the Solution Parser
  *
  * Section 6 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
  *
@@ -903,7 +904,7 @@ function CityEndDiagram() {
     <Diagram uid="cend" w={1000} h={226} title="A city is a complete end point and always ends at a cable landing station; naming a cable picks its landing station; a city with none of its own uses the nearest in its country; a country is an end only when a cable is named">
       <Txt x={14} y={22} bold size={11} fill={t.textFaint}>A CITY ENDS AT A LANDING STATION — so you never have to pick a PoP</Txt>
       {CITY_END_BOXES.map(c => <Box key={c.title} x={c.x} y={34} w={228} h={134} title={c.title} lines={c.lines} color={c.color} size={11} />)}
-      <Txt x={14} y={196} size={11.5}>The Option Finder then tries each end’s landing stations (up to four) and finds the wet cores between them, as in section 13.</Txt>
+      <Txt x={14} y={196} size={11.5}>The Option Finder then tries each end’s landing stations (up to four) and finds the wet cores between them, as in section 14.</Txt>
       <Txt x={14} y={214} size={11.5}>A Target Site cannot be routed via or around; a PoP named as an end is itself.</Txt>
     </Diagram>
   )
@@ -1164,6 +1165,82 @@ function CadenceDiagram() {
   )
 }
 
+// ── 8. Endpoint demand versus segment demand, and segments that go together ──
+
+function EndpointVsSegmentDiagram() {
+  const t = useTheme()
+  const nodes: { x: number; label: string }[] = [{ x: 70, label: 'Jakarta' }, { x: 250, label: 'Singapore' }, { x: 470, label: 'Philippines' }, { x: 690, label: 'Japan' }]
+  const y = 250
+  const rows: { cls: string; who: string; g: string; color: Tone; d: string }[] = [
+    { cls: 'END TO END', who: 'Singapore ↔ Philippines', g: '60 G', color: 'green', d: 'M250 244 C 300 150, 420 150, 470 244' },
+    { cls: 'ONE END', who: 'Singapore ↔ Japan, onward', g: '40 G', color: 'blue', d: 'M250 244 C 340 100, 600 100, 690 244' },
+    { cls: 'THROUGH', who: 'Jakarta ↔ Japan, transit', g: '20 G', color: 'text', d: 'M70 244 C 200 60, 580 60, 690 244' },
+  ]
+  return (
+    <Diagram uid="endseg" w={1000} h={400} title="On the Singapore to Philippines segment, 120 G of demand is split into 60 G end to end (Singapore to Philippines), 40 G one end (Singapore to Japan, going on past it) and 20 G through (Jakarta to Japan, transit)">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>ONE SEGMENT, THREE KINDS OF DEMAND (illustrative)</Txt>
+      {rows.map(r => <Arrow key={r.cls} d={r.d} color={r.color} head={false} />)}
+      <line x1={250} x2={470} y1={y} y2={y} stroke={t.orange} strokeWidth={9} strokeLinecap="round" />
+      <line x1={470} x2={690} y1={y} y2={y} stroke={t.border} strokeWidth={5} strokeLinecap="round" />
+      <line x1={70} x2={250} y1={y} y2={y} stroke={t.border} strokeWidth={5} strokeLinecap="round" />
+      {nodes.map(n => (
+        <g key={n.label}>
+          <circle cx={n.x} cy={y} r={8} fill={t.bgCard} stroke={t.text} strokeWidth={2} />
+          <Txt x={n.x} y={y + 30} bold size={12.5} fill={t.text} anchor="middle">{n.label}</Txt>
+        </g>
+      ))}
+      <Txt x={360} y={y + 52} bold size={12} fill={t.orange} anchor="middle">the segment being looked at</Txt>
+      <Txt x={360} y={y + 68} size={11} anchor="middle">Singapore ↔ Philippines</Txt>
+      {rows.map((r, i) => (
+        <g key={r.cls}>
+          <rect x={740} y={52 + i * 62} width={240} height={52} rx={9} fill={tone(t, r.color) + '1c'} stroke={tone(t, r.color)} strokeWidth={1.4} />
+          <Txt x={752} y={72 + i * 62} bold size={11.5} fill={tone(t, r.color)}>{r.cls}  ·  {r.g}</Txt>
+          <Txt x={752} y={90 + i * 62} size={11.5}>{r.who}</Txt>
+        </g>
+      ))}
+      <Txt x={740} y={246} bold size={12.5} fill={t.text}>120 G is loaded on the segment —</Txt>
+      <Txt x={740} y={264} bold size={12.5} fill={t.green}>only 60 G is demand FOR it</Txt>
+      <Txt x={20} y={356} bold size={12} fill={t.textFaint}>THE SAME DEMAND, BY THE CIRCUITS’ END-TO-END PAIR</Txt>
+      <Pill x={20} y={364} w={210} label="city pair (market)" color="blue" h={26} />
+      <Pill x={244} y={364} w={170} label="country pair" color="blue" h={26} />
+      <Pill x={428} y={364} w={190} label="sub-region pair" color="blue" h={26} />
+      <Txt x={640} y={382} size={11.5}>every segment can be opened to see who consumes it</Txt>
+    </Diagram>
+  )
+}
+
+function AffinityDiagram() {
+  const t = useTheme()
+  const u = 3                                   // 1 G = 3 px
+  const x0 = 40
+  const half = 60 * u
+  return (
+    <Diagram uid="affinity" w={1000} h={340} title="Segment A carries 120 G, of which 60 G also uses segment B; segment B carries 60 G, all of which also uses segment A, so B depends wholly on A and the two are planned together or capacity is stranded">
+      <Txt x={20} y={24} bold size={12} fill={t.textFaint}>SEGMENT AFFINITY — WHICH SEGMENTS THE SAME CIRCUITS USE TOGETHER (illustrative)</Txt>
+      <Txt x={x0} y={62} bold size={13} fill={t.text}>A · Singapore ↔ Philippines segment</Txt>
+      <rect x={x0} y={72} width={half} height={36} rx={6} fill={t.orange + '44'} stroke={t.orange} strokeWidth={1.4} />
+      <rect x={x0 + half} y={72} width={half} height={36} rx={6} fill={t.green + '33'} stroke={t.green} strokeWidth={1.4} />
+      <Txt x={x0 + half / 2} y={95} bold size={12} fill={t.text} anchor="middle">60 G also uses B</Txt>
+      <Txt x={x0 + half * 1.5} y={95} bold size={12} fill={t.text} anchor="middle">60 G uses A alone</Txt>
+      <line x1={x0} x2={x0} y1={110} y2={176} stroke={t.orange} strokeDasharray="4 4" />
+      <line x1={x0 + half} x2={x0 + half} y1={110} y2={176} stroke={t.orange} strokeDasharray="4 4" />
+      <Txt x={x0 + half + 12} y={146} size={11.5} fill={t.orange}>the same circuits</Txt>
+      <Txt x={x0 + half + 12} y={162} size={11.5} fill={t.orange}>(Singapore ↔ Japan, …)</Txt>
+      <Txt x={x0} y={196} bold size={13} fill={t.text}>B · Philippines ↔ Japan segment</Txt>
+      <rect x={x0} y={206} width={half} height={36} rx={6} fill={t.orange + '44'} stroke={t.orange} strokeWidth={1.4} />
+      <Txt x={x0 + half / 2} y={229} bold size={12} fill={t.text} anchor="middle">60 G, all also uses A</Txt>
+      <Box x={460} y={52} w={520} h={86} title="Shared demand: 60 G" color="orange" align="start" lines={['half of A’s demand (60 of 120 G) and all of B’s (60 of 60 G)', 'A and B are consumed together: plan them together']} />
+      <Box x={460} y={152} w={520} h={86} title="Why it matters" color="pink" align="start" lines={['Build B without A, and all of B’s demand has no way through.', 'Lose A, and the 60 G on B is stranded with it.']} />
+      <Txt x={20} y={272} bold size={12} fill={t.textFaint}>THE VIEW SHOWS, FOR EVERY PAIR OF SEGMENTS</Txt>
+      <Pill x={20} y={282} w={170} label="demand they share" color="orange" h={26} />
+      <Pill x={204} y={282} w={210} label="each one’s share of the other" color="orange" h={26} />
+      <Pill x={428} y={282} w={110} label="relation" color="blue" h={26} />
+      <Pill x={552} y={282} w={240} label="why — the circuits behind it" color="blue" h={26} />
+      <Txt x={20} y={326} size={11.5}>relation: in series (adjacent on one path) · protect pair (a primary and its diverse path) · same routes (not adjacent)</Txt>
+    </Diagram>
+  )
+}
+
 // ── The page ─────────────────────────────────────────────────────────────────
 
 export function DemandLogicGuide({ printMode = false }: { printMode?: boolean }) {
@@ -1214,7 +1291,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <P>Two kinds of source feed deals: the weekly CRM import and signals entered by hand. A deal holds solutions; each solution has circuit options; each option becomes a demand line. Every view reads the same lines.</P>
         <PipelineDiagram />
         <Callout title="Remember:">a solution with no route yet is not lost — it counts at the city pair between its ends, and moves onto real segments as soon as a circuit option is added.</Callout>
-        <Callout kind="pink" title="Demand on a cable we do not hold:">is not a separate source. It is an ordinary solution whose circuit option runs over a Prospective or InfraDev NDA cable (section 11). A confidential project is an InfraDev NDA cable, not a separate kind of record.</Callout>
+        <Callout kind="pink" title="Demand on a cable we do not hold:">is not a separate source. It is an ordinary solution whose circuit option runs over a Prospective or InfraDev NDA cable (section 12). A confidential project is an InfraDev NDA cable, not a separate kind of record.</Callout>
       </Section>
 
       <Section n={3} title="One set of demand signals, four questions">
@@ -1254,24 +1331,34 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout title="Where you see them:">the Dashboard tiles, the Analytics rankings and charts, the drill-down, unmet demand, the map and the Master Export all name both. Rank the Analytics list by either with the <b>Rank by</b> switch; on a single segment the two figures are the same, which is why the segment rows add up to SegmentWise, never to RouteWise.</Callout>
       </Section>
 
-      <Section n={8} title="How it aggregates">
+      <Section n={8} title="Endpoint demand versus segment demand, and segments that go together">
+        <P>SegmentWise tells you how loaded a segment is; it does not tell you <b>why</b>. The load on a segment is everything that runs over it — but only part of it is demand <i>for</i> that segment. Each circuit that uses a segment is classed by where its own two ends are, against the segment’s two ends:</P>
+        <EndpointVsSegmentDiagram />
+        <P>Take the Singapore ↔ Philippines segment. A <b>Singapore ↔ Philippines</b> circuit uses it because that is the pair the customer wants (<b>end to end</b>). A <b>Singapore ↔ Japan</b> circuit uses it because it is on the way (<b>one end</b>: it starts here and goes on). An <b>Indonesia ↔ Japan</b> circuit that only passes over it is <b>through</b> demand. Separating them says how much of a segment’s load is really the segment’s own endpoint demand and how much is onward or transit demand that another route could carry — which decides whether to build, lease or augment it.</P>
+        <Callout kind="green" title="Consumed by pair, at every level:">for any segment, Analytics → <b>Segment use</b> shows its demand by the circuits’ end-to-end <b>city pair</b>, <b>country pair</b> and <b>sub-region pair</b>, each row marked end to end, one end or through, with its share and the deals behind it. It is the pyramid read from the segment upwards: who is this segment really for?</Callout>
+        <P>The other direction is <b>segment affinity</b>: the same circuits use several segments, so segments are consumed <i>together</i>. Where most of one segment’s demand also uses another, the two have to be planned together.</P>
+        <AffinityDiagram />
+        <Callout kind="orange" title="Plan together to avoid stranding:">for each pair of segments the view shows the demand they share, each one’s share of the other — the part that is stranded if the other is not there — the relation (in series, protect pair or same routes) and the end-to-end pairs behind it. Pairs where one segment shares at least half its demand are flagged <b>plan together</b>: build, lease and retire them as a set, so capacity on one is not left without the other.</Callout>
+      </Section>
+
+      <Section n={9} title="How it aggregates">
         <P>One service is counted differently at each level. Segment, cable-system and PoP levels measure <i>load</i> (the service uses all of them); pair and country levels measure <i>volume</i> (the service counts once).</P>
         <AggregateDiagram />
         <P>Demand is also laid out in time, by the quarter each solution is needed.</P>
         <QuartersDiagram />
       </Section>
 
-      <Section n={9} title="How it disaggregates">
+      <Section n={10} title="How it disaggregates">
         <P>Nothing is a dead end. Every number opens to the lines behind it, and the same slice can be applied to every page.</P>
         <DrillDiagram />
       </Section>
 
-      <Section n={10} title="Can we serve it today?">
+      <Section n={11} title="Can we serve it today?">
         <P>Each service is classed by three questions asked in order. Everything that is not serviceable is unmet demand.</P>
         <ServiceDiagram />
       </Section>
 
-      <Section n={11} title="Four cable types, local loops, and locked vs fungible demand">
+      <Section n={12} title="Four cable types, local loops, and locked vs fungible demand">
         <P>Every cable system is one of four types: <b>Available · contracted</b> (we hold rights), <b>Available · leasable</b> (we could readily lease it), <b>Prospective</b> (publicly known, no rights of ours) or <b>InfraDev NDA</b> (confidential, shown by code name). The type decides whether a cable is routed in a solution and how its demand is reported.</P>
         <CableTypesDiagram />
         <DataTable head={['Type', 'For routing', 'For reporting']} rows={CABLE_TYPE_ROWS} minWidth={760} />
@@ -1283,7 +1370,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="blue" title="Why one consolidated, probability-weighted view matters here:">a solution’s options are alternatives — the customer picks one — so its weighted demand is shared across them by their shares, and counted once. Judge it per decision and the same 60 G is “at risk” on the new cable, “served” by a lease and “load” on our own segment, all at once. The probability decides how much is actually at risk: a 35% deal puts 35% of its demand behind a cable that may not be built.</Callout>
       </Section>
 
-      <Section n={12} title="Real, target, future — sites and cables">
+      <Section n={13} title="Real, target, future — sites and cables">
         <P>Sites and cables have a status for two separate questions: <b>is it real and do we hold rights</b>, and <b>is it built yet</b>. These diagrams show the states and how one becomes another.</P>
         <SitesDiagram />
         <CablesDiagram />
@@ -1291,7 +1378,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="pink" title="InfraDev NDA replaces “cable under discussion”:">a confidential project is simply an InfraDev NDA cable, with a code name, and a publicly known one is a Prospective Cable. Both gather demand through ordinary solutions. There is no automatic promotion: when we sign, an InfraDev NDA cable is edited into an Available one by hand.</Callout>
       </Section>
 
-      <Section n={13} title="Finding circuit options: the staged Option Finder">
+      <Section n={14} title="Finding circuit options: the staged Option Finder">
         <P>A solution says where it starts and ends; the Option Finder proposes the routes to add to it, without asking you to pick a PoP. A city pair is a question about subsea cable, so it looks at the subsea first and adds backhaul only afterwards.</P>
         <FinderStagesDiagram />
         <P>The options it offers are different <b>wet cores</b> — different submarine segments — not the same cable with another tail.</P>
@@ -1299,7 +1386,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <Callout kind="orange" title="A protected solution:">is searched with diversity, so each result is a primary route plus a matching protect path. “Choose the PoPs myself” and “Full select in RouteBuilder ↗” stay available for one specific pair or a long list.</Callout>
       </Section>
 
-      <Section n={14} title="Describing a solution in words: the Solution Parser">
+      <Section n={15} title="Describing a solution in words: the Solution Parser">
         <P>Type a solution in plain words and see it built as you type. It is a rule reader, not an AI: it knows the network’s own names, abbreviations, cable systems and the cue words that turn a place into a constraint.</P>
         <ParserDiagram />
         <P>What you name decides what it becomes. A cue word — <b>via, through, over, using, including</b> to require; <b>avoid, avoiding, without, excluding, except</b> to forbid — turns a thing into a constraint. Technical phrases are read too: wet or terrestrial diversity, “at most 2 wet hops”, “lowest latency”, “include Prospective cables”.</P>
