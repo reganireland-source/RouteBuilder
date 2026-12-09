@@ -15,7 +15,9 @@ import { fmtFp, fmtGbps } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
-export type MapMode = 'demand' | 'serviceability'
+export type MapMode = 'demand' | 'serviceability' | 'segmentuse'
+/** Segment use on the map: the circuits' end-to-end pairs that CONSUME the focus segment, or the other segments consumed WITH it (affinity). */
+export type SegView = 'by' | 'with'
 /** Serviceability as headroom in capacity (default) or as the percentage of Free capacity in use. */
 export type ServiceAs = 'abs' | 'pct'
 
@@ -109,7 +111,19 @@ export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; a
 }
 
 /** The legend of each mode: what the colours and thickness mean. */
-export function legendOf(t: T, mode: MapMode): { key: string; label: string; color: string }[] {
+export function legendOf(t: T, mode: MapMode, view: SegView = 'by'): { key: string; label: string; color: string }[] {
+  if (mode === 'segmentuse') {
+    if (view === 'by') {
+      return [
+        { key: 'f', label: 'the segment', color: t.orange }, { key: 'e', label: 'end to end (demand for it)', color: t.green },
+        { key: 'o', label: 'one end (onward)', color: t.blue }, { key: 't', label: 'through (transit)', color: t.textFaint },
+      ]
+    }
+    return [
+      { key: 'f', label: 'the segment', color: t.orange }, { key: 's', label: 'in series', color: t.blue },
+      { key: 'p', label: 'protect pair', color: t.pink }, { key: 'r', label: 'same routes', color: t.yellow },
+    ]
+  }
   if (mode === 'demand') return [{ key: 'd', label: 'demand: small → large (thicker and further along the colour = more)', color: DEMAND_GRADIENT }]
   return [
     { key: 'g', label: 'spare (under half of Free used)', color: t.green },
@@ -119,10 +133,11 @@ export function legendOf(t: T, mode: MapMode): { key: string; label: string; col
   ]
 }
 
-export const MODE_TITLE: Record<MapMode, string> = { demand: 'Demand on the map', serviceability: 'Serviceability on the map' }
+export const MODE_TITLE: Record<MapMode, string> = { demand: 'Demand on the map', serviceability: 'Serviceability on the map', segmentuse: 'Segment use on the map' }
 export const MODE_NOTE: Record<MapMode, string> = {
   demand: 'How much is wanted: line thickness is SegmentWise demand — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise). Colour carries no judgement.',
   serviceability: 'Can the network carry it: supply less demand. Colour is the verdict against each segment’s Free capacity; thickness is how much headroom (or shortfall) it has. Segments with no demand are not drawn.',
+  segmentuse: 'Click a segment. “Consumed by” draws the end-to-end pairs of the circuits that use it, coloured end to end / one end / through. “Used with” draws the other segments the same circuits use, by how much demand they share — thick and ringed ones are planned together.',
 }
 
 /** The US West Coast market a place gets from where it is when none is set — the same rule as the backend (forecast/markets.py geo_market). */

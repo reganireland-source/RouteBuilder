@@ -1821,7 +1821,7 @@ export interface DemandGroup {
 /** How one segment is consumed (backend forecast/segment_use.py): which of the demand on it is for the segment itself (end to end), onward from one of
  *  its ends, or passing through, and the end-to-end pairs that consume it at three levels. */
 export type SegmentUseClass = 'end_to_end' | 'one_end' | 'through'
-export interface SegmentUseRow { label: string; value: number; deals: number; class: SegmentUseClass; share: number }
+export interface SegmentUseRow { key: string; label: string; value: number; deals: number; class: SegmentUseClass; share: number }
 export interface SegmentUse {
   segment: { id: string; name: string; system_id: string; system: string; kind: 'wet' | 'terrestrial'; start: { node: string; place: string }; end: { node: string; place: string } }
   metric: string

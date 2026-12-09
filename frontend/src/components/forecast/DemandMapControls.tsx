@@ -19,7 +19,7 @@ import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
-import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
 
 const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used', growth: 'Growth' }
 
@@ -33,7 +33,7 @@ const swatchWidth = (color: string, round: boolean): number => {
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -50,6 +50,8 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   marketAvailable: boolean
   marketOverlay: MarketOverlay
   setMarketOverlay: (m: MarketOverlay) => void
+  segView: SegView
+  setSegView: (v: SegView) => void
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
@@ -83,7 +85,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
         <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
       </div>
       <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
-        {([['demand', 'Demand'], ['serviceability', 'Serviceability']] as [MapMode, string][]).map(([m, label]) => (
+        {([['demand', 'Demand'], ['serviceability', 'Serviceability'], ['segmentuse', 'Segment use']] as [MapMode, string][]).map(([m, label]) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
             style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
         ))}
@@ -115,6 +117,16 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
           <button type="button" aria-pressed={serviceAs === 'pct'} onClick={() => setServiceAs('pct')} style={chip(serviceAs === 'pct')}>% of Free used</button>
         </div>
       )}
+      {mode === 'segmentuse' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div style={{ fontSize: 11.5, color: t.text }}>Looking at <b>{state.focus?.label ?? '…'}</b> <span style={{ color: t.textFaint }}>— click another segment to change it</span></div>
+          <div role="group" aria-label="What to draw for the segment" style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 11, color: t.textMuted }}>
+            Draw
+            <button type="button" aria-pressed={segView === 'by'} onClick={() => setSegView('by')} style={chip(segView === 'by')}>Consumed by</button>
+            <button type="button" aria-pressed={segView === 'with'} onClick={() => setSegView('with')} style={chip(segView === 'with')}>Used with</button>
+          </div>
+        </div>
+      )}
       {state.error && <div style={{ fontSize: 11.5, color: t.red }}>⚠ {state.error}</div>}
       {state.quarters.length > 0 && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
@@ -135,9 +147,9 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
           title="Guesses and rumours kept off the firm forecast">+ Watchlist</button>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {legendOf(t, mode).map(i => swatch(i.color, i.label))}
+        {legendOf(t, mode, segView).map(i => swatch(i.color, i.label))}
         {mode === 'demand' && grain === 'subregion_pair' && marketOverlay !== 'off' && swatch(t.textFaint, 'market (wide, faint) under ours')}
-        {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
+        {mode !== 'segmentuse' && swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
       {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}
     </div>,

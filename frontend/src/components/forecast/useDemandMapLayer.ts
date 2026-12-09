@@ -11,7 +11,7 @@
  */
 import { useMemo } from 'react'
 import { api } from '../../api/client'
-import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, MarketShare, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
+import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, MarketShare, SegmentAffinity, SegmentUse, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import { geoLines, normalizeLng, normalizeLngPath } from '../../mapGeometry'
 import type { DealLeg, DealPoint, DemandCircle, DemandLayerData, DemandLine } from '../DemandMapLayer'
@@ -19,7 +19,8 @@ import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
 import { demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
-import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import { consumedByLines, fadeBackground, focusLines, usedWithLines } from './segmentUseLayer'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -36,6 +37,8 @@ export interface MapLayerState {
   segmentCount: number
   /** What a line stands for now (segments, or pairs when aggregated). */
   grain: MapGrain
+  /** Segment use mode: the segment being looked at. */
+  focus: { key: string; label: string } | null
   siteCount: number
 }
 
@@ -208,7 +211,69 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
-export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off' }: {
+interface Ctx {
+  t: T
+  view: DemandView | null
+  sites: DemandView | null
+  qi: number
+  f: Fmt
+  mode: MapMode
+  serviceAs: ServiceAs
+  shown: MapGrain
+  nodes: CableNode[]
+  segments: CableSegment[]
+  places: Map<string, Place>
+  onPickSegment?: (key: string) => void
+}
+type Drawn = { lines: DemandLine[]; circles: DemandCircle[] }
+
+/** Segment use mode: every other segment faded (to click on), the focus's pairs or partners, and the focus on top. */
+function segmentUseData(c: Ctx, o: { focusKey: string | null; segView: SegView; use: SegmentUse | null; aff: SegmentAffinity | null }): Drawn {
+  const nodesById = Object.fromEntries(c.nodes.map(n => [n.id, n]))
+  const segById = Object.fromEntries(c.segments.map(x => [x.id, x]))
+  const bg = fadeBackground(c.t, linesOf(c.t, c.view, c.qi, c.f, { mode: 'demand', as: c.serviceAs, grain: 'segment' }, c.nodes, c.segments, c.places, c.onPickSegment))
+  let over: DemandLine[] = []
+  if (o.focusKey && o.segView === 'by' && o.use) over = consumedByLines(c.t, o.use, c.places, c.f.fp)
+  if (o.focusKey && o.segView === 'with' && o.aff) over = usedWithLines(c.t, o.aff, o.focusKey, segById, nodesById, c.f.fp)
+  const top = o.focusKey ? focusLines(c.t, o.focusKey, segById[o.focusKey]?.name ?? o.focusKey, segById[o.focusKey], nodesById) : []
+  return { lines: [...bg, ...over, ...top], circles: [] }
+}
+
+/** Demand and Serviceability modes: the lines, the sub-region circles and the market under them. */
+function demandData(c: Ctx, o: { overlay: MarketOverlay; market: MarketShare | null; year: number }): Drawn {
+  const under = o.overlay !== 'off' && o.market ? marketLayer(c.t, o.market.rows, o.overlay, o.year, c.places) : { lines: [], circles: [] }
+  const inside = c.shown === 'subregion_pair' && c.view ? insideCircles(c.t, c.view, c.qi, c.f, c.places) : []
+  return {
+    lines: [...under.lines, ...linesOf(c.t, c.view, c.qi, c.f, { mode: c.mode, as: c.serviceAs, grain: c.shown }, c.nodes, c.segments, c.places, c.onPickSegment)],
+    circles: [...under.circles, ...inside, ...(c.sites ? siteCircles(c.t, c.sites, c.qi, c.f) : [])],
+  }
+}
+
+type Query = DemandViewFilters
+
+/** The sub-region centres, only while the sub-region map is showing. */
+function useSubregionPlaces(enabled: boolean, shown: MapGrain): Map<string, Place> | null {
+  const subs = useFetch<{ subregions: { name: string; lat: number; lng: number }[] }>(enabled && shown === 'subregion_pair' ? () => api.getSubregions() : null, [enabled, shown])
+  return subs.data ? new Map(subs.data.subregions.map(x => [x.name, { lat: x.lat, lng: x.lng }])) : null
+}
+
+/** TeleGeography's market for the year of the slider, only while the overlay is on. */
+function useMarketRows(enabled: boolean, overlay: MarketOverlay, year: number, dv: Query): MarketShare | null {
+  const market = useFetch<MarketShare>(enabled && overlay !== 'off' ? () => api.getMarketShare(demandQuery(dv, { from_year: year, to_year: year })) : null,
+    [enabled, overlay, year, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+  return market.data
+}
+
+/** The consumption or the affinity of the focus segment, whichever view is on. */
+function useSegmentUse(focusKey: string | null, segView: SegView, dv: Query): { use: SegmentUse | null; aff: SegmentAffinity | null; loading: boolean } {
+  const metric = dv.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
+  const deps = [focusKey, metric, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
+  const use = useFetch<SegmentUse>(focusKey && segView === 'by' ? () => api.getSegmentUse(demandQuery(dv, { segment_id: focusKey, metric })) : null, deps)
+  const aff = useFetch<SegmentAffinity>(focusKey && segView === 'with' ? () => api.getSegmentAffinity(demandQuery(dv, { segment_id: focusKey, metric, wet_only: 'true', limit: 40, min_share: 0.05 })) : null, deps)
+  return { use: use.data, aff: aff.data, loading: use.loading || aff.loading }
+}
+
+export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off', segFocus = null, segView = 'by' }: {
   enabled: boolean
   dv: DemandViewFilters
   qiWanted: number | null
@@ -224,8 +289,11 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   grain?: MapGrain
   /** On the sub-region map, TeleGeography's market drawn under our demand (the data must be loaded; Forecasting / InfraDev NDA only). */
   marketOverlay?: MarketOverlay
+  /** Segment use mode: the segment being looked at (default: the one with the most demand) and what is drawn for it. */
+  segFocus?: string | null
+  segView?: SegView
 }): MapLayerState {
-  const shown: MapGrain = mode === 'demand' ? grain : 'segment'      // serviceability is judged per segment
+  const shown: MapGrain = mode === 'demand' ? grain : 'segment'      // serviceability and segment use are judged per segment
   const t = useTheme()
   const load = enabled ? () => Promise.all([
     api.getDemand(demandQuery(dv, { group_by: shown, limit: 2000 })),
@@ -237,29 +305,27 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   const quarters = data?.[0].quarters ?? []
   const qi = quarters.length ? Math.max(0, Math.min(qiWanted ?? 3, quarters.length - 1)) : 0
   const year = Number((quarters[qi] ?? '').slice(0, 4)) || new Date().getFullYear()
-  const subs = useFetch<{ subregions: { name: string; lat: number; lng: number }[] }>(enabled && shown === 'subregion_pair' ? () => api.getSubregions() : null, [enabled, shown])
+  const subPlaces = useSubregionPlaces(enabled, shown)
   const overlay = shown === 'subregion_pair' ? marketOverlay : 'off'
-  const market = useFetch<MarketShare>(enabled && overlay !== 'off' ? () => api.getMarketShare(demandQuery(dv, { from_year: year, to_year: year })) : null,
-    [enabled, overlay, year, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+  const market = useMarketRows(enabled, overlay, year, dv)
+  const focusKey = mode === 'segmentuse' ? (segFocus ?? data?.[0].groups[0]?.key ?? null) : null
+  const segUse = useSegmentUse(focusKey, segView, dv)
 
   const layer = useMemo<DemandLayerData | null>(() => {
     if (!enabled) return null
     const fp = dv.unit === 'fp'
     const f: Fmt = { fp, fmt: (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v)) }
-    const places: Map<string, Place> = shown === 'subregion_pair'
-      ? new Map((subs.data?.subregions ?? []).map(x => [x.name, { lat: x.lat, lng: x.lng }]))
-      : placesOf(nodes, shown)
-    const under = overlay !== 'off' && market.data ? marketLayer(t, market.data.rows, overlay, year, places) : { lines: [], circles: [] }
-    const inside = shown === 'subregion_pair' && data ? insideCircles(t, data[0], qi, f, places) : []
-    return {
-      lines: [...under.lines, ...linesOf(t, data?.[0] ?? null, qi, f, { mode, as: serviceAs, grain: shown }, nodes, segments, places, onPickSegment)],
-      circles: [...under.circles, ...inside, ...(data ? siteCircles(t, data[1], qi, f) : [])],
-      deal: selected ? dealOverlay(selected, nodes, segments, sites) : null,
-    }
-  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subs.data, market.data, overlay, year])
+    const places: Map<string, Place> = subPlaces ?? placesOf(nodes, shown)
+    const c: Ctx = { t, view: data?.[0] ?? null, sites: data?.[1] ?? null, qi, f, mode, serviceAs, shown, nodes, segments, places, onPickSegment }
+    const base = mode === 'segmentuse'
+      ? segmentUseData(c, { focusKey, segView, use: segUse.use, aff: segUse.aff })
+      : demandData(c, { overlay, market, year })
+    return { ...base, deal: selected ? dealOverlay(selected, nodes, segments, sites) : null }
+  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subPlaces, market, overlay, year, focusKey, segView, segUse.use, segUse.aff])
 
+  const focus = focusKey ? { key: focusKey, label: segments.find(x => x.id === focusKey)?.name ?? focusKey } : null
   return {
-    layer, quarters, qi, loading, error,
+    layer, quarters, qi, loading: loading || segUse.loading, error, focus,
     grain: shown, segmentCount: layer?.lines.length ?? 0, siteCount: layer?.circles.length ?? 0,
   }
 }

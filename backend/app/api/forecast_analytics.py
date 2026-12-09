@@ -270,9 +270,9 @@ def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, a
 
 
 @router.get("/demand/segment-use")
-def demand_segment_use(segment: str, metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+def demand_segment_use(segment_id: str, metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
                        f: Filters = Depends(_filters)):
-    """How one segment is consumed (BR-93): of the demand on it, how much is end to end (the segment's own pair), one end (onward from one of its
+    """How one segment is consumed (BR-93; `segment_id` — `segment` is already the CRM customer-segment deal filter): of the demand on it, how much is end to end (the segment's own pair), one end (onward from one of its
     ends) or through (transit), and the end-to-end city / country / sub-region pairs that consume it. Segment ids are the opaque ones a viewer sees."""
     if metric not in ("eq_gbps", "eq_fp", "gbps", "fp"):
         raise HTTPException(status_code=422, detail="Unknown metric")
@@ -282,14 +282,14 @@ def demand_segment_use(segment: str, metric: str = "eq_gbps", start: Optional[st
     except (ValueError, IndexError) as exc:
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
     net = _network(f.viewer)
-    out = segment_use.consumption(f.services(net), net, quarters, segment, metric)
+    out = segment_use.consumption(f.services(net), net, quarters, segment_id, metric)
     if out is None:
         raise HTTPException(status_code=404, detail="No such segment.")
     return out
 
 
 @router.get("/demand/segment-affinity")
-def demand_segment_affinity(segment: Optional[str] = None, metric: str = "eq_gbps", wet_only: bool = True, min_share: float = Query(0.1, ge=0, le=1),
+def demand_segment_affinity(segment_id: Optional[str] = None, metric: str = "eq_gbps", wet_only: bool = True, min_share: float = Query(0.1, ge=0, le=1),
                             limit: int = Query(40, ge=1, le=200), start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
                             f: Filters = Depends(_filters)):
     """Which segments are consumed together (BR-94): pairs of segments whose circuits overlap, with the demand they share, each one's share of
@@ -302,7 +302,7 @@ def demand_segment_affinity(segment: Optional[str] = None, metric: str = "eq_gbp
     except (ValueError, IndexError) as exc:
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
     net = _network(f.viewer)
-    return segment_use.affinity(f.services(net), net, quarters, metric, wet_only, segment, min_share, limit)
+    return segment_use.affinity(f.services(net), net, quarters, metric, wet_only, segment_id or None, min_share, limit)
 
 
 @router.get("/subregions")

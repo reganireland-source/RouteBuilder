@@ -17,7 +17,7 @@ import { MapSliceSearch } from './MapSliceSearch'
 import type { DemandViewFilters } from './demandView'
 import { dealBounds, useDemandMapLayer } from './useDemandMapLayer'
 import { useFetch } from './useFetch'
-import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
 
 /** How the shared map should be framed and cleared for the demand layer. */
 export interface MapView { hideNetwork: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
@@ -26,6 +26,12 @@ function hashKey(s: string): number {
   let h = 0
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0
   return Math.abs(h) + 1
+}
+
+/** Is TeleGeography data loaded, and may this viewer see it (Forecasting / InfraDev NDA)? */
+function useMarketAvailable(people: boolean): boolean {
+  const status = useFetch<MarketStatus>(people ? () => api.getMarket() : null, [people])
+  return !!status.data?.loaded
 }
 
 export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites, deal, onClearDeal, onOpenDeal, onCarry, people }: {
@@ -54,13 +60,14 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const [serviceAs, setServiceAs] = useState<ServiceAs>('abs')
   const [grain, setGrain] = useState<MapGrain>('segment')
   const [marketOverlay, setMarketOverlay] = useState<MarketOverlay>('off')
-  const marketStatus = useFetch<MarketStatus>(people ? () => api.getMarket() : null, [people])
-  const marketAvailable = !!marketStatus.data?.loaded
+  const [segFocus, setSegFocus] = useState<string | null>(null)
+  const [segView, setSegView] = useState<SegView>('by')
+  const marketAvailable = useMarketAvailable(people)
   // Focus: with a deal drawn, the other demand fades back (or goes) and the deal stands out; the map zooms to it.
   const [focus, setFocus] = useState<DemandFocus>('fade')
   const [hideNetwork, setHideNetwork] = useState(false)
   const [zoomN, setZoomN] = useState(0)
-  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off' })
+  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: mode === 'segmentuse' ? setSegFocus : setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off', segFocus, segView })
   const dealName = deal && !deal.redacted ? deal.name : null
   const layer = useMemo(() => (state.layer ? { ...state.layer, focus } : null), [state.layer, focus])
   const bounds = layer?.deal ? dealBounds(layer.deal) : null
@@ -77,7 +84,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
       {renderMap(layer, view)}
       <div ref={setHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
-      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay}
+      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay} segView={segView} setSegView={setSegView}
         onClearPick={() => setPicked(null)} onOpenDeal={onOpenDeal} dealName={dealName} describe={describe} onCarry={onCarry} />
       {/* Top left, beside the zoom buttons and clear of the legend at the right: the slicer's search, then the deal being shown. */}
       <div style={{ position: 'absolute', left: 64, top: 12, right: 380, maxWidth: 640, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>

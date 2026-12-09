@@ -94,7 +94,7 @@ function PairTable({ t, rows, fmt }: { t: T; rows: SegmentUseRow[]; fmt: (v: num
 function Consumption({ t, f, segment, fmt }: { t: T; f: Filters; segment: string; fmt: (v: number) => string }) {
   const [level, setLevel] = useState<Level>('city_pair')
   const metric = metricOf(f.unit)
-  const { data, error, loading } = useFetch<SegmentUse>(() => api.getSegmentUse(query(f, { segment, metric })),
+  const { data, error, loading } = useFetch<SegmentUse>(() => api.getSegmentUse(query(f, { segment_id: segment, metric })),
     [segment, metric, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const chip = (on: boolean): React.CSSProperties => ({ padding: '3px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted })
   return (
@@ -166,7 +166,7 @@ function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: 
   const [wet, setWet] = useState(true)
   const [scope, setScope] = useState<'this' | 'all'>('this')
   const metric = metricOf(f.unit)
-  const { data, error, loading } = useFetch<SegmentAffinity>(() => api.getSegmentAffinity(query(f, { metric, wet_only: String(wet), segment: scope === 'this' ? segment : '', limit: 30, min_share: 0.1 })),
+  const { data, error, loading } = useFetch<SegmentAffinity>(() => api.getSegmentAffinity(query(f, { metric, wet_only: String(wet), segment_id: scope === 'this' ? segment : '', limit: 30, min_share: 0.1 })),
     [segment, scope, wet, metric, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const chip = (on: boolean): React.CSSProperties => ({ padding: '3px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted })
   return (

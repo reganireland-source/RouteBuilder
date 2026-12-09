@@ -48,7 +48,7 @@ def test_a_segments_demand_is_split_into_end_to_end_one_end_and_through():
     assert out["classes"] == {"end_to_end": pytest.approx(60), "one_end": pytest.approx(40), "through": pytest.approx(20)}
     by = {r["label"]: r for r in out["levels"]["city_pair"]}
     assert by["Manila ↔ Singapore"]["class"] == "end_to_end" and by["Singapore ↔ Tokyo"]["class"] == "one_end" and by["Jakarta ↔ Tokyo"]["class"] == "through"
-    assert by["Singapore ↔ Tokyo"]["share"] == pytest.approx(40 / 120)
+    assert by["Singapore ↔ Tokyo"]["share"] == pytest.approx(40 / 120) and by["Singapore ↔ Tokyo"]["key"] == "Singapore|Tokyo"    # the key places it on the map
     assert [r["label"] for r in out["levels"]["country_pair"]][0] == "PH ↔ SG"                      # the biggest consumer first
     assert {r["label"] for r in out["levels"]["subregion_pair"]} == {"East Asia ↔ East Asia"}      # all of it is East Asia (South-East Asia included)
 
@@ -94,9 +94,16 @@ def test_demand_beyond_the_window_is_not_counted():
 
 def test_the_endpoints_return_the_consumption_and_the_affinity_and_reject_bad_input(client):
     seg = client.get("/api/segments", headers=INFRADEV).json()[0]["id"]
-    r = client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment": seg})
+    r = client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment_id": seg})
     assert r.status_code == 200 and set(r.json()["classes"]) == {"end_to_end", "one_end", "through"} and set(r.json()["levels"]) == {"city_pair", "country_pair", "subregion_pair"}
-    assert client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment": "NOPE"}).status_code == 404
-    assert client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment": seg, "metric": "x"}).status_code == 422
+    assert client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment_id": "NOPE"}).status_code == 404
+    assert client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment_id": seg, "metric": "x"}).status_code == 422
     a = client.get("/api/forecast/demand/segment-affinity", headers=SALES_A)
     assert a.status_code == 200 and {"pairs", "count", "wet_only"} <= set(a.json())
+
+
+def test_a_crm_segment_filter_is_a_deal_filter_and_does_not_get_mistaken_for_the_segment(client):
+    """`segment` on these endpoints is the CRM customer-segment filter shared by every view; the cable segment is `segment_id`."""
+    seg = client.get("/api/segments", headers=INFRADEV).json()[0]["id"]
+    r = client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment_id": seg, "segment": "Enterprise"})
+    assert r.status_code == 200 and r.json()["segment"]["id"] == seg

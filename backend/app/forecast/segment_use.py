@@ -97,7 +97,7 @@ def consumption(svcs: Iterable[Service], net: Network, quarters: list[str], segm
         classes[classify(own["city_pair"], _places(s, "city_pair"))] += v
         for lv in LEVELS:
             pair = tuple(sorted(_places(s, lv)))
-            r = rows[lv].setdefault(pair, {"label": f"{pair[0]} ↔ {pair[1]}", "value": 0.0, "deals": set(),
+            r = rows[lv].setdefault(pair, {"key": f"{pair[0]}|{pair[1]}", "label": f"{pair[0]} ↔ {pair[1]}", "value": 0.0, "deals": set(),
                                            "class": classify(own[lv], pair)})
             r["value"] += v
             r["deals"].add(s.opp.id)
@@ -107,7 +107,7 @@ def consumption(svcs: Iterable[Service], net: Network, quarters: list[str], segm
                     "kind": demand._kind_of(net, seg.id),
                     "start": {"node": seg.start_node_id, "place": own["city_pair"][0]}, "end": {"node": seg.end_node_id, "place": own["city_pair"][1]}},
         "metric": metric, "quarters": quarters, "total": total, "deals": len(deals), "classes": classes,
-        "levels": {lv: sorted(({"label": r["label"], "value": r["value"], "deals": len(r["deals"]), "class": r["class"],
+        "levels": {lv: sorted(({"key": r["key"], "label": r["label"], "value": r["value"], "deals": len(r["deals"]), "class": r["class"],
                                 "share": (r["value"] / total) if total else 0.0} for r in rows[lv].values()), key=lambda x: -x["value"])
                    for lv in LEVELS},
     }
