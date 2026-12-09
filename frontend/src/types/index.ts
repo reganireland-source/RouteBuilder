@@ -1841,19 +1841,24 @@ export interface MarketRow {
   sub2: string | null
   region1: string | null
   region2: string | null
-  market_gbps: number | null
+  /** TeleGeography used Gbps at the end of the year before the period and at the end of its last year; their difference is the growth. */
+  market_start_gbps: number | null
+  market_end_gbps: number | null
+  market_growth_gbps: number | null
   market_cagr: number | null
-  ours_gbps: number
+  /** Our NEW lit demand landing in the period (probability-weighted), and its share of the market's growth. */
+  ours_new_gbps: number
   deals: number
   share: number | null
 }
 export interface MarketShare {
-  year: number
+  from_year: number
+  to_year: number
   rows: MarketRow[]
   source: string
   unit: string
-  totals: { market_gbps: number; ours_gbps: number; share: number | null; pairs: number }
-  ours_total_gbps: number
+  totals: { market_growth_gbps: number; ours_new_gbps: number; share: number | null; pairs: number }
+  ours_total_new_gbps: number
   domestic_left_out_gbps: number
   unassigned_countries: string[]
 }

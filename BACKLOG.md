@@ -130,6 +130,10 @@ offer it" — but the cost is higher in the EOL direction than the RFS one. If
 that proves wrong in practice, the fix is to treat a malformed EOL quarter as
 "never retires" instead.
 
+### 1.4 Total market share (TeleGeography), at a point in time
+
+The Market tab shows our share of the market's **new growth** (BR-92). A **total** share — our in-service consumed capacity ÷ the market's total used capacity — is deferred: our consumed capacity exists per segment (`SegmentCapacity`), but a segment carries many sub-region pairs, so it cannot be turned into a figure per pair without circuit-level in-service data (which circuits are carried, between which ends). It is a point-in-time figure only (no history). Needs: in-service circuits with their ends and bandwidth, then the same sub-region-pair grouping as the growth share.
+
 ### 1.2 Node codes in RouteList path chains
 Route cards render a path as `Sydney → Auckland → Guam`, names only. Everywhere
 else a node is written code-first (`SYD1 - Sydney`) via `utils/nodeLabel.ts`.

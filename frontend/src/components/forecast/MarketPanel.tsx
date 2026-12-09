@@ -2,10 +2,10 @@
  * The Market tab of Analytics — our demand beside the wider market (business-rules BR-92).
  *
  * The market is TeleGeography's Subregion-to-Subregion capacity data: the bandwidth USED across borders between each pair of its 13
- * sub-regions, per year, in Gbps. Ours is the LIT demand we expect between the same sub-regions (probability-weighted, the end-to-end
- * circuit once, cumulative to the end of that year, border-crossing circuits only), so "our share" is how big our expected business is
- * against what the market carries. Only Forecasting and InfraDev NDA see it: the data is licensed (© TeleGeography), loaded here by
- * upload and never kept in the repository.
+ * sub-regions, per year, in Gbps. Our demand is sales — growth — so it is compared with the market's GROWTH, not its stock: our NEW lit
+ * demand landing in the chosen years (probability-weighted, the end-to-end circuit once, border-crossing circuits only) against the
+ * Gbps the market added over the same years. A total share of the market (in-service capacity at a point in time) is not shown yet.
+ * Only Forecasting and InfraDev NDA see it: the data is licensed (© TeleGeography), loaded here by upload and never kept in the repository.
  */
 import { useRef, useState } from 'react'
 import { api } from '../../api/client'
@@ -67,25 +67,27 @@ function Tile({ t, label, value, sub }: { t: T; label: string; value: string; su
   )
 }
 
-function ShareTable({ t, rows, year }: { t: T; rows: MarketRow[]; year: number }) {
+function ShareTable({ t, rows, from, to }: { t: T; rows: MarketRow[]; from: number; to: number }) {
   const maxShare = Math.max(...rows.map(r => r.share ?? 0), 1e-9)
   const th: React.CSSProperties = { textAlign: 'left', padding: '5px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700, whiteSpace: 'nowrap' }
   const td: React.CSSProperties = { padding: '5px 8px', borderBottom: `1px solid ${t.border}`, color: t.text }
   const num: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
+  const period = from === to ? String(to) : `${from}–${to}`
   return (
     <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
-      <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 720, width: '100%' }}>
+      <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 820, width: '100%' }}>
         <thead><tr>
-          <th style={th}>Sub-region pair</th><th style={{ ...th, textAlign: 'right' }}>Market used, {year}</th><th style={{ ...th, textAlign: 'right' }}>Market growth / yr</th>
-          <th style={{ ...th, textAlign: 'right' }}>Our lit demand</th><th style={th}>Our share</th><th style={{ ...th, textAlign: 'right' }}>Deals</th>
+          <th style={th}>Sub-region pair</th><th style={{ ...th, textAlign: 'right' }}>Market used, end {to}</th><th style={{ ...th, textAlign: 'right' }}>Market growth {period}</th>
+          <th style={{ ...th, textAlign: 'right' }}>Market growth / yr</th><th style={{ ...th, textAlign: 'right' }}>Our new lit demand</th><th style={th}>Our share of new growth</th><th style={{ ...th, textAlign: 'right' }}>Deals</th>
         </tr></thead>
         <tbody>
           {rows.map(r => (
             <tr key={r.key}>
               <td style={td}><b>{r.label}</b>{r.region1 && r.region2 ? <span style={{ color: t.textFaint }}> · {r.region1 === r.region2 ? r.region1 : `${r.region1} ↔ ${r.region2}`}</span> : null}</td>
-              <td style={num}>{r.market_gbps === null ? '—' : fmtGbps(r.market_gbps)}</td>
+              <td style={num}>{r.market_end_gbps === null ? '—' : fmtGbps(r.market_end_gbps)}</td>
+              <td style={num}>{r.market_growth_gbps === null ? '—' : fmtGbps(r.market_growth_gbps)}</td>
               <td style={num}>{r.market_cagr === null ? '—' : pct(r.market_cagr)}</td>
-              <td style={num}>{r.ours_gbps > 0 ? fmtGbps(r.ours_gbps) : '—'}</td>
+              <td style={num}>{r.ours_new_gbps > 0 ? fmtGbps(r.ours_new_gbps) : '—'}</td>
               <td style={td}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <span aria-hidden style={{ display: 'inline-block', height: 8, width: 90, background: t.border, borderRadius: 4, overflow: 'hidden' }}>
@@ -108,25 +110,32 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
   const [only, setOnly] = useState(true)
   const status = useFetch<MarketStatus>(() => api.getMarket(), [rev])
   const thisYear = new Date().getFullYear()
-  const years = (status.data?.years ?? []).filter(y => y >= thisYear && y <= thisYear + 9)
-  const [picked, setPicked] = useState<number | null>(null)
-  const year = picked !== null && years.includes(picked) ? picked : (years[1] ?? years[0] ?? thisYear + 1)
-  const share = useFetch<MarketShare>(status.data?.loaded ? () => api.getMarketShare(query(f, { year })) : null,
-    [status.data?.loaded, rev, year, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
-  const rows = (share.data?.rows ?? []).filter(r => !only || r.ours_gbps > 0)
+  const years = (status.data?.years ?? []).filter(y => y >= thisYear - 1 && y <= thisYear + 9)
+  const [pickFrom, setPickFrom] = useState<number | null>(null)
+  const [pickTo, setPickTo] = useState<number | null>(null)
+  const from = pickFrom !== null && years.includes(pickFrom) ? pickFrom : (years.find(y => y >= thisYear + 1) ?? years[0] ?? thisYear + 1)
+  const to = Math.max(from, pickTo !== null && years.includes(pickTo) ? pickTo : from)
+  const share = useFetch<MarketShare>(status.data?.loaded ? () => api.getMarketShare(query(f, { from_year: from, to_year: to })) : null,
+    [status.data?.loaded, rev, from, to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  const rows = (share.data?.rows ?? []).filter(r => !only || r.ours_new_gbps > 0)
   const uncertain = Object.values(status.data?.uncertain_countries ?? {})
+  const yearSelect = (label: string, value: number, set: (n: number) => void) => (
+    <label>{label}{' '}
+      <select value={value} onChange={e => set(Number(e.target.value))} style={{ fontSize: 12.5 }}>
+        {(years.length ? years : [value]).map(y => <option key={y} value={y}>{y}</option>)}
+      </select>
+    </label>
+  )
+  const period = from === to ? String(to) : `${from}–${to}`
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {status.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {status.error}</div>}
       {status.data && <Upload t={t} status={status.data} onChanged={() => setRev(r => r + 1)} />}
       {status.data?.loaded && (
         <>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: t.textMuted }}>
-            <label>Year{' '}
-              <select value={year} onChange={e => setPicked(Number(e.target.value))} style={{ fontSize: 12.5 }}>
-                {(years.length ? years : [year]).map(y => <option key={y} value={y}>{y}</option>)}
-              </select>
-            </label>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: t.textMuted }}>
+            {yearSelect('From year', from, n => { setPickFrom(n); if (n > to) setPickTo(n) })}
+            {yearSelect('to', to, n => setPickTo(Math.max(n, from)))}
             <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>
               <input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} /> Only pairs where we have demand
             </label>
@@ -136,15 +145,17 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
           {share.data && (
             <>
               <div style={{ display: 'flex', gap: 10, flexWrap: phone ? 'wrap' : 'nowrap' }}>
-                <Tile t={t} label="Our lit demand" value={fmtGbps(share.data.totals.ours_gbps)} sub={`on ${share.data.totals.pairs} sub-region pairs the market also has, to end ${year}`} />
-                <Tile t={t} label="The market, same pairs" value={fmtGbps(share.data.totals.market_gbps)} sub="TeleGeography used capacity, year-end" />
-                <Tile t={t} label="Our share" value={pct(share.data.totals.share)} sub="ours ÷ market, on those pairs" />
+                <Tile t={t} label="Our new lit demand" value={fmtGbps(share.data.totals.ours_new_gbps)} sub={`landing in ${period}, on ${share.data.totals.pairs} sub-region pairs the market also grew on`} />
+                <Tile t={t} label="Market growth, same pairs" value={fmtGbps(share.data.totals.market_growth_gbps)} sub={`TeleGeography used capacity added in ${period}`} />
+                <Tile t={t} label="Our share of new growth" value={pct(share.data.totals.share)} sub="ours ÷ the market’s growth, on those pairs" />
               </div>
-              <ShareTable t={t} rows={rows} year={year} />
+              <ShareTable t={t} rows={rows} from={from} to={to} />
               <div style={{ fontSize: 11.5, color: t.textFaint, lineHeight: 1.55 }}>
-                Ours is lit demand only (Gbps, probability-weighted, the end-to-end circuit once, across the bands and slice you have on); dark fibre and spectrum are not in the market figure.
-                Circuits that stay inside one country ({fmtGbps(share.data.domestic_left_out_gbps)}) are left out, as TeleGeography excludes domestic. East Asia includes South-East Asia in this data, so
-                Hong Kong–Singapore, Japan–Singapore and Japan–Korea are all “East Asia ↔ East Asia”.
+                Our demand is sales — growth — so it is set against the market’s <b>growth</b>, not its size: ours is the NEW lit demand landing in {period} (probability-weighted Gbps,
+                the end-to-end circuit once, across the bands and slice you have on; dark fibre and spectrum are not in the market figure), the market’s is the Gbps it added over the same years.
+                A <b>total</b> market share — our in-service capacity against everything the market has in use, at a point in time — is not shown yet: it needs our consumed capacity by
+                sub-region pair, and the segment-level capacity records cannot give that. Circuits that stay inside one country ({fmtGbps(share.data.domestic_left_out_gbps)}) are left out, as TeleGeography
+                excludes domestic. East Asia includes South-East Asia in this data, so Hong Kong–Singapore, Japan–Singapore and Japan–Korea are all “East Asia ↔ East Asia”.
                 {share.data.unassigned_countries.length > 0 && ` Countries with no sub-region: ${share.data.unassigned_countries.join(', ')}.`}
                 {uncertain.length > 0 && ` TeleGeography’s country lists are not in the file, so these placements are our reading: ${uncertain.join('; ')}.`}
                 {' '}© TeleGeography.

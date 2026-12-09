@@ -6,12 +6,15 @@
 # licensed, so it is never put in the repository: Forecasting / InfraDev NDA upload it, it is stored in `forecast_market_data`, and only
 # they see it.
 #
-# Our share of a pair = our demand between those sub-regions ÷ the market's used capacity there, for one year:
-#   ours   LIT demand (Gbps, probability-weighted, RouteWise: the end-to-end circuit once), cumulative to the end of that year, across the
-#          bands the slice has on; only circuits that cross a border (TeleGeography excludes domestic).
-#   market the file's used Gbps for that pair and year.
-# These are different things on purpose — what we expect to sell against what is carried — so the share is a SIZE of ambition against
-# the market, not an accounting match.
+# Our SHARE OF NEW GROWTH for a pair and a period of years (BR-92). Our demand is sales — growth — so it is compared with the market's growth,
+# not its stock:
+#   ours    NEW lit demand landing in the period: the probability-weighted Gbps of circuits needed in those quarters (RouteWise, the
+#           end-to-end circuit once, not the cumulative total), across the bands and slice that are on; border-crossing circuits only,
+#           as TeleGeography excludes domestic.
+#   market  the growth in the file's used Gbps over the period: used at the end of the last year less used at the end of the year before
+#           the first (negative or nil growth has no share).
+# A total share of the market (our in-service capacity ÷ all used capacity, at a point in time) is NOT computed: it needs our consumed
+# capacity by sub-region pair, which the segment-level capacity records cannot give (a segment carries many pairs). It is planned.
 # ─────────────────────────────────────────────────────────────────────────────
 import io
 import re
@@ -95,7 +98,8 @@ def _pair_key(a: str, b: str) -> tuple[str, str]:
 
 
 def our_demand(svcs: Iterable[Service], net: Network, quarters: list[str], metric: str = "gbps") -> tuple[dict, float, set]:
-    """Our demand per sub-region pair: ({key: {label, value, deals}}, domestic value left out, countries the table does not name)."""
+    """Our NEW demand landing in `quarters`, per sub-region pair: ({key: {label, value, deals}}, domestic value left out, countries the table
+    does not name). `value` is the sum of the new-each-quarter figures, so demand that started before the window is not in it."""
     recs: list[Record] = []
     domestic, unassigned = 0.0, set()
     for s in svcs:
@@ -110,24 +114,31 @@ def our_demand(svcs: Iterable[Service], net: Network, quarters: list[str], metri
         key, label = _pair_key(sa, sz)
         recs.append(Record(key, label, s, s.design_t, (), net))
     groups = demand.aggregate(recs, quarters)
-    return ({k: {"label": g["label"], "value": g["total"][metric], "deals": g["deals"]} for k, g in groups.items()}, domestic, unassigned)
+    out = {}
+    for k, g in groups.items():
+        new = sum(sum(g["new"][metric][b]) for b in demand.BANDS)
+        out[k] = {"label": g["label"], "value": new, "deals": g["deals"]}
+    return out, domestic, unassigned
 
 
-def share_rows(md: MarketData, ours: dict, year: int, network_type: str = "Total Used") -> list[dict]:
-    """Market and ours side by side, one row per sub-region pair that either side has."""
+def share_rows(md: MarketData, ours: dict, from_year: int, to_year: int, network_type: str = "Total Used") -> list[dict]:
+    """Market growth and ours side by side, one row per sub-region pair that either side has."""
     rows: dict[str, dict] = {}
+    blank = {"sub1": None, "sub2": None, "region1": None, "region2": None, "market_start_gbps": None, "market_end_gbps": None,
+             "market_growth_gbps": None, "market_cagr": None, "ours_new_gbps": 0.0, "deals": 0, "share": None}
     for r in md.rows:
         if r.network_type != network_type:
             continue
         key, label = _pair_key(r.sub1, r.sub2)
-        m = r.values.get(str(year))
-        rows[key] = {"key": key, "label": label, "sub1": r.sub1, "sub2": r.sub2, "region1": r.region1, "region2": r.region2,
-                     "market_gbps": m, "market_cagr": r.cagr, "ours_gbps": 0.0, "deals": 0, "share": None}
+        start, end = r.values.get(str(from_year - 1)), r.values.get(str(to_year))
+        rows[key] = {**blank, "key": key, "label": label, "sub1": r.sub1, "sub2": r.sub2, "region1": r.region1, "region2": r.region2,
+                     "market_start_gbps": start, "market_end_gbps": end, "market_cagr": r.cagr,
+                     "market_growth_gbps": (end - start) if start is not None and end is not None else None}
     for key, o in ours.items():
-        row = rows.setdefault(key, {"key": key, "label": o["label"], "sub1": None, "sub2": None, "region1": None, "region2": None,
-                                    "market_gbps": None, "market_cagr": None, "ours_gbps": 0.0, "deals": 0, "share": None})
-        row["ours_gbps"], row["deals"] = o["value"], o["deals"]
+        row = rows.setdefault(key, {**blank, "key": key, "label": o["label"]})
+        row["ours_new_gbps"], row["deals"] = o["value"], o["deals"]
     for row in rows.values():
-        if row["market_gbps"]:
-            row["share"] = row["ours_gbps"] / row["market_gbps"]
-    return sorted(rows.values(), key=lambda r: (-(r["ours_gbps"] or 0), -(r["market_gbps"] or 0), r["label"]))
+        g = row["market_growth_gbps"]
+        if g is not None and g > 0:
+            row["share"] = row["ours_new_gbps"] / g
+    return sorted(rows.values(), key=lambda r: (-(r["ours_new_gbps"] or 0), -(r["market_growth_gbps"] or 0), r["label"]))

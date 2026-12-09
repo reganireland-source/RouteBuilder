@@ -66,7 +66,7 @@ def _svc(a, z, gbps, deal="d"):
                            opp=SimpleNamespace(id=deal), paths=[])
 
 
-def test_our_demand_is_grouped_by_subregion_pair_and_domestic_circuits_are_left_out():
+def test_our_new_demand_is_grouped_by_subregion_pair_and_domestic_circuits_are_left_out():
     svcs = [_svc("JP", "AU", 100, "a"), _svc("SG", "AU", 50, "b"), _svc("AU", "AU", 70, "c"), _svc("HK", "US", 30, "d")]
     ours, domestic, unassigned = market.our_demand(svcs, _net(), [Q])
     assert ours["East Asia|Oceania"]["value"] == pytest.approx(150) and ours["East Asia|Oceania"]["deals"] == 2     # Japan and Singapore are both East Asia
@@ -74,20 +74,31 @@ def test_our_demand_is_grouped_by_subregion_pair_and_domestic_circuits_are_left_
     assert domestic == pytest.approx(70) and unassigned == set()
 
 
+def test_demand_that_started_before_the_period_is_not_new_growth():
+    old = _svc("JP", "AU", 100, "a")
+    old.quarter = "2026-Q4"
+    ours, _d, _u = market.our_demand([old, _svc("JP", "AU", 40, "b")], _net(), [Q, "2027-Q2"])
+    assert ours["East Asia|Oceania"]["value"] == pytest.approx(40)
+
+
 def test_a_country_the_table_does_not_name_is_unassigned_and_reported():
     ours, _d, unassigned = market.our_demand([_svc("JP", "ZZ", 10)], _net(), [Q])
     assert unassigned == {"ZZ"} and "East Asia|Unassigned" in ours
 
 
-def test_share_is_ours_over_the_market_for_the_year_and_every_pair_of_either_side_is_listed():
+def test_share_is_our_new_demand_over_the_markets_growth_for_the_period():
     md = market.parse("tg.xlsx", _workbook())
-    ours, _d, _u = market.our_demand([_svc("JP", "AU", 2305.21)], _net(), [Q])
-    rows = {r["key"]: r for r in market.share_rows(md, ours, 2025)}
+    ours, _d, _u = market.our_demand([_svc("JP", "AU", 765.6)], _net(), [Q])
+    rows = {r["key"]: r for r in market.share_rows(md, ours, 2026, 2026)}
     r = rows["East Asia|Oceania"]
-    assert r["market_gbps"] == pytest.approx(23052.1) and r["ours_gbps"] == pytest.approx(2305.21) and r["share"] == pytest.approx(0.1)
-    assert rows["East Asia|U.S. & Canada"]["share"] == 0 and rows["Central Asia & Caucasus|U.S. & Canada"]["share"] is None       # no market there: no share
-    only_ours = market.share_rows(md, market.our_demand([_svc("JP", "ZA", 5)], _net(), [Q])[0], 2025)
-    assert any(x["label"] == "East Asia ↔ Sub-Saharan Africa" and x["market_gbps"] is None and x["share"] is None for x in only_ours)
+    assert r["market_start_gbps"] == pytest.approx(23052.1) and r["market_end_gbps"] == pytest.approx(30708.1)
+    assert r["market_growth_gbps"] == pytest.approx(7656.0) and r["share"] == pytest.approx(0.1)          # 765.6 of the 7,656 G the market added
+    # two years: growth is end of the last year less the end of the year before the first
+    two = {r["key"]: r for r in market.share_rows(md, ours, 2026, 2027)}["East Asia|Oceania"]
+    assert two["market_growth_gbps"] == pytest.approx(40000.0 - 23052.1)
+    assert rows["East Asia|U.S. & Canada"]["share"] == 0 and rows["Central Asia & Caucasus|U.S. & Canada"]["share"] is None    # no growth there: no share
+    only_ours = market.share_rows(md, market.our_demand([_svc("JP", "ZA", 5)], _net(), [Q])[0], 2026, 2026)
+    assert any(x["label"] == "East Asia ↔ Sub-Saharan Africa" and x["market_growth_gbps"] is None and x["share"] is None for x in only_ours)
 
 
 def test_every_country_of_our_network_has_a_subregion_and_the_hierarchy_rolls_up_to_seven_regions():
@@ -102,14 +113,15 @@ def test_the_upload_status_share_and_delete_api_and_who_may_use_it(client):
     assert client.post("/api/forecast/market", headers=SALES_A, files=files).status_code == 403
     assert client.get("/api/forecast/market", headers=SALES_A).status_code == 403
     assert client.get("/api/forecast/market", headers=INFRADEV).json()["loaded"] is False
-    assert client.get("/api/forecast/demand/market-share?year=2027", headers=INFRADEV).status_code == 404       # nothing loaded yet
+    assert client.get("/api/forecast/demand/market-share?from_year=2027", headers=INFRADEV).status_code == 404       # nothing loaded yet
     bad = client.post("/api/forecast/market", headers=INFRADEV, files={"file": ("x.xlsx", b"nope", "application/octet-stream")})
     assert bad.status_code == 422
     up = client.post("/api/forecast/market", headers=FORECASTING, files={"file": ("tg.xlsx", _workbook(), "application/octet-stream")})
     assert up.status_code == 200 and up.json()["loaded"] and up.json()["rows"] == 4 and up.json()["years"] == [2025, 2026, 2027]
     assert "East Asia" in up.json()["subregions"]
-    r = client.get("/api/forecast/demand/market-share?year=2027", headers=INFRADEV)
-    assert r.status_code == 200 and r.json()["year"] == 2027 and {x["label"] for x in r.json()["rows"]} >= {"East Asia ↔ Oceania"}
-    assert client.get("/api/forecast/demand/market-share?year=2027", headers=SALES_A).status_code == 403
+    r = client.get("/api/forecast/demand/market-share?from_year=2026&to_year=2027", headers=INFRADEV)
+    assert r.status_code == 200 and (r.json()["from_year"], r.json()["to_year"]) == (2026, 2027) and {x["label"] for x in r.json()["rows"]} >= {"East Asia ↔ Oceania"}
+    assert client.get("/api/forecast/demand/market-share?from_year=2027", headers=SALES_A).status_code == 403
+    assert client.get("/api/forecast/demand/market-share?from_year=2030&to_year=2027", headers=INFRADEV).status_code == 422
     assert client.get("/api/forecast/demand?group_by=subregion_pair", headers=INFRADEV).status_code == 200
     assert client.delete("/api/forecast/market", headers=INFRADEV).json()["loaded"] is False
