@@ -18,12 +18,22 @@ const PATHS: Record<string, React.ReactNode> = {
   import: <><path d="M8 11V2.5M4.8 5.5 8 2.3l3.2 3.2" /><path d="M2.5 10.5v3h11v-3" /></>,
   // Unmapped Node Codes: angle brackets round a dot — a code that points at nothing yet.
   codes: <><path d="M5.5 3 2.5 8l3 5M10.5 3l3 5-3 5" /><circle cx="8" cy="8" r="1" /></>,
+  // Analytics views
+  demandbars: <><rect x="2.5" y="9" width="3" height="5" rx=".6" /><rect x="6.5" y="5" width="3" height="9" rx=".6" /><path d="M6.5 9h3" /><rect x="10.5" y="2" width="3" height="12" rx=".6" /><path d="M10.5 6h3M10.5 10h3" /></>,
+  pyramid: <><path d="M8 2 14.5 14h-13z" /><path d="M5.6 6.5h4.8M3.7 10.2h8.6" /></>,
+  // Segment use: one segment between two landings, with the circuits that use it arcing over.
+  segmentuse: <><circle cx="3" cy="11.5" r="1.4" /><circle cx="13" cy="11.5" r="1.4" /><path d="M4.4 11.5h7.2" /><path d="M3 10C3 3.5 13 3.5 13 10" /><path d="M8 5.4v3" /></>,
+  // Unmet demand: demand bars running past a dashed capacity line.
+  unmet: <><path d="M1.5 8h13" strokeDasharray="2 1.6" /><rect x="3" y="2.5" width="4" height="11.5" rx=".8" /><rect x="9.5" y="10" width="4" height="4" rx=".8" /></>,
+  price: <><path d="M2.5 2.5h5.2l6 6-5.2 5.2-6-6z" /><circle cx="5.4" cy="5.4" r="1" /></>,
+  market: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2.6 2.6 2.6 9.4 0 12M8 2c-2.6 2.6-2.6 9.4 0 12" /></>,
+  filters: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
   settings: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
 }
 
-export function NavIcon({ id }: { id: string }) {
+export function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
   return (
-    <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+    <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
       {PATHS[id] ?? null}
     </svg>
   )

@@ -45,6 +45,8 @@ import { CablesPanel } from './CablesPanel'
 import { PyramidPanel } from './PyramidPanel'
 import { MarketPanel } from './MarketPanel'
 import { SegmentUsePanel } from './SegmentUsePanel'
+import { FilterPanel, ViewPanel } from './AnalyticsChrome'
+import type { ViewTab } from './AnalyticsChrome'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -55,6 +57,16 @@ const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.Deman
 
 type T = ReturnType<typeof useTheme>
 type View = 'demand' | 'pyramid' | 'segments' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
+const VIEW_TABS: ViewTab<View>[] = [
+  { id: 'demand', label: 'Demand', icon: 'demandbars' },
+  { id: 'pyramid', label: 'Pyramid', icon: 'pyramid' },
+  { id: 'segments', label: 'Segment use', icon: 'segmentuse' },
+  { id: 'unmet', label: 'Unmet demand', icon: 'unmet' },
+  { id: 'cables', label: 'Cables', icon: 'cables' },
+  { id: 'map', label: 'Map', icon: 'map' },
+  { id: 'price', label: 'Price', icon: 'price' },
+  { id: 'market', label: 'Market', icon: 'market' },
+]
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', subregion_pair: 'Sub-region pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
@@ -95,6 +107,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   const openSegment = (key: string) => { setSegFocus(key); setView('segments') }
   const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
+  const tabs = VIEW_TABS.filter(x => !(embedded && x.id === 'map') && (x.id !== 'market' || seesAll))
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
   const setSlice = (patch: Partial<DealFilters>) => setF(prev => {
     const slice = { ...prev.slice, ...patch }
@@ -106,27 +119,23 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {embedded && <div style={{ fontSize: 11.5, color: t.textMuted }}>These settings also drive the demand drawn on the map.</div>}
-        <CoverageBanner t={t} c={coverage} />
-        <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
-        <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
-        <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['segments', 'Segment use'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price'], ['market', 'Market']] as [View, string][]).filter(([id]) => !(embedded && id === 'map') && (id !== 'market' || seesAll)).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
-              style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
-          {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} />}
-          {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} nodes={nodes} segments={segments} systems={systems} />}
-          {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
-          {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
-          {view === 'cables' && <CablesPanel f={f} />}
-          {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
-          {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
-          {view === 'market' && seesAll && <MarketPanel t={t} phone={phone} f={f} />}
-        </Suspense>
+        <FilterPanel t={t}>
+          <CoverageBanner t={t} c={coverage} />
+          <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
+          <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
+        </FilterPanel>
+        <ViewPanel t={t} tabs={tabs} value={view} onChange={setView}>
+          <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
+            {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} />}
+            {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} nodes={nodes} segments={segments} systems={systems} />}
+            {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
+            {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
+            {view === 'cables' && <CablesPanel f={f} />}
+            {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
+            {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
+            {view === 'market' && seesAll && <MarketPanel t={t} phone={phone} f={f} />}
+          </Suspense>
+        </ViewPanel>
       </div>
     </div>
   )
