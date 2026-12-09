@@ -10,7 +10,8 @@
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "test:parser": "node scripts/test-solution-text.mjs",
-    "test:wizard": "node scripts/test-cable-wizard.mjs"
+    "test:wizard": "node scripts/test-cable-wizard.mjs",
+    "test:numbers": "node scripts/test-number-input.mjs"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.22.0",
