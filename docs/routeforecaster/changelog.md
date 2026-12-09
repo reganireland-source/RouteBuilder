@@ -76,6 +76,7 @@ Version history of RouteBuilder Demand Forecasting / RouteForecaster, newest fir
 | RouteForecaster application | A separate RouteSuite application: full-screen dashboard, deals, map, analytics and admin pages | Built (v0.9) |
 | Later | Revenue and business cases (price × demand, beyond the price curve), direct Salesforce integration | Not planned yet |
 | 1.41 | 2026-12-09 | **Segment search on the Segment use tab.** The segment picker is now a search box like the other searches (ranked list, a SEGMENT badge on each row, ↑ ↓ Enter Esc). It lists only segments, each with its system, the two places it joins, wet/terrestrial and the demand on it; with nothing typed it shows the busiest. Typing also matches, invisibly, the system name or id and the id, name, city, market, country and owner of both end nodes — so "Perth", "SG1" or "Greater Tokyo" find the segments that touch them. Best match first, ties to the segment with more demand. | — | see `git log` |
+| 1.42 | 2026-12-10 | **Analytics layout.** The page is now two clearly separate areas: **Filter & configure** (a raised panel: coverage, slice search, measure, mode, quarters, service, commercial, bands — what is counted) and **View & interpret** (browser-style tabs, larger, each with its own icon, the active tab joined to the page beneath). The filter panel can be hidden and shows a one-line summary when it is; on a phone it starts hidden so the views are on the first screen. | [`ui-and-pages.md`](ui-and-pages.md) | see `git log` |
 
 ## Not built (carried forward)
 

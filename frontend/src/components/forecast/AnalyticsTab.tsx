@@ -119,7 +119,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {embedded && <div style={{ fontSize: 11.5, color: t.textMuted }}>These settings also drive the demand drawn on the map.</div>}
-        <FilterPanel t={t}>
+        <FilterPanel t={t} phone={phone} summary={filterSummary(f, coverage)}>
           <CoverageBanner t={t} c={coverage} />
           <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
           <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
@@ -142,6 +142,13 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
 }
 
 // ── Banner and toolbar ───────────────────────────────────────────────────────
+
+/** One line of what is counted, shown when the filter panel is folded away. */
+function filterSummary(f: Filters, c: ForecastCoverage | null): string {
+  const counted = c ? `${c.levels.verified.deals + c.levels.auto_high.deals} of ${c.deals} deals counted` : 'Filters'
+  const slice = Object.values(f.slice).some(v => (Array.isArray(v) ? v.length > 0 : Boolean(v))) ? ' · slice applied' : ' · all deals'
+  return `${counted} · ${f.bands.join(' + ')}${slice}`
+}
 
 function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
   if (!c || c.deals === 0) return null
