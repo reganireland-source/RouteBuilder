@@ -11,7 +11,7 @@
 #                 path consumes capacity on its own segments — BR-07)
 #   system        once per path per system it crosses (three segments of the
 #                 same cable are one use of that cable)
-#   city_pair, country_pair, site, reason
+#   city_pair, country_pair, subregion_pair, site, reason
 #                 once per service (the customer buys one service)
 #   pop           once at each PoP the service TERMINATES at (the first and
 #                 last node of its primary route) — the customer demand signal
@@ -64,7 +64,7 @@ ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
 SEG_METRICS = ("sw_gbps", "sw_fp", "sw_eq_gbps", "sw_eq_fp")
 METRICS = (*ROUTE_METRICS, *SEG_METRICS)
 SEG_KINDS = ("wet", "terrestrial")
-GROUPINGS = ("system", "segment", "city_pair", "country_pair", "site", "pop", "pop_route", "reason", "customer", "customer_segment",
+GROUPINGS = ("system", "segment", "city_pair", "country_pair", "subregion_pair", "site", "pop", "pop_route", "reason", "customer", "customer_segment",
              "vertical", "owner", "architect")
 ATTRIBUTE_GROUPINGS = ("customer", "customer_segment", "vertical", "owner", "architect")
 REASONS = ("serviceable", "unrouted", "no_presence", "not_on_system")

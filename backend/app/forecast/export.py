@@ -525,13 +525,13 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["Lit capacity (Gbps)", "Lit services only, unconverted. 'Dark fibre & spectrum (FP)' is the fibre-pair services only, unconverted."],
         ["RouteWise cum. 2027-Q1 …", "Cumulative RouteWise demand (Gbps eq) at the end of that quarter, including demand that started before the window. 'SegmentWise cum.' is the same on every segment used."],
         ["Segment, Cable System, PoP tabs", "A service counts on EVERY item it uses (a protect path uses its own). In these tabs the RouteWise column is the circuits that use the item and SegmentWise is the capacity on it. Do not add rows up for a RouteWise total — one circuit crosses many segments."],
-        ["City Pair, Country Pair tabs", "A service counts once, on its end-to-end pair: RouteWise is the circuit, SegmentWise is every segment it uses (wet and terrestrial shown apart)."],
+        ["City Pair, Country Pair, Sub-region Pair tabs", "A service counts once, on its end-to-end pair: RouteWise is the circuit, SegmentWise is every segment it uses (wet and terrestrial shown apart)."],
         ["Country tab", "A service counts once for each end's country (twice if the ends are in different countries)."],
         ["PoP tab", "'Terminating' = where the primary route starts and ends; 'Transited' = passes through. Unrouted services count only at ends that are PoPs."],
         ["Counted demand", "Solutions that are verified, or read automatically with high confidence. Others appear in the Solutions tab with the reason they are not counted."],
     ], title="How to read the numbers")
     kinds = {"summary": "Summary", "raw": "Raw", "reference": "Reference", "guide": "Guide"}
-    per = {"Overview": "section", "Country Demand": "country", "Country Pair Demand": "country pair", "City Pair Demand": "city pair",
+    per = {"Overview": "section", "Country Demand": "country", "Country Pair Demand": "country pair", "Sub-region Pair Demand": "sub-region pair", "City Pair Demand": "city pair",
            "Cable System Demand": "cable system", "Segment Demand": "cable segment", "PoP Demand": "PoP", "Customer Demand": "customer",
            "Deals": "deal", "Solutions": "solution", "Circuit Options": "circuit option", "Demand Lines": "circuit option of a counted solution",
            "Ref Segments": "segment", "Ref PoPs": "PoP"}
@@ -553,6 +553,7 @@ def build_master(i: Inputs) -> list[Sheet]:
 
     country = demand.aggregate(_country_records(svcs, net), qs)
     pairs_c = agg("country_pair")
+    pairs_sub = agg("subregion_pair")
     pairs_city = agg("city_pair")
     systems = agg("system")
     segments = agg("segment")
@@ -570,6 +571,8 @@ def build_master(i: Inputs) -> list[Sheet]:
         _summary("Country Pair Demand", pairs_c, i, ["Country A", "Country B", "Pair"],
                  lambda g: [_country_name(parts(g)[0]), _country_name(parts(g)[1]), g["label"]],
                  "Demand between pairs of countries: each service counts once, on its end-to-end pair.", freeze=3),
+        _summary("Sub-region Pair Demand", pairs_sub, i, ["Sub-region A", "Sub-region B", "Pair"], lambda g: [parts(g)[0], parts(g)[1], g["label"]],
+                 "Demand between pairs of TeleGeography sub-regions: each service counts once, on its end-to-end pair.", freeze=3),
         _summary("City Pair Demand", pairs_city, i, ["City A", "City B", "Pair"], lambda g: [parts(g)[0], parts(g)[1], g["label"]],
                  "Demand between pairs of cities: each service counts once, on its end-to-end pair.", freeze=3),
         _summary("Cable System Demand", systems, i, ["System ID", "System", "Design capacity per FP (T)"],

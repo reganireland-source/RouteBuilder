@@ -44,6 +44,7 @@ const PICKERS: PickerDef[] = [
   { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
   { dim: 'city_pair', key: 'cityPair', label: 'City pair', tag: 'RB' },
   { dim: 'country_pair', key: 'countryPair', label: 'Country pair', tag: 'RB' },
+  { dim: 'subregion_pair', key: 'subregionPair', label: 'Sub-region pair', tag: 'RB' },
   { dim: 'pop', key: 'pop', label: 'Handoff PoP', format: popLabel, tag: 'RB' },
   { dim: 'pop_route', key: 'popRoute', label: 'Handoff or transit PoP', format: popLabel, tag: 'RB' },
   { dim: 'segment', key: 'segment', label: 'Segment', tag: 'CRM' },

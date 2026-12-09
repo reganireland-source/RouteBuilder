@@ -19,9 +19,9 @@ export interface Laid {
   strength: number
 }
 
-export interface Pick { country: string | null; city: string | null }
-/** 0 = the whole pyramid; 1 = zoomed to the chosen country pair; 2 = zoomed to the chosen city pair. */
-export type Zoom = 0 | 1 | 2
+export interface Pick { sub: string | null; country: string | null; city: string | null }
+/** 0 = the whole pyramid; 1 = zoomed to the chosen sub-region pair; 2 = to the chosen country pair; 3 = to the chosen city pair. */
+export type Zoom = 0 | 1 | 2 | 3
 
 export const sumOf = (rows: PyramidBlock[]) => rows.reduce((s, r) => s + r.value, 0)
 
@@ -46,19 +46,20 @@ export function lay(rows: PyramidBlock[], limit: number, start: number, span: nu
   })
 }
 
-/** The city pairs of every country pair shown, each under its own country block. */
-export function layCities(countries: Laid[], cities: PyramidBlock[], limit: number): Laid[] {
-  return countries.filter(c => c.selectable).flatMap(c => lay(cities.filter(x => x.parent === c.key), limit, c.left, c.width))
+/** The children of every block shown in a tier (country pairs of each sub-region pair, city pairs of each country pair), each under its parent. */
+export function layChildren(parents: Laid[], children: PyramidBlock[], limit: number): Laid[] {
+  return parents.filter(c => c.selectable).flatMap(c => lay(children.filter(x => x.parent === c.key), limit, c.left, c.width))
 }
 
-/** Fade what a click did not pick: other country pairs a little, everything under them (and other city pairs) a lot. */
-export function fade(tier: 1 | 2, blocks: Laid[], pick: Pick): Laid[] {
-  if (!pick.country) return blocks
+/** Fade what a click did not pick: other sub-region pairs a little; everything under them, and the siblings of a picked block, a lot. */
+export function fade(tier: 1 | 2 | 3, blocks: Laid[], pick: Pick, subOfCountry: Map<string, string | null>): Laid[] {
+  if (!pick.sub) return blocks
   return blocks.map(b => {
-    let strength = 1
-    if (tier === 1 && b.key !== pick.country) strength = 0.55
-    if (tier === 2 && (b.parent !== pick.country || (pick.city !== null && b.key !== pick.city))) strength = 0.28
-    return { ...b, strength }
+    let off = false
+    if (tier === 1) return { ...b, strength: b.key === pick.sub ? 1 : 0.55 }
+    if (tier === 2) off = b.parent !== pick.sub || (pick.country !== null && b.key !== pick.country)
+    if (tier === 3) off = pick.country ? b.parent !== pick.country || (pick.city !== null && b.key !== pick.city) : subOfCountry.get(b.parent ?? '') !== pick.sub
+    return { ...b, strength: off ? 0.28 : 1 }
   })
 }
 
@@ -77,41 +78,47 @@ export function spanOfKey(blocks: Laid[], key: string | null): { start: number; 
   return b ? { start: b.left, span: b.width } : { start: 0, span: 0 }
 }
 
-/** Zoom only to something that is picked: a city pair needs a picked city pair, a country pair a picked country pair. */
+/** Zoom only to something that is picked: each level needs the one at that level picked. */
 export function effectiveZoom(wanted: Zoom, pick: Pick): Zoom {
-  if (wanted >= 2 && pick.city) return 2
-  if (wanted >= 1 && pick.country) return 1
+  if (wanted >= 3 && pick.city) return 3
+  if (wanted >= 2 && pick.country) return 2
+  if (wanted >= 1 && pick.sub) return 1
   return 0
 }
 
 /** The window the zoom stretches across the full width. */
-export function windowOf(zoom: Zoom, t1: Laid[], t2: Laid[], pick: Pick): { start: number; span: number } {
-  if (zoom === 2) return spanOfKey(t2, pick.city)
-  if (zoom === 1) return spanOfKey(t1, pick.country)
+export function windowOf(zoom: Zoom, tiers: { subs: Laid[]; countries: Laid[]; cities: Laid[] }, pick: Pick): { start: number; span: number } {
+  if (zoom === 3) return spanOfKey(tiers.cities, pick.city)
+  if (zoom === 2) return spanOfKey(tiers.countries, pick.country)
+  if (zoom === 1) return spanOfKey(tiers.subs, pick.sub)
   return { start: 0, span: 1 }
 }
 
-export interface Tiers { t1: Laid[]; t2: Laid[]; t3: Laid[]; cityKey: string | null; blockTotal: number; zoom: Zoom }
+export interface Tiers { subs: Laid[]; countries: Laid[]; cities: Laid[]; blocks: Laid[]; cityKey: string | null; blockTotal: number; zoom: Zoom }
 
-interface Rows { countries: PyramidBlock[]; cities: PyramidBlock[]; blocks: PyramidBlock[]; total: number }
+interface Rows { subregions: PyramidBlock[]; countries: PyramidBlock[]; cities: PyramidBlock[]; blocks: PyramidBlock[]; total: number }
 export interface Shape { phone: boolean; route: boolean; pick: Pick; zoomWanted: Zoom; showBackhaul: boolean }
 
-/** All three tiers, laid out, faded by the pick and zoomed. `blocks` are the SegmentWise segment / backhaul blocks. */
-export function tiersOf({ countries, cities, blocks, total }: Rows, { phone, route, pick, zoomWanted, showBackhaul }: Shape): Tiers {
+/** All four tiers, laid out, faded by the pick and zoomed. `blocks` are the SegmentWise segment / backhaul blocks. */
+export function tiersOf({ subregions, countries, cities, blocks, total }: Rows, { phone, route, pick, zoomWanted, showBackhaul }: Shape): Tiers {
   const limit = phone ? 4 : 7
-  const t1 = lay(countries, limit, 0, 1, total)
-  const t2 = layCities(t1, cities, phone ? 2 : 4)
-  // the bottom tier shows the picked city pair, else the biggest one under the picked (or biggest) country pair
-  const countryKey = pick.country ?? countries[0]?.key ?? null
-  const cityKey = pick.city ?? t2.find(b => b.parent === countryKey && b.selectable)?.key ?? null
+  const subs = lay(subregions, limit, 0, 1, total)
+  const cts = layChildren(subs, countries, phone ? 3 : 5)
+  const cys = layChildren(cts, cities, phone ? 2 : 4)
+  const subOfCountry = new Map(countries.map(c => [c.key, c.parent]))
+  // the bottom tier shows the picked city pair, else the biggest one under the picked (or biggest) country pair and sub-region pair
+  const subKey = pick.sub ?? subregions[0]?.key ?? null
+  const countryKey = pick.country ?? cts.find(b => b.parent === subKey && b.selectable)?.key ?? null
+  const cityKey = pick.city ?? cys.find(b => b.parent === countryKey && b.selectable)?.key ?? null
   // Backhaul can dwarf the subsea in SegmentWise; hiding it rescales the wet segments across the whole row so they can be read
   const under = blocks.filter(b => b.parent === cityKey && (showBackhaul || b.kind !== 'backhaul'))
-  const cityAt = spanOfKey(t2, cityKey)
-  const t3 = lay(under, limit, route ? 0 : cityAt.start, route ? 1 : cityAt.span)
+  const cityAt = spanOfKey(cys, cityKey)
+  const bottom = lay(under, limit, route ? 0 : cityAt.start, route ? 1 : cityAt.span)
   const zoom = effectiveZoom(zoomWanted, pick)
-  const win = windowOf(zoom, t1, t2, pick)
+  const win = windowOf(zoom, { subs, countries: cts, cities: cys }, pick)
+  const z = (b: Laid[]) => zoomed(b, win.start, win.span)
   return {
-    t1: zoomed(fade(1, t1, pick), win.start, win.span), t2: zoomed(fade(2, t2, pick), win.start, win.span),
-    t3: route ? t3 : zoomed(t3, win.start, win.span), cityKey, blockTotal: sumOf(under), zoom,
+    subs: z(fade(1, subs, pick, subOfCountry)), countries: z(fade(2, cts, pick, subOfCountry)), cities: z(fade(3, cys, pick, subOfCountry)),
+    blocks: route ? bottom : z(bottom), cityKey, blockTotal: sumOf(under), zoom,
   }
 }

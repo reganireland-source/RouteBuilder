@@ -563,7 +563,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <select aria-label="Route type" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setKey('') }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-          {(['city_pair', 'country_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+          {(['city_pair', 'country_pair', 'subregion_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
         </select>
         <select aria-label="Route" value={chosen} onChange={e => setKey(e.target.value)} style={{ ...inputStyle(t), flex: '1 1 240px' }}>
           {options.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}

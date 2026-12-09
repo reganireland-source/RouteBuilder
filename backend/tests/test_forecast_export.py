@@ -18,7 +18,7 @@ from openpyxl import load_workbook
 from tests.test_forecast_phase1 import FORECASTING, INFRADEV, SALES_A, SALES_B, _a_route, _deal, _option, _route, _solution, client  # noqa: F401
 from tests.test_forecast_phase2_4 import _routed_deal
 
-SUMMARY_TABS = ["Overview", "Country Demand", "Country Pair Demand", "City Pair Demand", "Cable System Demand", "Segment Demand", "PoP Demand"]
+SUMMARY_TABS = ["Overview", "Country Demand", "Country Pair Demand", "Sub-region Pair Demand", "City Pair Demand", "Cable System Demand", "Segment Demand", "PoP Demand"]
 RAW_TABS = ["Deals", "Solutions", "Circuit Options", "Demand Lines"]
 WINDOW = {"from": "2027-Q1", "to": "2027-Q4"}
 
@@ -80,7 +80,8 @@ def test_summary_tabs_reconcile_with_the_demand_views(client):
     _stack(client)
     wb = _book(client)
     for group_by, tab, key_col in (("segment", "Segment Demand", "Segment ID"), ("system", "Cable System Demand", "System ID"),
-                                   ("city_pair", "City Pair Demand", "Pair"), ("country_pair", "Country Pair Demand", "Pair")):
+                                   ("city_pair", "City Pair Demand", "Pair"), ("country_pair", "Country Pair Demand", "Pair"),
+                                   ("subregion_pair", "Sub-region Pair Demand", "Pair")):
         view = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": group_by, "limit": 2000, **WINDOW}).json()
         rows = {r[key_col]: r for r in _table(wb[tab])}
         assert len(rows) == view["group_count"], tab

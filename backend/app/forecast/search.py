@@ -44,7 +44,7 @@ from ..models import ForecastEndpoint, Project
 from .local_loops import LOOP_SYSTEM
 from . import lead_taxonomy as lead
 from .places import country_name, country_text
-from . import logic, markets, redaction
+from . import logic, markets, redaction, subregions
 from .access import Viewer
 
 FIELD_ALIASES = {
@@ -219,12 +219,13 @@ def _pair_label(a: str, b: str) -> str:
     return f"{x} ↔ {y}"
 
 
-def _pairs(n: Project) -> tuple[list[str], list[str]]:
-    """The city pairs and country pairs a deal's solutions run between (either way round), for the pair filters.
+def _pairs(n: Project) -> tuple[list[str], list[str], list[str]]:
+    """The city pairs (market pairs), country pairs and sub-region pairs a deal's solutions run between (either way round), for the pair filters.
     A solution with an end that is not placed yet has no pair."""
     ref = _reference()
     cities: dict[str, None] = {}
     countries: dict[str, None] = {}
+    subs: dict[str, None] = {}
     for s in n.solutions:
         (ca, na), (cz, nz) = _end_place(ref, s.a_end), _end_place(ref, s.z_end)
         if ca and cz:
@@ -232,7 +233,9 @@ def _pairs(n: Project) -> tuple[list[str], list[str]]:
         a, z = country_name(na), country_name(nz)
         if a and z:
             countries[_pair_label(a, z)] = None
-    return list(cities), list(countries)
+        if na and nz:
+            subs[_pair_label(subregions.subregion_of(na), subregions.subregion_of(nz))] = None
+    return list(cities), list(countries), list(subs)
 
 
 def _pop_ids(n: Project) -> list[str]:
@@ -333,7 +336,7 @@ def _derive(p: Project) -> dict:
     # Each solution's end points as city and country, which is all a redacted deal shows of them.
     d["end_places"] = [{"a": dict(zip(("city", "country"), _end_place(ref, s.a_end))), "z": dict(zip(("city", "country"), _end_place(ref, s.z_end)))}
                        for s in n.solutions]
-    d["city_pairs"], d["country_pairs"] = _pairs(n)
+    d["city_pairs"], d["country_pairs"], d["subregion_pairs"] = _pairs(n)
     d["pops"] = _pop_ids(n)
     d["route_pops"] = _route_pop_ids(n)
     d["top_systems"] = _top_systems(n)
@@ -423,7 +426,7 @@ def build_row(p: Project, viewer: Viewer, stale_days: int = 45) -> dict:
         labels = [_end_label(e) for e in d["end_places"]]
         return {**base, "name": "NDA deal",
                 "headline": (labels[0] + (f" +{len(labels) - 1} more" if len(labels) > 1 else "")) if labels else "No solutions yet",
-                "end_points": d["end_places"], "city_pairs": d["city_pairs"], "country_pairs": d["country_pairs"],
+                "end_points": d["end_places"], "city_pairs": d["city_pairs"], "country_pairs": d["country_pairs"], "subregion_pairs": d["subregion_pairs"],
                 "top_systems": _system_badges(d["nda_systems"], viewer, hidden=True)}
     first = d["solutions"][0] if d["solutions"] else ""
     more = len(d["solutions"]) - 1
@@ -493,6 +496,7 @@ class Filters:
     place: list[str] = field(default_factory=list)        # a deal end point or route node in any of these cities / countries
     city_pair: list[str] = field(default_factory=list)    # a solution runs between this pair of cities, either way round ("Perth ↔ Singapore")
     country_pair: list[str] = field(default_factory=list) # ... or between this pair of countries ("Australia ↔ Singapore")
+    subregion_pair: list[str] = field(default_factory=list)  # ... or between this pair of TeleGeography sub-regions ("East Asia ↔ Oceania")
     pop: list[str] = field(default_factory=list)          # a circuit option (or solution end) terminates at any of these PoP / node ids
     pop_route: list[str] = field(default_factory=list)    # ... or uses any of these on its route (primary or protect), end or transit
     pipe: list[str] = field(default_factory=list)         # pipe stage: pre_opportunity | opp_no_feasibility | opp_with_feasibility
@@ -508,14 +512,14 @@ def _dim_values(p: Project, d: dict) -> dict[str, list[str]]:
         "service": d["services"] or [""],
         "lead_family": [p.lead_family or ""], "lead_type": [p.lead_type or ""], "evidence": [p.evidence or ""],
         "customer": [p.customer or ""],
-        "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""],
+        "city_pair": d["city_pairs"] or [""], "country_pair": d["country_pairs"] or [""], "subregion_pair": d["subregion_pairs"] or [""],
         "pop": d["pops"] or [""], "pop_route": d["route_pops"] or [""], "pipe": [d["pipe"]],
         "enrich": [p.enrich_status or ""],
     }
 
 
 FACET_DIMS = ("segment", "vertical", "owner", "architect", "stage", "commit", "status", "level", "source", "quarter", "service",
-              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "pop", "pop_route", "pipe", "enrich")
+              "lead_family", "lead_type", "evidence", "customer", "city_pair", "country_pair", "subregion_pair", "pop", "pop_route", "pipe", "enrich")
 # Who a deal is for, and which PoPs it uses, stay restricted for an NDA deal the viewer cannot see; where it goes does not — a redacted deal
 # shows its city-level end points (decision D1), so the city and country pairs are open.
 _DIM_RESTRICTED = {"owner", "architect", "stage", "commit", "segment", "vertical", "lead_family", "lead_type", "evidence", "customer",

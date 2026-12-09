@@ -1869,6 +1869,8 @@ export interface DemandPyramid {
   metric: DemandMetric
   quarters: string[]
   total: { value: number; deals: number }
+  /** The two TeleGeography sub-regions a circuit's ends are in; each country pair's `parent` is its sub-region pair. */
+  subregions: PyramidBlock[]
   countries: PyramidBlock[]
   cities: PyramidBlock[]
   /** Wet segments and one backhaul block per country, under their city pair. These overlap in RouteWise (a circuit shows under every block it uses). */
@@ -2022,7 +2024,7 @@ export interface SampleDataStatus {
 // ── Demand Forecasting at scale: searching and filtering deals ──
 
 export type FacetDim = 'segment' | 'vertical' | 'owner' | 'architect' | 'stage' | 'commit' | 'status' | 'level' | 'source' | 'quarter' | 'service'
-  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'pop' | 'pop_route' | 'pipe' | 'enrich'
+  | 'lead_family' | 'lead_type' | 'evidence' | 'customer' | 'city_pair' | 'country_pair' | 'subregion_pair' | 'pop' | 'pop_route' | 'pipe' | 'enrich'
 /** `label` is set where the value alone reads badly (a PoP's node id comes with its name: "SGCH · Singapore Changi"). */
 export interface FacetValue { value: string; count: number; label?: string }
 
@@ -2127,6 +2129,8 @@ export interface DealFilters {
   customer: string[]; place: string[]
   /** The city pair / country pair a solution runs between, either way round ("Perth ↔ Singapore"). */
   cityPair: string[]; countryPair: string[]
+  /** ... or between two TeleGeography sub-regions ("East Asia ↔ Oceania"). */
+  subregionPair: string[]
   /** Handoff PoPs: node ids a solution's circuits terminate at — single-ended, not a pair (the customer demand signal). */
   pop: string[]
   /** Handoff or transit PoPs: node ids a circuit's route (primary or protect) ends at or passes through. */

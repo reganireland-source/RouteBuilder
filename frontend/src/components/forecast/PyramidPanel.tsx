@@ -42,7 +42,7 @@ function metricOf(basis: Basis, kind: Kind, unit: Filters['unit']): string {
 
 function tierColor(t: T, basis: Basis, tier: number, kind?: string): string {
   if (kind === 'backhaul') return t.green
-  return basisColor(t, basis) + ['ff', 'e6', 'cc', 'b3'][tier]
+  return basisColor(t, basis) + ['ff', 'ee', 'dd', 'cc', 'bb'][tier]
 }
 
 function cursorOf(b: Laid, zoomable: boolean): string {
@@ -97,7 +97,7 @@ function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: 
   const seg = useFetch<DemandPyramid>(route ? () => api.getPyramid(query(f, { metric: segMetric })) : null, [segMetric, route, ...deps])
   const data = top.data
   const bottom = route ? seg.data : data      // the segment tier is always SegmentWise
-  const tiers = tiersOf({ countries: data?.countries ?? [], cities: data?.cities ?? [], blocks: bottom?.blocks ?? [], total: data?.total.value ?? 0 },
+  const tiers = tiersOf({ subregions: data?.subregions ?? [], countries: data?.countries ?? [], cities: data?.cities ?? [], blocks: bottom?.blocks ?? [], total: data?.total.value ?? 0 },
     { phone, route, pick, zoomWanted, showBackhaul })
   return {
     ...tiers, metric, segMetric, route, data, total: data?.total.value ?? 0,
@@ -146,39 +146,53 @@ function BackhaulToggle({ t, on, onChange }: { t: T; on: boolean; onChange: (v: 
 /** What the next click does, in words — the whole interaction is: click to highlight, click again to zoom, Back to undo. */
 function hintOf(pick: Pick, zoom: Zoom): string {
   if (zoom > 0) return 'Zoomed in. Back returns to the wider view.'
-  if (pick.country || pick.city) return 'Highlighted. Click it again to zoom in, or click another block.'
+  if (pick.sub || pick.country || pick.city) return 'Highlighted. Click it again to zoom in, or click another block.'
   return 'Click a block to highlight it, click it again to zoom in.'
 }
 
 /** The way back: one step out each time (zoom out, then un-highlight), with the trail of where you are. */
 function Trail({ t, pick, labels, zoom, onBack, onCrumb }: {
-  t: T; pick: Pick; labels: { country: string; city: string }; zoom: Zoom; onBack: () => void; onCrumb: (z: Zoom | 'all') => void
+  t: T; pick: Pick; labels: { sub: string; country: string; city: string }; zoom: Zoom; onBack: () => void; onCrumb: (z: Zoom | 'all') => void
 }) {
-  const active = zoom > 0 || pick.country !== null
-  let backTo = 'all demand'
-  if (zoom === 2) backTo = labels.country
-  if (zoom === 0 && pick.city) backTo = labels.country
+  const active = zoom > 0 || pick.sub !== null
+  const backTo = backLabel(pick, zoom, labels)
+  const crumb = (z: Zoom, text: string, here: boolean) => (
+    <><span aria-hidden>›</span>
+      {here ? <span style={{ fontWeight: 700, color: t.text, padding: '2px 4px' }}>{text}</span>
+        : <button type="button" style={linkBtn(t)} onClick={() => onCrumb(z)}>{text}</button>}</>
+  )
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: t.textMuted, minHeight: 30 }}>
       {active && (
         <button type="button" onClick={onBack} title="Back (Esc)"
           style={{ ...linkBtn(t), border: `1px solid ${t.blue}`, borderRadius: 16, padding: '4px 12px 4px 9px', background: t.blue + '1f', fontSize: 12.5 }}>
-          ← Back{zoom > 0 || pick.city ? ` to ${backTo}` : ''}
+          ← Back{backTo ? ` to ${backTo}` : ''}
         </button>
       )}
       <button type="button" style={linkBtn(t, active)} disabled={!active} onClick={() => onCrumb('all')}>All demand</button>
-      {pick.country && <><span aria-hidden>›</span><button type="button" style={linkBtn(t, zoom === 2)} disabled={zoom < 2} onClick={() => onCrumb(1)}>{labels.country}</button></>}
-      {pick.city && <><span aria-hidden>›</span><span style={{ fontWeight: 700, color: t.text, padding: '2px 4px' }}>{labels.city}</span></>}
+      {pick.sub && crumb(1, labels.sub, zoom === 1 || (zoom === 0 && !pick.country))}
+      {pick.country && crumb(2, labels.country, zoom === 2 || (zoom < 2 && !pick.city))}
+      {pick.city && crumb(3, labels.city, true)}
       <span style={{ flex: 1 }} />
       <span style={{ fontSize: 11.5, color: t.textFaint }}>{hintOf(pick, zoom)}</span>
     </div>
   )
 }
 
+/** Where Back goes next: out one zoom level, else off the deepest pick. */
+function backLabel(pick: Pick, zoom: Zoom, labels: { sub: string; country: string; city: string }): string {
+  if (zoom === 3) return labels.country
+  if (zoom === 2) return labels.sub
+  if (zoom === 1) return 'all demand'
+  if (pick.city) return labels.country
+  if (pick.country) return labels.sub
+  return ''
+}
+
 export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters }) {
   const [basis, setBasis] = useState<Basis>('route')
   const [kind, setKind] = useState<Kind>('gbps')
-  const [pick, setPick] = useState<Pick>({ country: null, city: null })
+  const [pick, setPick] = useState<Pick>({ sub: null, country: null, city: null })
   const [zoomWanted, setZoom] = useState<Zoom>(0)
   const [showBackhaul, setShowBackhaul] = useState(true)
   const v = usePyramid(f, basis, kind, phone, pick, zoomWanted, showBackhaul)
@@ -190,28 +204,33 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const wetOnly = showBackhaul ? '' : ' · wet segments only, rescaled'
   const bottomNote = `SegmentWise · for ${cityLabel} · ${segFmt(v.blockTotal)}${wetOnly}${routeExtra}`
   // The click loop: click a block to highlight it; click it again to zoom in; Back undoes the last step.
+  const subOfCountry = (key: string | null) => v.data?.countries.find(c => c.key === key)?.parent ?? null
+  const clickSub = (b: Laid) => {
+    if (pick.sub !== b.key) { setPick({ sub: b.key, country: null, city: null }); setZoom(0) } else if (v.zoom === 0) setZoom(1)
+  }
   const clickCountry = (b: Laid) => {
-    if (pick.country !== b.key) { setPick({ country: b.key, city: null }); setZoom(0) } else if (v.zoom === 0) setZoom(1)
+    if (pick.country !== b.key) { setPick({ sub: b.parent, country: b.key, city: null }); if (v.zoom >= 2) setZoom(1) } else if (v.zoom < 2) setZoom(2)
   }
   const clickCity = (b: Laid) => {
-    if (pick.city !== b.key) { setPick({ country: b.parent, city: b.key }); if (v.zoom === 2) setZoom(1) } else if (v.zoom < 2) setZoom(2)
+    if (pick.city !== b.key) { setPick({ sub: subOfCountry(b.parent), country: b.parent, city: b.key }); if (v.zoom >= 3) setZoom(2) } else if (v.zoom < 3) setZoom(3)
   }
   const back = () => {
     if (v.zoom > 0) setZoom((v.zoom - 1) as Zoom)
-    else if (pick.city) setPick({ country: pick.country, city: null })
-    else setPick({ country: null, city: null })
+    else if (pick.city) setPick({ ...pick, city: null })
+    else if (pick.country) setPick({ ...pick, country: null })
+    else setPick({ sub: null, country: null, city: null })
   }
   const crumb = (z: Zoom | 'all') => {
-    if (z === 'all') { setPick({ country: null, city: null }); setZoom(0) } else setZoom(z)
+    if (z === 'all') { setPick({ sub: null, country: null, city: null }); setZoom(0) } else setZoom(z)
   }
-  const active = v.zoom > 0 || pick.country !== null
+  const active = v.zoom > 0 || pick.sub !== null
   useEffect(() => {
     if (!active) return undefined
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') back() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
-  const trail = { country: labelOf(v.data?.countries, pick.country), city: labelOf(v.data?.cities, pick.city) }
+  const trail = { sub: labelOf(v.data?.subregions, pick.sub), country: labelOf(v.data?.countries, pick.country), city: labelOf(v.data?.cities, pick.city) }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -237,8 +256,9 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
               <div style={{ background: tierColor(t, basis, 0), color: '#fff', borderRadius: 3, padding: '0 8px', display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 800, height: ROW_H }}>{fmt(v.total)}</div>
             </section>
           )}
-          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Country pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.t1} selected={[pick.country]} canZoom={v.zoom === 0} onSelect={clickCountry} fmt={fmt} />}
-          <Tier t={t} basis={basis} tier={2} title="City pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.t2} selected={[pick.city]} canZoom={v.zoom < 2} onSelect={clickCity} fmt={fmt} />
+          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Sub-region pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.subs} selected={[pick.sub]} canZoom={v.zoom === 0} onSelect={clickSub} fmt={fmt} />}
+          {v.zoom < 3 && <Tier t={t} basis={basis} tier={2} title="Country pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.countries} selected={[pick.country]} canZoom={v.zoom < 2} onSelect={clickCountry} fmt={fmt} />}
+          <Tier t={t} basis={basis} tier={3} title="City pair" note={zoomNote(basis, v.zoom === 3)} blocks={v.cities} selected={[pick.city]} canZoom={v.zoom < 3} onSelect={clickCity} fmt={fmt} />
           {v.route && (
             <div role="separator" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, color: segColor }}>
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
@@ -246,10 +266,10 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />
             </div>
           )}
-          <Tier t={t} basis="segment" tier={3} title={showBackhaul ? 'Wet segments + country backhaul' : 'Wet segments'} note={bottomNote} blocks={v.t3} selected={[]} canZoom={false} onSelect={() => undefined} fmt={segFmt}
+          <Tier t={t} basis="segment" tier={4} title={showBackhaul ? 'Wet segments + country backhaul' : 'Wet segments'} note={bottomNote} blocks={v.blocks} selected={[]} canZoom={false} onSelect={() => undefined} fmt={segFmt}
             action={<BackhaulToggle t={t} on={showBackhaul} onChange={setShowBackhaul} />} />
           <ul style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
-            <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, country pair, city pair</Swatch>
+            <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, sub-region pair, country pair, city pair</Swatch>
             <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
             {showBackhaul && <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for this city pair’s circuits only)</Swatch>}
           </ul>

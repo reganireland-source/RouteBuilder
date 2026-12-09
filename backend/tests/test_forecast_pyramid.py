@@ -71,7 +71,7 @@ def test_a_protect_path_over_the_same_wet_segment_counts_twice_segmentwise_once_
 def test_an_unrouted_circuit_has_a_block_so_the_tiers_reconcile_and_a_cable_system_is_never_a_tier():
     out = pyramid.build([_svc(50, paths=[])], _net(), [Q], "gbps")
     assert out["blocks"][0]["label"] == "No route yet" and out["blocks"][0]["kind"] == "none"
-    assert set(out) == {"metric", "quarters", "total", "countries", "cities", "blocks"}
+    assert set(out) == {"metric", "quarters", "total", "subregions", "countries", "cities", "blocks"}
 
 
 def test_a_backhaul_block_is_per_country_of_the_segment():
@@ -100,5 +100,18 @@ def test_in_segmentwise_the_bottom_tier_adds_up_to_its_city_pair_so_it_can_line_
 
 def test_the_endpoint_returns_the_pyramid_and_rejects_an_unknown_metric(client):
     r = client.get("/api/forecast/demand/pyramid?metric=sw_eq_gbps", headers=INFRADEV)
-    assert r.status_code == 200 and {"total", "countries", "cities", "blocks"} <= set(r.json())
+    assert r.status_code == 200 and {"total", "subregions", "countries", "cities", "blocks"} <= set(r.json())
     assert client.get("/api/forecast/demand/pyramid?metric=nope", headers=INFRADEV).status_code == 422
+
+
+def test_a_sub_region_pair_sits_above_its_country_pairs_and_adds_up_to_the_total():
+    net = _net()
+    out = pyramid.build([_svc(100, deal="a"), _svc(40, deal="b", z=("Singapore", "SG")), _svc(10, deal="c", z=("Auckland", "NZ"))], net, [Q], "gbps")
+    assert out["total"]["value"] == pytest.approx(150)
+    assert sum(r["value"] for r in out["subregions"]) == pytest.approx(150)
+    by = {r["label"]: r for r in out["subregions"]}
+    # Sydney (AU, Oceania) to Tokyo (JP) and Singapore (SG) are both East Asia; to Auckland (NZ) it stays inside Oceania
+    assert by["East Asia ↔ Oceania"]["value"] == pytest.approx(140) and by["Oceania ↔ Oceania"]["value"] == pytest.approx(10)
+    assert all(r["parent"] is None for r in out["subregions"])
+    parents = {c["label"]: c["parent"] for c in out["countries"]}
+    assert parents["AU ↔ JP"] == parents["AU ↔ SG"] == by["East Asia ↔ Oceania"]["key"] and parents["AU ↔ NZ"] == by["Oceania ↔ Oceania"]["key"]
