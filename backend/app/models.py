@@ -1039,6 +1039,32 @@ class ForecastSettings(BaseModel):
         return self
 
 
+class MarketRow(BaseModel):
+    """One TeleGeography row: a pair of sub-regions with its bandwidth per year (Gbps) — see forecast/market.py."""
+    sub1: str
+    sub2: str
+    region1: Optional[str] = None
+    region2: Optional[str] = None
+    network_type: str = "Total Used"
+    values: dict[str, float] = {}            # year → Gbps connected across borders at year-end (history and forecast)
+    cagr: Optional[float] = None             # the file's 2025–2035 CAGR
+
+
+class MarketData(BaseModel):
+    """The TeleGeography capacity data loaded through the Market page (document table `forecast_market_data`, id "telegeography").
+    Licensed (© TeleGeography): never committed to the repository, loaded by Forecasting / InfraDev NDA, shown only to them."""
+    id: str = "telegeography"
+    source: str = "TeleGeography"
+    report: Optional[str] = None
+    unit: str = "Gbps"
+    filename: Optional[str] = None
+    uploaded_by: Optional[str] = None
+    uploaded_at: Optional[str] = None
+    years: list[int] = []
+    rows: list[MarketRow] = []
+    notes: Optional[str] = None
+
+
 class MarketIntel(BaseModel):
     """Qualitative market knowledge that changes the odds or the price but has
     no quantity of its own — a competitor's move, a new cable, a rule change

@@ -71,6 +71,7 @@ from .api import (
     forecast_export,
     forecast_crm,
     forecast_feasibility,
+    forecast_market,
     forecast_groups,
     forecast_leads,
     forecast_pipeline,
@@ -933,6 +934,7 @@ app.include_router(projects.router, prefix="/api")
 app.include_router(forecast.router, prefix="/api")
 app.include_router(forecast_crm.router, prefix="/api")
 app.include_router(forecast_feasibility.router, prefix="/api")
+app.include_router(forecast_market.router, prefix="/api")
 app.include_router(forecast_analytics.router, prefix="/api")
 app.include_router(forecast_export.router, prefix="/api")
 app.include_router(forecast_groups.router, prefix="/api")

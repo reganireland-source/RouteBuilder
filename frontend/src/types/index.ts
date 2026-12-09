@@ -1785,7 +1785,7 @@ export interface AliasRule {
   endpoint?: ForecastEndpoint | null; system_id?: string | null; created_by?: string | null; created_at?: string | null
 }
 
-export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'site' | 'pop' | 'pop_route' | 'reason' | 'customer'
+export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'subregion_pair' | 'site' | 'pop' | 'pop_route' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 /** gbps / fp / eq_* / unconv_* are RouteWise (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
@@ -1816,6 +1816,46 @@ export interface DemandGroup {
   excess_gbps?: number[]
   // site grouping
   lat?: number; lng?: number; target_site?: boolean
+}
+
+/** The TeleGeography market data (backend forecast/market.py): what is loaded, and our lit demand beside its used capacity per sub-region pair. */
+export interface MarketStatus {
+  loaded: boolean
+  source?: string
+  report?: string | null
+  filename?: string | null
+  uploaded_by?: string | null
+  uploaded_at?: string | null
+  years?: number[]
+  rows?: number
+  subregions?: string[]
+  notes?: string | null
+  /** Countries whose sub-region is a judgement (TeleGeography's own country lists are not in the file). */
+  uncertain_countries: Record<string, string>
+  regions: Record<string, string>
+}
+export interface MarketRow {
+  key: string
+  label: string
+  sub1: string | null
+  sub2: string | null
+  region1: string | null
+  region2: string | null
+  market_gbps: number | null
+  market_cagr: number | null
+  ours_gbps: number
+  deals: number
+  share: number | null
+}
+export interface MarketShare {
+  year: number
+  rows: MarketRow[]
+  source: string
+  unit: string
+  totals: { market_gbps: number; ours_gbps: number; share: number | null; pairs: number }
+  ours_total_gbps: number
+  domestic_left_out_gbps: number
+  unassigned_countries: string[]
 }
 
 /** The Demand Pyramid (backend forecast/pyramid.py): total → country pair → city pair → wet segments + country backhaul. */

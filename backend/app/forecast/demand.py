@@ -56,7 +56,7 @@ from typing import Iterable, Optional
 
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
-from . import markets
+from . import markets, subregions
 from .local_loops import LOOP_SYSTEM, is_loop, loop_ends
 
 BANDS = ("firm", "likely", "speculative", "won", "watchlist")
@@ -392,6 +392,9 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                                           net.system_design_t(sys_id) or net.design_t(sid), mine, net))
         elif group_by == "city_pair":
             key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")
+            out.append(service_record(s, net, key, label))
+        elif group_by == "subregion_pair":
+            key, label = _pair(subregions.subregion_of(s.a.country if s.a else None), subregions.subregion_of(s.z.country if s.z else None))
             out.append(service_record(s, net, key, label))
         elif group_by == "country_pair":
             key, label = _pair(s.a.country if s.a else "?", s.z.country if s.z else "?")

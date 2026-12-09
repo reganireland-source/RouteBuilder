@@ -12,6 +12,7 @@
 #                                      end-to-end circuit, what we sell) and
 #                                      SegmentWise (every segment it uses,
 #                                      what we build and plan), spec §30
+#   GET  /forecast/demand/market-share  our lit demand vs TeleGeography used capacity per sub-region pair, for one year (BR-92)
 #   GET  /forecast/demand/projection   Monte Carlo low / expected / high per quarter for one group (the overlay on the bars)
 #   GET  /forecast/demand/pyramid      the Demand Pyramid: total → country pair → city pair → wet segments + country backhaul (BR-89)
 #   GET  /forecast/demand/drilldown    top contributing opportunities
@@ -39,7 +40,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, projection, pyramid, redaction, search
+from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -48,7 +49,7 @@ from .forecast_crm import get_settings
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
-Grouping = Literal["system", "segment", "city_pair", "country_pair", "site", "pop", "pop_route", "reason", "customer",
+Grouping = Literal["system", "segment", "city_pair", "country_pair", "subregion_pair", "site", "pop", "pop_route", "reason", "customer",
                    "customer_segment", "vertical", "owner", "architect"]
 # Groupings that name people or accounts: Forecasting / InfraDev only.
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
@@ -264,6 +265,33 @@ def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, a
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
     net = _network(f.viewer)
     return pyramid.build(f.services(net), net, quarters, metric)
+
+
+@router.get("/demand/market-share")
+def demand_market_share(year: int = Query(..., ge=2020, le=2100), f: Filters = Depends(_filters)):
+    """Our demand beside the market, per sub-region pair, for one year: our lit demand (probability-weighted Gbps, cumulative to the end of
+    that year, circuits that cross a border) against TeleGeography's used Gbps, and our share of it. Forecasting / InfraDev NDA only."""
+    if not f.viewer.sees_all:
+        raise HTTPException(status_code=403, detail="The market comparison is for Forecasting Management and InfraDev NDA.")
+    from .forecast_market import load_market
+    md = load_market()
+    if md is None:
+        raise HTTPException(status_code=404, detail="No market data is loaded. Upload the TeleGeography file first.")
+    settings = get_settings()
+    try:
+        quarters = demand.window(None, f"{year}-Q4", max(settings.horizon_quarters, 40))
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Choose a year from this year onwards.") from exc
+    if quarters[-1] != f"{year}-Q4":
+        raise HTTPException(status_code=422, detail="That year is outside the forecast window.")
+    net = _network(f.viewer)
+    ours, domestic, unassigned = market.our_demand(f.services(net), net, quarters)
+    rows = market.share_rows(md, ours, year)
+    matched = [r for r in rows if r["market_gbps"] and r["ours_gbps"]]
+    tm, to = sum(r["market_gbps"] for r in matched), sum(r["ours_gbps"] for r in matched)
+    return {"year": year, "quarters": quarters, "rows": rows, "source": md.source, "unit": "Gbps", "uploaded_at": md.uploaded_at,
+            "totals": {"market_gbps": tm, "ours_gbps": to, "share": (to / tm) if tm else None, "pairs": len(matched)},
+            "ours_total_gbps": sum(r["ours_gbps"] for r in rows), "domestic_left_out_gbps": domestic, "unassigned_countries": sorted(unassigned)}
 
 
 @router.get("/demand/projection")

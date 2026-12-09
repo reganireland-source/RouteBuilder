@@ -43,6 +43,7 @@ import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './
 import type { Basis } from './basis'
 import { CablesPanel } from './CablesPanel'
 import { PyramidPanel } from './PyramidPanel'
+import { MarketPanel } from './MarketPanel'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -52,10 +53,10 @@ import type { UnitMode } from './forecastUi'
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
 type T = ReturnType<typeof useTheme>
-type View = 'demand' | 'pyramid' | 'unmet' | 'cables' | 'map' | 'price'
+type View = 'demand' | 'pyramid' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
-  system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
+  system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', subregion_pair: 'Sub-region pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
   pop_route: 'Transiting plus Handoff traffic',
   reason: 'Reason', customer: 'Customer (CRM)', customer_segment: 'Customer segment (CRM)', vertical: 'Vertical (CRM)',
   owner: 'Seller (CRM)', architect: 'Solution architect',
@@ -106,7 +107,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price']] as [View, string][]).filter(([id]) => !(embedded && id === 'map')).map(([id, label]) => (
+          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price'], ['market', 'Market']] as [View, string][]).filter(([id]) => !(embedded && id === 'map') && (id !== 'market' || seesAll)).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
               style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
               {label}
@@ -120,6 +121,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
           {view === 'cables' && <CablesPanel f={f} />}
           {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
           {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
+          {view === 'market' && seesAll && <MarketPanel t={t} phone={phone} f={f} />}
         </Suspense>
       </div>
     </div>
@@ -286,6 +288,7 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   segment: 'On a single segment RouteWise and SegmentWise are the same figure; the rows of this list add up to SegmentWise, never to RouteWise.',
   city_pair: 'RouteWise = the circuit between these cities. SegmentWise = every segment those circuits use, summed.',
   country_pair: 'RouteWise = the circuit between these countries. SegmentWise = every segment those circuits use, summed.',
+  subregion_pair: 'RouteWise = the circuit between these sub-regions (TeleGeography’s 13, so it can be compared with the market). SegmentWise = every segment those circuits use, summed.',
   site: 'RouteWise = circuits ending here. SegmentWise = every segment those circuits use, summed.',
   pop: 'Handoff traffic. RouteWise = circuits that terminate at this node (first or last node of the route; a circuit counts at each of its two ends). SegmentWise = every segment those circuits use, summed.',
   pop_route: 'Transiting plus handoff traffic. RouteWise = circuits that end at or pass through this node, on the primary or the protect path, each counted once here (branching units excluded). SegmentWise = every segment those circuits use, summed.',

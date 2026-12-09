@@ -396,6 +396,7 @@ CREATE TABLE IF NOT EXISTS forecast_intel     (id          TEXT PRIMARY KEY, dat
 CREATE TABLE IF NOT EXISTS forecast_imports   (id          TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_unmapped_codes (id     TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_enrich_runs (id        TEXT PRIMARY KEY, data JSONB NOT NULL);
+CREATE TABLE IF NOT EXISTS forecast_market_data (id        TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_linked_groups (id      TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS _migrations        (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS solution_notes (

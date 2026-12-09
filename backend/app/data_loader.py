@@ -167,7 +167,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
     "target_sites", "forecast_roles", "forecast_audit", "username", "cable_drafts",
-    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel", "forecast_unmapped_codes", "forecast_enrich_runs",
+    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel", "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
     "tech_l1_settings",
@@ -812,7 +812,7 @@ def append_forecast_audit(events: list[ForecastAudit]) -> None:
 # Phase 2–4 forecast documents share one shape: table == cache key ==
 # "<table>.json" in file mode, primary key "id".
 _FORECAST_DOC_TABLES = {"forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel",
-                        "forecast_unmapped_codes", "forecast_enrich_runs"}
+                        "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data"}
 
 
 def load_forecast_docs(table: str, model) -> list:

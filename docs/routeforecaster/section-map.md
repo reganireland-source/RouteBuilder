@@ -247,6 +247,7 @@ Normative text and enforcement are in [`business-rules.md`](business-rules.md) (
 | BR-76 | Cable Wizard: drafts and one-write publish (appendix) | 11 | cable-wizard.md |
 | BR-77 | Cable Review ends in "Mark verified" (appendix) | 11 | cable-wizard.md |
 | BR-78 | Cables Under Discussion (spec §29, [Designed]) | 11 | cables-and-nda §4.7 |
+| BR-92 | The sub-region pair level and TeleGeography market data / our share of the market — **not in the archive spec**, new 2026-12-09 | 13 | business-rules.md BR-92 |
 | BR-91 | Markets: demand grouped by a node's market (Greater Tokyo, US West Coast North / South …), not its town — **not in the archive spec**, new 2026-12-08 | 13 | business-rules.md BR-91 |
 | BR-90 | The demand map's two modes: Demand and Serviceability — **not in the archive spec**, new 2026-12-08 | 13 | business-rules.md BR-90 |
 | BR-89 | The Demand Pyramid (total → country pair → city pair → wet segments + country backhaul; both bases) — **not in the archive spec**, new 2026-12-08 | 13 | business-rules.md BR-89; api.md `/demand/pyramid` |
