@@ -20,6 +20,8 @@ import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
 import { demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
 import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import { segmentRows as segRows } from '../../utils/segmentSearch'
+import type { DemandRow } from '../../utils/segmentSearch'
 import { consumedByLines, fadeBackground, focusLines, usedWithLines } from './segmentUseLayer'
 import { useFetch } from './useFetch'
 
@@ -39,6 +41,8 @@ export interface MapLayerState {
   grain: MapGrain
   /** Segment use mode: the segment being looked at. */
   focus: { key: string; label: string } | null
+  /** Segment use mode: every segment carrying demand, for the segment search. */
+  segmentRows: DemandRow[]
   siteCount: number
 }
 
@@ -329,9 +333,10 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
     return { ...base, deal: selected ? dealOverlay(selected, nodes, segments, sites) : null }
   }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subPlaces, market, overlay, year, focusKey, segView, segUse.use, segUse.aff])
 
+  const segmentRows = useMemo(() => (mode === 'segmentuse' && shown === 'segment' ? segRows(data?.[0].groups ?? [], dv.unit) : []), [mode, shown, data, dv.unit])
   const focus = focusKey ? { key: focusKey, label: segments.find(x => x.id === focusKey)?.name ?? focusKey } : null
   return {
-    layer, quarters, qi, loading: loading || segUse.loading, error, focus,
+    layer, quarters, qi, loading: loading || segUse.loading, error, focus, segmentRows,
     grain: shown, segmentCount: layer?.lines.length ?? 0, siteCount: layer?.circles.length ?? 0,
   }
 }

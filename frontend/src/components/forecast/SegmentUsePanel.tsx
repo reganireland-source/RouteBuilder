@@ -9,13 +9,14 @@
  */
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
-import type { AffinityPair, CableNode, CableSegment, CableSystem, DemandMetric, DemandView, SegmentUse, SegmentUseClass, SegmentUseRow, SegmentAffinity } from '../../types'
+import type { AffinityPair, CableNode, CableSegment, CableSystem, DemandView, SegmentUse, SegmentUseClass, SegmentUseRow, SegmentAffinity } from '../../types'
 import { useTheme } from '../../theme'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
 import { SegmentPicker } from './SegmentPicker'
+import { segmentRows } from '../../utils/segmentSearch'
 
 type T = ReturnType<typeof useTheme>
 type Level = 'city_pair' | 'country_pair' | 'subregion_pair'
@@ -37,10 +38,6 @@ function metricOf(unit: Filters['unit']): string {
   if (unit === 'fp') return 'eq_fp'
   return unit === 'separate' ? 'gbps' : 'eq_gbps'
 }
-
-/** The SegmentWise total the picker shows beside each segment, in the unit the tab is showing. */
-const SW_METRIC: Record<Filters['unit'], DemandMetric> = { fp: 'sw_eq_fp', separate: 'sw_gbps', gbps: 'sw_eq_gbps' }
-const swMetric = (unit: Filters['unit']): DemandMetric => SW_METRIC[unit] ?? 'sw_eq_gbps'
 
 const pct = (v: number) => (v < 0.01 && v > 0 ? '<1%' : `${Math.round(v * 100)}%`)
 
@@ -197,7 +194,7 @@ export function SegmentUsePanel({ t, f, focus, onFocus, nodes, segments, systems
 }) {
   const segs = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: 'segment', limit: 300 })),
     [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
-  const rows = useMemo(() => (segs.data?.groups ?? []).map(g => ({ key: g.key, label: g.label, demand: g.total[swMetric(f.unit)] ?? 0 })), [segs.data, f.unit])
+  const rows = useMemo(() => segmentRows(segs.data?.groups ?? [], f.unit), [segs.data, f.unit])
   const segment = focus ?? segs.data?.groups[0]?.key ?? null
   const fp = metricOf(f.unit).endsWith('fp')
   const fmt = fp ? fmtFp : fmtGbps

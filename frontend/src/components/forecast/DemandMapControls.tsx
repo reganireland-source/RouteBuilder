@@ -8,7 +8,7 @@
  */
 import { createPortal } from 'react-dom'
 import { api } from '../../api/client'
-import type { DealFilters, DemandBand, Drilldown } from '../../types'
+import type { CableNode, CableSegment, CableSystem, DealFilters, DemandBand, Drilldown } from '../../types'
 import { useTheme } from '../../theme'
 import { BAND_LABEL, bandColor, shortQuarter } from './charts'
 import { demandQuery } from './demandView'
@@ -17,6 +17,7 @@ import type { MapLayerState } from './useDemandMapLayer'
 import { DEAL_COLOR } from './useDemandMapLayer'
 import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
+import { SegmentPicker } from './SegmentPicker'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
 import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
@@ -33,7 +34,7 @@ const swatchWidth = (color: string, round: boolean): number => {
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, nodes, segments, systems, onPickSegment, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -52,6 +53,11 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   setMarketOverlay: (m: MarketOverlay) => void
   segView: SegView
   setSegView: (v: SegView) => void
+  /** The network, for the segment search of Segment use mode. */
+  nodes: CableNode[]
+  segments: CableSegment[]
+  systems: CableSystem[]
+  onPickSegment: (id: string) => void
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
@@ -119,7 +125,9 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
       )}
       {mode === 'segmentuse' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <div style={{ fontSize: 11.5, color: t.text }}>Looking at <b>{state.focus?.label ?? '…'}</b> <span style={{ color: t.textFaint }}>— click another segment to change it</span></div>
+          <SegmentPicker t={t} nodes={nodes} segments={segments} systems={systems} rows={state.segmentRows} selected={state.focus?.key ?? null}
+            fmt={v => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))} onPick={onPickSegment} />
+          <div style={{ fontSize: 11.5, color: t.text }}>Looking at <b>{state.focus?.label ?? '…'}</b> <span style={{ color: t.textFaint }}>— or click a segment on the map</span></div>
           <div role="group" aria-label="What to draw for the segment" style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 11, color: t.textMuted }}>
             Draw
             <button type="button" aria-pressed={segView === 'by'} onClick={() => setSegView('by')} style={chip(segView === 'by')}>Consumed by</button>

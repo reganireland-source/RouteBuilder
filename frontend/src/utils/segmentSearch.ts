@@ -14,7 +14,7 @@
  *
  * Pure functions, no React — the picker above it is only presentation.
  */
-import type { CableNode, CableSegment, CableSystem, SegmentType } from '../types'
+import type { CableNode, CableSegment, CableSystem, DemandGroup, DemandMetric, SegmentType } from '../types'
 
 export interface SegmentOption {
   id: string
@@ -103,4 +103,12 @@ export function searchSegments(options: SegmentOption[], query: string, limit = 
     if (score !== null) hits.push({ score, o })
   }
   return hits.sort(byBest).slice(0, limit).map(h => h.o)
+}
+
+const SW_METRIC: Record<string, DemandMetric> = { fp: 'sw_eq_fp', separate: 'sw_gbps', gbps: 'sw_eq_gbps' }
+
+/** A segment-grouped demand view as picker rows: each segment's SegmentWise total in the unit being shown. */
+export function segmentRows(groups: DemandGroup[], unit: string): DemandRow[] {
+  const metric = SW_METRIC[unit] ?? 'sw_eq_gbps'
+  return groups.map(g => ({ key: g.key, label: g.label, demand: g.total[metric] ?? 0 }))
 }

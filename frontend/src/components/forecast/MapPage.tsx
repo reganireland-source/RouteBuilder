@@ -84,7 +84,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
       {renderMap(layer, view)}
       <div ref={setHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
-      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay} segView={segView} setSegView={setSegView}
+      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay} segView={segView} setSegView={setSegView} nodes={nodes} segments={segments} systems={systems} onPickSegment={setSegFocus}
         onClearPick={() => setPicked(null)} onOpenDeal={onOpenDeal} dealName={dealName} describe={describe} onCarry={onCarry} />
       {/* Top left, beside the zoom buttons and clear of the legend at the right: the slicer's search, then the deal being shown. */}
       <div style={{ position: 'absolute', left: 64, top: 12, right: 380, maxWidth: 640, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>
