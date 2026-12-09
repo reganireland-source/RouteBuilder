@@ -19,7 +19,9 @@ import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
-import type { MapGrain, MapMode, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
+
+const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used', growth: 'Growth' }
 
 /** A gradient swatch (the demand ramp) is wider, so the colours can be read along it. */
 const swatchWidth = (color: string, round: boolean): number => {
@@ -31,7 +33,7 @@ const swatchWidth = (color: string, round: boolean): number => {
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -44,6 +46,10 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   setServiceAs: (a: ServiceAs) => void
   grain: MapGrain
   setGrain: (g: MapGrain) => void
+  /** TeleGeography data is loaded and this viewer may see it (Forecasting / InfraDev NDA). */
+  marketAvailable: boolean
+  marketOverlay: MarketOverlay
+  setMarketOverlay: (m: MarketOverlay) => void
   onClearPick: () => void
   onOpenDeal: (id: string) => void
   dealName: string | null
@@ -86,12 +92,22 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
       {mode === 'demand' && (
         <div role="group" aria-label="Group demand by" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
           Lines show
-          {(['segment', 'city_pair', 'country_pair'] as MapGrain[]).map(g => (
+          {(['segment', 'city_pair', 'country_pair', 'subregion_pair'] as MapGrain[]).map(g => (
             <button key={g} type="button" aria-pressed={grain === g} onClick={() => setGrain(g)} style={chip(grain === g)}>{GRAIN_LABEL[g]}</button>
           ))}
         </div>
       )}
       {mode === 'demand' && grain !== 'segment' && <div style={{ fontSize: 11, color: t.textFaint }}>{GRAIN_NOTE[grain]}</div>}
+      {mode === 'demand' && grain === 'subregion_pair' && (
+        <div role="group" aria-label="Market overlay" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
+          TeleGeography market
+          {marketAvailable
+            ? (['off', 'used', 'growth'] as MarketOverlay[]).map(m => (
+              <button key={m} type="button" aria-pressed={marketOverlay === m} onClick={() => setMarketOverlay(m)} style={chip(marketOverlay === m)}>{OVERLAY_LABEL[m]}</button>
+            ))
+            : <span style={{ color: t.textFaint }}>— load the data on Analytics → Market to overlay it</span>}
+        </div>
+      )}
       {mode === 'serviceability' && (
         <div role="group" aria-label="Show serviceability as" style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 11, color: t.textMuted }}>
           Show as
@@ -120,6 +136,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         {legendOf(t, mode).map(i => swatch(i.color, i.label))}
+        {mode === 'demand' && grain === 'subregion_pair' && marketOverlay !== 'off' && swatch(t.textFaint, 'market (wide, faint) under ours')}
         {swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
       {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}

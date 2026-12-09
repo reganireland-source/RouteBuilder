@@ -11,7 +11,7 @@
  */
 import { useMemo } from 'react'
 import { api } from '../../api/client'
-import type { CableNode, CableSegment, DemandGroup, DemandView, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
+import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, MarketShare, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import { geoLines, normalizeLng, normalizeLngPath } from '../../mapGeometry'
 import type { DealLeg, DealPoint, DemandCircle, DemandLayerData, DemandLine } from '../DemandMapLayer'
@@ -19,7 +19,7 @@ import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { fmtGbps, plural } from './forecastUi'
 import { demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
-import type { MapGrain, MapMode, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -128,25 +128,64 @@ function placesOf(nodes: CableNode[], grain: MapGrain): Map<string, { lat: numbe
   return new Map([...sums].map(([k, e]) => [k, { lat: e.lat / e.n, lng: e.lng / e.n }]))
 }
 
-/** One aggregate line per city pair or country pair: the RouteWise capacity between the two places. */
-function pairLines(t: T, view: DemandView, qi: number, f: Fmt, grain: MapGrain, nodes: CableNode[]): DemandLine[] {
+type Place = { lat: number; lng: number }
+
+/** One aggregate line per city pair, country pair or sub-region pair: the RouteWise capacity between the two places. */
+function pairLines(t: T, view: DemandView, qi: number, f: Fmt, grain: MapGrain, places: Map<string, Place>): DemandLine[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
-  const places = placesOf(nodes, grain)
   const rows = view.groups.map(g => {
     const [a, b] = g.key.split('|')
     return { g, v: valueAt(g, view.bands, metric, qi), a: places.get(a), b: places.get(b), same: a === b }
   }).filter(r => r.v > 1e-9 && r.a && r.b && !r.same)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
-  return rows.map(({ g, v, a, b }) => ({
-    id: g.key, paths: geoLines(a!.lat, a!.lng, b!.lat, b!.lng), weight: demandLook(t, v, max, f.fmt, grain).weight,
-    color: demandLook(t, v, max, f.fmt, grain).color, label: g.label,
-    detail: `${f.fmt(v)} between the two (RouteWise) · ${plural(g.deals, 'deal')} · an aggregate line, not a physical route`,
+  return rows.map(({ g, v, a, b }) => {
+    const look = demandLook(t, v, max, f.fmt, grain)
+    return {
+      id: g.key, paths: geoLines(a!.lat, a!.lng, b!.lat, b!.lng), weight: look.weight, color: look.color, label: g.label,
+      detail: `${f.fmt(v)} between the two (RouteWise) · ${plural(g.deals, 'deal')} · an aggregate line, not a physical route`,
+    }
+  })
+}
+
+/** Sub-region pairs inside ONE sub-region (East Asia ↔ East Asia) have no line: a circle at its centre, sized by our demand. */
+function insideCircles(t: T, view: DemandView, qi: number, f: Fmt, places: Map<string, Place>): DemandCircle[] {
+  const metric = f.fp ? 'eq_fp' : 'eq_gbps'
+  const rows = view.groups.map(g => ({ g, v: valueAt(g, view.bands, metric, qi), p: places.get(g.key.split('|')[0]), same: g.key.split('|')[0] === g.key.split('|')[1] }))
+    .filter(r => r.v > 1e-9 && r.same && r.p)
+  const max = Math.max(...rows.map(r => r.v), 1e-9)
+  return rows.map(({ g, v, p }) => ({
+    id: `in:${g.key}`, lat: p!.lat, lng: p!.lng, radius: 8 + 16 * Math.sqrt(v / max), color: demandLook(t, v, max, f.fmt, 'subregion_pair').color, label: g.label,
+    detail: `${f.fmt(v)} inside the sub-region (RouteWise) · ${plural(g.deals, 'deal')}`,
   }))
 }
 
-function linesOf(t: T, view: DemandView | null, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
+/** TeleGeography's market under our demand: a wide faint line per sub-region pair (a circle for a pair inside one sub-region), sized by its
+ *  used capacity or its growth that year. The tooltip puts our new demand and share beside it. */
+function marketLayer(t: T, rows: MarketRow[], overlay: MarketOverlay, year: number, places: Map<string, Place>): { lines: DemandLine[]; circles: DemandCircle[] } {
+  const val = (r: MarketRow) => (overlay === 'growth' ? r.market_growth_gbps : r.market_end_gbps) ?? 0
+  const usable = rows.filter(r => r.sub1 && r.sub2 && val(r) > 0 && places.get(r.sub1) && places.get(r.sub2))
+  const max = Math.max(...usable.map(val), 1e-9)
+  const what = overlay === 'growth' ? `growth added in ${year}` : `used capacity, end ${year}`
+  const ours = (r: MarketRow): string => {
+    if (r.ours_new_gbps <= 0) return ''
+    const share = r.share === null ? '' : ` (${Math.round(r.share * 1000) / 10}% of the market’s growth)`
+    return ` · our new lit demand ${fmtGbps(r.ours_new_gbps)}${share}`
+  }
+  const detail = (r: MarketRow) => `TeleGeography ${what}: ${fmtGbps(val(r))}${ours(r)}`
+  const lines: DemandLine[] = []
+  const circles: DemandCircle[] = []
+  for (const r of usable) {
+    const a = places.get(r.sub1!)!, b = places.get(r.sub2!)!
+    const size = Math.sqrt(val(r) / max)
+    if (r.sub1 === r.sub2) circles.push({ id: `mkt:${r.key}`, lat: a.lat, lng: a.lng, radius: 14 + 34 * size, color: t.textFaint, label: `${r.label} · market`, detail: detail(r) })
+    else lines.push({ id: `mkt:${r.key}`, paths: geoLines(a.lat, a.lng, b.lat, b.lng), weight: 5 + 38 * size, color: t.textFaint, opacity: 0.3, under: true, label: `${r.label} · market`, detail: detail(r) })
+  }
+  return { lines, circles }
+}
+
+function linesOf(t: T, view: DemandView | null, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], places: Map<string, Place>, onPick?: (key: string) => void): DemandLine[] {
   if (!view) return []
-  if (look.grain !== 'segment') return pairLines(t, view, qi, f, look.grain, nodes)
+  if (look.grain !== 'segment') return pairLines(t, view, qi, f, look.grain, places)
   return segmentLines(t, view, qi, f, look, nodes, segments, onPick)
 }
 
@@ -169,7 +208,7 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
-export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment' }: {
+export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off' }: {
   enabled: boolean
   dv: DemandViewFilters
   qiWanted: number | null
@@ -183,6 +222,8 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   serviceAs?: ServiceAs
   /** Segments (default), or the demand between city pairs or country pairs as one thick aggregate line each (Demand mode only). */
   grain?: MapGrain
+  /** On the sub-region map, TeleGeography's market drawn under our demand (the data must be loaded; Forecasting / InfraDev NDA only). */
+  marketOverlay?: MarketOverlay
 }): MapLayerState {
   const shown: MapGrain = mode === 'demand' ? grain : 'segment'      // serviceability is judged per segment
   const t = useTheme()
@@ -195,17 +236,27 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
 
   const quarters = data?.[0].quarters ?? []
   const qi = quarters.length ? Math.max(0, Math.min(qiWanted ?? 3, quarters.length - 1)) : 0
+  const year = Number((quarters[qi] ?? '').slice(0, 4)) || new Date().getFullYear()
+  const subs = useFetch<{ subregions: { name: string; lat: number; lng: number }[] }>(enabled && shown === 'subregion_pair' ? () => api.getSubregions() : null, [enabled, shown])
+  const overlay = shown === 'subregion_pair' ? marketOverlay : 'off'
+  const market = useFetch<MarketShare>(enabled && overlay !== 'off' ? () => api.getMarketShare(demandQuery(dv, { from_year: year, to_year: year })) : null,
+    [enabled, overlay, year, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
 
   const layer = useMemo<DemandLayerData | null>(() => {
     if (!enabled) return null
     const fp = dv.unit === 'fp'
     const f: Fmt = { fp, fmt: (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v)) }
+    const places: Map<string, Place> = shown === 'subregion_pair'
+      ? new Map((subs.data?.subregions ?? []).map(x => [x.name, { lat: x.lat, lng: x.lng }]))
+      : placesOf(nodes, shown)
+    const under = overlay !== 'off' && market.data ? marketLayer(t, market.data.rows, overlay, year, places) : { lines: [], circles: [] }
+    const inside = shown === 'subregion_pair' && data ? insideCircles(t, data[0], qi, f, places) : []
     return {
-      lines: linesOf(t, data?.[0] ?? null, qi, f, { mode, as: serviceAs, grain: shown }, nodes, segments, onPickSegment),
-      circles: data ? siteCircles(t, data[1], qi, f) : [],
+      lines: [...under.lines, ...linesOf(t, data?.[0] ?? null, qi, f, { mode, as: serviceAs, grain: shown }, nodes, segments, places, onPickSegment)],
+      circles: [...under.circles, ...inside, ...(data ? siteCircles(t, data[1], qi, f) : [])],
       deal: selected ? dealOverlay(selected, nodes, segments, sites) : null,
     }
-  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment])
+  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subs.data, market.data, overlay, year])
 
   return {
     layer, quarters, qi, loading, error,

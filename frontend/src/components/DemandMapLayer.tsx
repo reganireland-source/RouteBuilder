@@ -24,6 +24,9 @@ export interface DemandLine {
   label: string
   detail: string
   onClick?: () => void
+  /** A faint background line drawn first (the market under our demand), at this opacity. */
+  under?: boolean
+  opacity?: number
 }
 
 export interface DemandCircle {
@@ -64,9 +67,9 @@ export function DemandMapLayer({ data }: { data: DemandLayerData }) {
   const faded = focus === 'fade'
   return (
     <>
-      {[...lines].sort((a, b) => a.weight - b.weight).map(l => (
+      {[...lines].sort((a, b) => Number(!!b.under) - Number(!!a.under) || a.weight - b.weight).map(l => (
         <Polyline key={l.id} positions={l.paths}
-          pathOptions={{ color: l.color, weight: faded ? Math.max(2, l.weight * 0.55) : l.weight, opacity: faded ? 0.2 : 0.85, lineCap: 'round', dashArray: l.dashed ? '2 6' : undefined }}
+          pathOptions={{ color: l.color, weight: faded ? Math.max(2, l.weight * 0.55) : l.weight, opacity: faded ? 0.2 : (l.opacity ?? 0.85), lineCap: 'round', dashArray: l.dashed ? '2 6' : undefined }}
           eventHandlers={l.onClick ? { click: l.onClick } : undefined}>
           <Tooltip sticky><b>{l.label}</b><br />{l.detail}</Tooltip>
         </Polyline>

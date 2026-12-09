@@ -581,6 +581,7 @@ export const api = {
   getDrilldown:            (query: string) => get<Drilldown>(`/api/forecast/demand/drilldown?${query}`),
   getProjection:           (query: string) => get<DemandProjection>(`/api/forecast/demand/projection?${query}`),
   getPyramid:              (query: string) => get<DemandPyramid>(`/api/forecast/demand/pyramid?${query}`),
+  getSubregions:           () => get<{ subregions: { name: string; region: string; lat: number; lng: number; nodes: number }[] }>('/api/forecast/subregions'),
   getMarket:               () => get<MarketStatus>('/api/forecast/market'),
   uploadMarket:            (file: File) => uploadFile<MarketStatus>('/api/forecast/market', file),
   deleteMarket:            () => delJson<MarketStatus>('/api/forecast/market'),

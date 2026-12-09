@@ -40,7 +40,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search
+from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search, subregions
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -265,6 +265,25 @@ def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, a
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
     net = _network(f.viewer)
     return pyramid.build(f.services(net), net, quarters, metric)
+
+
+@router.get("/subregions")
+def subregion_centres(request: Request):
+    """Where each TeleGeography sub-region is — the middle of its nodes (longitudes on the map's Pacific-normalised axis) — for drawing a
+    sub-region pair as a line between two places on the map. Nodes a viewer may not see are not placed."""
+    viewer = viewer_from_request(request)
+    require_role(viewer, "sales", FORECASTING, INFRADEV)
+    acc: dict[str, list] = {}
+    for n in _network(viewer).nodes.values():
+        sub = subregions.subregion_of(getattr(n, "country", None))
+        if sub == subregions.UNASSIGNED or getattr(n, "lat", None) is None or getattr(n, "lng", None) is None:
+            continue
+        e = acc.setdefault(sub, [0.0, 0.0, 0])
+        e[0] += n.lat
+        e[1] += n.lng + 360 if n.lng < -30 else n.lng
+        e[2] += 1
+    return {"subregions": [{"name": k, "region": subregions.region_of(k), "lat": round(v[0] / v[2], 3), "lng": round(v[1] / v[2], 3), "nodes": v[2]}
+                           for k, v in sorted(acc.items())]}
 
 
 @router.get("/demand/market-share")

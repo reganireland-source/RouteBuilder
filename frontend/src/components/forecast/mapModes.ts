@@ -21,11 +21,14 @@ export type ServiceAs = 'abs' | 'pct'
 
 /** What one demand line stands for: a real segment (the default), or all the demand between two cities or two countries drawn as one
  *  aggregate line between them (RouteWise: a fictitious line, not a physical route). */
-export type MapGrain = 'segment' | 'city_pair' | 'country_pair'
-export const GRAIN_LABEL: Record<MapGrain, string> = { segment: 'Segments', city_pair: 'City pairs', country_pair: 'Country pairs' }
+export type MapGrain = 'segment' | 'city_pair' | 'country_pair' | 'subregion_pair'
+/** The TeleGeography market drawn under our demand on the sub-region map: its used capacity, or the growth it added that year. */
+export type MarketOverlay = 'off' | 'used' | 'growth'
+export const GRAIN_LABEL: Record<MapGrain, string> = { segment: 'Segments', city_pair: 'City pairs', country_pair: 'Country pairs', subregion_pair: 'Sub-region pairs' }
 export const GRAIN_NOTE: Record<MapGrain, string> = {
   segment: '',
   city_pair: 'One thick line per city pair: the RouteWise capacity of every circuit between the two cities, drawn straight between them — an aggregate, not a physical route.',
+  subregion_pair: 'One thick line per pair of TeleGeography sub-regions (East Asia, Oceania, U.S. & Canada …): the RouteWise capacity of every circuit between them, drawn between their centres — an aggregate, not a physical route. A circuit inside one sub-region is a circle at its centre.',
   country_pair: 'One thick line per country pair: the RouteWise capacity of every circuit between the two countries, drawn between their centres — an aggregate, not a physical route.',
 }
 

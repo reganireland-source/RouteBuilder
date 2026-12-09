@@ -125,3 +125,12 @@ def test_the_upload_status_share_and_delete_api_and_who_may_use_it(client):
     assert client.get("/api/forecast/demand/market-share?from_year=2030&to_year=2027", headers=INFRADEV).status_code == 422
     assert client.get("/api/forecast/demand?group_by=subregion_pair", headers=INFRADEV).status_code == 200
     assert client.delete("/api/forecast/market", headers=INFRADEV).json()["loaded"] is False
+
+
+def test_subregion_centres_place_each_subregion_for_the_map(client):
+    r = client.get("/api/forecast/subregions", headers=SALES_A)
+    assert r.status_code == 200
+    by = {x["name"]: x for x in r.json()["subregions"]}
+    assert {"East Asia", "Oceania", "U.S. & Canada"} <= set(by)
+    assert by["U.S. & Canada"]["lng"] > 180 and by["East Asia"]["lat"] > 0 > by["Oceania"]["lat"]       # Pacific-normalised, like the map
+    assert by["East Asia"]["region"] == "Asia"

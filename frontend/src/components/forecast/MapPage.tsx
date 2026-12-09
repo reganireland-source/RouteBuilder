@@ -7,7 +7,8 @@
  * and the deal you last opened. Click a cable for the deals behind it.
  */
 import { useMemo, useState } from 'react'
-import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, TargetSite } from '../../types'
+import { api } from '../../api/client'
+import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, MarketStatus, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import type { DemandFocus, DemandLayerData } from '../DemandMapLayer'
 import { DemandMapControls } from './DemandMapControls'
@@ -15,7 +16,8 @@ import type { CarryKind } from './DemandMapControls'
 import { MapSliceSearch } from './MapSliceSearch'
 import type { DemandViewFilters } from './demandView'
 import { dealBounds, useDemandMapLayer } from './useDemandMapLayer'
-import type { MapGrain, MapMode, ServiceAs } from './mapModes'
+import { useFetch } from './useFetch'
+import type { MapGrain, MapMode, MarketOverlay, ServiceAs } from './mapModes'
 
 /** How the shared map should be framed and cleared for the demand layer. */
 export interface MapView { hideNetwork: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
@@ -51,11 +53,14 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const [mode, setMode] = useState<MapMode>('demand')
   const [serviceAs, setServiceAs] = useState<ServiceAs>('abs')
   const [grain, setGrain] = useState<MapGrain>('segment')
+  const [marketOverlay, setMarketOverlay] = useState<MarketOverlay>('off')
+  const marketStatus = useFetch<MarketStatus>(people ? () => api.getMarket() : null, [people])
+  const marketAvailable = !!marketStatus.data?.loaded
   // Focus: with a deal drawn, the other demand fades back (or goes) and the deal stands out; the map zooms to it.
   const [focus, setFocus] = useState<DemandFocus>('fade')
   const [hideNetwork, setHideNetwork] = useState(false)
   const [zoomN, setZoomN] = useState(0)
-  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: setPicked, mode, serviceAs, grain })
+  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off' })
   const dealName = deal && !deal.redacted ? deal.name : null
   const layer = useMemo(() => (state.layer ? { ...state.layer, focus } : null), [state.layer, focus])
   const bounds = layer?.deal ? dealBounds(layer.deal) : null
@@ -72,7 +77,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
       {renderMap(layer, view)}
       <div ref={setHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
-      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain}
+      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay}
         onClearPick={() => setPicked(null)} onOpenDeal={onOpenDeal} dealName={dealName} describe={describe} onCarry={onCarry} />
       {/* Top left, beside the zoom buttons and clear of the legend at the right: the slicer's search, then the deal being shown. */}
       <div style={{ position: 'absolute', left: 64, top: 12, right: 380, maxWidth: 640, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>
