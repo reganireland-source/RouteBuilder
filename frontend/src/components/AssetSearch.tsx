@@ -88,7 +88,7 @@ interface Props {
  * country module yet, and adding one would touch files outside this component.
  * A code with no entry still works: buildAssetIndex falls back to the code.
  */
-const COUNTRY_NAMES: Record<string, string> = {
+export const COUNTRY_NAMES: Record<string, string> = {
   AE: 'United Arab Emirates', AU: 'Australia', AT: 'Austria', BD: 'Bangladesh',
   BE: 'Belgium', BH: 'Bahrain', BR: 'Brazil', CA: 'Canada', CH: 'Switzerland',
   CL: 'Chile', CN: 'China', CO: 'Colombia', CR: 'Costa Rica', CY: 'Cyprus',

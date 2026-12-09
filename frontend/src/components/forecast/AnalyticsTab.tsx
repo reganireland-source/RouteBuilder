@@ -119,7 +119,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         </div>
         <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
           {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} />}
-          {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} />}
+          {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} nodes={nodes} segments={segments} systems={systems} />}
           {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
           {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
           {view === 'cables' && <CablesPanel f={f} />}

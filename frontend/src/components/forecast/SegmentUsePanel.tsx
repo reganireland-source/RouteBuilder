@@ -7,15 +7,15 @@
  * circuits' end-to-end city, country and sub-region pair. Below it, AFFINITY: the segments the same circuits use together, the demand they
  * share and why — segments that share most of their demand have to be planned together, or capacity is stranded.
  */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
-import type { AffinityPair, DemandView, SegmentUse, SegmentUseClass, SegmentUseRow, SegmentAffinity } from '../../types'
+import type { AffinityPair, CableNode, CableSegment, CableSystem, DemandMetric, DemandView, SegmentUse, SegmentUseClass, SegmentUseRow, SegmentAffinity } from '../../types'
 import { useTheme } from '../../theme'
-import { inputStyle } from '../fullViewChrome'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
+import { SegmentPicker } from './SegmentPicker'
 
 type T = ReturnType<typeof useTheme>
 type Level = 'city_pair' | 'country_pair' | 'subregion_pair'
@@ -37,6 +37,10 @@ function metricOf(unit: Filters['unit']): string {
   if (unit === 'fp') return 'eq_fp'
   return unit === 'separate' ? 'gbps' : 'eq_gbps'
 }
+
+/** The SegmentWise total the picker shows beside each segment, in the unit the tab is showing. */
+const SW_METRIC: Record<Filters['unit'], DemandMetric> = { fp: 'sw_eq_fp', separate: 'sw_gbps', gbps: 'sw_eq_gbps' }
+const swMetric = (unit: Filters['unit']): DemandMetric => SW_METRIC[unit] ?? 'sw_eq_gbps'
 
 const pct = (v: number) => (v < 0.01 && v > 0 ? '<1%' : `${Math.round(v * 100)}%`)
 
@@ -188,11 +192,12 @@ function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: 
   )
 }
 
-export function SegmentUsePanel({ t, f, focus, onFocus }: { t: T; phone: boolean; f: Filters; focus: string | null; onFocus: (id: string | null) => void }) {
-  const [filter, setFilter] = useState('')
+export function SegmentUsePanel({ t, f, focus, onFocus, nodes, segments, systems }: {
+  t: T; phone: boolean; f: Filters; focus: string | null; onFocus: (id: string | null) => void; nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]
+}) {
   const segs = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: 'segment', limit: 300 })),
     [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
-  const groups = (segs.data?.groups ?? []).filter(g => !filter.trim() || g.label.toLowerCase().includes(filter.trim().toLowerCase()))
+  const rows = useMemo(() => (segs.data?.groups ?? []).map(g => ({ key: g.key, label: g.label, demand: g.total[swMetric(f.unit)] ?? 0 })), [segs.data, f.unit])
   const segment = focus ?? segs.data?.groups[0]?.key ?? null
   const fp = metricOf(f.unit).endsWith('fp')
   const fmt = fp ? fmtFp : fmtGbps
@@ -203,13 +208,7 @@ export function SegmentUsePanel({ t, f, focus, onFocus }: { t: T; phone: boolean
         SegmentWise demand on a segment is everything that runs over it — but not all of it is demand <i>for</i> it. See how much is the segment’s own end-to-end demand, how much is
         onward demand that starts at one of its ends, and how much only passes through; and which segments the same circuits use together, so they are planned together.
       </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input aria-label="Find a segment" placeholder="Find a segment…" value={filter} onChange={e => setFilter(e.target.value)} style={{ ...inputStyle(t), flex: '0 1 200px' }} />
-        <select aria-label="Segment" value={segment ?? ''} onChange={e => onFocus(e.target.value || null)} style={{ ...inputStyle(t), flex: '1 1 320px' }}>
-          {groups.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
-          {segment && !groups.some(g => g.key === segment) && <option value={segment}>{segment}</option>}
-        </select>
-      </div>
+      <SegmentPicker t={t} nodes={nodes} segments={segments} systems={systems} rows={rows} selected={segment} fmt={fmt} onPick={id => onFocus(id)} />
       {segs.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {segs.error}</div>}
       {segment ? (
         <>

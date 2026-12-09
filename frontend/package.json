@@ -11,7 +11,8 @@
     "lint:fix": "eslint src --fix",
     "test:parser": "node scripts/test-solution-text.mjs",
     "test:wizard": "node scripts/test-cable-wizard.mjs",
-    "test:numbers": "node scripts/test-number-input.mjs"
+    "test:numbers": "node scripts/test-number-input.mjs",
+    "test:segsearch": "node scripts/test-segment-search.mjs"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.22.0",
