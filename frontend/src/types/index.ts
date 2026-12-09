@@ -1818,6 +1818,34 @@ export interface DemandGroup {
   lat?: number; lng?: number; target_site?: boolean
 }
 
+/** How one segment is consumed (backend forecast/segment_use.py): which of the demand on it is for the segment itself (end to end), onward from one of
+ *  its ends, or passing through, and the end-to-end pairs that consume it at three levels. */
+export type SegmentUseClass = 'end_to_end' | 'one_end' | 'through'
+export interface SegmentUseRow { label: string; value: number; deals: number; class: SegmentUseClass; share: number }
+export interface SegmentUse {
+  segment: { id: string; name: string; system_id: string; system: string; kind: 'wet' | 'terrestrial'; start: { node: string; place: string }; end: { node: string; place: string } }
+  metric: string
+  quarters: string[]
+  total: number
+  deals: number
+  classes: Record<SegmentUseClass, number>
+  levels: { city_pair: SegmentUseRow[]; country_pair: SegmentUseRow[]; subregion_pair: SegmentUseRow[] }
+}
+/** Segments consumed together: the demand they share, each one's share of the other (the part stranded if the other is not there), and why. */
+export interface AffinitySegment { id: string; name: string; system: string; total: number }
+export interface AffinityPair {
+  a: AffinitySegment
+  b: AffinitySegment
+  shared: number
+  share_a: number
+  share_b: number
+  jaccard: number
+  deals: number
+  relation: 'in series' | 'protect pair' | 'same routes'
+  why: { label: string; value: number }[]
+}
+export interface SegmentAffinity { metric: string; wet_only: boolean; segment: string | null; pairs: AffinityPair[]; count: number }
+
 /** The TeleGeography market data (backend forecast/market.py): what is loaded, and our lit demand beside its used capacity per sub-region pair. */
 export interface MarketStatus {
   loaded: boolean

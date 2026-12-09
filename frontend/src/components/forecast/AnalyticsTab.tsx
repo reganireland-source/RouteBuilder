@@ -44,6 +44,7 @@ import type { Basis } from './basis'
 import { CablesPanel } from './CablesPanel'
 import { PyramidPanel } from './PyramidPanel'
 import { MarketPanel } from './MarketPanel'
+import { SegmentUsePanel } from './SegmentUsePanel'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
@@ -53,7 +54,7 @@ import type { UnitMode } from './forecastUi'
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
 type T = ReturnType<typeof useTheme>
-type View = 'demand' | 'pyramid' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
+type View = 'demand' | 'pyramid' | 'segments' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
 
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', subregion_pair: 'Sub-region pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
@@ -90,6 +91,8 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   const t = useTheme()
   const phone = useNarrow()
   const [view, setView] = useState<View>('demand')
+  const [segFocus, setSegFocus] = useState<string | null>(null)
+  const openSegment = (key: string) => { setSegFocus(key); setView('segments') }
   const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
@@ -107,7 +110,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
         <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
         <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
         <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price'], ['market', 'Market']] as [View, string][]).filter(([id]) => !(embedded && id === 'map') && (id !== 'market' || seesAll)).map(([id, label]) => (
+          {([['demand', 'Demand'], ['pyramid', 'Pyramid'], ['segments', 'Segment use'], ['unmet', 'Unmet demand'], ['cables', 'Cables'], ['map', 'Map'], ['price', 'Price'], ['market', 'Market']] as [View, string][]).filter(([id]) => !(embedded && id === 'map') && (id !== 'market' || seesAll)).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
               style={{ padding: '6px 14px', borderRadius: 16, border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
               {label}
@@ -115,7 +118,8 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
           ))}
         </div>
         <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
-          {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} />}
+          {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} />}
+          {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} />}
           {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
           {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
           {view === 'cables' && <CablesPanel f={f} />}
@@ -204,8 +208,8 @@ function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, incl
     .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: src[b] }))
 }
 
-function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
-  t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void
+function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUse }: {
+  t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void; onSegmentUse: (key: string) => void
 }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
   const [basis, setBasis] = useState<Basis>('route')
@@ -255,7 +259,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal }: {
         </div>
       </div>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
-        {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} projecting={projecting} onProjecting={setProjecting} />}
+        {current && data && <GroupDetail t={t} g={current} view={data} f={f} groupBy={groupBy} qIndex={qIndex} onQ={setQIndex} projecting={projecting} onProjecting={setProjecting} onSegmentUse={onSegmentUse} />}
         {current && data && qIndex != null && <DrilldownPanel t={t} f={f} groupBy={groupBy} basis={basis} g={current} quarter={data.quarters[qIndex]} onOpenDeal={onOpenDeal} onClose={() => setQIndex(null)} />}
       </div>
     </div>
@@ -300,9 +304,9 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
 }
 
-function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjecting }: {
+function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjecting, onSegmentUse }: {
   t: T; g: DemandGroup; view: DemandView; f: Filters; groupBy: DemandGrouping; qIndex: number | null; onQ: (i: number) => void
-  projecting: boolean; onProjecting: (v: boolean) => void
+  projecting: boolean; onProjecting: (v: boolean) => void; onSegmentUse: (key: string) => void
 }) {
   const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9 || g.total[swMetric(c.metric)] > 1e-9)
   const wanted = charts.flatMap(c => [c.metric, swMetric(c.metric)]).join(',')
@@ -323,6 +327,7 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
         </div>
         <BasisLine t={t} totals={g.total} split={g.segment_split} unit={f.unit} style={{ display: 'block', fontSize: 12.5, color: t.text, marginTop: 3 }} />
         <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{BASIS_NOTE[groupBy]}</div>
+        {groupBy === 'segment' && <button type="button" onClick={() => onSegmentUse(g.key)} style={{ marginTop: 6, background: 'none', border: 'none', padding: 0, color: t.blue, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>How is this segment consumed, and what is it used with? →</button>}
         <ProjectionToggle t={t} on={projecting} onChange={onProjecting} p={proj.data} loading={proj.loading} />
         {projecting && proj.error && <div style={{ fontSize: 11.5, color: t.red, marginTop: 2 }}>⚠ {proj.error}</div>}
         {firstFull >= 0 && (

@@ -12,6 +12,8 @@
 #                                      end-to-end circuit, what we sell) and
 #                                      SegmentWise (every segment it uses,
 #                                      what we build and plan), spec §30
+#   GET  /forecast/demand/segment-use   how one segment is consumed: end to end / one end / through, by city, country, sub-region pair (BR-93)
+#   GET  /forecast/demand/segment-affinity  which segments are consumed together, and why (BR-94)
 #   GET  /forecast/demand/market-share  our lit demand vs TeleGeography used capacity per sub-region pair, for one year (BR-92)
 #   GET  /forecast/demand/projection   Monte Carlo low / expected / high per quarter for one group (the overlay on the bars)
 #   GET  /forecast/demand/pyramid      the Demand Pyramid: total → country pair → city pair → wet segments + country backhaul (BR-89)
@@ -40,7 +42,7 @@ from ..data_loader import (
     load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search, subregions
+from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search, segment_use, subregions
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
 from ..models import Ownership
 from .forecast import _audit
@@ -265,6 +267,42 @@ def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, a
         raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
     net = _network(f.viewer)
     return pyramid.build(f.services(net), net, quarters, metric)
+
+
+@router.get("/demand/segment-use")
+def demand_segment_use(segment: str, metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                       f: Filters = Depends(_filters)):
+    """How one segment is consumed (BR-93): of the demand on it, how much is end to end (the segment's own pair), one end (onward from one of its
+    ends) or through (transit), and the end-to-end city / country / sub-region pairs that consume it. Segment ids are the opaque ones a viewer sees."""
+    if metric not in ("eq_gbps", "eq_fp", "gbps", "fp"):
+        raise HTTPException(status_code=422, detail="Unknown metric")
+    settings = get_settings()
+    try:
+        quarters = demand.window(start, end, settings.horizon_quarters)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    net = _network(f.viewer)
+    out = segment_use.consumption(f.services(net), net, quarters, segment, metric)
+    if out is None:
+        raise HTTPException(status_code=404, detail="No such segment.")
+    return out
+
+
+@router.get("/demand/segment-affinity")
+def demand_segment_affinity(segment: Optional[str] = None, metric: str = "eq_gbps", wet_only: bool = True, min_share: float = Query(0.1, ge=0, le=1),
+                            limit: int = Query(40, ge=1, le=200), start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                            f: Filters = Depends(_filters)):
+    """Which segments are consumed together (BR-94): pairs of segments whose circuits overlap, with the demand they share, each one's share of
+    the other, and why (the end-to-end pairs behind it). Plan such segments together: if one is not there the demand on the other is stranded."""
+    if metric not in ("eq_gbps", "eq_fp", "gbps", "fp"):
+        raise HTTPException(status_code=422, detail="Unknown metric")
+    settings = get_settings()
+    try:
+        quarters = demand.window(start, end, settings.horizon_quarters)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    net = _network(f.viewer)
+    return segment_use.affinity(f.services(net), net, quarters, metric, wet_only, segment, min_share, limit)
 
 
 @router.get("/subregions")
