@@ -11,6 +11,7 @@
  */
 import { useState } from 'react'
 import { api } from '../../api/client'
+import { NumberInput } from '../NumberInput'
 import type { EnrichRun, EnrichRunState, EnrichScope, EnrichmentStatus, ForecastViewer, PipeStage, StartEnrichmentInput } from '../../types'
 import { useTheme } from '../../theme'
 import { useNarrow } from './narrow'
@@ -335,11 +336,11 @@ function StartForm({ t, c, onStarted }: { t: T; c: EnrichmentStatus['counts']; o
         </label>
         <label style={label}>
           Only the top N by ASV (optional)
-          <input type="number" inputMode="numeric" min={1} step={1} value={top} onChange={e => setTop(e.target.value)} placeholder="all" style={field} />
+          <NumberInput value={limit.value} min={1} integer allowEmpty hint placeholder="all" onChange={n => setTop(n === null ? '' : String(n))} style={field} />
         </label>
         <label style={label}>
           Minimum ASV (optional)
-          <input type="number" inputMode="decimal" min={0} value={minAsv} onChange={e => setMinAsv(e.target.value)} placeholder="any" style={field} />
+          <NumberInput value={floor.value} min={0} decimals={2} allowEmpty hint placeholder="any" onChange={n => setMinAsv(n === null ? '' : String(n))} style={field} />
         </label>
       </div>
       {!valid && <div role="alert" style={{ fontSize: 11.5, color: t.red }}>Use a positive number, or leave the box empty.</div>}

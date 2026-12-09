@@ -14,6 +14,7 @@
  * that '<text>' means this" — an alias rule, so the next opportunity with
  * the same wording reads correctly.
  */
+import { NumberInput } from '../NumberInput'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { ForecastEndpoint, ForecastOpportunity, ForecastServiceType, WizardConfidence, WizardProposal } from '../../types'
@@ -224,8 +225,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
         </label>
         {d.service_type === 'lit' && (
           <label style={label}><span>Bandwidth <Conf t={t} c={p.confidence.size} /></span>
-            <input inputMode="decimal" value={d.bandwidth_gbps ?? ''} placeholder="Gbps"
-              onChange={e => onChange({ bandwidth_gbps: Number(e.target.value) || null })} style={inputStyle(t)} />
+            <NumberInput value={d.bandwidth_gbps} min={0.001} max={1000000} decimals={3} allowEmpty hint placeholder="Gbps" onChange={n => onChange({ bandwidth_gbps: n })} style={inputStyle(t)} />
           </label>
         )}
         {d.service_type === 'spectrum' && (
@@ -236,7 +236,7 @@ function ProposalCard({ t, n, p, d, ctx, onChange }: {
           </label>
         )}
         <label style={label}><span>Quantity <Conf t={t} c={p.confidence.quantity} /></span>
-          <input type="number" min={1} value={d.quantity} onChange={e => onChange({ quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })} style={inputStyle(t)} />
+          <NumberInput value={d.quantity} min={1} max={9999} integer hint onChange={n => onChange({ quantity: n ?? 1 })} style={inputStyle(t)} />
         </label>
         <label style={label}><span>Commercial <Conf t={t} c={p.confidence.commercial} /></span>
           <select value={d.commercial} onChange={e => onChange({ commercial: e.target.value as Draft['commercial'] })} style={inputStyle(t)}>

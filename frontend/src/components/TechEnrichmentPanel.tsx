@@ -20,6 +20,7 @@
  *   - PUT    /api/tech-lookups/{table}/{id}   save an inline edit
  *   - DELETE /api/tech-lookups/{table}/{id}   remove an entry
  */
+import { NumberInput } from './NumberInput'
 import { useState, useEffect } from 'react'
 import { useTheme } from '../theme'
 import { api } from '../api/client'
@@ -272,7 +273,7 @@ export function TechEnrichmentPanel() {
                     {editingId === item.id ? (
                       <>
                         <td style={{ padding: '6px 12px' }}>
-                          <input type="number" value={editOrder} onChange={e => setEditOrder(Number(e.target.value))}
+                          <NumberInput value={editOrder} integer onChange={n => setEditOrder(n ?? 0)}
                             style={{ ...inputStyle, width: 45 }} />
                         </td>
                         <td style={{ padding: '6px 12px' }}>
@@ -324,7 +325,7 @@ export function TechEnrichmentPanel() {
                 {adding && (
                   <tr style={{ borderBottom: `1px solid ${t.border}`, background: `${t.green}0a` }}>
                     <td style={{ padding: '6px 12px' }}>
-                      <input type="number" value={newOrder} onChange={e => setNewOrder(Number(e.target.value))}
+                      <NumberInput value={newOrder} integer onChange={n => setNewOrder(n ?? 0)}
                         style={{ ...inputStyle, width: 45 }} />
                     </td>
                     <td style={{ padding: '6px 12px' }}>

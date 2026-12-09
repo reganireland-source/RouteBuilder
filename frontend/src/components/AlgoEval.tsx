@@ -22,6 +22,7 @@
  * Mounted from: App.tsx (`algoEvalOpen`). Props: reference data + onClose.
  * ============================================================================
  */
+import { NumberInput } from './NumberInput'
 import { useState, useCallback, useRef } from 'react'
 import { useTheme } from '../theme'
 import { api } from '../api/client'
@@ -1456,9 +1457,9 @@ export function AlgoEval({ nodes, systems, onClose }: Props) {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                   <span style={{ fontSize: 10, color: t.textMuted, flexShrink: 0 }}>Count</span>
-                  <input
-                    type="number" min={1} max={20} value={randomCount}
-                    onChange={e => setRandomCount(Math.max(1, Math.min(20, Number(e.target.value))))}
+                  <NumberInput
+                    value={randomCount} min={1} max={20} integer
+                    onChange={n => setRandomCount(n ?? 1)}
                     style={{ width: 52, padding: '4px 7px', borderRadius: 5, border: `1px solid ${t.border}`, background: t.bgDeep, color: t.text, fontSize: 12, textAlign: 'center' }}
                   />
                   <button

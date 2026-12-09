@@ -23,6 +23,7 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { ProbabilitySlider } from './ProbabilitySlider'
 import { SaveStatus, useAutosave } from './useAutosave'
+import { NumberInput } from '../NumberInput'
 import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
 import type { FullSelectTarget } from './OptionFinder'
@@ -304,7 +305,7 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
             </select>
           </Labelled>
         )}
-        <Labelled t={t} label={QTY_LABEL[d.service_type]}><input type="number" min={1} value={d.quantity} onChange={e => setD({ ...d, quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })} style={inputStyle(t)} /></Labelled>
+        <Labelled t={t} label={QTY_LABEL[d.service_type]}><NumberInput value={d.quantity} min={1} max={9999} integer hint onChange={n => setD({ ...d, quantity: n ?? 1 })} style={inputStyle(t)} /></Labelled>
         <Labelled t={t} label="Target RFS">
           <select value={d.rfs_quarter ?? ''} onChange={e => setD({ ...d, rfs_quarter: e.target.value || null })} style={inputStyle(t)}>
             <option value="">Not set</option>
@@ -323,10 +324,10 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
         <Labelled t={t} label={`Customer target price (${ctx.currency})`}>
-          <input inputMode="decimal" value={d.target_price ?? ''} placeholder="per circuit" onChange={e => setD({ ...d, target_price: money(e.target.value) })} style={inputStyle(t)} />
+          <NumberInput value={d.target_price} min={0} decimals={2} allowEmpty hint placeholder="per circuit" onChange={n => setD({ ...d, target_price: n })} style={inputStyle(t)} />
         </Labelled>
         <Labelled t={t} label={`Win price (${ctx.currency})`}>
-          <input inputMode="decimal" value={d.win_price ?? ''} placeholder="once agreed" onChange={e => setD({ ...d, win_price: money(e.target.value) })} style={inputStyle(t)} />
+          <NumberInput value={d.win_price} min={0} decimals={2} allowEmpty hint placeholder="once agreed" onChange={n => setD({ ...d, win_price: n })} style={inputStyle(t)} />
         </Labelled>
         <Labelled t={t} label="Price is">
           <span style={{ fontSize: 12.5, color: t.text, padding: '6px 0' }}>{d.commercial === 'iru' ? 'One-off, paid up front (IRU)' : 'Monthly (lease)'}</span>
@@ -368,11 +369,6 @@ function withServiceType(d: ForecastSolutionInput, service_type: ForecastSolutio
   if (service_type === 'lit') return { ...d, service_type, bandwidth_gbps: d.bandwidth_gbps ?? 100, spectrum_fraction: null }
   if (service_type === 'spectrum') return { ...d, service_type, bandwidth_gbps: null, spectrum_fraction: d.spectrum_fraction ?? 0.25 }
   return { ...d, service_type, bandwidth_gbps: null, spectrum_fraction: null }
-}
-
-function money(v: string): number | null {
-  const n = Number(v.replace(/[^0-9.]/g, ''))
-  return v.trim() === '' || !Number.isFinite(n) ? null : n
 }
 
 function autoName(d: ForecastSolutionInput, ctx: Ctx): string {

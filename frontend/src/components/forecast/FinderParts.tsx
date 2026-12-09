@@ -2,6 +2,7 @@
  * FinderParts — the pieces of the Option Finder: the tabs (Available / Prospective / InfraDev NDA), a result row, and the tray that holds
  * everything ticked across the tabs and lets the architect give each option its percentage before adding them all.
  */
+import { NumberInput } from '../NumberInput'
 import { useTheme } from '../../theme'
 import type { CableSystem, ForecastOptionInput, Route } from '../../types'
 import { iconBtn } from '../fullViewChrome'
@@ -113,8 +114,8 @@ export function FinderTray({ t, picked, shares, manual, busy, onShare, onEven, o
         <div key={sameRoute(p.c)} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
           <span style={{ ...chipStyle(tabColor(t, p.tab)), minWidth: 78, textAlign: 'center' }}>{TAB_LABEL[p.tab]}</span>
           <div style={{ flex: 1, minWidth: 0 }}><SegmentChain t={t} ids={routeSegmentIds(p.c.primary)} /></div>
-          <input type="number" min={0} max={100} value={shares[i]} aria-label={`Percentage for option ${i + 1}`}
-            onChange={e => onShare(sameRoute(p.c), Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))))}
+          <NumberInput value={shares[i]} min={0} max={100} integer aria-label={`Percentage for option ${i + 1}`}
+            onChange={n => onShare(sameRoute(p.c), n ?? 0)}
             style={{ width: 58, padding: '4px 6px', borderRadius: 4, border: `1px solid ${t.border}`, background: t.bgInput, color: t.text, fontFamily: 'inherit', fontSize: 12 }} />
           <span style={{ color: t.textFaint }}>%{manual ? '' : ' (even)'}</span>
           <button type="button" onClick={() => onRemove(sameRoute(p.c))} aria-label={`Remove option ${i + 1}`} style={{ background: 'none', border: 'none', color: t.textFaint, cursor: 'pointer', fontSize: 15 }}>×</button>

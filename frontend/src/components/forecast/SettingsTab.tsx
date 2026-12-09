@@ -13,6 +13,7 @@
  */
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import { NumberInput } from '../NumberInput'
 import type {
   SampleDataStatus, AliasRule, CableNode, CableSystem, ForecastEndpoint, ForecastRole, ForecastRoleRecord, ForecastSettings, ForecastViewer, TargetSite,
 } from '../../types'
@@ -20,7 +21,7 @@ import { useTheme } from '../../theme'
 import { useNarrow } from './narrow'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
-import { ROLE_LABEL, endpointLabel, errText, parsePercent } from './forecastUi'
+import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
@@ -79,16 +80,16 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
 }
 
 function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; canEdit: boolean; onSaved: (s: ForecastSettings) => void }) {
-  const [firm, setFirm] = useState(String(Math.round(s.band_firm * 100)))
-  const [likely, setLikely] = useState(String(Math.round(s.band_likely * 100)))
-  const [horizon, setHorizon] = useState(String(s.horizon_quarters))
+  const [firm, setFirm] = useState(Math.round(s.band_firm * 100))
+  const [likely, setLikely] = useState(Math.round(s.band_likely * 100))
+  const [horizon, setHorizon] = useState(s.horizon_quarters)
   const [currency, setCurrency] = useState(s.currency)
-  const [stale, setStale] = useState(String(s.stale_days ?? 45))
+  const [stale, setStale] = useState(s.stale_days ?? 45)
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
-  const [pRuns, setPRuns] = useState(String(s.projection_runs ?? 2000))
-  const [pSlip, setPSlip] = useState(String(Math.round((s.projection_slip ?? 0.25) * 100)))
-  const [pLow, setPLow] = useState(String(Math.round((s.projection_low ?? 0.1) * 100)))
-  const [pHigh, setPHigh] = useState(String(Math.round((s.projection_high ?? 0.9) * 100)))
+  const [pRuns, setPRuns] = useState(s.projection_runs ?? 2000)
+  const [pSlip, setPSlip] = useState(Math.round((s.projection_slip ?? 0.25) * 100))
+  const [pLow, setPLow] = useState(Math.round((s.projection_low ?? 0.1) * 100))
+  const [pHigh, setPHigh] = useState(Math.round((s.projection_high ?? 0.9) * 100))
   const [won, setWon] = useState(s.won_stages.join(', '))
   const [lost, setLost] = useState(s.lost_stages.join(', '))
   const [cols, setCols] = useState<Record<string, string>>(Object.fromEntries(Object.entries(s.crm_columns).map(([k, v]) => [k, v.join(', ')])))
@@ -97,12 +98,13 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
 
   async function save() {
     setError(null); setMsg(null)
+    if (likely >= firm) { setError('“Likely at or above” must be below “Firm at or above”.'); return }
+    if (pLow >= pHigh) { setError('The band’s low percentile must be below its high percentile.'); return }
     try {
       const saved = await api.saveForecastSettings({
-        ...s, band_firm: parsePercent(firm) ?? s.band_firm, band_likely: parsePercent(likely) ?? s.band_likely, horizon_quarters: Math.round(Number(horizon)) || 8,
-        currency: currency.trim().toUpperCase(), stale_days: Math.max(7, Math.min(365, Math.round(Number(stale)) || 45)), auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
-        projection_runs: Math.max(200, Math.min(10000, Math.round(Number(pRuns)) || 2000)), projection_slip: parsePercent(pSlip) ?? s.projection_slip,
-        projection_low: parsePercent(pLow) ?? s.projection_low, projection_high: parsePercent(pHigh) ?? s.projection_high,
+        ...s, band_firm: firm / 100, band_likely: likely / 100, horizon_quarters: horizon,
+        currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
+        projection_runs: pRuns, projection_slip: pSlip / 100, projection_low: pLow / 100, projection_high: pHigh / 100,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
       onSaved(saved); setMsg('Saved.')
@@ -114,10 +116,10 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     <>
       <Section t={t} title="Forecast" hint={ro ? 'Only Forecasting Management can change these.' : undefined}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-          <Labelled t={t} label="Firm at or above %"><input disabled={ro} value={firm} onChange={e => setFirm(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Likely at or above %"><input disabled={ro} value={likely} onChange={e => setLikely(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Quarters shown"><input disabled={ro} value={horizon} onChange={e => setHorizon(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Signal is stale after (days)"><input disabled={ro} value={stale} onChange={e => setStale(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Firm at or above %"><NumberInput disabled={ro} value={firm} min={1} max={100} decimals={1} hint onChange={n => setFirm(n ?? firm)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Likely at or above %"><NumberInput disabled={ro} value={likely} min={0} max={99} decimals={1} hint onChange={n => setLikely(n ?? likely)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Quarters shown"><NumberInput disabled={ro} value={horizon} min={1} max={40} integer hint onChange={n => setHorizon(n ?? horizon)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Signal is stale after (days)"><NumberInput disabled={ro} value={stale} min={7} max={365} integer hint onChange={n => setStale(n ?? stale)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Price currency"><input disabled={ro} value={currency} maxLength={3} onChange={e => setCurrency(e.target.value)} style={inputStyle(t)} /></Labelled>
         </div>
         <div style={{ fontSize: 11.5, color: t.textMuted }}>Bands apply to P(opportunity) × P(solution); below "likely" is speculative. A manual signal nobody has touched for the stale period is flagged for a look (7–365 days).</div>
@@ -128,10 +130,10 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
       </Section>
       <Section t={t} title="Projection" hint={ro ? 'Only Forecasting Management can change these.' : 'The overlay on the Analytics bars.'}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-          <Labelled t={t} label="A winning deal slips %"><input disabled={ro} value={pSlip} onChange={e => setPSlip(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Band: low percentile"><input disabled={ro} value={pLow} onChange={e => setPLow(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Band: high percentile"><input disabled={ro} value={pHigh} onChange={e => setPHigh(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
-          <Labelled t={t} label="Simulated outcomes"><input disabled={ro} value={pRuns} onChange={e => setPRuns(e.target.value)} inputMode="numeric" style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="A winning deal slips %"><NumberInput disabled={ro} value={pSlip} min={0} max={100} integer hint onChange={n => setPSlip(n ?? pSlip)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Band: low percentile"><NumberInput disabled={ro} value={pLow} min={1} max={49} integer hint onChange={n => setPLow(n ?? pLow)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Band: high percentile"><NumberInput disabled={ro} value={pHigh} min={51} max={99} integer hint onChange={n => setPHigh(n ?? pHigh)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Simulated outcomes"><NumberInput disabled={ro} value={pRuns} min={200} max={10000} integer hint onChange={n => setPRuns(n ?? pRuns)} style={inputStyle(t)} /></Labelled>
         </div>
         <div style={{ fontSize: 11.5, color: t.textMuted }}>Each simulated outcome wins or loses every deal as a whole (its probability), then each of its solutions on that solution's probability; a winning deal slips one or two quarters later with the chance above (a won deal never slips). The line is the average outcome; the band runs from the low to the high percentile (10 and 90 means 8 outcomes in 10 fall inside). More outcomes is steadier, slower (200–10,000).</div>
       </Section>

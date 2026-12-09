@@ -23,6 +23,7 @@
  *
  * Backend: GET /api/ships/sources, PUT /api/config { ship_tracking }.
  */
+import { NumberInput } from './NumberInput'
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { ShipBusyHours, ShipPollingPlan, ShipSource, ShipSourceLimits, ShipSourcesResponse, ShipTrackingSettings, TrackedShip } from '../types'
@@ -42,7 +43,6 @@ const MODES: { id: Draft['mode']; title: string; blurb: (d: Draft) => string }[]
   { id: 'always', title: 'Always', blurb: () => 'Every source asked about every ship; the freshest position wins.' },
 ]
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 const pad = (h: number) => `${String(h % 24).padStart(2, '0')}:00`
 
 function zoneLabel(offset: number): string {
@@ -321,9 +321,9 @@ function LimitInput({ t, label, value, onChange }: { t: T; label: string; value:
   return (
     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: t.textFaint }}>
       {label}
-      <input
-        type="number" min={1} placeholder="None" value={value ?? ''}
-        onChange={e => onChange(e.target.value === '' ? null : Math.max(1, Math.round(Number(e.target.value)) || 1))}
+      <NumberInput
+        value={value} min={1} integer allowEmpty placeholder="None"
+        onChange={onChange}
         style={{ width: 76, padding: '3px 6px', borderRadius: 4, border: `1px solid ${t.border}`, background: t.bgInput, color: t.text, fontSize: 11, fontFamily: 'inherit' }}
       />
     </label>
@@ -373,9 +373,9 @@ function SettingsForm({ t, draft, setDraft, inUse }: { t: T; draft: Draft; setDr
       {unlimitedPolled && (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={label}>Sources without limits: check every (min)</span>
-          <input
-            type="number" min={1} max={90} value={draft.poll_minutes}
-            onChange={e => setDraft({ ...draft, poll_minutes: clamp(Number(e.target.value) || 1, 1, 90) })}
+          <NumberInput
+            value={draft.poll_minutes} min={1} max={90} integer hint
+            onChange={n => setDraft({ ...draft, poll_minutes: n ?? 1 })}
             style={input}
           />
         </label>
@@ -383,9 +383,9 @@ function SettingsForm({ t, draft, setDraft, inUse }: { t: T; draft: Draft; setDr
       {showStale && (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={label}>Fill gaps after (minutes)</span>
-          <input
-            type="number" min={5} max={1440} value={draft.stale_minutes}
-            onChange={e => setDraft({ ...draft, stale_minutes: clamp(Number(e.target.value) || 5, 5, 1440) })}
+          <NumberInput
+            value={draft.stale_minutes} min={5} max={1440} integer hint
+            onChange={n => setDraft({ ...draft, stale_minutes: n ?? 5 })}
             style={input}
           />
         </label>
@@ -418,9 +418,9 @@ function BusyHoursFields({ t, draft, setDraft }: { t: T; draft: Draft; setDraft:
         </select>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.textFaint }}>
           Boost ×
-          <input
-            type="number" min={1} max={4} step={0.1} value={p.weight} aria-label="Busy-hours boost"
-            onChange={e => setPeak({ weight: clamp(Math.round((Number(e.target.value) || 1) * 10) / 10, 1, 4) })}
+          <NumberInput
+            value={p.weight} min={1} max={4} decimals={1} aria-label="Busy-hours boost"
+            onChange={n => setPeak({ weight: n ?? 1 })}
             style={{ ...input, width: 64 }}
           />
         </label>
