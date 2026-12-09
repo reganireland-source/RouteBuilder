@@ -58,7 +58,7 @@ export function SegmentPicker({ t, nodes, segments, systems, rows, selected, fmt
   const panel: React.CSSProperties = { position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 1300, background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 6, maxHeight: 340, overflowY: 'auto', boxShadow: '0 8px 28px rgba(0,0,0,0.35)' }
 
   return (
-    <div style={{ position: 'relative', flex: '1 1 420px', maxWidth: 640 }}>
+    <div style={{ position: 'relative', width: '100%', maxWidth: 640 }}>
       <input ref={inputRef} role="combobox" aria-expanded={open} aria-controls={`seg-list-${uid}`} aria-activedescendant={open && hits.length ? `seg-opt-${uid}-${active}` : undefined} aria-autocomplete="list"
         aria-label="Find a segment" placeholder={current ? `${current.label} — search to change` : 'Search segments by name, system, city, country or node…'}
         value={query} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0) }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
