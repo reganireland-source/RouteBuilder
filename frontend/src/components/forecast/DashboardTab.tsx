@@ -195,7 +195,7 @@ function Attention({ t, d, onGo, onOpen }: { t: T; d: Data; onGo: Go; onOpen: (p
 function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const quarters = d.reasons.data?.quarters ?? []
   const groups = d.reasons.data?.groups ?? []
-  const [projecting, setProjecting] = useState(false)
+  const [projecting, setProjecting] = useState(true)   // the P10 · expected · P90 band is shown by default; the switch turns it off
   const metrics = `${d.metric},${swMetric(d.metric)}`
   const proj = useFetch<DemandProjection>(projecting ? () => api.getProjection(demandQuery(dv, { group_by: 'reason', metrics })) : null,
     [projecting, metrics, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])

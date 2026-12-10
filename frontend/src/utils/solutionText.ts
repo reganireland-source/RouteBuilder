@@ -278,7 +278,7 @@ export class Gazetteer {
 
   /** Read one piece of text: end-point places, cable systems named plainly, and every via / avoid constraint. */
   read(text: string): Reading {
-    const r = new Reader(this, stream(withoutTechnical(text)))
+    const r = new Reader(this, stream(withoutTechnical(text.replace(US_RE, 'USA'))))
     r.run()
     r.checkConflicts()
     return { places: r.places, softSystems: r.soft, routing: { ...NO_ROUTING, ...r.cons, ...technical(text) }, chips: r.chips, unresolved: r.unresolved, countries: r.countries }
@@ -323,6 +323,10 @@ const countryName = (code: string): string => COUNTRY_DISPLAY[code as keyof type
 const countryMessage = (code: string): string => `${countryName(code)} is a country — pick a city or PoP for the end point (or say “via / avoid ${countryName(code)}”)`
 
 const KIND = { node: 'nodes', city: 'nodes', segment: 'segments', system: 'systems', country: 'countries' } as const
+
+/** The capitals "US" are the United States where a place is expected ("SG to US"); the pronoun "us" is lower case, and a cable name such
+ *  as "SEA-US" or an amount like "US$5k" is left alone. */
+const US_RE = /(?<![-\w$])US(?![-\w$])/g
 
 /** One pass over the words of a piece of text, tracking whether a "via" / "avoid" cue is in force. */
 class Reader {
@@ -664,13 +668,45 @@ function pairUp(places: Mention[]): [Mention, Mention | null][] {
  * commercial terms, RFS quarter, price, and the routing constraints. `defaultQuarter` fills in an RFS the text does not give.
  */
 export function proposeText(text: string, gaz: Gazetteer, defaultQuarter: string | null = null): ParsedSolution[] {
-  const reading = gaz.read(text)
+  const split = eachSplit(text, gaz)
+  if (split) return split.systems.flatMap(sid => proposeOne(text, gaz, defaultQuarter, sid, split.gbps))
+  return proposeOne(text, gaz, defaultQuarter)
+}
+
+const EACH_RE = /(\d+(?:\.\d+)?)\s*(tbps|tb|t|gbps|gb|g)\s+each\b/
+
+/** "New 1.2T each on BiFrost, Echo and SEA-US" → 1200 and [BIFROST, ECHO, SEAUS]: a size said to be EACH, and the two or more cable systems it is
+ *  on. Each system is a solution of its own, of that size; a total named elsewhere (a title that says 3.6T) is only the sum. */
+function eachSplit(text: string, gaz: Gazetteer): { gbps: number; systems: string[] } | null {
+  const t = fold(text)
+  const m = EACH_RE.exec(t)
+  if (!m) return null
+  const tail = gaz.read(t.slice(m.index + m[0].length))
+  const systems = [...new Set([...tail.softSystems, ...(tail.routing.must_include_systems ?? [])])]
+  if (systems.length < 2) return null
+  return { gbps: Number(m[1]) * (m[2].startsWith('t') ? 1000 : 1), systems }
+}
+
+/** The reading as it stands for ONE of several cable systems: only that system is named, so only its landing stations are used. */
+function forSystem(reading: Reading, system: string): Reading {
+  const include = reading.routing.must_include_systems ?? []
+  return {
+    ...reading, softSystems: [system], routing: { ...reading.routing, must_include_systems: include.includes(system) ? [system] : [] },
+    chips: reading.chips.filter(c => c.what !== 'system' || (c.ids ?? [c.id]).includes(system)), places: [...reading.places],
+    unresolved: [...reading.unresolved], countries: [...reading.countries],
+  }
+}
+
+function proposeOne(text: string, gaz: Gazetteer, defaultQuarter: string | null, system?: string, eachGbps?: number): ParsedSolution[] {
+  let reading = gaz.read(text)
+  if (system) reading = forSystem(reading, system)
   const places: Mention[] = []
   for (const m of landEnds(gaz, reading)) {
     if (places.length && JSON.stringify(places[places.length - 1].place.endpoint) === JSON.stringify(m.place.endpoint)) continue
     places.push(m)
   }
   const units = readUnits(text)
+  if (eachGbps) Object.assign(units, { bandwidth_gbps: eachGbps, quantity: null, service_type: 'lit', conf: { ...units.conf, size: 'exact', service_type: 'exact' } })
   const terms = readTerms(text)
   const diversity = reading.routing.diversity
   if (diversity && diversity !== 'none') terms.protected = true       // asking for a diversity type implies a protect path

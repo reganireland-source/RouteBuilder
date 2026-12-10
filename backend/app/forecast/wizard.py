@@ -346,8 +346,13 @@ def _country_message(code: str) -> str:
     return f"{country_name(code)} is a country — pick a city or PoP for the end point (or say “via / avoid {country_name(code)}”)"
 
 
+# The capitals "US" are the United States where a place is expected ("SG to US"); the pronoun "us" is lower case, and a cable name such
+# like "SEA-US" or an amount like "US$5k" is left alone.
+US_RE = re.compile(r"(?<![-\w$])US(?![-\w$])")
+
+
 def _read(self: "Gazetteer", text: str) -> Reading:
-    toks = stream(_without_technical(text))
+    toks = stream(_without_technical(US_RE.sub("USA", text)))
     places: list[Mention] = []
     soft: list[str] = []
     chips: list[dict] = []
@@ -708,11 +713,46 @@ def _landing_chip(gaz: "Gazetteer", where: str, node: Node, count: int, systems:
     return {"polarity": "info", "what": "landing", "id": node.id, "label": f"{where} ends at {node.id} ({names} landing station){more}", "matched": ""}
 
 
+EACH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(tbps|tb|t|gbps|gb|g)\s+each\b")
+
+
+def _each_split(text: str, gaz: Gazetteer) -> Optional[tuple[float, list[str]]]:
+    """"New 1.2T each on BiFrost, Echo and SEA-US" → (1200.0, [BIFROST, ECHO, SEAUS]): a size said to be EACH, and the two or more cable
+    systems it is on. Each system is a solution of its own, of that size; a total named elsewhere (a title that says 3.6T) is only the sum."""
+    m = EACH_RE.search(fold(text))
+    if not m:
+        return None
+    tail = gaz.read(fold(text)[m.end():])
+    systems = list(dict.fromkeys([*tail.soft_systems, *tail.routing.get("must_include_systems", [])]))
+    if len(systems) < 2:
+        return None
+    return float(m.group(1)) * (1000 if m.group(2).startswith("t") else 1), systems
+
+
+def _for_system(reading: Reading, system: str) -> Reading:
+    """The reading as it stands for ONE of several cable systems: only that system is named, so only its landing stations are used."""
+    routing = {**reading.routing, "must_include_systems": [system] if system in reading.routing.get("must_include_systems", []) else []}
+    chips = [c for c in reading.chips if c.get("what") != "system" or system in (c.get("ids") or [c.get("id")])]
+    return Reading(list(reading.places), [system], routing, chips, list(reading.unresolved), list(reading.countries))
+
+
 def propose_text(text: str, gaz: Gazetteer, rfs_quarter: Optional[str] = None, *, rfs_from=None, source: str = "free text") -> list[dict]:
     """Solution proposals read from one piece of free text: places paired in reading order, then units, protection,
     commercial terms. Used for a deal's CRM text (rfs_quarter = its close quarter) and for the Solution Parser
-    (typed text: `rfs_from` also reads an RFS quarter, and a target price, out of the text itself)."""
+    (typed text: `rfs_from` also reads an RFS quarter, and a target price, out of the text itself).
+    "N each on A, B and C" is one solution per cable system, each of size N."""
+    split = _each_split(text, gaz)
+    if split:
+        gbps, systems = split
+        return [p for sid in systems for p in _propose_one(text, gaz, rfs_quarter, rfs_from, source, system=sid, each_gbps=gbps)]
+    return _propose_one(text, gaz, rfs_quarter, rfs_from, source)
+
+
+def _propose_one(text: str, gaz: Gazetteer, rfs_quarter: Optional[str], rfs_from, source: str, *, system: Optional[str] = None,
+                 each_gbps: Optional[float] = None) -> list[dict]:
     reading = gaz.read(text)
+    if system:
+        reading = _for_system(reading, system)
     systems = reading.soft_systems
     ends = _land_ends(gaz, reading)
     places: list[Mention] = []
@@ -721,6 +761,9 @@ def propose_text(text: str, gaz: Gazetteer, rfs_quarter: Optional[str] = None, *
             continue
         places.append(m)
     units, terms = read_units(text), read_terms(text)
+    if each_gbps:
+        units.update(bandwidth_gbps=each_gbps, quantity=None, service_type="lit")
+        units["conf"] = {**units["conf"], "size": "exact", "service_type": "exact"}
     if reading.routing.get("diversity") not in (None, "none"):
         terms["protected"] = True            # asking for a diversity type implies a protect path
     typed_rfs = rfs_from(text) if rfs_from else None

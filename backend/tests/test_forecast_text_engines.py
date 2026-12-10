@@ -38,6 +38,8 @@ TEXTS = [
     "Tokyo to Singapore with APG", "Singapore to Japan using APG",
     "IRU FP: Korea - Japan C2C (3C) - FP between Korea and Japan. IRU 8 years",
     "Singapore to Hong Kong FP: 2 FP dark fibre IRU",
+    "New 3.6T SG to US via Bifrost Echo and SEA-US · New 1.2T each on Bifrost Echo and SEA-US", "Hong Kong to US 100G", "Send us 100G Singapore to Tokyo",
+    "Singapore to Tokyo 100G on SEA-US", "New 1.2T each on BiFrost",
 ]
 
 
@@ -86,6 +88,30 @@ def test_the_python_engine_reads_every_shared_case():
 def test_the_browsers_vocabulary_is_generated_from_this_one():
     committed = (ROOT.parent / "frontend" / "src" / "utils" / "textLexicon.ts").read_text()
     assert committed == lexicon.typescript(), "textLexicon.ts is stale — run: python -m app.forecast.lexicon > ../frontend/src/utils/textLexicon.ts"
+
+
+def test_a_total_in_the_title_and_an_each_size_in_the_description_make_one_solution_per_cable():
+    """"3.6T SG to US via BiFrost, Echo and SEA-US" with "1.2T each on …" is THREE 1.2T solutions, one on each cable system (the total is only the
+    sum), each ending at that cable's landing station in the US — and at its Singapore one where it lands there."""
+    from app.models import Project
+    project = Project(id="p", name="New 3.6T SG to US via Bifrost Echo and SEA-US", source="crm",
+                      description="New 1.2T each on Bifrost Echo and SEA-US", close_quarter="2027-Q1")
+    props = wizard.propose(project, _engine(), crm_import.parse_quarter)
+    assert [p["bandwidth_gbps"] for p in props] == [1200.0, 1200.0, 1200.0]
+    assert [p["systems_hint"] for p in props] == [["BIFROST"], ["ECHO"], ["SEAUS"]]
+    assert all(p["a_end"]["endpoint"] and p["z_end"]["endpoint"] and p["z_end"]["endpoint"]["level"] == "pop" for p in props)
+    assert all(p["z_end"]["label"].split(" · ")[0].endswith("1") for p in props)        # a US landing station for each, not a bare country
+
+
+def test_capital_US_is_the_united_states_but_us_and_sea_us_are_not():
+    gaz = _engine()
+    assert wizard.propose_text("Hong Kong to US 100G", gaz)[0]["unresolved"] == [wizard._country_message("US")]      # a country, so say so
+    assert wizard.propose_text("Send us 100G Singapore to Tokyo", gaz)[0]["unresolved"] == []                          # the pronoun is not a place
+    assert wizard.propose_text("Singapore to Tokyo 100G on SEA-US", gaz)[0]["systems_hint"] == ["SEAUS"]               # the cable name is intact
+
+
+def test_each_with_one_cable_does_not_split():
+    assert len(wizard.propose_text("Singapore to Tokyo 1.2T each on BiFrost", _engine())) == 1
 
 
 if __name__ == "__main__":

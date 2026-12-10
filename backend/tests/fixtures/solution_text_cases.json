@@ -1300,5 +1300,183 @@
    ],
    "unread": []
   }
+ },
+ {
+  "text": "New 3.6T SG to US via Bifrost Echo and SEA-US · New 1.2T each on Bifrost Echo and SEA-US",
+  "expect": {
+   "proposals": [
+    {
+     "a": "TUAS · SMW3 (2) CLS, Singapore",
+     "a_conf": "exact",
+     "z": "LAX1 · Los Angeles",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 1200.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [
+      "BIFROST"
+     ],
+     "routing": {
+      "must_include_systems": [
+       "BIFROST"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Los Angeles 1.2T"
+    },
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "SFO1 · San Francisco",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 1200.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [
+      "ECHO"
+     ],
+     "routing": {
+      "must_include_systems": [
+       "ECHO"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–San Francisco 1.2T"
+    },
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "HAW1 · Hawaii",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 1200.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [
+      "SEAUS"
+     ],
+     "routing": {
+      "must_include_systems": [
+       "SEAUS"
+      ]
+     },
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Honolulu 1.2T"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Hong Kong to US 100G",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Hong Kong (city)",
+     "a_conf": "exact",
+     "z": null,
+     "z_conf": "missing",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [
+      "United States is a country — pick a city or PoP for the end point (or say “via / avoid United States”)"
+     ],
+     "level": "auto_low",
+     "name": "Hong Kong–? 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Send us 100G Singapore to Tokyo",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": null,
+     "target_price": null,
+     "systems_hint": [],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "Singapore to Tokyo 100G on SEA-US",
+  "default_quarter": "2027-Q4",
+  "expect": {
+   "proposals": [
+    {
+     "a": "Singapore (city)",
+     "a_conf": "exact",
+     "z": "Tokyo (city)",
+     "z_conf": "exact",
+     "service_type": "lit",
+     "bandwidth_gbps": 100.0,
+     "spectrum_fraction": null,
+     "quantity": 1,
+     "protected": false,
+     "commercial": "unknown",
+     "rfs_quarter": "2027-Q4",
+     "target_price": null,
+     "systems_hint": [
+      "SEAUS"
+     ],
+     "routing": {},
+     "unresolved": [],
+     "level": "auto_high",
+     "name": "Singapore–Tokyo 100G"
+    }
+   ],
+   "unread": []
+  }
+ },
+ {
+  "text": "New 1.2T each on BiFrost",
+  "expect": {
+   "proposals": [],
+   "unread": [
+    "New 1.2T each on BiFrost"
+   ]
+  }
  }
 ]
