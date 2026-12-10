@@ -1288,7 +1288,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
           and every block is as wide as its share, with each tier directly under the block it breaks down. A cable system is deliberately not a tier: one system crosses several country pairs and would not nest.</P>
         <PyramidDiagram />
         <Callout kind="orange" title="Where the basis changes:">in RouteWise the first four tiers add up to the total — a circuit counted once. The bottom tier is always SegmentWise, because every segment a circuit uses carries it and a RouteWise share of a segment means nothing; it is marked as the change of basis and uses the full width. Backhaul is counted only for the pair it serves — the backhaul under Hong Kong ↔ Singapore never includes Singapore ↔ Australia — and can be shown or hidden.</Callout>
-        <Callout kind="blue" title="Click to explore:">a first click highlights a block and fades everything not under it; a second click zooms in to that block; Back or Esc returns. Deselect a pair and the bottom row follows.</Callout>
+        <Callout kind="blue" title="Click to explore:">a first click highlights a block and fades everything not under it; a second click zooms in to that block; Back or Esc returns. The bottom row covers whatever you have picked — a city pair, a country pair or a sub-region pair — and with nothing picked it covers all demand, so it is never quietly narrowed to one pair; deselect and it follows.</Callout>
       </Section>
 
       <Section n={17} title="The Projection: what could actually land, not just the sum">

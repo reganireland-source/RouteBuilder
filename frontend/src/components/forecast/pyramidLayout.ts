@@ -94,10 +94,42 @@ export function windowOf(zoom: Zoom, tiers: { subs: Laid[]; countries: Laid[]; c
   return { start: 0, span: 1 }
 }
 
-export interface Tiers { subs: Laid[]; countries: Laid[]; cities: Laid[]; blocks: Laid[]; cityKey: string | null; blockTotal: number; zoom: Zoom }
+/** What the bottom tier covers: everything, or the picked sub-region pair, country pair or city pair. */
+export interface Scope { kind: 'all' | 'sub' | 'country' | 'city'; key: string | null }
+export interface Tiers { subs: Laid[]; countries: Laid[]; cities: Laid[]; blocks: Laid[]; scope: Scope; blockTotal: number; zoom: Zoom }
 
 interface Rows { subregions: PyramidBlock[]; countries: PyramidBlock[]; cities: PyramidBlock[]; blocks: PyramidBlock[]; total: number }
 export interface Shape { phone: boolean; route: boolean; pick: Pick; zoomWanted: Zoom; showBackhaul: boolean }
+
+/** The deepest block picked; nothing picked means all demand (the bottom tier is not quietly narrowed to one pair). */
+export function scopeOf(pick: Pick): Scope {
+  if (pick.city) return { kind: 'city', key: pick.city }
+  if (pick.country) return { kind: 'country', key: pick.country }
+  if (pick.sub) return { kind: 'sub', key: pick.sub }
+  return { kind: 'all', key: null }
+}
+
+const countryOfBlock = (b: PyramidBlock) => (b.parent ?? '').split('>')[0]
+
+/** The segment / backhaul blocks that belong to the scope. A block's parent is its city pair ("country pair>city pair"). */
+function inScope(b: PyramidBlock, scope: Scope, subOfCountry: Map<string, string | null>): boolean {
+  if (scope.kind === 'city') return b.parent === scope.key
+  if (scope.kind === 'country') return countryOfBlock(b) === scope.key
+  if (scope.kind === 'sub') return subOfCountry.get(countryOfBlock(b)) === scope.key
+  return true
+}
+
+/** The same segment (or the same country's backhaul) under several city pairs becomes one block, so a wide scope reads as one row. */
+function merged(rows: PyramidBlock[], parent: string | null): PyramidBlock[] {
+  const by = new Map<string, PyramidBlock>()
+  for (const b of rows) {
+    const id = b.key.split('>').slice(2).join('>')
+    const cur = by.get(id)
+    if (cur) by.set(id, { ...cur, value: cur.value + b.value, deals: cur.deals + b.deals })
+    else by.set(id, { ...b, key: id, parent })
+  }
+  return [...by.values()].sort((x, y) => y.value - x.value)
+}
 
 /** All four tiers, laid out, faded by the pick and zoomed. `blocks` are the SegmentWise segment / backhaul blocks. */
 export function tiersOf({ subregions, countries, cities, blocks, total }: Rows, { phone, route, pick, zoomWanted, showBackhaul }: Shape): Tiers {
@@ -106,19 +138,18 @@ export function tiersOf({ subregions, countries, cities, blocks, total }: Rows, 
   const cts = layChildren(subs, countries, phone ? 3 : 5)
   const cys = layChildren(cts, cities, phone ? 2 : 4)
   const subOfCountry = new Map(countries.map(c => [c.key, c.parent]))
-  // the bottom tier shows the picked city pair, else the biggest one under the picked (or biggest) country pair and sub-region pair
-  const subKey = pick.sub ?? subregions[0]?.key ?? null
-  const countryKey = pick.country ?? cts.find(b => b.parent === subKey && b.selectable)?.key ?? null
-  const cityKey = pick.city ?? cys.find(b => b.parent === countryKey && b.selectable)?.key ?? null
+  // The bottom tier covers what is picked — a city pair, a country pair, a sub-region pair — and with nothing picked, all demand.
   // Backhaul can dwarf the subsea in SegmentWise; hiding it rescales the wet segments across the whole row so they can be read
-  const under = blocks.filter(b => b.parent === cityKey && (showBackhaul || b.kind !== 'backhaul'))
-  const cityAt = spanOfKey(cys, cityKey)
-  const bottom = lay(under, limit, route ? 0 : cityAt.start, route ? 1 : cityAt.span)
+  const scope = scopeOf(pick)
+  const visible = blocks.filter(b => (showBackhaul || b.kind !== 'backhaul') && inScope(b, scope, subOfCountry))
+  const under = scope.kind === 'city' ? visible : merged(visible, scope.key)
+  const above = { all: { start: 0, span: 1 }, sub: spanOfKey(subs, scope.key), country: spanOfKey(cts, scope.key), city: spanOfKey(cys, scope.key) }[scope.kind]
+  const bottom = lay(under, limit, route ? 0 : above.start, route ? 1 : above.span)
   const zoom = effectiveZoom(zoomWanted, pick)
   const win = windowOf(zoom, { subs, countries: cts, cities: cys }, pick)
   const z = (b: Laid[]) => zoomed(b, win.start, win.span)
   return {
     subs: z(fade(1, subs, pick, subOfCountry)), countries: z(fade(2, cts, pick, subOfCountry)), cities: z(fade(3, cys, pick, subOfCountry)),
-    blocks: route ? bottom : z(bottom), cityKey, blockTotal: sumOf(under), zoom,
+    blocks: route ? bottom : z(bottom), scope, blockTotal: sumOf(under), zoom,
   }
 }

@@ -12,7 +12,9 @@
  * RouteWise counts a circuit once, so total → country pair → city pair add up and line up. The bottom tier changes basis: it is
  * always SegmentWise (every segment a circuit uses, summed — a RouteWise share of a segment would mean nothing), so in RouteWise
  * it is marked as such and uses the full width, because its total is larger than the city pair above and cannot line up with it.
- * In SegmentWise every tier is SegmentWise and the bottom tier lines up under its city pair again.
+ * In SegmentWise every tier is SegmentWise and the bottom tier lines up under what it covers again.
+ * The bottom tier covers what is picked (a city pair, a country pair or a sub-region pair); with nothing picked it covers all demand —
+ * the same segment under several city pairs is one block — so it is never quietly narrowed to one pair.
  */
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
@@ -25,7 +27,7 @@ import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
 import { tiersOf } from './pyramidLayout'
-import type { Laid, Pick, Zoom } from './pyramidLayout'
+import type { Laid, Pick, Scope, Zoom } from './pyramidLayout'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
@@ -87,6 +89,14 @@ function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect
 const zoomNote = (basis: Basis, zoomedIn: boolean) => BASIS_NAME[basis] + (zoomedIn ? ' · zoomed in' : '')
 const labelOf = (rows: PyramidBlock[] | undefined, key: string | null) => rows?.find(r => r.key === key)?.label ?? ''
 
+/** The first three tiers' own total for what the bottom tier covers (all demand, or the picked block), and its name. */
+function scopeInfo(d: DemandPyramid | null | undefined, scope: Scope): { value: number; label: string } {
+  if (!d || scope.kind === 'all') return { value: d?.total.value ?? 0, label: 'all demand' }
+  const rows = { sub: d.subregions, country: d.countries, city: d.cities }[scope.kind]
+  const row = rows.find(r => r.key === scope.key)
+  return { value: row?.value ?? 0, label: row?.label ?? '' }
+}
+
 /** Everything the chart draws: the two fetches, then the layout. */
 function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: Pick, zoomWanted: Zoom, showBackhaul: boolean) {
   const metric = metricOf(basis, kind, f.unit)
@@ -101,7 +111,7 @@ function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: 
     { phone, route, pick, zoomWanted, showBackhaul })
   return {
     ...tiers, metric, segMetric, route, data, total: data?.total.value ?? 0,
-    cityRoute: data?.cities.find(c => c.key === tiers.cityKey)?.value ?? 0,
+    scopeRoute: scopeInfo(data, tiers.scope).value, scopeLabel: scopeInfo(data, tiers.scope).label,
     error: top.error ?? (route ? seg.error : null),
     loading: (top.loading && !data) || (route && seg.loading && !seg.data),
   }
@@ -117,7 +127,7 @@ function Explanation({ t, route }: { t: T; route: boolean }) {
     : 'Drawn to scale: a block’s width is its share of the SegmentWise total, and each tier sits under the block it breaks down: every segment a circuit uses is counted (a protect path adds its own).'
   return (
     <div style={{ fontSize: 11.5, color: t.textFaint }}>
-      {text} Backhaul counts only circuits of the city pair above it. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to highlight it (the rest fades), click it again to zoom in, and Back to return.
+      {text} Backhaul counts only circuits of what it sits under — all demand, or the pair you picked. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to highlight it (the rest fades), click it again to zoom in, and Back to return.
     </div>
   )
 }
@@ -199,10 +209,9 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const fmt = fmtOf(v.metric)
   const segFmt = fmtOf(v.segMetric)
   const segColor = basisColor(t, 'segment')
-  const cityLabel = labelOf(v.data?.cities, v.cityKey)
-  const routeExtra = v.route ? ` (its RouteWise is ${fmt(v.cityRoute)})` : ''
+  const routeExtra = v.route ? ` (its RouteWise is ${fmt(v.scopeRoute)})` : ''
   const wetOnly = showBackhaul ? '' : ' · wet segments only, rescaled'
-  const bottomNote = `SegmentWise · for ${cityLabel} · ${segFmt(v.blockTotal)}${wetOnly}${routeExtra}`
+  const bottomNote = `SegmentWise · for ${v.scopeLabel} · ${segFmt(v.blockTotal)}${wetOnly}${routeExtra}`
   // The click loop: click a block to highlight it; click it again to zoom in; Back undoes the last step.
   const subOfCountry = (key: string | null) => v.data?.countries.find(c => c.key === key)?.parent ?? null
   const clickSub = (b: Laid) => {
@@ -271,7 +280,7 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
           <ul style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
             <Swatch color={basisColor(t, basis)}>{BASIS_NAME[basis]}: total, sub-region pair, country pair, city pair</Swatch>
             <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
-            {showBackhaul && <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for this city pair’s circuits only)</Swatch>}
+            {showBackhaul && <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for the circuits this row covers)</Swatch>}
           </ul>
           <Explanation t={t} route={v.route} />
         </div>
