@@ -9,13 +9,14 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../api/client'
-import type { AppConfig, CableNode, CableSegment, CableSystem, Route, SegmentCapacity } from '../types'
+import type { AppConfig, CableNode, CableSegment, CableSystem, InterconnectRule, KmlPathInfo, Route, SegmentCapacity, SegmentOutage } from '../types'
 import { NetworkMap } from '../components/Map'
 import type { MapStyle } from '../components/Map'
 import type { DemandLayerData } from '../components/DemandMapLayer'
 import { DemandShell } from '../components/forecast/DemandShell'
 
 const UserGuide = lazy(() => import('../components/UserGuide').then(m => ({ default: m.UserGuide })))
+const RefDataModal = lazy(() => import('../components/RefDataModal').then(m => ({ default: m.RefDataModal })))
 import type { MapView } from '../components/forecast/MapPage'
 import { ADD_TO_SOLUTION_KEY } from '../utils/demandHandoff'
 import type { AddToSolutionNote } from '../utils/demandHandoff'
@@ -39,6 +40,11 @@ export function DemandApp() {
   const [mapStyle, setMapStyle] = useState<MapStyle>('standard')
   const [error, setError] = useState<string | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
+  // The standard Reference Data manager, opened from the rail. Its extra tables (outages, rules, surveyed routes) are read when it opens.
+  const [refDataOpen, setRefDataOpen] = useState(false)
+  const [outages, setOutages] = useState<SegmentOutage[]>([])
+  const [rules, setRules] = useState<InterconnectRule[]>([])
+  const [kmlPaths, setKmlPaths] = useState<Record<string, KmlPathInfo>>({})
   // Which guide page it opens on: the logo opens the overview (as in RouteBuilder), How it works opens Demand Logic (11).
   const [guidePage, setGuidePage] = useState<number | undefined>(undefined)
 
@@ -48,6 +54,13 @@ export function DemandApp() {
       .catch(e => setError(e instanceof Error ? e.message : String(e)))
   }, [])
   useEffect(() => { load() }, [load])
+  const loadRefExtras = useCallback(() => {
+    api.getOutages().then(setOutages).catch(() => setOutages([]))
+    api.getRules().then(setRules).catch(() => setRules([]))
+    api.getKmlPaths().then(r => setKmlPaths(r.paths)).catch(() => setKmlPaths({}))
+  }, [])
+  const openRefData = useCallback(() => { loadRefExtras(); setRefDataOpen(true) }, [loadRefExtras])
+  const refDataChanged = useCallback(() => { load(); loadRefExtras() }, [load, loadRefExtras])
 
   // Same bridge to browser-native surfaces (focus ring, scrollbars) as RouteBuilder.
   useEffect(() => {
@@ -90,8 +103,14 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={page => { setGuidePage(page); setGuideOpen(true) }} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={page => { setGuidePage(page); setGuideOpen(true) }} onOpenRefData={openRefData} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
+      {refDataOpen && config && (
+        <Suspense fallback={null}>
+          <RefDataModal nodes={nodes} segments={segments} systems={systems} capacity={capacity} outages={outages} rules={rules} config={config} kmlPaths={kmlPaths}
+            onDataChange={refDataChanged} onClose={() => setRefDataOpen(false)} />
+        </Suspense>
+      )}
       {guideOpen && createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>
           <button type="button" onClick={() => setGuideOpen(false)} title="Close guide" aria-label="Close guide"

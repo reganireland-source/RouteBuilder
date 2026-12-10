@@ -78,6 +78,7 @@ All storage reads and writes are wrapped (private mode, blocked storage); the pa
 | | InfraDev NDA Cables (`nda`) | InfraDev NDA only |
 | | Cable wizard (`cables`) | Forecasting / InfraDev NDA |
 | | Master export (`export`) | everyone |
+| | Ref data (not a page: opens the standard Reference Data manager over the current page, as RouteBuilder's Controls → Ref Data does; viewing is open, editing is admin only) | everyone |
 | Admin | CRM import (`import`) | Forecasting / InfraDev NDA |
 | | Unmapped Node Codes (`codes`) with the count of open codes | Forecasting / InfraDev NDA |
 | | Settings (`settings`) | everyone (edit rights follow the role) |

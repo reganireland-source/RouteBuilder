@@ -78,7 +78,8 @@ function loadSaved(): Saved | null {
   } catch { return null }
 }
 
-interface NavItem { id: Page; label: string; show: boolean; badge?: number | null }
+/** `refdata` is not a page: it opens the standard Reference Data manager over whatever page is showing. */
+interface NavItem { id: Page | 'refdata'; label: string; show: boolean; badge?: number | null }
 interface NavGroup { title: string; items: NavItem[] }
 
 function loadName(): string {
@@ -157,6 +158,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
       { id: 'nda', label: 'InfraDev NDA Cables', show: seesNda },
       { id: 'cables', label: 'Cable wizard', show: seesAll },
       { id: 'export', label: 'Master export', show: true },
+      { id: 'refdata', label: 'Ref data', show: true },
     ] },
     { title: 'Admin', items: [
       { id: 'import', label: 'CRM import', show: seesAll },
@@ -166,7 +168,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
   ]
 }
 
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onNetworkChanged, mapsProvider }: {
+export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onOpenRefData, onNetworkChanged, mapsProvider }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
@@ -182,6 +184,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   onAddToSolution: (note: Omit<AddToSolutionNote, 'back'>) => void
   /** Open the guide's "How demand works" page. */
   onOpenGuide?: (page?: number) => void
+  /** Open the standard Reference Data manager (as RouteBuilder's Controls menu does). */
+  onOpenRefData?: () => void
   /** The network was changed here (the Cable Wizard published a cable): re-read nodes, segments and systems. */
   onNetworkChanged?: () => void
 }) {
@@ -212,6 +216,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     setPageState(p)
     try { window.history.replaceState(null, '', `#${p}`) } catch { /* sandboxed */ }
   }, [])
+  const onNav = (id: Page | 'refdata') => { if (id === 'refdata') onOpenRefData?.(); else go(id) }
   useEffect(() => {
     const on = () => setPageState(pageFromHash())
     window.addEventListener('hashchange', on)
@@ -277,9 +282,9 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
       <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums' }}>
         <a href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }} className="rb-skip">Skip to content</a>
         <Header t={t} phone={phone} viewer={viewer} name={name} onName={saveName} viewAs={viewAs} onViewAs={setViewAs} themeButton={themeButton} onGuide={onOpenGuide} />
-        {phone && <PhoneNav t={t} nav={nav} page={page} go={go} />}
+        {phone && <PhoneNav t={t} nav={nav} page={page} go={onNav} />}
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          {!phone && <Rail t={t} nav={nav} page={page} go={go} footer={status} />}
+          {!phone && <Rail t={t} nav={nav} page={page} go={onNav} footer={status} />}
           <main id="main" tabIndex={-1} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             {error && <div role="alert" style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
             <PageTitle t={t} page={page} phone={phone} />
@@ -366,7 +371,7 @@ function StatusFooter({ dataLoaded, mapsProvider }: { dataLoaded: boolean; mapsP
   )
 }
 
-function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void; footer: React.ReactNode }) {
+function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page | 'refdata') => void; footer: React.ReactNode }) {
   return (
     <div style={{ width: 208, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: `1px solid ${t.border}`, background: t.bgPanel }}>
     <nav aria-label="RouteForecaster" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 8px', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -394,7 +399,7 @@ function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page;
   )
 }
 
-function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page) => void }) {
+function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page | 'refdata') => void }) {
   return (
     <nav aria-label="RouteForecaster" style={{ display: 'flex', gap: 2, overflowX: 'auto', padding: '0 8px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, flexShrink: 0 }}>
       {nav.flatMap(g => g.items).filter(i => i.show).map(i => (
