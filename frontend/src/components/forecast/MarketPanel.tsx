@@ -22,6 +22,7 @@ import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
+import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 
@@ -164,7 +165,7 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
             <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>
               <input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} /> Only pairs where we have demand
             </label>
-            {share.loading && <span>updating…</span>}
+            {share.loading && <PixelLoader size="sm" label="updating…" />}
           </div>
           {share.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {share.error}</div>}
           {share.data && (

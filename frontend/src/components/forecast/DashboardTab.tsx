@@ -40,6 +40,7 @@ import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
 import type { DealSearch, EnrichmentLevel } from '../../types'
+import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 // The three confidence bands in display order (firm, likely, speculative). Won and watchlist are
@@ -379,6 +380,6 @@ function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, grow = '
 }
 
 function Empty({ t, loading, text }: { t: T; loading: boolean; text: string }) {
-  return <div style={{ fontSize: 12.5, color: t.textFaint, padding: '14px 4px' }}>{loading ? 'Loading…' : text}</div>
+  return <div style={{ fontSize: 12.5, color: t.textFaint, padding: '14px 4px' }}>{loading ? <PixelLoader label="Loading…" /> : text}</div>
 }
 

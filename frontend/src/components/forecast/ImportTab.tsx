@@ -33,6 +33,7 @@ import { iconBtn, scrollerStyle } from '../fullViewChrome'
 import { FeasibilityPreview, JobProgress } from './FeasibilityPreview'
 import { OwnershipNote } from './OwnershipNote'
 import { errText, pct } from './forecastUi'
+import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 
@@ -176,7 +177,7 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
             onChange={e => void choose(e.target.files?.[0] ?? null)} />
           <span style={{ color: t.textFaint }}>{file ? file.name : 'No file chosen'}</span>
         </label>
-        {busy && <div style={{ fontSize: 12, color: t.textFaint }}>Working…</div>}
+        {busy && <PixelLoader label="Working…" />}
         {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
         {preview && <Preview t={t} p={preview} merges={merges} onMerges={setMerges} nda={viewer.roles.includes('infradev_nda')} onReviewCodes={onReviewCodes} />}
         {preview && (

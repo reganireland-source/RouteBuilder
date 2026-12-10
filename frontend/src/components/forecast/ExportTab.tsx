@@ -16,6 +16,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { CODE_FONT } from './SegmentChain'
 import { errText, quarterOptions } from './forecastUi'
+import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 type Format = 'xlsx' | 'csv'
@@ -112,7 +113,7 @@ export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" onClick={() => void download()} disabled={state.busy}
               style={{ ...iconBtn(t, t.green), padding: '8px 18px', fontSize: 13.5, opacity: state.busy ? 0.6 : 1, cursor: state.busy ? 'wait' : 'pointer' }}>
-              {state.busy ? 'Preparing your export…' : '⬇ Download master export'}
+              {state.busy ? <PixelLoader size="sm" label="Preparing your export…" /> : '⬇ Download master export'}
             </button>
             <span role="status" aria-live="polite" style={{ fontSize: 12.5, color: state.error ? t.red : t.textMuted }}>
               {statusText(state)}

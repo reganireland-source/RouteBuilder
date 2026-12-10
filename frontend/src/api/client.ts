@@ -43,6 +43,7 @@
  */
 
 import type { AppConfig, CableNode, NodeCodeChangeRequest, NodeCodeChangeResult, CableResearchResult, KmlChain, KmlChopCommitResponse, KmlFlattenResponse, KmlFullPath, KmlLibrary, KmlPathsResponse, KmlSource, KmlUnusedFiles, KmlUploadResult, KmlVersion, ScmCablesResponse, CableSegment, CableSystem, CityInfo, CityPairResponse, FeatureRequest, InterfaceType, InterconnectRule, HazardFeed, NlpParseResponse, NoteCategory, OutageEventType, OutageMapping, OutageParseResponse, Project, ProjectCircuit, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SldConfig, SolutionNote, TechLookupItem, TechLookupTable, TrackedShip, ShipSourcesResponse, ShipTrackingSettings , ForecastViewer, ForecastOpportunity, ForecastOpportunityInput, ForecastSolutionInput, ForecastOptionInput, TargetSite, TargetSiteInput, TargetSiteCheck, ForecastSettings, ImportPreview, ImportBatch, ImportJob, ImportJobStart, UnmappedCodesResult, ResolveCodeInput, ResolveCodeResult, EnrichRun, EnrichmentStatus, StartEnrichmentInput, WizardProposal, SolutionParseResult, AliasRule, DemandView, DemandProjection, DemandPyramid, MarketStatus, MarketShare, SegmentUse, SegmentAffinity, Drilldown, UnmetView, CableExposure, PriceCurve, LinkedGroupView, LinkedGroupInput, ForecastAuditEvent, ForecastRoleRecord, ForecastEndpoint, SampleDataStatus, DealSearch, QueueResult, WorkloadResult, BulkVerifyResult, PipelineResult, LeadCatalogue, LeadAnalytics, IntelList, MarketIntel, MarketIntelInput, WizardDoc, WizardStepId, Issue, CheckResult, DraftSummary, Draft, PublishResult, Estimate, SegmentType } from '../types'
+import { trackedFetch } from '../utils/activity'
 
 /** One external feed's status from GET /api/health/sources. The AIS entry also
  *  carries the facts behind its detail line (see AisFeedLine.tsx). */
@@ -149,7 +150,7 @@ const enc = encodeURIComponent
  *  were always public there), but REQUIRED in okta mode, where the whole
  *  app is gated, not just writes. Throws Error with the HTTP status on failure. */
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { headers: authHeaders() })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { headers: authHeaders() })
   if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`)
   return res.json()
 }
@@ -162,7 +163,7 @@ async function get<T>(path: string): Promise<T> {
  * callers show it directly to users, e.g. route-search validation errors.)
  */
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await trackedFetch(`${BASE_URL}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(body),
   })
   if (!res.ok) {
@@ -175,7 +176,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 /** PUT a JSON body (update). Admin header + FastAPI `detail` extraction, as for post(). */
 async function put<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await trackedFetch(`${BASE_URL}${path}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(body),
   })
   if (!res.ok) {
@@ -188,7 +189,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
 
 /** DELETE with no response body expected. Admin header + FastAPI `detail` extraction. */
 async function del(path: string): Promise<void> {
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'DELETE', headers: authHeaders() })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { method: 'DELETE', headers: authHeaders() })
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
@@ -202,7 +203,7 @@ async function del(path: string): Promise<void> {
  * whole updated Project document).
  */
 async function delJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'DELETE', headers: authHeaders() })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { method: 'DELETE', headers: authHeaders() })
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
@@ -218,7 +219,7 @@ async function delJson<T>(path: string): Promise<T> {
  * post(), just with the DELETE method.
  */
 async function delJsonWithBody<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await trackedFetch(`${BASE_URL}${path}`, {
     method: 'DELETE', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(body),
   })
   if (!res.ok) {
@@ -233,7 +234,7 @@ async function delJsonWithBody<T>(path: string, body: unknown): Promise<T> {
 /** POST a prepared FormData. Like uploadFile but for requests carrying extra
  *  fields alongside the file (KML upload sends segment_id and placemark too). */
 async function uploadForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: authHeaders(), body: form })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { method: 'POST', headers: authHeaders(), body: form })
   if (!res.ok) {
     let detail: unknown = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
@@ -252,7 +253,7 @@ async function uploadForm<T>(path: string, form: FormData): Promise<T> {
 async function uploadFile<T>(path: string, file: File): Promise<T> {
   const form = new FormData()
   form.append('file', file)
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: authHeaders(), body: form })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { method: 'POST', headers: authHeaders(), body: form })
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
@@ -273,7 +274,7 @@ async function parseOutagesTable(text: string, files: File[], eventType: OutageE
   for (const f of files) form.append('files', f)
   form.append('event_type', eventType)
   if (mappings && Object.keys(mappings).length) form.append('mappings', JSON.stringify(mappings))
-  const res = await fetch(`${BASE_URL}/api/outages/parse`, { method: 'POST', headers: authHeaders(), body: form })
+  const res = await trackedFetch(`${BASE_URL}/api/outages/parse`, { method: 'POST', headers: authHeaders(), body: form })
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).detail ?? '' } catch { /* ignore */ }
@@ -297,7 +298,7 @@ export class WizardPublishError extends Error {
 /** The publish POST. Unlike post(), a 422 is a result, not a failure: its body (`{errors, warnings}`, or the same under FastAPI's `detail`) becomes a WizardPublishError. */
 async function publishDraft(id: string): Promise<PublishResult> {
   const path = `/api/cable-wizard/drafts/${enc(id)}/publish`
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: '{}' })
+  const res = await trackedFetch(`${BASE_URL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: '{}' })
   if (res.ok) return res.json()
   const body = await res.json().catch(() => null) as { errors?: Issue[]; warnings?: Issue[]; detail?: unknown } | null
   const found = Array.isArray(body?.errors) ? body : (body?.detail as { errors?: Issue[]; warnings?: Issue[] } | undefined)
@@ -620,7 +621,7 @@ export const api = {
   removeSampleData:        () => delJson<Record<string, number>>('/api/forecast/sample-data'),
   /** The simulated weekly CRM export as a file the browser saves. */
   downloadSampleSnapshot:  async (week: 1 | 2) => {
-    const res = await fetch(`${BASE_URL}/api/forecast/sample-data/crm-snapshot?week=${week}`, { headers: authHeaders() })
+    const res = await trackedFetch(`${BASE_URL}/api/forecast/sample-data/crm-snapshot?week=${week}`, { headers: authHeaders() })
     if (!res.ok) throw new Error(`${res.status}`)
     const url = URL.createObjectURL(await res.blob())
     const a = document.createElement('a')
@@ -631,7 +632,7 @@ export const api = {
   },
   /** The Master Export (spec §28.19): the workbook or CSV zip, saved by the browser. Returns what was saved. */
   downloadMasterExport:    async (query: string) => {
-    const res = await fetch(`${BASE_URL}/api/forecast/export/master?${query}`, { headers: authHeaders() })
+    const res = await trackedFetch(`${BASE_URL}/api/forecast/export/master?${query}`, { headers: authHeaders() })
     if (!res.ok) {
       const body = await res.json().catch(() => null) as { detail?: string } | null
       throw new Error(body?.detail ?? `Export failed (${res.status})`)

@@ -24,6 +24,7 @@ import { SegmentPicker } from './SegmentPicker'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
 import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import { PixelLoader } from './PixelLoader'
 
 // The three states of the market overlay, as the buttons show them. Only used on the sub-region map.
 const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used', growth: 'Growth' }
@@ -125,7 +126,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <b style={{ fontSize: 13 }}>{MODE_TITLE[mode]}</b>
-        <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
+        <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? <PixelLoader size="sm" label="updating…" /> : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
       </div>
       <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
         {([['demand', 'Demand'], ['serviceability', 'Serviceability'], ['segmentuse', 'Segment use']] as [MapMode, string][]).map(([m, label]) => (

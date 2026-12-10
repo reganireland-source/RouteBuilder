@@ -30,6 +30,7 @@ import { CODE_FONT } from './SegmentChain'
 import { TargetSiteForm } from './TargetSiteForm'
 import { useFetch } from './useFetch'
 import { errText } from './forecastUi'
+import { PixelLoader } from './PixelLoader'
 
 // The theme object type, so the helper components below can take `t` as a prop.
 type T = ReturnType<typeof useTheme>
@@ -217,7 +218,7 @@ function emptyText(filter: Filter, q: string): string {
 // The list of cards. `data === null` means nothing has loaded yet. While a newer fetch is running we
 // keep the old rows on screen, dimmed, so the page doesn't flash empty between searches.
 function CodeList({ t, data, loading, filter, q, ctx }: { t: T; data: UnmappedCode[] | null; loading: boolean; filter: Filter; q: string; ctx: RowCtx }) {
-  if (data === null) return <div style={{ fontSize: 12, color: t.textFaint }}>{loading ? 'Loading…' : ''}</div>
+  if (data === null) return <div style={{ fontSize: 12, color: t.textFaint }}>{loading ? <PixelLoader label="Loading…" /> : ''}</div>
   if (data.length === 0) {
     return <div style={{ padding: 20, fontSize: 12.5, color: t.textFaint, border: `1px dashed ${t.border}`, borderRadius: 8, opacity: loading ? 0.6 : 1 }}>{emptyText(filter, q)}</div>
   }

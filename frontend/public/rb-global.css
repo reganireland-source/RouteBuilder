@@ -202,3 +202,31 @@ html {
   background: var(--rb-accent, #5b9cf6); color: #0b1220; font-weight: 700; font-size: 13px; text-decoration: none;
 }
 .rb-skip:focus { top: 8px; }
+
+/* ── Pixel loader ───────────────────────────────────────────────────
+   The "it is thinking, it has not frozen" signal: a row of square
+   pixels with a bright head that sweeps along and a fading tail, like
+   a terminal spinner. Used by components/forecast/PixelLoader.tsx.
+   `steps(1, end)` makes every change a hard jump instead of a fade,
+   which is what gives it the chunky pixel look. Each pixel runs the
+   same cycle, started a little later than its left neighbour (the
+   --i variable), so the head travels. Colour comes from --rb-px. */
+.rb-px { display: inline-flex; gap: 2px; vertical-align: middle; }
+.rb-px i {
+  display: block; width: var(--rb-px-size, 6px); height: var(--rb-px-size, 6px);
+  background: var(--rb-px, currentColor); opacity: 0.22;
+  animation: rb-px-run 1.2s steps(1, end) infinite;
+  animation-delay: calc(var(--i) * 0.15s);
+}
+@keyframes rb-px-run {
+  0%   { opacity: 1; }
+  12%  { opacity: 0.65; }
+  25%  { opacity: 0.4; }
+  37%  { opacity: 0.28; }
+  50%, 100% { opacity: 0.22; }
+}
+/* Under "reduce motion" nothing moves: the pixels sit still at half strength, and the words
+   beside them carry the message. */
+@media (prefers-reduced-motion: reduce) {
+  .rb-px i { animation: none; opacity: 0.5; }
+}

@@ -37,6 +37,7 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { OpportunityEditor } from './OpportunityEditor'
 import { asvTitle, enrichmentColor, errText, fmtAsv, fmtDemand, pct, plural, titleCase } from './forecastUi'
+import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 // The data OpportunityEditor needs (cables, nodes and so on). We do not use it ourselves, we hand it on.
@@ -414,7 +415,7 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
 // "Urgent" counts unverified deals closing this quarter (or already late) or next quarter. The server
 // works the number out (api/forecast_queue.py).
 function Workload({ t, w, onOpen }: { t: T; w: WorkloadResult | null; onOpen: (name: string | null) => void }) {
-  if (!w) return <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>
+  if (!w) return <PixelLoader label="Loading…" />
   const cell: React.CSSProperties = { padding: '6px 8px', borderBottom: `1px solid ${t.border}`, fontSize: 12, color: t.text }
   const num: React.CSSProperties = { ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
   const heads = ['Architect', 'Verified', 'Ready', 'Needs completing', 'Not started', 'Waiting demand', 'Urgent', 'Earliest close', 'Last 7 days']
@@ -475,7 +476,7 @@ function DetailPane({ t, phone, viewer, ctx, current, detail, selected, error, h
         <button type="button" onClick={onOpenDeal} disabled={!selected} style={iconBtn(t)}>Open in Deals</button>
         {current && <span style={{ fontSize: 11.5, color: t.textFaint }}>{current.state_label}{current.reasons.length ? ' · ' + current.reasons[0] : ''}</span>}
       </div>
-      {!detail && !error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading deal…</div>}
+      {!detail && !error && <PixelLoader label="Loading deal…" />}
       {detail && (
         <OpportunityEditor key={detail.id} opp={detail} viewer={viewer} ctx={ctx} onChanged={onChanged}
           onDeleted={onBack} onMerged={onMerged} autoWizard={current ? current.state !== 'ready' : false} />

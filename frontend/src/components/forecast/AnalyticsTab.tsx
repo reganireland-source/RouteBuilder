@@ -63,6 +63,7 @@ import { useFetch } from './useFetch'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters, Mode } from './demandView'
 import type { UnitMode } from './forecastUi'
+import { PixelLoader } from './PixelLoader'
 
 // The map tab is lazy because it pulls in the whole map library, which most visits to this page never need.
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
@@ -328,7 +329,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
           <span style={{ fontSize: 11, color: t.textFaint, whiteSpace: 'nowrap' }}>{data ? `${data.group_count} · ${data.deals} deals` : ''}</span>
         </div>
         <div style={{ maxHeight: phone ? 260 : 620, overflowY: 'auto' }}>
-          {loading && !data && <Message t={t}>Loading…</Message>}
+          {loading && !data && <Message t={t}><PixelLoader label="Loading…" /></Message>}
           {error && <Message t={t} tone={t.red}>⚠ {error}</Message>}
           {data && groups.length === 0 && <Message t={t}>No counted demand in this window. Verify deals, load simulated demand in Settings, or widen the filters.</Message>}
           {groups.map(g => (
@@ -540,7 +541,7 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
   const reasonSeries = useMemo(() => (data ? reasonSeriesOf(t, data, f.mode, metric, f.includeWon, f.includeWatchlist) : []), [data, t, f.mode, metric, f.includeWon, f.includeWatchlist])
 
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
-  if (!data) return <Message t={t}>{loading ? 'Loading…' : 'No data.'}</Message>
+  if (!data) return <Message t={t}>{loading ? <PixelLoader label="Loading…" /> : 'No data.'}</Message>
   const totalOf = (r: string) => data.by_reason[r]?.total
   const sum = (m: DemandMetric) => Object.values(data.by_reason).reduce((s, x) => s + x.total[m], 0)
   // Unmet share = everything except 'serviceable', as a fraction of everything.
