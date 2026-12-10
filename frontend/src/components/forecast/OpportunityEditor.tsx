@@ -10,6 +10,17 @@
  * A REDACTED opportunity (an NDA deal seen without InfraDev NDA) arrives from
  * the server already stripped of customer, names, notes and people; it is
  * shown read-only, as quantities only.
+ *
+ * Where it sits: DealsTab shows it when you open a deal, and the Enrichment queue shows it too (with
+ * `autoWizard` on). It talks to the server through api.*ForecastOpportunity / *ForecastSolution / *ForecastOption.
+ * The idea to hold: there are two kinds of deal, and they own different fields (BR-01, BR-26).
+ *   CRM deal           name, customer, close quarter, CRM probability and so on come from the weekly CRM import.
+ *                      They are shown read-only, and the server refuses edits to them. Only our own
+ *                      enrichment is editable (override, notes, architect when blank, solutions).
+ *   Pre-opportunity    a lead we entered ourselves, so every field is editable here.
+ * Every save comes back as the whole updated opportunity, and we hand it to `onChanged`, so the parent and
+ * the summary bar always show the server's numbers (weighted demand, probability used), never our own guesses.
+ * Layout: header form on the left, solutions on the right when the box is wide, stacked when it is narrow.
  */
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
@@ -34,9 +45,13 @@ import { PipeBadge } from './PipeBadge'
 import { CODE_FONT } from './SegmentChain'
 import { ENRICHMENT, PIPE, errText, fmtDemand, parsePercent, percentOk, pct, quarterOptions, titleCase, weightedWorking } from './forecastUi'
 
+// The theme object type, for the helper components below.
 type T = ReturnType<typeof useTheme>
+// The shared network lookups (nodes, segments, sites ...), borrowed from SolutionCard's own props.
 type Ctx = Parameters<typeof SolutionCard>[0]['ctx']
 
+// What the header form holds while you type. Everything is a string (even the percentages) because
+// that is what the input boxes give us. draftOf and toInput below convert to and from the real record.
 interface Draft {
   name: string; customer: string; close_quarter: string; crm_probability: string
   override: string; reason: string; status: Exclude<ForecastOpportunity['status'], 'merged' | 'retired'>; in_forecast: boolean
@@ -45,6 +60,9 @@ interface Draft {
   lead: LeadDraft
 }
 
+// Record to form. Probabilities are stored as 0 to 1 and shown as whole percents ("65").
+// A merged or retired deal has a status the form can't pick, so it falls back to 'open' in the draft.
+// A retired deal is read-only anyway (see `ro` in HeaderForm).
 function draftOf(o: ForecastOpportunity): Draft {
   const p = (v: number | null | undefined) => (v == null ? '' : String(Math.round(v * 100)))
   return {
@@ -56,6 +74,9 @@ function draftOf(o: ForecastOpportunity): Draft {
   }
 }
 
+// Form to a full save, for a pre-opportunity. Blank text becomes null so the server sees "not set".
+// `keepStatus` leaves status out of the save. HeaderForm turns it on when the deal is already 'lost'.
+// The code doesn't say why that case is special, so check the history before changing it.
 function toInput(d: Draft, keepStatus = false): ForecastOpportunityInput {
   const prob = parsePercent
   return {
@@ -70,6 +91,9 @@ function toInput(d: Draft, keepStatus = false): ForecastOpportunityInput {
 
 /** What may be saved on a CRM deal: only RouteBuilder's own fields. The CRM's
  *  fields are read-only here (the server refuses changes to them). */
+// The CRM version of the save: only the fields that are ours. The server refuses a changed CRM-owned
+// field with a 422 (BR-26), so we never send them.
+// The architect is only included while it is blank, because once the CRM names one it owns it.
 function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportunityInput {
   const prob = parsePercent
   return {
@@ -79,6 +103,9 @@ function toEnrichmentInput(d: Draft, architectBlank: boolean): ForecastOpportuni
   }
 }
 
+// The editor itself. The parent gives it the deal (`opp`) and reacts to changes through callbacks.
+// `editable` is the one flag that gates everything: the server says whether this viewer may edit
+// (`can_edit`), and a redacted NDA deal is never editable, whatever can_edit says.
 export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMerged, autoWizard, onShowOnMap, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   viewer: ForecastViewer
@@ -98,9 +125,13 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
 }) {
   const t = useTheme()
   const [adding, setAdding] = useState(false)
+  // The solution parser is the rule-based text reader (forecast/wizard.py on the server, utils/solutionText.ts
+  // in the browser, both held to one shared fixture file). No AI. You type a solution in plain words.
   const [parser, setParser] = useState(true)               // the Solution parser is open by default: the quickest way to add a solution
   const [parserFocus, setParserFocus] = useState(false)      // focus its box when the person opened it themselves
   const [justAdded, setJustAdded] = useState<string | null>(null)   // a solution just created from the parser: circuit generation opens on it
+  // The Enrichment Wizard proposes solutions from the CRM text (also rule-based). It starts open when the
+  // work queue sent us here for that, but never for a read-only deal.
   const [wizard, setWizard] = useState(!!autoWizard && opp.can_edit && !opp.redacted)
   const wizardRef = useRef<HTMLDivElement>(null)
   // Opened for you by the work queue: bring it into view, it is below the deal's details.
@@ -110,13 +141,17 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
   }, [])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const editable = opp.can_edit && !opp.redacted
+  // The lead catalogue: the families and types for classifying a manual lead (BR-34).
   const { cat } = useLeadCatalogue()
+  // The cities at the PoP ends of this deal's solutions. RelatedIntel uses them to find market intel
+  // about the same places (BR-42).
   const cityNames = opp.solutions.flatMap(s => [s.a_end, s.z_end]).flatMap(ep => {
     const c = ep?.level === 'pop' && ep.node_id ? ctx.nodesById[ep.node_id]?.city : null
     return c ? [c] : []
   })
 
-  // Every solution/option call returns the whole updated opportunity.
+  // Every solution/option call returns the whole updated opportunity. So each action below just
+  // passes the result on to onChanged, and the screen re-draws from the server's version.
   const run = (p: Promise<ForecastOpportunity>) => p.then(onChanged)
   const sol = {
     add: (b: ForecastSolutionInput) => run(api.addForecastSolution(opp.id, b)),
@@ -127,11 +162,18 @@ export function OpportunityEditor({ opp, viewer, ctx, onChanged, onDeleted, onMe
     delOpt: (sid: string, cid: string) => run(api.deleteForecastOption(opp.id, sid, cid)),
     verify: (sids: string[]) => run(api.verifyForecastSolutions(opp.id, sids)),
   }
+  // Solutions that still count nothing or only a guess (BR-18). Used for the "Verify all" button,
+  // which only appears when there is more than one (a single one has its own Verify button).
   const unverified = opp.solutions.filter(s => s.enrichment !== 'verified')
+  // Measure this box (not the window) to pick the layout, as the editor can sit in a narrower area than the screen.
   const [boxRef, boxW] = useBoxWidth()
   const wide = boxW >= 1000
 
   // With the whole screen (a full edit) the form and the solutions sit side by side; on a narrow screen they stack.
+  // The blocks are built here once and placed in whichever layout is used below.
+  // `key={opp.id}` on the forms resets their typing when you switch deal.
+  // Blocks: merge box is for a pre-opportunity that may have reached the CRM; the lead block is the
+  // optional extras of a manual lead; history is for people who see everything and is hidden on NDA deals.
   const headerBlock = opp.redacted
     ? <RedactedNote t={t} />
     : <HeaderForm key={opp.id} t={t} cat={cat} opp={opp} viewer={viewer} editable={editable} onSaved={onChanged} onDelete={() => setConfirmDelete(true)} />
@@ -240,6 +282,8 @@ function LeadDetail({ t, cat, opp, editable, onChanged, cityNames }: {
   )
 }
 
+// One click to verify every solution on the deal. A refusal from the server (for example a solution
+// with no bandwidth, BR-20) is shown next to the button instead of being lost.
 function VerifyAll({ t, count, onVerify }: { t: T; count: number; onVerify: () => Promise<void> }) {
   const [error, setError] = useState<string | null>(null)
   return (
@@ -252,6 +296,9 @@ function VerifyAll({ t, count, onVerify }: { t: T; count: number; onVerify: () =
   )
 }
 
+// The blue strip across the top of a deal: pipe stage, weighted demand, probability used, close quarter,
+// enrichment level and whether the deal counts. These are the server's figures, so they move when
+// you change something. "Weighted" means capacity x probability. RouteWise means the circuit counted once.
 function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; onShowOnMap?: () => void }) {
   const stat = (label: string, value: string, hint?: string) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -276,6 +323,8 @@ function SummaryBar({ t, opp, onShowOnMap }: { t: T; opp: ForecastOpportunity; o
   )
 }
 
+// What a person without InfraDev NDA sees instead of the form for an NDA deal. The server already
+// stripped the names, so this explains why. The quantities still count (BR-09).
 function RedactedNote({ t }: { t: T }) {
   return (
     <div style={{ padding: '10px 12px', borderRadius: 8, border: `1px solid ${t.orange}66`, background: t.orange + '12', fontSize: 12, color: t.text }}>
@@ -299,6 +348,8 @@ function PanelHead({ t, kind, note }: { t: T; kind: 'crm' | 'rb'; note: React.Re
   )
 }
 
+// A label and a value for the read-only CRM panel. An empty value shows a dash, so a blank CRM field
+// doesn't look like a layout bug.
 function Fact({ t, label, value }: { t: T; label: string; value: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
@@ -308,10 +359,16 @@ function Fact({ t, label, value }: { t: T; label: string; value: React.ReactNode
   )
 }
 
+// The bordered box around each panel. The accent colour tells you who owns it: grey for the CRM,
+// green for RouteBuilder (the same convention as PanelHead).
 function panelStyle(t: T, accent: string): React.CSSProperties {
   return { border: `1px solid ${accent}77`, borderRadius: 8, background: t.bgCard, padding: 12 }
 }
 
+// The deal's form (everything except the solutions). It keeps its own draft of the fields and saves
+// them by itself a moment after each change (useAutosave), so there is no Save button.
+// CRM deal: a read-only CRM panel, then a green panel with only our own fields.
+// Pre-opportunity: one green panel with every field.
 function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   t: T; cat: ReturnType<typeof useLeadCatalogue>['cat']; opp: ForecastOpportunity; viewer: ForecastViewer; editable: boolean
   onSaved: (o: ForecastOpportunity) => void; onDelete: () => void
@@ -319,10 +376,13 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   const [d, setD] = useState<Draft>(() => draftOf(opp))
   const set = <K extends keyof Draft>(k: K) => (v: Draft[K]) => setD(prev => ({ ...prev, [k]: v }))
   const isCrm = opp.source === 'crm'
+  // Read-only if you may not edit, or the deal was closed out (retired).
   const ro = !editable || opp.status === 'retired'
 
   // Constant saving: a change is stored a moment after you make it (no Save button), and the
   // weighted demand, the summary and the deal list follow. Held back only while it is incomplete.
+  // "Incomplete" means: an override without a reason (BR-04 needs one), a probability that isn't a
+  // number from 0 to 100, or a pre-opportunity with no name. `holdBack` is the message that says which.
   const needsReason = d.override.trim() !== '' && d.reason.trim() === ''
   const badNumber = !percentOk(d.crm_probability) || !percentOk(d.override)
   const complete = !needsReason && !badNumber && (isCrm || d.name.trim() !== '')
@@ -330,11 +390,15 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   if (badNumber) holdBack = 'Enter the probability as a number from 0 to 100 and it will save'
   else if (needsReason) holdBack = 'Add a reason for the override and it will save'
   else if (!complete) holdBack = 'Give the opportunity a name and it will save'
+  // A CRM deal saves only our own fields (toEnrichmentInput). Pre-opportunities save everything.
   const auto = useAutosave({
     value: d, canSave: !ro && complete,
     save: async v => { onSaved(await api.updateForecastOpportunity(opp.id, isCrm ? toEnrichmentInput(v, !opp.solution_architect) : toInput(v, opp.status === 'lost'))) },
   })
   // If the record changes elsewhere (a solution edit, a verify), show it — unless you have unsaved typing.
+  // We compare a JSON copy of the draft built from the record, so the effect only runs when the
+  // record's form fields really changed. `auto.accept` tells autosave this is the stored value, so
+  // the refresh isn't mistaken for an edit of yours and saved back.
   const oppDraftJson = JSON.stringify(draftOf(opp))
   useEffect(() => {
     // Synchronising the local draft with the record when it changes elsewhere is exactly what an effect is for.
@@ -346,6 +410,8 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
   // Notes are always there; the rest of the enrichment sits behind "More fields" so the
   // form opens as a handful of boxes, not a CRM record. (A CRM deal still shows the
   // architect box up front when the CRM has not named one: that is core, not optional.)
+  // The CRM may name the solution architect. If it hasn't, we let someone fill it in (BR-26). The box
+  // is shown up front, not under "More fields", because it is core (the work queue goes by architect, BR-30).
   const needsArchitect = isCrm && !opp.solution_architect
   const enrichment = (
     <>
@@ -354,6 +420,7 @@ function HeaderForm({ t, cat, opp, viewer, editable, onSaved, onDelete }: {
         <textarea disabled={ro} value={d.notes} onChange={e => set('notes')(e.target.value)} rows={2} style={{ ...inputStyle(t), resize: 'vertical' }} />
       </Labelled>
       <Expand t={t} label="More fields" hint={isCrm ? 'probability override, include in forecast, NDA' : 'segment, vertical, status, architect, CRM ID, override, include in forecast, NDA'}
+        // Open by default when an override is already set, so you can see why the numbers differ from the CRM.
         startOpen={d.override.trim() !== ''}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, alignItems: 'start' }}>
           {!isCrm && <Text t={t} label="Segment" value={d.segment} onChange={set('segment')} ro={ro} />}
@@ -437,6 +504,8 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** The pipe stage of a deal: the server's, else worked out from where it came from and whether feasibilities came with it. */
+// Use the server's pipe_stage when there is one. Otherwise work it out here from where the deal came
+// from and, for a CRM deal, whether any Engineering feasibility arrived with it.
 function stageOf(opp: ForecastOpportunity): PipeStage {
   if (opp.pipe_stage) return opp.pipe_stage
   if (opp.source === 'pre_opportunity') return 'pre_opportunity'
@@ -457,6 +526,9 @@ function PipeTile({ t, opp }: { t: T; opp: ForecastOpportunity }) {
 }
 
 /** The Engineering feasibilities that came with a CRM opportunity: number, the two PoP codes, the cable path as written, and whether it was all understood. */
+// The feasibilities listed under the CRM facts. `resolved === false` means some PoP code or cable
+// path could not be matched to our network. Those codes wait on the Unmapped Node Codes page, and the
+// deal keeps counting at the city pair meanwhile.
 function FeasibilityList({ t, items }: { t: T; items: OpportunityFeasibility[] }) {
   return (
     <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -480,6 +552,9 @@ function FeasibilityList({ t, items }: { t: T; items: OpportunityFeasibility[] }
 }
 
 /** One raw CRM column by any of its likely names (case and punctuation aside), for the facts the import keeps in `crm_fields`. */
+// The CRM file has many columns that we don't model as fields. They are kept as raw text in
+// `crm_fields`. Column names differ between CRM exports, so we match on a simplified name (lower
+// case, letters and digits only) and accept several spellings.
 function crmColumn(opp: ForecastOpportunity, ...names: string[]): string | null {
   const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '')
   const wanted = names.map(norm)
@@ -501,6 +576,7 @@ function keyDeal(opp: ForecastOpportunity): string | null {
 }
 
 /** Annual sales value as the CRM states it: "USD 600,000". */
+// ASV is shown as the CRM wrote it. We don't convert currency. Plain text, so a non-numeric value is passed through.
 function fmtAnnualValue(opp: ForecastOpportunity): string | null {
   const raw = crmColumn(opp, 'asv', 'new asv', 'new asv converted', 'annual sales value')
   if (raw === null) return null
@@ -525,6 +601,9 @@ function DescriptionBox({ t, text }: { t: T; text: string }) {
 
 /** What the weekly CRM snapshot says about this deal. Read-only: the CRM is
  *  the source of truth and replaces every one of these at the next import. */
+// The read-only panel of CRM facts. Nothing here can be edited, because the next weekly import
+// overwrites it (BR-26, BR-27). The panel header says so. Optional columns (ASV, term, key deal) show
+// a dash when the CRM file doesn't have them. The raw columns and line items are folded away.
 function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
   const [open, setOpen] = useState(false)
   const lines = opp.crm_lines ?? []
@@ -604,6 +683,7 @@ function Expand({ t, label, hint, startOpen = false, children }: { t: T; label: 
   )
 }
 
+// A small-caps label wrapped around a field, so clicking the label focuses the field.
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -612,6 +692,7 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
   )
 }
 
+// A labelled text box. `ro` greys it out (read-only deal). `numeric` only changes the phone keyboard.
 function Text({ t, label, value, onChange, ro, numeric, placeholder }: {
   t: T; label: string; value: string; onChange: (v: string) => void; ro: boolean; numeric?: boolean; placeholder?: string
 }) {
@@ -651,6 +732,8 @@ function MergeBox({ t, opp, onMerged }: { t: T; opp: ForecastOpportunity; onMerg
 }
 
 /** Change history (BR-15) for Forecasting and InfraDev. */
+// The change log for this deal, read from the audit trail only when you open it. `stamp` is the
+// deal's last-updated time. It is in the effect's deps so an open history re-reads after each edit.
 function History({ t, id, stamp }: { t: T; id: string; stamp: string }) {
   const [open, setOpen] = useState(false)
   const [events, setEvents] = useState<ForecastAuditEvent[] | null>(null)

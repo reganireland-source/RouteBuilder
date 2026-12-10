@@ -8,6 +8,13 @@
  * Intel is RouteBuilder's own and kept permanently; it is never part of the
  * firm forecast on its own. NDA intel is visible to InfraDev NDA only.
  */
+// Where this sits: the Market intel page of RouteForecaster (BR-42). LeadsTab shows it as one of
+// its views. It is a list with search and filters, plus two small forms: IntelForm (create or edit one piece
+// of intel) and SpawnForm (turn intel into a demand signal). The server does the real work and the
+// permission checks. We only show or hide buttons from what it tells us (`can_edit`).
+// The idea to hold on to: intel has no quantity, so it never counts toward demand. A "signal" is
+// the thing that does. Raising a signal copies the evidence over and links the two, and the intel
+// is marked actioned.
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { DateBasis, ForecastViewer, IntelImpact, LeadCatalogue, LeadEvidence, MarketIntel, MarketIntelInput } from '../../types'
@@ -22,14 +29,19 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// The small 'effective 2026-03-01 (hard)' text. Empty when the intel has no effective date.
 function effectiveText(i: MarketIntel): string {
   if (!i.effective_date) return ''
   const basis = i.date_basis ? ' (' + leadLabel(i.date_basis).toLowerCase() + ')' : ''
   return 'effective ' + i.effective_date + basis
 }
 
+// Intel status values from the server, with the words we show. 'actioned' is set by the server when
+// a signal is raised from it.
 const STATUS_LABEL: Record<string, string> = { open: 'Open', actioned: 'Actioned', expired: 'Expired' }
 
+// A small uppercase label wrapped around a form control, so each field has a real label for screen
+// readers.
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -38,6 +50,10 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
   )
 }
 
+// The list page. `cat` is the lead catalogue (families, types, evidence levels) loaded by the
+// parent. `onSpawned` tells the parent to open the new signal. `version` is a counter we bump to
+// force the fetch to run again after a save or delete. `editing` is either an intel to edit, 'new',
+// or null, and when it is set the whole page is replaced by the form.
 export function IntelPanel({ cat, viewer, onSpawned }: {
   cat: LeadCatalogue | null; viewer: ForecastViewer; onSpawned: (dealId: string) => void
 }) {
@@ -50,12 +66,15 @@ export function IntelPanel({ cat, viewer, onSpawned }: {
   const [spawning, setSpawning] = useState<MarketIntel | null>(null)
   const [deleting, setDeleting] = useState<MarketIntel | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The query for the list. Only filled-in filters are sent. 100 is the page size we ask for, there
+  // is no paging here.
   const params = new URLSearchParams({ limit: '100' })
   if (q.trim()) params.set('q', q.trim())
   if (family) params.append('family', family)
   if (status) params.append('status', status)
   const { data, error: loadError, loading } = useFetch<{ total: number; families: Record<string, number>; items: MarketIntel[] }>(
     () => api.getIntel(params.toString()), [q, family, status, version])
+  // Bumping `version` is what makes useFetch run again.
   const refresh = () => setVersion(v => v + 1)
   const sel = { ...inputStyle(t), flex: '0 0 auto' } as const
 
@@ -126,12 +145,19 @@ export function IntelPanel({ cat, viewer, onSpawned }: {
 }
 
 /** The kind of demand signal that best follows from a piece of intel. */
+// Pick a starting type for the new signal: the same type as the intel if it is also a demand type,
+// else 'whitespace' (the account-team hunch or white-space target type), else the first one. It is only a
+// suggestion, the user can change it.
 function suggestedSignalType(demandCodes: string[], intelType: string): string {
   if (demandCodes.includes(intelType)) return intelType
   if (demandCodes.includes('whitespace')) return 'whitespace'
   return demandCodes[0] ?? ''
 }
 
+// The inline form under an intel card for raising a demand signal. Only demand types are offered
+// (intel-only types are filtered out). The probability starts empty and is never filled in for the
+// user: it is theirs to set (BR-38, BR-42). The server decides whether the new signal starts on the
+// watchlist, based on its type and evidence (BR-36).
 function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
   t: T; cat: LeadCatalogue | null; intel: MarketIntel; onCancel: () => void; onSpawned: (id: string) => void
 }) {
@@ -185,6 +211,9 @@ function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
   )
 }
 
+// Create or edit one piece of intel. `initial` is null for a new one. Comma separated text boxes
+// for competitors and customers are split into lists on save. The NDA tick is only offered to
+// InfraDev NDA viewers, because only they can see NDA intel anyway.
 function IntelForm({ t, cat, viewer, initial, onCancel, onSaved }: {
   t: T; cat: LeadCatalogue | null; viewer: ForecastViewer; initial: MarketIntel | null; onCancel: () => void; onSaved: () => void
 }) {
@@ -211,10 +240,14 @@ function IntelForm({ t, cat, viewer, initial, onCancel, onSaved }: {
   async function save() {
     setBusy(true); setError(null)
     // Keep any Target Site / PoP places the form cannot edit.
+    // The form can only edit city places. Target Site and PoP places that came from elsewhere are
+    // kept as they are, otherwise saving would silently drop them.
     const kept = (initial?.places ?? []).filter(p => p.level !== 'city')
     const body: MarketIntelInput = {
       title: title.trim(), type, summary: summary.trim() || null, evidence, evidence_source: source.trim() || null, heard_on: heard || null,
       effective_date: effective || null, date_basis: basis || null, impact, competitors: list(competitors), customers: list(customers),
+      // A place needs a city and a 2-letter country code, anything else is dropped here. The code
+      // is sent in capitals.
       places: [...places.filter(p => p.city.trim() && p.country.trim().length === 2).map(p => ({ level: 'city' as const, city: p.city.trim(), country: p.country.trim().toUpperCase() })), ...kept],
       system_ids: initial?.system_ids ?? [], status, nda,
     }

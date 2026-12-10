@@ -29,6 +29,11 @@
 #   POST /forecast/target-cables/promote          Prospective Cable → commercial tier
 #   GET  /forecast/audit?entity_id=               change history (BR-15)
 #
+# The one idea: every view runs the same pipeline. _filters builds a Filters object (who is
+# asking, which deals, which bands). _network() gives the network as that person may see it.
+# Filters.services() gives the demand lines (demand.Service). Then demand.records / aggregate group
+# them and the handler shapes JSON. The maths is in forecast/demand.py. This file is the HTTP side:
+# permission checks, redaction, and a small cache.
 # Totals include NDA quantities for everyone (BR-09). Anything naming a deal
 # (drill-down rows, price points, customer groups) is redacted on the server
 # for viewers who may not see that deal.
@@ -50,6 +55,7 @@ from .forecast_crm import get_settings
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
+# What a demand view can be grouped by. The list matches demand.GROUPINGS.
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
 Grouping = Literal["system", "segment", "city_pair", "country_pair", "subregion_pair", "site", "pop", "pop_route", "reason", "customer",
                    "customer_segment", "vertical", "owner", "architect"]
@@ -57,6 +63,8 @@ Grouping = Literal["system", "segment", "city_pair", "country_pair", "subregion_
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
 
 
+# Built fresh for each request, because what a viewer may see differs per viewer. The result is
+# a bundle of dicts keyed by id so the demand code can look things up quickly.
 def _network(viewer: Optional[Viewer] = None) -> demand.Network:
     """The network as this viewer may see it. For anyone without InfraDev NDA a confidential cable, its segments and its landings keep their
     place (their demand still counts, spec §32) but carry OPAQUE ids and shareable names: the cable's code name where set, else "NDA cable N",
@@ -72,10 +80,14 @@ def _network(viewer: Optional[Viewer] = None) -> demand.Network:
     )
 
 
+# Lists come in the query string as "a,b,c". This turns one into a list and drops blanks.
 def _split(v: Optional[str]) -> list[str]:
     return [x.strip() for x in (v or "").split(",") if x.strip()]
 
 
+# One of these per request. It holds who is asking, which demand lines to keep (service
+# type, lease or IRU, bands, the what-if lists) and the deal filters. FastAPI makes it through
+# _filters() below. The rule that stops a seller slicing by other people is in __init__.
 class Filters:
     """Query filters shared by every view: the demand-line filters (service
     type, lease/IRU, confidence bands, what-if) plus the SAME deal filters as
@@ -85,15 +97,23 @@ class Filters:
     def __init__(self, request: Request, include_won: bool, service_type: Optional[str], commercial: Optional[str],
                  bands: Optional[str], assume_sites: Optional[str], assume_cables: Optional[str], deal: search.Filters):
         self.viewer = viewer_from_request(request)
+        # Anyone with a forecasting role may open the analytics. What differs is what they may slice
+        # by (checked at the bottom of this method) and what the rows show.
         require_role(self.viewer, "sales", FORECASTING, INFRADEV)
         self.include_won = include_won
         self.service_types = set(_split(service_type))
         self.commercial = set(_split(commercial))
+        # No bands asked for means all of them. Won and watchlist demand is still left out unless
+        # include_won / include_watchlist is on, because demand.services() is what decides that.
         self.bands = set(_split(bands)) or set(demand.BANDS)
+        # The what-if lists. assume_sites are Target Sites we pretend are now PoPs. assume_cables are
+        # Prospective Cables we pretend we have bought (ALG-05, BR-12).
         self.assume_sites = _split(assume_sites)
         self.assume_cables = _split(assume_cables)
         self.deal = deal
         redaction.cloak_for(self.viewer).resolve_filters(deal)       # opaque NDA cable / landing ids → real ones, server-side
+        # _filters() switches this on after the object is built. Off by default, because the watchlist
+        # is upside we show only when asked, never in the firm numbers (BR-36).
         self.include_watchlist = False
         # Slicing by people, stage or free text would let a seller read other
         # people's pipeline out of the totals.
@@ -101,6 +121,8 @@ class Filters:
             raise HTTPException(status_code=403, detail="Slicing by seller, architect, stage or search text is for Forecasting Management.")
 
     @property
+    # True when the person has narrowed to some set of deals. When it is False we skip the deal
+    # search completely and use every deal.
     def sliced(self) -> bool:
         d = self.deal
         return bool(d.q or d.owner or d.architect or d.stage or d.commit or d.status or d.level or d.source or d.segment
@@ -115,9 +137,13 @@ class Filters:
         NDA detail is: an NDA deal never matches a restricted filter."""
         if not self.sliced:
             return None
+        # The same search code the Deals page uses, so a slice here is exactly a list of deals there.
         res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=True)
         return {p.id for p, _, _ in res["matched"]}
 
+    # The demand lines for this request. The expensive build is cached (_services_cached). The
+    # slice, service type, lease / IRU and band filters are applied after it on every request, so
+    # changing one of them does not rebuild the demand.
     def services(self, net: demand.Network, *, assume: bool = True) -> list[demand.Service]:
         svcs = _services_cached(net, self, assume)
         ids = self.allowed_ids()
@@ -128,9 +154,17 @@ class Filters:
                 and s.band in self.bands]
 
 
+# Built demand lines, kept in memory. One copy per process, not shared between workers.
 _svc_cache: dict = {}
 
 
+# How the key works. The data lists are keyed by id(), their object identity, not their
+# contents. data_loader hands back the same list objects until something is written, and a write
+# gives new ones, so any edit changes the key and the old entry is never used again. Careful: if
+# anyone copies one of those lists before it gets here, the key changes every time and the cache
+# never hits. The other parts of the key are things that change the answer without changing the
+# data: the settings, whether the viewer sees NDA (the deals are cloaked differently), the
+# redaction salt (opaque ids change with it), and the what-if and include flags.
 def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[demand.Service]:
     """Demand services depend on the deals, the network, the settings and the
     what-if — not on the view — so the same inputs are computed once (a slider
@@ -146,12 +180,17 @@ def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[dema
     # Deals are cloaked like the network: a viewer without InfraDev NDA gets opaque ids for NDA cables and landings in every route.
     svcs = demand.services(redaction.cloak_for(f.viewer).projects(projects), net, settings, include_won=f.include_won, include_watchlist=f.include_watchlist,
                            assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else ())
+    # A crude size cap. Past 6 entries we throw the lot away rather than track what was used last.
     if len(_svc_cache) > 6:
         _svc_cache.clear()
     _svc_cache[key] = (projects, svcs)
     return svcs
 
 
+# The FastAPI dependency that turns the query string into a Filters object. The parameters
+# mirror search.Filters (the Deals page filters) one for one, plus the ones that act on demand
+# lines. Two names differ: `close` here is the close quarter (search calls it `quarter`), and
+# prob_min / prob_max are percentages from 0 to 100. The stale limit comes from the settings.
 def _filters(
     request: Request, include_won: bool = False, service_type: Optional[str] = None, commercial: Optional[str] = None,
     bands: Optional[str] = None, assume_sites: Optional[str] = None, assume_cables: Optional[str] = None,
@@ -181,6 +220,10 @@ def _filters(
     return f
 
 
+# Gives demand.records a way to name the group for the CRM-attribute groupings (customer,
+# customer segment, vertical, seller, architect). It returns a function, called once per deal.
+# Without InfraDev NDA, an NDA deal goes into one "NDA deals" group, so that customer names do not
+# leak through group labels (BR-09). A blank value gets its own "not set" group, key "?".
 def _attr_of(viewer: Viewer):
     """Group key and label of one opportunity for the CRM-attribute groupings.
     A deal under NDA falls in "NDA deals" unless the viewer is InfraDev NDA."""
@@ -196,15 +239,21 @@ def _attr_of(viewer: Viewer):
     return get
 
 
+# Turns services into records for one grouping. Sales may not group by customer, seller or
+# architect, because the group labels would be other people's names and accounts.
 def _records(f: Filters, group_by: str, net: demand.Network, svcs) -> list:
     if group_by in _PEOPLE_GROUPINGS and not f.viewer.sees_all:
         raise HTTPException(status_code=403, detail="Demand by customer, seller or architect is for Forecasting Management and InfraDev NDA.")
     return demand.records(svcs, group_by, net, attr_of=_attr_of(f.viewer))
 
 
+# Reshapes one group from demand.aggregate for the browser: new and cumulative go under
+# `series`, and where a group is a place we add its lat / lng so the map can draw it.
 def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
     out = {k: v for k, v in g.items() if k not in ("new", "cumulative")}
     out["series"] = {"new": g["new"], "cumulative": g["cumulative"]}
+    # design_t is the design capacity of one fibre pair, in Tbps. The screen needs it to convert
+    # between fibre pairs and Gbps for a system.
     if group_by == "system":
         out["design_t"] = net.system_design_t(g["key"])
     if group_by == "site" and g["key"].startswith("site:"):
@@ -221,6 +270,9 @@ def _public_group(g: dict, net: demand.Network, group_by: str) -> dict:
 
 # ── Demand ───────────────────────────────────────────────────────────────────
 
+# The main chart endpoint. Steps: work out the quarter window, build the network for this
+# viewer, get the filtered demand lines, group them and rank the groups. The grand totals are
+# worked out separately, see the note further down.
 @router.get("/demand")
 def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None, alias="from"),
                 end: Optional[str] = Query(None, alias="to"), limit: int = Query(50, ge=1, le=2000),
@@ -235,8 +287,14 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
     groups = demand.aggregate(_records(f, group_by, net, svcs), quarters)
     if group_by == "segment":
         demand.segment_extras(groups, net)
+    # `basis` picks which figures rank the groups. route is RouteWise (the circuit counted once, what
+    # we sell). segment is SegmentWise (every segment it uses, what we build). Never mixed (BR-65).
     lead = ("sw_eq_gbps", "sw_fp") if basis == "segment" else ("eq_gbps", "fp")     # which basis ranks the groups
     ranked = sorted(groups.values(), key=lambda g: (g["total"][lead[0]], g["total"][lead[1]]), reverse=True)
+    # The overall totals are taken by grouping on "reason" and adding those up. Every service has
+    # exactly one reason, so each is counted once. Adding up the groups on screen would be wrong: a
+    # circuit shows in every system or segment it crosses, and anything cut off by `limit` would
+    # be missing.
     totals = demand.aggregate(_records(f, "reason", net, svcs), quarters)
     overall = {m: sum(g["total"][m] for g in totals.values()) for m in demand.METRICS}
     overall_split = {k: {m: sum(g["segment_split"][k][m] for g in totals.values()) for m in demand.SEG_METRICS} for k in demand.SEG_KINDS}
@@ -249,10 +307,13 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
         # demand with no route yet: it has RouteWise but cannot have SegmentWise until it is routed
         "unrouted": unrouted, "basis": basis,
         "deals": len({s.opp.id for s in svcs}),
+        # How much of the book is counted at all (verified or auto_high) against what is left out, so
+        # the screen can say what the numbers do not include (BR-18).
         "coverage": demand.coverage(load_projects(), include_won=f.include_won),
     }
 
 
+# Same filters and quarter window as the main view. Each tier is built by forecast/pyramid.py.
 @router.get("/demand/pyramid")
 def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
                    f: Filters = Depends(_filters)):
@@ -269,6 +330,7 @@ def demand_pyramid(metric: str = "eq_gbps", start: Optional[str] = Query(None, a
     return pyramid.build(f.services(net), net, quarters, metric)
 
 
+# This view and the next only take the RouteWise metrics (no sw_*), and ask for a segment id.
 @router.get("/demand/segment-use")
 def demand_segment_use(segment_id: str, metric: str = "eq_gbps", start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
                        f: Filters = Depends(_filters)):
@@ -318,12 +380,18 @@ def subregion_centres(request: Request):
             continue
         e = acc.setdefault(sub, [0.0, 0.0, 0])
         e[0] += n.lat
+        # Longitudes west of 30W are pushed round by 360 so the Americas sit east of Asia. That keeps
+        # the Pacific in one piece, which matters when we average over a region that crosses the
+        # date line. The map uses the same axis.
         e[1] += n.lng + 360 if n.lng < -30 else n.lng
         e[2] += 1
     return {"subregions": [{"name": k, "region": subregions.region_of(k), "lat": round(v[0] / v[2], 3), "lng": round(v[1] / v[2], 3), "nodes": v[2]}
                            for k, v in sorted(acc.items())]}
 
 
+# Compares our new lit demand with the market's growth for each sub-region pair. The market
+# numbers come from the licensed TeleGeography file, which is uploaded and never committed, so
+# this returns 404 until someone has uploaded it. Sales cannot see it.
 @router.get("/demand/market-share")
 def demand_market_share(from_year: int = Query(..., ge=2006, le=2100), to_year: Optional[int] = Query(None, ge=2006, le=2100), f: Filters = Depends(_filters)):
     """Our share of the market's NEW GROWTH per sub-region pair over a period of years (BR-92): our new lit demand landing in those years
@@ -338,10 +406,13 @@ def demand_market_share(from_year: int = Query(..., ge=2006, le=2100), to_year: 
     md = load_market()
     if md is None:
         raise HTTPException(status_code=404, detail="No market data is loaded. Upload the TeleGeography file first.")
+    # The window is the whole period asked for, up to 60 quarters (15 years). It ignores the
+    # horizon setting.
     quarters = demand.window(f"{from_year}-Q1", f"{to_year}-Q4", 60)
     net = _network(f.viewer)
     ours, domestic, unassigned = market.our_demand(f.services(net), net, quarters)
     rows = market.share_rows(md, ours, from_year, to_year)
+    # The headline share only counts pairs where the market grew AND we have new demand of our own.
     matched = [r for r in rows if r["market_growth_gbps"] and r["market_growth_gbps"] > 0 and r["ours_new_gbps"]]
     tg, to = sum(r["market_growth_gbps"] for r in matched), sum(r["ours_new_gbps"] for r in matched)
     return {"from_year": from_year, "to_year": to_year, "quarters": quarters, "rows": rows, "source": md.source, "unit": "Gbps", "uploaded_at": md.uploaded_at,
@@ -349,6 +420,8 @@ def demand_market_share(from_year: int = Query(..., ge=2006, le=2100), to_year: 
             "ours_total_new_gbps": sum(r["ours_new_gbps"] for r in rows), "domestic_left_out_gbps": domestic, "unassigned_countries": sorted(unassigned)}
 
 
+# The Monte Carlo view (BR-90). The seed is built from the request, so the same slice always
+# gives the same picture and the bars do not shift when you refresh.
 @router.get("/demand/projection")
 def demand_projection(group_by: Grouping = "reason", key: Optional[str] = None, metrics: str = "eq_gbps",
                       start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
@@ -374,6 +447,10 @@ def demand_projection(group_by: Grouping = "reason", key: Optional[str] = None, 
     return out
 
 
+# How a deal is named in a drill-down row or a price point (BR-09). Three cases. The viewer may
+# not see the deal at all: "hidden", and the caller folds it into "others" so the quantity still
+# counts. An NDA deal without the NDA role: an opaque id and a generic name built from the
+# (already cloaked) route lines. Otherwise the real details.
 def _deal_label(p, viewer: Viewer, lines: list[str]) -> dict:
     if not logic.can_view(p, viewer):
         return {"hidden": True}
@@ -399,6 +476,8 @@ def demand_drilldown(group_by: Grouping, key: str, quarter: str,
     per = demand.contributors(recs, key, quarter, mode, f.bands)
     total = {m: sum(e["values"][m] for e in per.values()) for m in demand.METRICS}
     rows = sorted(per.values(), key=lambda e: e["values"][metric], reverse=True)
+    # Deals that are over the limit, or hidden from this viewer, are added up into one "others"
+    # line so the rows still add up to the total.
     shown, others = [], {"count": 0, "values": {m: 0.0 for m in demand.METRICS}}
     for e in rows:
         label = _deal_label(e["project"], f.viewer, e["lines"])
@@ -416,6 +495,10 @@ def demand_drilldown(group_by: Grouping, key: str, quarter: str,
 
 # ── Unmet demand and what-if ─────────────────────────────────────────────────
 
+# The two lists on the Unmet screen. Target Sites are places customers want but where we have
+# no PoP (reason no_presence). Prospective Cables are cables we do not have rights on yet (reason
+# not_on_system). Each row adds up the demand of the services that want it, in every metric, and
+# counts the deals. Won demand and anything past the window is skipped.
 def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
     last = demand.q_index(quarters[-1])
     sites: dict[str, dict] = {}
@@ -424,6 +507,8 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
     for s in svcs:
         if demand.q_index(s.quarter) > last or s.band == "won":
             continue
+        # The service's whole demand. That is the right figure for a Target Site. For a cable we only
+        # want the part that is ON that cable, which is worked out further down.
         whole = demand.service_record(s, net)
         vals = whole.values()
         for e in (s.a, s.z):
@@ -440,6 +525,8 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
                 for m, v in vals.items():
                     row["values"][m] += v
         if s.reason == "not_on_system":
+            # target_cables holds segment ids. Turn them into system ids. A segment we do not
+            # know keeps its own id, so it still gets a row instead of vanishing.
             systems = {net.segments[sid].system_id if sid in net.segments else sid for sid in s.target_cables}
             for sys_id in systems:
                 sy = net.systems.get(sys_id)
@@ -453,14 +540,19 @@ def _unmet_rankings(svcs, net: demand.Network, quarters: list[str]) -> dict:
                                          if (net.segments[sid].system_id if sid in net.segments else sid) == sys_id), net)
                 for m, v in on_cable.values().items():
                     row["values"][m] += v
+    # Sets do not go to JSON. Turn the deal sets into counts and sort the segment ids.
     for row in [*sites.values(), *cables.values()]:
         row["deals"] = len(row["deals"])
     for row in cables.values():
         row["segments"] = sorted(row["segments"])
+    # Biggest RouteWise Gbps first, fibre pairs break ties.
     rank = lambda rows: sorted(rows, key=lambda r: (r["values"]["eq_gbps"], r["values"]["fp"]), reverse=True)  # noqa: E731
     return {"target_sites": rank(sites.values()), "target_cables": rank(cables.values())}
 
 
+# The Unmet screen: demand we cannot serve yet. Steps: split by reason, find segments that will
+# run out of room, then add the two rankings. With a what-if on we also send the same by-reason
+# totals without the assumptions, so the screen can show what the what-if changes.
 @router.get("/unmet")
 def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
                f: Filters = Depends(_filters)):
@@ -471,6 +563,9 @@ def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[s
     by_reason = demand.aggregate(_records(f, "reason", net, svcs), quarters)
     seg = demand.aggregate(_records(f, "segment", net, svcs), quarters)
     demand.segment_extras(seg, net)
+    # "Owned but full" (ALG-05): segments where the counted demand, as Gbps, goes above the free
+    # capacity. excess_gbps is a list with one number per quarter. We keep a segment if it is above
+    # zero in any quarter and note the first quarter it is.
     full = [{"segment_id": k, "label": g["label"], "system_id": g["system_id"], "free_gbps": g["free_gbps"],
              "excess_gbps": g["excess_gbps"], "max_excess_gbps": max(g["excess_gbps"]),
              "first_full": next((quarters[i] for i, x in enumerate(g["excess_gbps"]) if x > 0), None)}
@@ -491,9 +586,12 @@ def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[s
 
 # ── Cable exposure: locked vs fungible (spec §33) ────────────────────────────
 
+# The four cable types the exposure screen totals up. An Available cable is split by whether
+# it is contracted or only leasable. Prospective and InfraDev NDA are not split.
 _TYPE_KEYS = ("available_contracted", "available_leasable", "prospective", "nda")
 
 
+# Turns cable_types.system_type's answer into one of the keys above.
 def _type_key(kind: dict) -> str:
     return f"available_{kind['state']}" if kind["type"] == "available" else kind["type"]
 
@@ -510,6 +608,8 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
     quarters = demand.window(start, end, settings.horizon_quarters)
     net = _network(f.viewer)
     # The cloaked network: for a viewer without InfraDev NDA a confidential cable already has its opaque id and its shareable name.
+    # TERRESTRIAL is the catch-all system that land segments belong to. It is not a real cable, so
+    # it never gets a row here.
     systems = [s for s in net.systems.values() if s.id != "TERRESTRIAL"]
     segments = list(net.segments.values())
     exposure = demand.cable_exposure(f.services(net), net, quarters[-1], {s.id for s in systems})
@@ -520,6 +620,8 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
         kind = cable_types.system_type(sy, segments)
         if ex is None:
             continue
+        # For an NDA cable the viewer may not see, the name is already the cloaked one and the
+        # ready-for-service details are blanked.
         hidden = sy.confidential and not f.viewer.sees_nda
         row = {
             "id": sy.id, "name": sy.name if hidden else cable_types.display_name(sy, f.viewer.sees_nda), "type": kind["type"], "state": kind["state"],
@@ -527,6 +629,8 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
             "rfs_status": None if hidden else str(getattr(sy.rfs_status, "value", sy.rfs_status)), "rfs_quarter": None if hidden else sy.rfs_quarter,
             "deals": ex["deals"], "solutions": ex["solutions"],
             **{k: ex[k] for k in ("exposed", *demand.EXPOSURE_KINDS)},
+            # At risk = locked demand plus locked_single. This is demand with nowhere else to go if the
+            # cable is not built or is not ours.
             "at_risk": {m: ex["locked"][m] + ex["locked_single"][m] for m in demand.METRICS},
         }
         rows.append(row)
@@ -541,6 +645,13 @@ def cable_exposure_view(start: Optional[str] = Query(None, alias="from"), end: O
 
 # ── Price curve (demand by customer target price) ────────────────────────────
 
+# Price of one unit of demand for one service, and which metric that unit is in. The price is
+# per circuit (BR-22). It is the win price once the deal is won, else the target price. A lit
+# service is priced per Gbps. A fibre service per fibre pair, and for spectrum we divide by the
+# fraction of a pair it is, to get the price of a whole pair. To show a fibre price per Gbps (or a
+# lit price per pair) we convert with the design capacity of the fibre pair; design_t is Tbps, so
+# x 1000 is Gbps. The "eq_" metrics are those converted ("equivalent") figures. No price, no
+# bandwidth or no design capacity means no point.
 def _unit_price(s: demand.Service, unit: str, design_t: Optional[float]) -> tuple[Optional[float], Optional[str]]:
     """Price per unit of demand for one service: (price, quantity metric)."""
     sol = s.sol
@@ -563,6 +674,9 @@ def _unit_price(s: demand.Service, unit: str, design_t: Optional[float]) -> tupl
     return (per_gbps, "gbps") if lit else (per_fp, "fp")
 
 
+# The free capacity on the route, drawn as the supply line against the demand curve. The units
+# are the curve's: available_capacity_t is Tbps, so x 1000 is Gbps, and for fibre pairs we divide
+# by the Gbps per pair.
 def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str) -> Optional[float]:
     """Free capacity on the route, in the curve's unit: a segment's own; a
     system's tightest segment; for city / country pairs the best routed
@@ -578,6 +692,9 @@ def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str)
             return None
         free, d = min(frees, key=lambda x: x[0])
         return to_unit(free, d)
+    # City and country pairs have no single capacity, so we take the best option. Each option is
+    # limited by its tightest segment, and we skip an option if any of its segments has no capacity
+    # data, because the minimum would then be a guess.
     best = None
     for r in recs:
         path = next((segs for role, segs in r.svc.paths if role == "primary"), [])
@@ -589,6 +706,8 @@ def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str)
     return best
 
 
+# Supply and demand view for one route. Steps: pick the services on the route, make one point
+# per solution (price, weighted quantity), sort by price and add a running total.
 @router.get("/price-curve")
 def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
                 quarter: Optional[str] = None, unit: Literal["gbps", "fp", "lit", "fibre"] = "gbps",
@@ -597,6 +716,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     quantity); sorted by price, highest first, the running total is the
     demand curve: how much demand is willing to pay at least that price.
     unit gbps/fp converts with design capacity; lit/fibre keeps one kind."""
+    # Won deals have real prices (win_price), so they are in by default here.
     f.include_won = won or f.include_won
     settings = get_settings()
     net = _network(f.viewer)
@@ -612,6 +732,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
         by_solution.setdefault((r.svc.opp.id, r.svc.solution_id), {})[r.svc.option_id] = r
     for options in by_solution.values():
         rs = list(options.values())
+        # All options of a solution share its price and service, so the first one stands for them.
         r = rs[0]
         if r.svc.price_basis != basis:
             continue
@@ -633,6 +754,8 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
                        "lines": r.svc.summary_text, "status": p.status,
                        "id": p.id if logic.can_view(p, f.viewer) else None})
     points.sort(key=lambda x: x["price"], reverse=True)
+    # The running total from the highest price down is the demand curve: how much demand would pay
+    # at least that price.
     running = 0.0
     for pt in points:
         running += pt["quantity"]
@@ -650,6 +773,8 @@ class PromoteSiteIn(BaseModel):
     node_id: str = Field(min_length=1)
 
 
+# Forecasting Management or InfraDev may promote a site. We do not delete the site. We only
+# record which PoP it became, and demand then resolves to that PoP (BR-12, BR-24).
 @router.post("/target-sites/{site_id}/promote")
 def promote_target_site(site_id: str, body: PromoteSiteIn, request: Request):
     """We popped out: the Target Site becomes an existing PoP. Demand at the
@@ -674,6 +799,9 @@ class PromoteCableIn(BaseModel):
     ownership: Literal["offnet_resell", "integrated_lit_lease", "iru", "consortium", "owned"] = "offnet_resell"
 
 
+# Stricter than the site promotion: InfraDev on its own is not enough, it needs the Forecasting
+# role. Only segments that are still Prospective (ownership target) are touched, matched by
+# system id or by the segment ids given. `ownership` is the commercial tier they move to.
 @router.post("/target-cables/promote")
 def promote_target_cable(body: PromoteCableIn, request: Request):
     """Leasing terms agreed: the Prospective Cable's segments move to a commercial
@@ -703,7 +831,10 @@ def audit_log(request: Request, entity_id: Optional[str] = None, limit: int = Qu
         raise HTTPException(status_code=403, detail="The change log is for Forecasting Management and InfraDev NDA.")
     events = load_forecast_audit()
     if entity_id:
+        # An id also matches what is under it, so asking for a deal brings its solutions and options.
         events = [e for e in events if e.entity_id == entity_id or e.entity_id.startswith(entity_id + "/")]
+    # Audit entity ids start with the deal id ("abc123/sol-1/..."). Without the NDA role we drop
+    # every row whose deal is an NDA deal.
     if not viewer.sees_nda:
         nda_ids = {p.id for p in load_projects() if p.nda}
         events = [e for e in events if e.entity_id.split("/")[0] not in nda_ids]

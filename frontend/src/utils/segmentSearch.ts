@@ -13,6 +13,12 @@
  * With nothing typed the list is the busiest segments.
  *
  * Pure functions, no React — the picker above it is only presentation.
+ *
+ * Where it sits: components/forecast/SegmentPicker.tsx builds the options once (memoised) with buildSegmentOptions and calls
+ * searchSegments on each keystroke. SegmentUsePanel.tsx turns the demand view into rows with segmentRows. The demand is
+ * SegmentWise (the sw_ metrics): what each segment carries, summed over every circuit that uses it.
+ * Segment ids can be the opaque ones a viewer without InfraDev NDA gets for an NDA cable, which is why a segment can show up
+ * from the demand rows alone (see buildSegmentOptions).
  */
 import type { CableNode, CableSegment, CableSystem, DemandGroup, DemandMetric, SegmentType } from '../types'
 
@@ -30,16 +36,22 @@ export interface SegmentOption {
 
 export interface DemandRow { key: string; label: string; demand: number }
 
+// Same word separators as assetSearch.ts, so "word-start" means the same thing in both boxes.
 const WORD_SPLIT = /[\s\-–—/(),.]+/
 const MID_DOT = ' · '
 const BOTH_WAYS = ' ↔ '
 
+// How an end of a segment is named in the detail line: its market first (a named city group like
+// Greater Tokyo), then its city, then the node name, then the bare code if the node is not known.
 const place = (n: CableNode | undefined, fallback: string) => n?.market || n?.city || n?.name || fallback
 
+// All the ways a node can be found, joined into one string. This goes into the hidden search text.
 function nodeText(n: CableNode | undefined, countries: Record<string, string>): string {
   return n ? [n.id, n.name, n.city, n.market, n.country, countries[n.country], n.owner, n.trading_name].filter(Boolean).join(' ') : ''
 }
 
+// Builds one picker row. `row` is this segment's line from the demand view, if it has demand.
+// The label is the demand row's label first, then the segment name, then its id.
 function optionFor(seg: CableSegment, nodeBy: Map<string, CableNode>, systemBy: Map<string, CableSystem>, row: DemandRow | undefined, countries: Record<string, string>): SegmentOption {
   const a = nodeBy.get(seg.start_node_id)
   const b = nodeBy.get(seg.end_node_id)
@@ -73,6 +85,9 @@ export function buildSegmentOptions(segments: CableSegment[], nodes: CableNode[]
   return out
 }
 
+// Scores one option. Tiers 1 to 6 look at the segment's own id and name, tier 7 at the visible
+// detail line, tier 8 at the hidden text, and tier 9 needs every word of a multi-word query to be
+// somewhere in all of that. Lower is better. A single word that matches nothing returns null.
 function scoreOne(o: SegmentOption, q: string, tokens: string[]): number | null {
   const id = o.id.toLowerCase()
   const label = o.label.toLowerCase()
@@ -89,12 +104,14 @@ function scoreOne(o: SegmentOption, q: string, tokens: string[]): number | null 
   return tokens.every(tok => all.includes(tok)) ? 9 : null
 }
 
+// Best score first. At the same score the segment with more demand comes first, then by name.
 const byBest = (a: { score: number; o: SegmentOption }, b: { score: number; o: SegmentOption }) =>
   a.score - b.score || b.o.demand - a.o.demand || a.o.label.localeCompare(b.o.label)
 
 /** Rank the options against what was typed; with nothing typed, the segments carrying the most demand. */
 export function searchSegments(options: SegmentOption[], query: string, limit = 12): SegmentOption[] {
   const q = query.trim().toLowerCase()
+  // Nothing typed yet: list the segments that carry the most demand, and leave out ones with none.
   if (!q) return [...options].filter(o => o.demand > 0).sort((a, b) => b.demand - a.demand || a.label.localeCompare(b.label)).slice(0, limit)
   const tokens = q.split(/\s+/).filter(Boolean)
   const hits: { score: number; o: SegmentOption }[] = []
@@ -105,6 +122,9 @@ export function searchSegments(options: SegmentOption[], query: string, limit = 
   return hits.sort(byBest).slice(0, limit).map(h => h.o)
 }
 
+// Which SegmentWise metric to read for each unit the screen can be in. "separate" shows lit Gbps and
+// fibre pairs side by side, and here it uses the lit Gbps figure. "fp" is fibre pairs and "gbps"
+// is Gbps (both converted, hence eq). An unknown unit falls back to equivalent Gbps.
 const SW_METRIC: Record<string, DemandMetric> = { fp: 'sw_eq_fp', separate: 'sw_gbps', gbps: 'sw_eq_gbps' }
 
 /** A segment-grouped demand view as picker rows: each segment's SegmentWise total in the unit being shown. */

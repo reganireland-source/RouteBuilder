@@ -9,6 +9,13 @@
  *   fungible         another option exists, so the demand can move to it
  *   fungible, late   another option exists, but on a cable that is not ready in time
  */
+// Where it sits: this is the "Cables" view inside the Analytics tab (AnalyticsTab.tsx mounts it).
+// It gets the shared demand filters (`f`) and fetches one answer from the server, the cable
+// exposure view (BR-70, backend demand.py `cable_exposure`).
+// All the locked / fungible sorting is done on the server. This file only draws what comes back, so
+// if a number looks wrong, look there first.
+// Idea to hold on to: "locked" means that demand has nowhere else to go if this cable is not built
+// or not ours. Fungible means another option could take it.
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { CableExposure, CableExposureRow, CableType, CableTypeKey, DemandMetric, ExposureKind } from '../../types'
@@ -22,6 +29,9 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// The four ways demand can be exposed to a cable, in the order we draw them. The split bar and the
+// little legend both use this order.
+// The hint text shows up as a tooltip.
 const KINDS: { kind: ExposureKind; label: string; hint: string }[] = [
   { kind: 'locked', label: 'Locked', hint: 'No option avoids this cable' },
   { kind: 'locked_single', label: 'Only one option modelled', hint: 'Locked, but alternatives may not have been entered' },
@@ -29,6 +39,9 @@ const KINDS: { kind: ExposureKind; label: string; hint: string }[] = [
   { kind: 'fungible_late', label: 'Fungible, late', hint: 'The other option is on a cable that is not ready in time' },
 ]
 
+// The server sends "available" as one type with a state (contracted or leasable). Here we show
+// those two as separate cards, because "we hold rights" and "we could lease it" are different
+// things to a planner (BR-66).
 const TYPE_KEYS: { key: CableTypeKey; label: string }[] = [
   { key: 'available_contracted', label: 'Available · Contracted' },
   { key: 'available_leasable', label: 'Available · Leasable' },
@@ -36,6 +49,8 @@ const TYPE_KEYS: { key: CableTypeKey; label: string }[] = [
   { key: 'nda', label: 'InfraDev NDA' },
 ]
 
+// Traffic-light colours, worst first: red is locked, orange is locked-but-only-one-option-was-
+// modelled, green is fungible, yellow is fungible but the fallback is late.
 function kindColor(t: T, k: ExposureKind): string {
   if (k === 'locked') return t.red
   if (k === 'locked_single') return t.orange
@@ -43,6 +58,8 @@ function kindColor(t: T, k: ExposureKind): string {
   return t.yellow
 }
 
+// One colour per cable kind, used on the card and on the badge in each row. Green, orange and pink
+// are the same ones the Option Finder tabs use.
 function typeColor(t: T, key: CableTypeKey): string {
   if (key === 'available_contracted') return t.green
   if (key === 'available_leasable') return t.yellow
@@ -50,20 +67,33 @@ function typeColor(t: T, key: CableTypeKey): string {
   return t.pink
 }
 
+// Joins the server's type and state back into one key, e.g. "available" + "contracted" becomes
+// "available_contracted". Only Available cables have a state; the other two kinds use their type as
+// is.
 const keyOf = (c: CableExposureRow): CableTypeKey => (c.type === 'available' ? (`available_${c.state}` as CableTypeKey) : c.type)
 
 /** The metric a bar is sized by: everything as capacity, or as fibre pairs. */
+// The bar is sized by the "everything as" figures (eq_gbps or eq_fp), so lit Gbps and fibre-pair
+// demand can share one bar. The "separate" unit has no single number to size by, so it falls back
+// to everything as Gbps.
 const sizeMetric = (unit: UnitMode): DemandMetric => (unit === 'fp' ? 'eq_fp' : 'eq_gbps')
 
+// A small coloured chip. The colour + '77' and + '18' tricks add two hex digits of opacity to the
+// colour (border and background).
 function Badge({ color, children, title }: { color: string; children: React.ReactNode; title?: string }) {
   return <span title={title} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', padding: '0 5px', borderRadius: 3, color, border: `1px solid ${color}77`, background: color + '18', whiteSpace: 'nowrap' }}>{children}</span>
 }
 
+// The four summary cards at the top: how many cables of each kind carry demand, and how much, in
+// both bases (RouteWise and SegmentWise).
 function TypeCards({ t, data, unit }: { t: T; data: CableExposure; unit: UnitMode }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
       {TYPE_KEYS.map(({ key, label }) => {
         const g = data.by_type[key]
+        // "At risk" is locked plus only-one-option. That is the same "disappears if this is not
+        // built" idea the rows use below (BR-70). We copy the object first so we don't change the
+        // data we were given.
         const risk = { ...g.locked }
         for (const m of Object.keys(risk) as DemandMetric[]) risk[m] += g.locked_single[m]
         return (
@@ -81,6 +111,9 @@ function TypeCards({ t, data, unit }: { t: T; data: CableExposure; unit: UnitMod
   )
 }
 
+// A thin bar that shows how one cable's exposed demand divides into the four kinds. Each slice is
+// as wide as its share of the total.
+// The `|| 1e-9` stops a divide by zero for a cable with no demand.
 function SplitBar({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode }) {
   const m = sizeMetric(unit)
   const total = c.exposed[m] || 1e-9
@@ -92,11 +125,18 @@ function SplitBar({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode })
   )
 }
 
+// RFS is ready for service. We only mention it for a cable that is still planned, since a cable
+// already built has nothing useful to say.
 function rfsText(c: CableExposureRow): string {
   if (c.rfs_status === 'planned' && c.rfs_quarter) return `ready ${c.rfs_quarter}`
   return ''
 }
 
+// One cable and the demand over it. The "disappears if not built" line is only for Prospective and
+// InfraDev NDA cables (anything that is not Available), because on an Available cable we already
+// hold the rights.
+// The name is shown as the server sends it. Without NDA access the server has already swapped in
+// "NDA cable N", so we never see the real name here (BR-68).
 function CableRow({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode }) {
   const key = keyOf(c)
   const atRisk = c.type !== 'available'
@@ -124,9 +164,14 @@ function CableRow({ t, c, unit }: { t: T; c: CableExposureRow; unit: UnitMode })
   )
 }
 
+// The panel itself. The cable-kind tabs only filter the rows we already have, they don't call the
+// server again.
 export function CablesPanel({ f }: { f: Filters }) {
   const t = useTheme()
   const [type, setType] = useState<'all' | CableType>('all')
+  // Fetch again whenever a filter that changes the demand changes. `f.bands.join()` is there
+  // because an array is a new object each render, a string is not. The unit is left out on purpose:
+  // the answer already holds every unit, we just print it differently.
   const { data, error, loading } = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(f, {})),
     [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   if (error) return <div style={{ fontSize: 12.5, color: t.red, padding: '14px 4px' }}>⚠ {error}</div>

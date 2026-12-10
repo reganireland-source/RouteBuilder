@@ -6,6 +6,9 @@
  * It is rendered into the map area through a portal (the workspace in the left panel
  * owns the state; the card just has to appear over the map).
  */
+// Where it sits: DemandShell holds the state and MapPage passes it down. This file is only the card.
+// It calls the server once, in Picked, for the deals behind a clicked cable. The one idea to hold:
+// the card has no say over the data, it only shows the filters and calls the setters.
 import { createPortal } from 'react-dom'
 import { api } from '../../api/client'
 import type { CableNode, CableSegment, CableSystem, DealFilters, DemandBand, Drilldown } from '../../types'
@@ -22,8 +25,11 @@ import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
 import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
 
+// The three states of the market overlay, as the buttons show them. Only used on the sub-region map.
 const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used', growth: 'Growth' }
 
+// Legend swatch widths. The demand ramp is a long gradient so you can read the colours along it,
+// round dots are small, everything else is a short bar.
 /** A gradient swatch (the demand ramp) is wider, so the colours can be read along it. */
 const swatchWidth = (color: string, round: boolean): number => {
   if (round) return 9
@@ -31,9 +37,17 @@ const swatchWidth = (color: string, round: boolean): number => {
 }
 
 /** What a picked cable can be carried across to: where, and the cable it belongs to. */
+// Carry-over means taking a cable picked on the map to another page as a filter. 'deals' opens
+// the Deals page, 'slice' narrows the Dashboard and Analytics (and this map) to it.
 export interface CarryInfo { label: string; systemId: string | null; systemLabel: string | null }
 export type CarryKind = 'deals' | 'slice'
 
+// Everything on this card is driven from outside. The workspace in the left panel holds the
+// demand filters (dv), the mode, the grain and so on, and passes them in with their setters.
+// Three modes: Demand (how much is wanted), Serviceability (can the network carry it) and
+// Segment use (what makes up the demand on one segment). The card is drawn into the map's
+// own element with a portal, because it has to sit on top of the map while its state lives
+// somewhere else in the tree.
 export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, nodes, segments, systems, onPickSegment, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
@@ -67,20 +81,43 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
   const t = useTheme()
+  // The map element may not be there yet on the first render. Nothing to draw into, so draw nothing.
   if (!host) return null
+  // fp means fibre pairs. The other unit is capacity in Gbps. Same demand, counted two ways.
   const fp = dv.unit === 'fp'
+  // Click a band to add it to the list, click it again to take it out.
   const toggleBand = (b: DemandBand) => setDv(prev => ({ ...prev, bands: prev.bands.includes(b) ? prev.bands.filter(x => x !== b) : [...prev.bands, b] }))
+  // One look for every small toggle on the card. Blue means it is on.
   const chip = (on: boolean): React.CSSProperties => ({
     padding: '2px 9px', borderRadius: 12, fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
     border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted,
   })
+  // q is the quarter the slider is on. The map shows demand added up to the end of that quarter.
   const q = state.quarters[state.qi]
+  // Only so the count in the title reads right: segments are cables, the other grains are pairs.
   const lineWord = state.grain === 'segment' ? 'cables' : 'pairs'
+  // One legend entry: a small coloured mark and its label.
   const swatch = (color: string, label: string, round = false) => (
     <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: t.textMuted }}>
       <span aria-hidden style={{ width: swatchWidth(color, round), height: round ? 9 : 5, borderRadius: round ? 5 : 2, background: color, display: 'inline-block' }} />{label}
     </span>
   )
+  // The card, top to bottom (we can't put comments inside the JSX itself):
+  // 1. Title and a count of what is drawn.
+  // 2. Mode switch. Only one mode is on at a time, and each mode shows its own extra controls.
+  // 3. Demand mode: "Lines show" (the grain). A segment is a real cable. The pair grains draw one
+  //    straight line per pair of cities, countries or sub-regions. That is a total, not a route.
+  // 4. Sub-region grain only: the market overlay. It needs the licensed market data. If it isn't
+  //    loaded, or this viewer isn't allowed to see it, we say how to load it and show no dead buttons.
+  // 5. Serviceability mode: headroom, or the percentage of Free that is used.
+  // 6. Segment use mode: pick a segment here or by clicking it. "Consumed by" = the end-to-end pairs
+  //    whose circuits run over it. "Used with" = the other segments those circuits also run over.
+  // 7. Quarter slider. It is cumulative, so moving right adds demand, it never swaps it.
+  // 8. Unit, bands and watchlist. These write into the shared demand filters (dv), so the Dashboard
+  //    and Analytics see the same choice.
+  // 9. The legend. It depends on the mode (see mapModes.ts). The green dot is demand we can't
+  //    serve (a Target Site we aren't at yet), and the pink line is the deal the user has open (DEAL_COLOR).
+  // 10. When a cable is clicked, the deals behind it (the Picked card below).
   return createPortal(
     <div style={{
       position: 'absolute', right: 12, top: 64, zIndex: 700, pointerEvents: 'auto', width: 'min(330px, calc(100% - 24px))', display: 'flex', flexDirection: 'column', gap: 8,
@@ -165,10 +202,16 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   )
 }
 
+// The deals behind the picked segment. It asks the server for a drilldown of the same demand
+// the map is showing (same filters, same quarter, same unit), top 6 contributors and a total
+// for the rest. A deal that is NDA-redacted for this viewer has no id the viewer can open,
+// so its button is disabled. Careful: the dependency list below spells out every filter that
+// changes the answer. If you add a demand filter, add it there too, or the list goes stale.
 function Picked({ t, dv, segmentKey, quarter, fp, onClear, onOpenDeal, info, onCarry }: {
   t: ReturnType<typeof useTheme>; dv: DemandViewFilters; segmentKey: string; quarter: string | undefined; fp: boolean; onClear: () => void; onOpenDeal: (id: string) => void
   info: CarryInfo; onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
+  // Whether the carry-over below applies to the whole cable system instead of this one segment.
   const [whole, setWhole] = useState(false)
   const metric = fp ? 'eq_fp' : 'eq_gbps'
   const { data, error } = useFetch<Drilldown>(quarter ? () => api.getDrilldown(demandQuery(dv, { group_by: 'segment', key: segmentKey, quarter, mode: 'cumulative', metric, limit: 6 })) : null,
@@ -203,8 +246,11 @@ function CarryActions({ t, segmentKey, info, whole, setWhole, onCarry }: {
   t: ReturnType<typeof useTheme>; segmentKey: string; info: CarryInfo; whole: boolean; setWhole: (b: boolean) => void
   onCarry: (kind: CarryKind, filter: Partial<DealFilters>) => void
 }) {
+  // Some segments have no cable system on record. Then there is no 'whole cable' option.
   const canWhole = !!info.systemId
   const useWhole = whole && canWhole
+  // Build the filter to hand over. cableLabels is a small shared name table, so the filter chip on the
+  // other pages can show a cable name and not a raw id. It has to be filled before we hand the filter over.
   const filter = (): Partial<DealFilters> => {
     if (useWhole) { cableLabels.set(info.systemId!, info.systemLabel ?? info.systemId!); return { onSegment: [], onSystem: [info.systemId!] } }
     cableLabels.set(segmentKey, info.label)

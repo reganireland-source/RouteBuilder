@@ -1,3 +1,10 @@
+// Small hand-drawn SVG charts used by the analytics screens (Dashboard, segment and city-pair views).
+// We draw them ourselves instead of pulling in a chart library: there are only three shapes
+// (stacked bars over quarters, a price staircase, ranked bars) and we want full control of colour,
+// the table view and the tooltip. The callers pass in plain numbers and a `format` function, so these
+// components never know whether a number is Gbps, fibre pairs or money.
+// The idea to hold: every chart gets the same two things, a legend with values and a "Show as table"
+// switch, so no one has to rely on colour alone to read it.
 /**
  * Chart primitives for the Demand Forecast analytics (plain SVG, no library).
  *
@@ -23,14 +30,23 @@ type T = ReturnType<typeof useTheme>
 
 // ── Colour ───────────────────────────────────────────────────────────────────
 
+// One entry per theme. Firm / likely / speculative are the probability bands: one blue hue in three
+// steps. In the light theme firm is the darkest, in the dark theme it is the lightest, because "strongest"
+// has to mean "stands out most" against whichever background we are on. Won and watchlist are not bands
+// but share the lookup so a chart can colour them the same way.
 const BAND_RAMP = {
   light: { firm: '#0f4a96', likely: '#257de0', speculative: '#519ced', won: '#f47230', watchlist: '#9aa5b5' },
   dark: { firm: '#84b9f3', likely: '#338ced', speculative: '#1757ac', won: '#e76624', watchlist: '#667389' },
 }
+// Colours for the unmet-demand reasons, in the same order as REASON_ORDER below. Keep that order fixed,
+// the colour is picked by position.
 const REASON_SLOTS = {
   light: ['#257de0', '#f47230', '#00b894', '#f2a600'],
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05'],
 }
+// Why a piece of demand is not on our network yet. The labels say it in plain words:
+// serviceable = we can serve it, unrouted = no route found yet, no_presence = the end is a Target Site
+// (a place with no PoP of ours), not_on_system = it would need a Prospective Cable.
 export const REASON_ORDER = ['serviceable', 'unrouted', 'no_presence', 'not_on_system'] as const
 export const REASON_LABEL: Record<string, string> = {
   serviceable: 'Serviceable', unrouted: 'No route yet', no_presence: 'No presence (Target Site)', not_on_system: 'Not on our system (Prospective Cable)',
@@ -44,6 +60,7 @@ export const projectionColor = (t: T): string => (isLight(t) ? '#7a3fd1' : '#c4a
 export function bandColor(t: T, band: DemandBand): string {
   return BAND_RAMP[isLight(t) ? 'light' : 'dark'][band]
 }
+// An unknown reason falls back to the first colour (indexOf gives -1, which Math.max lifts to 0).
 export function reasonColor(t: T, reason: string): string {
   const i = Math.max(0, REASON_ORDER.indexOf(reason as typeof REASON_ORDER[number]))
   return REASON_SLOTS[isLight(t) ? 'light' : 'dark'][i]
@@ -52,11 +69,16 @@ export const BAND_LABEL: Record<DemandBand, string> = { firm: 'Firm', likely: 'L
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+// "2027-Q3" becomes "Q3 '27" to fit under a narrow bar.
 export function shortQuarter(q: string): string {
   const [y, n] = q.split('-Q')
   return `Q${n} '${y.slice(2)}`
 }
 
+// Picks a tidy top for an axis so the tick labels are round numbers (for example 0, 250, 500, 750, 1000)
+// instead of 0, 213, 426... We always draw four steps. We try steps of 1, 2, 2.5, 5 and 10 times a power
+// of ten and take the first one whose four steps cover the biggest value. Empty or bad data gives a
+// 0 to 1 axis so the chart still draws.
 /** A round axis maximum at or above `max`, with four even steps. */
 export function niceMax(max: number): { top: number; ticks: number[] } {
   if (max <= 0 || Number.isNaN(max)) return { top: 1, ticks: [0, 0.25, 0.5, 0.75, 1] }
@@ -66,12 +88,18 @@ export function niceMax(max: number): { top: number; ticks: number[] } {
   return { top, ticks: [0, 1, 2, 3, 4].map(i => (top / 4) * i) }
 }
 
+// The reference line can be one flat number (same every quarter) or one number per quarter. We turn
+// both into one value per quarter so the drawing code only has to deal with a list.
 function lineValues(line: { value: number | number[] } | null | undefined, n: number): number[] {
   if (!line) return []
   const v = line.value
   return Array.isArray(v) ? v : Array.from({ length: n }, () => v)
 }
 
+// Measures how wide the chart's box is, so the SVG can be drawn at exactly that width and redrawn when the
+// window or a side panel resizes. It is a layout effect so the first real width lands before the browser
+// paints, which avoids a flash at the wrong size. Before we have measured, we assume 560. The 260 floor
+// stops a squeezed container from making the bars and labels collapse.
 function useWidth(): [React.RefObject<HTMLDivElement>, number] {
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(560)
@@ -86,11 +114,14 @@ function useWidth(): [React.RefObject<HTMLDivElement>, number] {
   return [ref, w]
 }
 
+// One stack layer: `values` has one number per quarter, in the same order as the `quarters` list.
 export interface Series { key: string; label: string; color: string; values: number[] }
 
 /** The Projection drawn over the bars: the expected line and the shaded band from the low to the high percentile. */
 export interface ProjectionOverlay { label: string; lowLabel: string; highLabel: string; low: number[]; mean: number[]; high: number[] }
 
+// The row of colour swatches under a chart. The optional `value` is bolded after the label, which is how
+// we put real numbers next to colours.
 export function Legend({ t, items }: { t: T; items: { key: string; label: string; color: string; value?: string }[] }) {
   return (
     <ul style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', margin: 0, padding: 0, listStyle: 'none', fontSize: 11, color: t.textMuted }}>
@@ -106,6 +137,13 @@ export function Legend({ t, items }: { t: T; items: { key: string; label: string
 
 // ── Stacked bars over quarters ───────────────────────────────────────────────
 
+// A column chart where each column is one quarter and is stacked by series (for example by probability
+// band). Extras it can draw on top:
+//   - `line`: a reference line, such as a segment's free capacity, to compare demand against;
+//   - `projection`: the Monte Carlo result as a shaded band (low to high percentile) with a mean line;
+//   - `selected` / `onSelect`: lets the parent mark a quarter and show its top deals when it is clicked.
+// The y axis is shared by everything, so it is sized from the biggest of the stack totals, the line and
+// the projection's high value. Otherwise a tall projection band would run off the top.
 export function StackedBars({ title, quarters, series, format, line, projection, selected, onSelect, height = 220, unitLabel, xLabel }: {
   title: string
   quarters: string[]
@@ -126,10 +164,14 @@ export function StackedBars({ title, quarters, series, format, line, projection,
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
+  // Step 1: the geometry. `m` is the margin around the plot area (room for axis labels on the left and
+  // quarter labels below). `band` is the width given to one quarter, and each bar fills 66% of it, up to 56px.
   const m = { l: 56, r: 10, t: 22, b: 26 }
   const iw = width - m.l - m.r
   const ih = height - m.t - m.b
   const n = quarters.length
+  // Step 2: the numbers. A stack total per quarter, then the axis top, then the y() function that turns a
+  // value into a pixel row (SVG's y runs downwards, hence the subtraction).
   const totals = quarters.map((_, i) => series.reduce((s, x) => s + (x.values[i] ?? 0), 0))
   const lineVals = lineValues(line, quarters.length)
   const { top, ticks } = niceMax(Math.max(...totals, ...lineVals, ...(projection?.high ?? []), 0))
@@ -137,11 +179,15 @@ export function StackedBars({ title, quarters, series, format, line, projection,
   const y = (v: number) => m.t + ih - (v / top) * ih
   const band = iw / Math.max(1, n)
   const barW = Math.min(56, band * 0.66)
+  // When the columns get too narrow (under 46px) we only label every second quarter so the text does not overlap.
   const stride = band < 46 ? 2 : 1
   const surface = t.bgCard
+  // Only series that have some real value get a legend entry or a table column. The 1e-9 is there to
+  // ignore floating point dust like 0.0000000001 that should count as zero.
   const shown = series.filter(s => s.values.some(v => v > 1e-9))
 
   return (
+    // Step 3: draw. The title row and the chart/table switch first, then either the table or the SVG.
     <figure ref={ref as React.RefObject<HTMLElement> as never} style={{ margin: 0, position: 'relative' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
         <figcaption style={{ fontSize: 12, fontWeight: 700, color: t.text, flex: 1 }}>{title}{unitLabel ? <span style={{ color: t.textFaint, fontWeight: 500 }}> · {unitLabel}</span> : null}</figcaption>
@@ -150,6 +196,7 @@ export function StackedBars({ title, quarters, series, format, line, projection,
         </button>
       </div>
       {asTable ? (
+        // The table view shows exactly the same numbers as the chart, for anyone who cannot read colours.
         <div style={{ overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse', fontSize: 11.5, color: t.text, minWidth: 360 }}>
             <thead><tr>
@@ -171,19 +218,26 @@ export function StackedBars({ title, quarters, series, format, line, projection,
         <svg width={width} height={height} role="img" aria-label={title + ': ' + quarters.map((q, i) => q + ' ' + format(totals[i])).join(', ')} style={{ display: 'block' }}
           onMouseLeave={() => setHover(null)}>
           {ticks.map(v => (
+            // Gridlines and y axis labels. The zero line is drawn solid, the others a bit faded.
             <g key={v}>
               <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={t.border} strokeWidth={1} opacity={v === 0 ? 1 : 0.6} />
               <text x={m.l - 6} y={y(v) + 4} fontSize={11} textAnchor="end" fill={t.textFaint}>{format(v)}</text>
             </g>
           ))}
           {quarters.map((q, i) => {
+            // One column per quarter. Inside it we draw, in this order: the stack layers, the total above the bar
+            // (only when the column is at least 44px wide), the quarter label, a dashed outline when this quarter
+            // is the selected one, and last an invisible full-height rect that catches the hover and the click.
             const cx = m.l + band * i + band / 2
+            // `acc` is how much stack is already below the layer we are about to draw.
             let acc = 0
             return (
               <g key={q}>
                 {series.map(s => {
                   const v = s.values[i] ?? 0
                   if (v <= 1e-9) return null
+                  // Each layer is a rect from the top of what is below it to the top of this value. The stroke is
+                  // the card colour, which leaves a thin gap between layers.
                   const y1 = y(acc + v), y0 = y(acc)
                   acc += v
                   return <rect key={s.key} x={cx - barW / 2} y={y1} width={barW} height={Math.max(0, y0 - y1)} fill={s.color} stroke={surface} strokeWidth={1} />
@@ -197,6 +251,10 @@ export function StackedBars({ title, quarters, series, format, line, projection,
             )
           })}
           {projection && n > 0 && (
+            // The Projection overlay. The shaded area walks along the high values left to right, then back along
+            // the low ones right to left, so the polygon closes into a band. Dashed lines mark the ends of the
+            // band, with a short tick at each quarter, and the mean is a solid line with a circle at every quarter.
+            // The thicker line in the card colour under the mean is a halo, so the mean stays readable over bars.
             <g pointerEvents="none" aria-hidden>
               {n > 1 && <polygon fill={pColor} fillOpacity={0.16}
                 points={[...quarters.map((_, i) => `${m.l + band * i + band / 2},${y(projection.high[i] ?? 0)}`), ...quarters.map((_, i) => n - 1 - i).map(i => `${m.l + band * i + band / 2},${y(projection.low[i] ?? 0)}`)].join(' ')} />}
@@ -212,6 +270,7 @@ export function StackedBars({ title, quarters, series, format, line, projection,
             </g>
           )}
           {line && lineVals.length > 0 && (
+            // The dashed reference line, labelled at its right-hand end.
             <g pointerEvents="none">
               <polyline fill="none" stroke={line.color ?? t.text} strokeWidth={2} strokeDasharray="6 4"
                 points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(lineVals[i])}`).join(' ')} />
@@ -221,6 +280,8 @@ export function StackedBars({ title, quarters, series, format, line, projection,
         </svg>
       )}
       {!asTable && hover != null && (
+        // The hover tooltip. It sits over the hovered column but is kept inside the chart's width. The layers
+        // are listed in reverse so the order matches the stack, top layer first.
         <div role="tooltip" style={{
           position: 'absolute', top: 28, left: Math.min(width - 190, Math.max(0, m.l + band * hover + band / 2 - 90)), width: 180, pointerEvents: 'none',
           background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 6, padding: '6px 8px', fontSize: 11, color: t.text, boxShadow: '0 4px 14px rgba(0,0,0,0.25)', zIndex: 2,
@@ -247,6 +308,7 @@ export function StackedBars({ title, quarters, series, format, line, projection,
         </div>
       )}
       {!asTable && (shown.length >= 2 || projection) && (
+        // A legend is only worth showing when there is more than one layer, or a projection to explain.
         <div style={{ marginTop: 6 }}>
           <Legend t={t} items={[...(shown.length >= 2 ? shown.map(s => ({ key: s.key, label: s.label, color: s.color })) : []),
             ...(projection ? [{ key: 'projection', label: `${projection.label} · band ${projection.lowLabel}–${projection.highLabel}`, color: pColor }] : [])]} />
@@ -256,13 +318,21 @@ export function StackedBars({ title, quarters, series, format, line, projection,
   )
 }
 
+// Cell styles for the table view. They are functions because the colours come from the theme.
 const th = (t: T): React.CSSProperties => ({ textAlign: 'left', padding: '3px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700 })
 const td = (t: T): React.CSSProperties => ({ padding: '3px 8px', borderBottom: `1px solid ${t.border}` })
 
 // ── Demand by price (supply / demand curve) ──────────────────────────────────
 
+// One deal on the price staircase. `quantity` is its weighted size, `cumulative` is the running total
+// including this deal, `price` is what the customer is willing to pay (their target price).
 export interface CurvePoint { price: number; quantity: number; cumulative: number; color: string; label: string; detail: string; bandLabel: string }
 
+// What this answers: if we only have `supply` free capacity on a route, which deals do we serve first
+// if we go by price? Points come from the price-curve API already ordered by price, highest first, with
+// `cumulative` filled in. This component does not sort them.
+// Quantities are weighted (capacity x probability), the same as everywhere else. `supply` is null when
+// we do not know the free capacity, and then no supply line is drawn.
 /** Demand curve as a staircase: deals ordered by price, highest first; each
  *  deal is a block as wide as its (weighted) quantity and as tall as its
  *  price. The area under the stairs to the left of the supply line is the
@@ -281,6 +351,8 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
   const m = { l: 64, r: 12, t: 14, b: 30 }
   const iw = width - m.l - m.r
   const ih = height - m.t - m.b
+  // Step 1: the scale. The x axis is cumulative demand. If one huge deal would squash everything else to a
+  // sliver, we cut the axis at four times the free capacity and say so under the chart.
   const totalQty = points.length ? points[points.length - 1].cumulative : 0
   // One huge deal can dwarf everything else; cut the axis at 4× Free capacity.
   const cut = supply != null && supply > 0 && totalQty > supply * 4
@@ -289,6 +361,10 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
   const x = (v: number) => m.l + Math.min(1, v / xMax) * iw
   const y = (v: number) => m.t + ih - (v / yAxis.top) * ih
   const xTicks = [0, 1, 2, 3, 4].map(i => (xMax / 4) * i)
+  // The deal at which demand first reaches our free capacity. Its price is the "clearing price": deals
+  // paying less than that would not be served. Null when demand never reaches supply, or supply is unknown.
+  // Under the chart we then print a plain-words note: why the axis was cut, where free capacity runs out,
+  // or that all priced demand fits.
   const clearing = useMemo(() => {
     if (supply == null) return null
     return points.find(p => p.cumulative >= supply) ?? null
@@ -298,6 +374,7 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
     <div ref={ref} style={{ position: 'relative' }}>
       <svg width={width} height={height} role="img" aria-label="Demand by customer target price" style={{ display: 'block' }} onMouseLeave={() => setHover(null)}>
         {yAxis.ticks.map(v => (
+          // Price gridlines on the left, quantity labels along the bottom.
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={t.border} strokeWidth={1} opacity={v === 0 ? 1 : 0.6} />
             <text x={m.l - 6} y={y(v) + 4} fontSize={11} textAnchor="end" fill={t.textFaint}>{formatPrice(v)}</text>
@@ -305,6 +382,9 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
         ))}
         {xTicks.map(v => <text key={v} x={x(v)} y={height - 10} fontSize={11} textAnchor="middle" fill={t.textFaint}>{formatQty(v)}</text>)}
         {points.map((p, i) => {
+          // One block per deal: as wide as its quantity, as tall as its price, placed after the deals above it.
+          // A block that starts past the right edge (because of the axis cut) is skipped. The second, invisible
+          // rect is the hover target, and the other blocks fade a little while one is hovered.
           const x0 = x(p.cumulative - p.quantity), x1 = x(p.cumulative)
           if (x0 >= m.l + iw) return null
           return (
@@ -316,6 +396,7 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
           )
         })}
         {supply != null && (
+          // The supply line. Where it cuts the staircase is the price that clears our free capacity.
           <g pointerEvents="none">
             <line x1={x(supply)} x2={x(supply)} y1={m.t} y2={m.t + ih} stroke={t.text} strokeWidth={2} strokeDasharray="6 4" />
             <text x={Math.min(x(supply) + 5, width - 90)} y={m.t + 11} fontSize={11} fontWeight={700} fill={t.text}>Free {formatQty(supply)}</text>
@@ -348,6 +429,9 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
 
 // ── Ranked bars ──────────────────────────────────────────────────────────────
 
+// One row in a ranked list: a name, the value as text, and a thin bar showing its share of the biggest
+// (0 to 1, with a 1% minimum so a tiny item still shows). The whole row is a button so it can be selected.
+// `badge` is a small red tag next to the name.
 export function RankBar({ t, label, sub, value, share, color, selected, onClick, badge }: {
   t: T; label: string; sub?: string; value: string; share: number; color: string; selected?: boolean; onClick?: () => void; badge?: string
 }) {

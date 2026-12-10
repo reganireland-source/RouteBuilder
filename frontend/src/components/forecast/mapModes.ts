@@ -9,6 +9,8 @@
  *
  * Pure functions: the core map layer and the Analytics map both draw from them, so the two always agree.
  */
+// Where it sits: DemandMap (Analytics), and on the Map page MapPage, DemandMapControls and
+// useDemandMapLayer all draw from this file. See BR-90 for the rules behind the two modes.
 import type { DemandGroup } from '../../types'
 import type { useTheme } from '../../theme'
 import { fmtFp, fmtGbps } from './forecastUi'
@@ -36,16 +38,23 @@ export const GRAIN_NOTE: Record<MapGrain, string> = {
 
 export interface LineLook { color: string; weight: number; detail: string }
 
+// Serviceability limits (BR-90): spare is under half of Free in use, tight is over half, short is
+// demand over Free.
 const TIGHT_FROM = 0.5     // above half of Free in use: tight
 const SHORT_FROM = 1       // above Free: short
 
 /** Demand in Gbps, to set against Free capacity (fibre pairs go through the cable's design capacity; none = cannot compare). */
+// Fibre pairs have to be turned into Gbps to be set against Free. `design_t` is the design capacity
+// of one fibre pair in Tbps, so pairs x design_t x 1000 is Gbps. With no design capacity we can't
+// compare, so null.
 function demandGbps(g: DemandGroup, v: number, fp: boolean): number | null {
   if (!fp) return v
   return g.design_t ? v * g.design_t * 1000 : null
 }
 
 /** Gbps written in the chosen unit (as fibre pairs when the cable has a design capacity per pair). */
+// Writes a Gbps figure back in the unit the viewer picked: fibre pairs where we can convert,
+// otherwise Gbps.
 function writer(g: DemandGroup, fp: boolean): (gbps: number) => string {
   if (fp && g.design_t) return (x: number) => fmtFp(x / (g.design_t! * 1000))
   return fmtGbps
@@ -54,6 +63,7 @@ function writer(g: DemandGroup, fp: boolean): (gbps: number) => string {
 /** Demand colours, small to large: light blue → blue → indigo → violet → purple. None of them is a serviceability colour (green / yellow / red). */
 const DEMAND_RAMP = ['#9bd8ff', '#3b8dff', '#5b5cf0', '#8a3fd6', '#b01fb0']
 
+// Blends two #rrggbb colours. `k` is 0 for all of the first and 1 for all of the second.
 function lerpHex(a: string, b: string, k: number): string {
   const n = (h: string, i: number) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16)
   const c = (i: number) => Math.round(n(a, i) + (n(b, i) - n(a, i)) * k).toString(16).padStart(2, '0')
@@ -70,6 +80,7 @@ export function demandColor(share: number): string {
 export const DEMAND_GRADIENT = `linear-gradient(90deg, ${DEMAND_RAMP.join(', ')})`
 
 /** Demand: the biggest segment is about ten times as thick as the smallest, and the colour climbs the ramp with it. */
+// The thickness is `floor + span * share^0.6`. The power flattens the curve a little.
 export function demandLook(_t: T, v: number, max: number, fmt: (v: number) => string, grain: MapGrain = 'segment'): LineLook {
   const share = v / max
   const [floor, span] = grain === 'segment' ? [2, 22] : [4, 28]      // an aggregate line is bolder: it stands for many circuits
@@ -84,17 +95,23 @@ export function headroomGbps(g: DemandGroup, v: number, fp: boolean): number | n
 }
 
 /** Thickness of a serviceability line: how much headroom or shortfall (capacity view), or how full the segment is (percentage view). */
+// In percentage view the line gets thicker the fuller the segment is, up to 200% used. In headroom
+// view it follows how big the spare (or the shortfall) is, against the biggest one on screen.
 function serviceWeight(as: ServiceAs, used: number, spare: number, maxHead: number): number {
   if (as === 'pct') return 3 + (11 * Math.min(used, 2)) / 2
   return 3 + 11 * Math.sqrt(Math.min(Math.abs(spare) / (maxHead || 1), 1))
 }
 
+// Used is infinite when Free is zero, so we print an infinity sign rather than a number.
 const percent = (used: number): string => (Number.isFinite(used) ? `${Math.round(used * 100)}%` : '∞%')
 
 function verdictOf(spare: number, write: (gbps: number) => string): string {
   return spare >= 0 ? `${write(spare)} spare` : `short by ${write(-spare)}`
 }
 
+// Steps: 1) no capacity record or a Prospective Cable: grey. 2) fibre pairs but no design capacity:
+// grey, nothing to compare. 3) otherwise work out spare = Free minus demand, and how much of Free
+// is used, and pick the colour from that.
 export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; as: ServiceAs; maxHead: number }): LineLook {
   if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, weight: 3, detail: 'no capacity record, or a Prospective Cable' }
   const d = demandGbps(g, v, o.fp)
@@ -141,6 +158,8 @@ export const MODE_NOTE: Record<MapMode, string> = {
 }
 
 /** The US West Coast market a place gets from where it is when none is set — the same rule as the backend (forecast/markets.py geo_market). */
+// The latitude 42 split is the California-Oregon line (BR-91). Outside the box of the US Pacific
+// coast we return null and the caller falls back to the node's own market or city.
 export function geoMarket(country: string | undefined, lat: number | null | undefined, lng: number | null | undefined): string | null {
   if (country !== 'US' || lat == null || lng == null) return null
   if (lng < -125 || lng > -117 || lat < 32.3 || lat > 49.1) return null

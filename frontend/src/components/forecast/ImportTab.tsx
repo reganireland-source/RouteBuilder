@@ -18,6 +18,12 @@
  * bandwidth (FeasibilityPreview). The apply is fast; if a server still answers with a background job ({job_id}) its progress is
  * polled here and its result shown the same way.
  */
+// Where this sits: it is one tab of the RouteForecaster shell (DemandShell) and it only talks to
+// the server through `api`. validateCrmImport is a dry run, applyCrmImport is the real write. The
+// matching and diffing all happen on the server. This file shows the preview, lets the user untick
+// wrong merges, and sends them back.
+// The idea to hold on to: preview first, nothing is saved until "Apply". The `merges` map is the
+// user's answer to "is this new CRM deal the same as a pre-opportunity we already have?".
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { ForecastViewer, ImportBatch, ImportJob, ImportPreview } from '../../types'
@@ -33,6 +39,8 @@ type T = ReturnType<typeof useTheme>
 /** A first import can have thousands of rows: show the first ROW_CAP, say how many more. */
 const ROW_CAP = 150
 
+// Friendly names for the field keys the server reports in the "Columns read" chips. If the server
+// sends a key that is not in here we show the raw key (see the `?? f` further down).
 const FIELD_LABEL: Record<string, string> = {
   opportunity_id: 'Opportunity ID', opportunity_name: 'Opportunity name', customer: 'Customer', owner: 'Owner',
   solution_architect: 'Solution architect', stage: 'Stage', commit_status: 'Commit status / forecast category',
@@ -41,6 +49,7 @@ const FIELD_LABEL: Record<string, string> = {
   a_end: 'A-end', z_end: 'Z-end', path: 'Path / route', term: 'Term', rfs: 'RFS date', target_price: 'Target price',
 }
 
+// How often we ask the server about a background import job, in milliseconds.
 const JOB_POLL_MS = 1500
 
 /** A preview with every list a page reads present, whichever profile the file was. */
@@ -53,6 +62,11 @@ function withDefaults(p: ImportPreview): ImportPreview {
 /** What an applied import reports. A background job's result is partial, so every list is optional. */
 type Applied = Partial<ImportBatch> & { unchanged?: number }
 
+// The whole tab. The state it owns, roughly in the order it gets used: file, then preview (the dry
+// run), then merges (the ticks), then job (only if the server answered with a background job), then
+// result (what was applied), and history (the list of past imports at the bottom).
+// The badge callbacks update the counts on the navigation. Those counts live in the parent, not
+// here.
 export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnrichment }: {
   viewer: ForecastViewer
   /** The count of open node codes changed (the badge on the navigation). */
@@ -75,8 +89,11 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
   const [error, setError] = useState<string | null>(null)
   const [job, setJob] = useState<ImportJob | null>(null)
   const [reload, setReload] = useState(0)
+  // Holds the setTimeout of the job poll, so we can cancel it when the user picks another file.
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
+  // Reload the history list after an apply (`result` changes) and after a background job ends
+  // (`reload` is bumped).
   useEffect(() => { api.getImportHistory().then(setHistory).catch(() => setHistory([])) }, [result, reload])
 
   /** The navigation badges that an apply changes: unmapped codes (stored by the import) and opportunities waiting for enrichment. */
@@ -86,6 +103,10 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
   }
 
   /** Ask for the background job's state; while it runs, ask again shortly. Stops on done or failed. */
+  // The server normally applies the import fast. If it ever answers with a background job instead,
+  // we ask for its state every JOB_POLL_MS until it is done or failed.
+  // `unchanged` comes from the preview (the job result does not know it), so we pass it along and
+  // put it back into the result.
   function poll(id: string, unchanged?: number) {
     api.getImportJob(id).then(j => {
       if (j.state === 'running') { setJob(j); timer.current = setTimeout(() => poll(id, unchanged), JOB_POLL_MS); return }
@@ -95,6 +116,9 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
     }).catch(e => { setJob(null); setError(errText(e)) })
   }
 
+  // Step 1: the user picked a file (or null, which means cancel). Throw away everything from the
+  // last file, stop any poll that is still running, then ask the server for the dry-run preview.
+  // Nothing is saved here.
   async function choose(f: File | null) {
     clearTimeout(timer.current)
     setFile(f); setPreview(null); setResult(null); setJob(null); setError(null)
@@ -103,11 +127,19 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
     try {
       const p = withDefaults(await api.validateCrmImport(f))
       setPreview(p)
+      // Starting ticks for the merge boxes. Only explicit matches start ticked: the file carries
+      // our RouteBuilder ID, or the pre-opportunity already records this CRM ID.
+      // Name-based matches are only guesses, so they start unticked and a person has to say yes. An
+      // empty string means "do not merge".
       setMerges(Object.fromEntries(p.new.filter(n => n.match).map(n => [n.crm_id, n.match!.explicit ? n.match!.id : ''])))
     } catch (e) { setError(errText(e)) }
     finally { setBusy(false) }
   }
 
+  // Step 2: send the file again, plus the ticks, and this time it is saved. The preview is not kept
+  // on the server between the two calls, so the file goes up twice.
+  // The reply is either the final result or {job_id}, which means "still working, ask again" (see
+  // poll).
   async function apply() {
     if (!file) return
     setBusy(true); setError(null)
@@ -124,6 +156,8 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
   }
 
   return (
+    // Page order: intro text, ownership note, file picker, preview, apply and cancel, job progress,
+    // result, history.
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
         <div style={{ fontSize: 12.5, color: t.text }}>
@@ -137,6 +171,8 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
           <span style={{ ...iconBtn(t, t.blue), display: 'inline-block' }}>Choose CSV or XLSX…</span>
           <input type="file" accept=".csv,.xlsx,.xlsm,text/csv" style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }}
+            // The real file input is hidden (1px, see-through) and the span above it is the visible
+            // button. That is why the input has no look of its own.
             onChange={e => void choose(e.target.files?.[0] ?? null)} />
           <span style={{ color: t.textFaint }}>{file ? file.name : 'No file chosen'}</span>
         </label>
@@ -172,6 +208,7 @@ function SectionTitle({ t, children }: { t: T; children: React.ReactNode }) {
   return <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{children}</div>
 }
 
+// One big number with a small label, used in the preview summary strip.
 function Stat({ t, label, value, tone }: { t: T; label: string; value: number; tone?: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minWidth: 80 }}>
@@ -181,6 +218,15 @@ function Stat({ t, label, value, tone }: { t: T; label: string; value: number; t
   )
 }
 
+// The dry-run report. A section only appears when it has rows: summary counts, the columns we read,
+// row errors, then the new, changed and absent lists.
+// FeasibilityPreview is added on top when the file is the EPL feasibility flat file (profile
+// 'feasibility').
+// `nda` says whether the viewer has InfraDev NDA. It decides if they may tick a merge into an NDA
+// pre-opportunity: without it the checkbox is disabled, because the merge would show them who the
+// customer is.
+// We only list the first 20 row errors, and the first ROW_CAP rows of each table, so one bad file
+// cannot fill the screen.
 function Preview({ t, p, merges, onMerges, nda, onReviewCodes }: {
   t: T; p: ImportPreview; merges: Record<string, string>; onMerges: (m: Record<string, string>) => void; nda: boolean; onReviewCodes: () => void
 }) {
@@ -256,6 +302,9 @@ function Preview({ t, p, merges, onMerges, nda, onReviewCodes }: {
             {p.changed.slice(0, ROW_CAP).map(c => (
               <div key={c.crm_id} style={{ fontSize: 11.5, color: t.text }}>
                 <code>{c.crm_id}</code> {c.name}: {c.details_hidden ? <i style={{ color: t.textFaint }}>details restricted (NDA)</i>
+                  // details_hidden means the server already removed the old and new values for an
+                  // NDA deal this viewer may not see (BR-09). We only show the note here. We never
+                  // decide that in the browser.
                   : c.diffs.map(d => `${d.field} ${fmt(d.before)} → ${fmt(d.after)}`).join('; ')}
               </div>
             ))}
@@ -273,12 +322,16 @@ function Preview({ t, p, merges, onMerges, nda, onReviewCodes }: {
   )
 }
 
+// Show a diff value for people. Empty becomes a dash. A number between 0 and 1 that is not a whole
+// number is assumed to be a probability and shown as a percent. That is a guess from the value, not
+// from the field name, so any other decimal in that range would be shown as a percent too.
 function fmt(v: unknown): string {
   if (v == null || v === '') return '—'
   if (typeof v === 'number' && v <= 1 && v >= 0 && !Number.isInteger(v)) return pct(v)
   return String(v)
 }
 
+// Length of a list that may be missing. A background job's result can leave any list out.
 const len = (a?: string[]): number => a?.length ?? 0
 const opportunities = (v: number): string => `${v.toLocaleString()} ${v === 1 ? 'opportunity is' : 'opportunities are'}`
 
@@ -313,6 +366,9 @@ function Result({ t, b, onReviewCodes, onEnrichment, onPending }: {
   )
 }
 
+// The buttons under the result. "Start auto-enrichment" starts a run over the pending deals and
+// then jumps to that page. We clear the pending badge (null) because the count is about to change.
+// The Auto-enrichment page sets the real number again.
 function ResultActions({ t, queued, onReviewCodes, onEnrichment, onPending }: {
   t: T; queued: number; onReviewCodes: () => void; onEnrichment: () => void; onPending?: (n: number | null) => void
 }) {

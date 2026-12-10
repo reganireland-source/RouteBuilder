@@ -4,6 +4,8 @@
  * ("Show these deals"). Segment, vertical, seller and stage are read-only CRM
  * values; enrichment level is RouteBuilder's own.
  */
+// Used by: the Analytics, Dashboard, Pipeline and Leads pages, along the top. It is FilterBar plus a count.
+// The filters are held by the shell, so changing them here changes every page that shares the slice.
 import { api } from '../../api/client'
 import type { DealFilters } from '../../types'
 import { useTheme } from '../../theme'
@@ -14,6 +16,11 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// The 'slice' strip at the top of a view: it narrows every chart below it to a set of deals, using the
+// same filters as the Deals list. The fetch asks for one deal and the facets only (limit 1), because
+// all we need is the total and the counts for the pickers. We never load the whole book (BR-29).
+// scope is forced to 'all' as the demand views ignore 'My deals' (see demandView.ts), so the
+// number here matches what the charts count. 'Show these deals' lets the parent open the list.
 export function SliceBar({ t, slice, onChange, people, onShow }: {
   t: T; slice: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean; onShow: () => void
 }) {

@@ -9,18 +9,26 @@
  * `value` is a fraction (0–1) or null for "not set" (where a probability is optional): the slider then
  * rests at zero, greyed, with "Not set" beside it, and moving it (or a chip) sets a value; "Clear" unsets.
  */
+// Used by: the deal list, the Deals tab, the intel panel, the opportunity editor and the solution card.
+// It is the only way a probability is entered (BR-52).
 import { useTheme } from '../../theme'
 import { BAND_LABEL, bandColor } from './charts'
 
+// The quick-pick values. They are all multiples of 5, so the slider can land on them (BR-52).
 const CHIPS = [10, 25, 50, 75, 90]
 
 /** Where a probability lands: the same thresholds the forecast uses by default (Settings can change them). */
+// The band thresholds: 70% and up is firm, 40% and up is likely, below that speculative. These
+// are the defaults, and the settings can change them. The slider itself always calls this with the
+// defaults, so the colour it shows may differ from a band set to other thresholds.
 export function bandOf(p: number, firm = 0.7, likely = 0.4): 'firm' | 'likely' | 'speculative' {
   if (p >= firm) return 'firm'
   if (p >= likely) return 'likely'
   return 'speculative'
 }
 
+// value is a fraction (0.5 = 50%), but the slider works in whole percent, so we convert both ways.
+// When allowUnset is on, null means 'no probability given' and the slider rests at zero, greyed.
 export function ProbabilitySlider({ value, onChange, allowUnset = false, disabled = false, chips = true, label = 'Probability', unsetText = 'Not set' }: {
   value: number | null
   onChange: (v: number | null) => void
@@ -37,6 +45,7 @@ export function ProbabilitySlider({ value, onChange, allowUnset = false, disable
   const pct = unset ? 0 : Math.round(value * 100)
   const band = bandOf(pct / 100)
   const fill = unset ? t.textFaint : bandColor(t, band)
+  // Round to the nearest 5, keep it between 0 and 100, and hand back a fraction. Chips go through the same function.
   const set = (n: number) => onChange(Math.max(0, Math.min(100, Math.round(n / 5) * 5)) / 100)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>

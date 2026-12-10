@@ -6,15 +6,20 @@
  * terrestrial network outwards from the start node — segments relaxed, segments pruned for this tab — so a search feels like what it is:
  * the network being walked.
  */
+// Used by: OptionFinder, while a search runs. It only displays what it is given. The real searching is
+// in finderSearch.ts and useFinderSearch.ts.
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from '../../theme'
 import { CODE_FONT } from './SegmentChain'
 
 type T = ReturnType<typeof useTheme>
 
+// How many lines the terminal shows at once.
 const VISIBLE = 13
 const EVERY = 7            // a real event is printed after every 7 crawl lines
 
+// The first character of a line says what kind it is ($ command, » sent, ✓ answered, ✗ nothing found,
+// · quiet crawl line), so we colour by it.
 function lineColor(t: T, line: string): string {
   const c = line[0]
   if (c === '$') return t.green
@@ -27,9 +32,14 @@ function lineColor(t: T, line: string): string {
 }
 
 /** The bar: overall progress across every kind of cable. It moves smoothly towards (but never past) the next answer, and never goes backwards. */
+// Why it is not a plain done/total bar: answers arrive in lumps, and a bar that sits still for ten
+// seconds looks stuck. So every 60 ms it creeps part of the way towards the next answer, but never
+// more than 85% of one step, and never above 98% overall. Math.max stops it ever moving back.
+// When a real answer comes in, done goes up and the creep starts again from that point.
 export function SearchBar({ done, total, label }: { done: number; total: number; label?: string }) {
   const t = useTheme()
   const [value, setValue] = useState(0)
+  // Kept in a ref so the timer can read the newest numbers without being restarted each time.
   const live = useRef({ done, total, since: 0, ticks: 0 })
   useEffect(() => {
     live.current.done = done
@@ -62,8 +72,14 @@ export function SearchBar({ done, total, label }: { done: number; total: number;
   )
 }
 
+// The terminal. The crawl lines are a walk of the real network, handed in ready-made by the caller,
+// and the events are the real search events (each pairing sent, answered, ranked). The crawl is repeated in a loop, and after every EVERY lines
+// we slip in the next real event, so the real news shows up in between. Only the last VISIBLE
+// lines are drawn and the older ones fade out. It is decoration for the eyes, so screen
+// readers skip it (aria-hidden), and the SearchBar above has the real progress.
 export function SearchShell({ events, crawl, done, total, note }: { events: string[]; crawl: string[]; done: number; total: number; note?: string }) {
   const t = useTheme()
+  // A counter that goes up every 28 ms and drives all the scrolling.
   const [tick, setTick] = useState(0)
   useEffect(() => {
     const id = setInterval(() => setTick(n => n + 1), 28)

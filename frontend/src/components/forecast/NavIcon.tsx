@@ -1,4 +1,10 @@
+// Used by: the navigation rail in DemandShell, the Analytics view switcher and the Demand Logic
+// guide.
+// No state and no fetching. The one idea: all icons are drawn in one style, on one 16 by 16 grid, so they match.
 /** The navigation rail's icons — one drawn set (16px, 1.6 stroke, round caps) instead of emoji and symbols. */
+// One entry per icon id, as SVG shapes drawn on a 16 by 16 grid. The ids are the names the
+// navigation and the Analytics view list use. Drawn by hand in one style, so they sit together
+// and take the text colour (stroke is currentColor).
 const PATHS: Record<string, React.ReactNode> = {
   dashboard: <><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></>,
   map: <><path d="M1.5 3.5 5.5 2l5 2 4-1.5v10l-4 1.5-5-2-4 1.5z" /><path d="M5.5 2v10M10.5 4v10" /></>,
@@ -27,12 +33,14 @@ const PATHS: Record<string, React.ReactNode> = {
   unmet: <><path d="M1.5 8h13" strokeDasharray="2 1.6" /><rect x="3" y="2.5" width="4" height="11.5" rx=".8" /><rect x="9.5" y="10" width="4" height="4" rx=".8" /></>,
   price: <><path d="M2.5 2.5h5.2l6 6-5.2 5.2-6-6z" /><circle cx="5.4" cy="5.4" r="1" /></>,
   market: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2.6 2.6 2.6 9.4 0 12M8 2c-2.6 2.6-2.6 9.4 0 12" /></>,
+  // settings (below) currently uses this same drawing as filters.
   filters: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
   // Ref data: a database cylinder — the network's reference tables.
   refdata: <><ellipse cx="8" cy="4" rx="5" ry="2" /><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" /></>,
   settings: <><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
 }
 
+// An id with no drawing above renders an empty icon, not an error.
 export function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
   return (
     <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>

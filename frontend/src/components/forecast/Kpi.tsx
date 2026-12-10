@@ -3,11 +3,16 @@
  * quieter), and a line of context. Used by the Dashboard, Pipeline and Signals pages so a figure always looks
  * the same. Tiles in a row share a height; the colour is a small key square, not a side stripe.
  */
+// Used by: the Dashboard, Pipeline, Signals and Enrichment status pages. The caller formats the value
+// as a string (units and all), so this file only decides how it looks.
 import type { useTheme } from '../../theme'
 
 type T = ReturnType<typeof useTheme>
 
 /** "34.38 T" → ["34.38", "T"]. Anything with more than one number ("2.5 FP + 9.6 T lit") stays whole (null). */
+// Splits "34.38 T" into the number and its unit, so the unit can be drawn small and quiet next to a
+// big number. If the text holds more than one number (like "2.5 FP + 9.6 T lit") we leave it whole
+// and draw it as it is, because there is no single unit to shrink. Returns null in that case.
 function splitValue(value: string): [string, string] | null {
   let i = value.startsWith('-') || value.startsWith('−') ? 1 : 0
   while (i < value.length && '0123456789.,'.includes(value[i])) i++
@@ -15,6 +20,8 @@ function splitValue(value: string): [string, string] | null {
   return i === 0 || /\d/.test(rest) ? null : [value.slice(0, i), rest]
 }
 
+// When onClick is given, the tile is a real button (for tiles that jump to a page). Otherwise
+// it's a plain box. tone is the colour of the small key square, for example a band colour.
 export function Kpi({ t, label, value, sub, tone, onClick }: {
   t: T; label: string; value: string; sub?: React.ReactNode; tone?: string; onClick?: () => void
 }) {

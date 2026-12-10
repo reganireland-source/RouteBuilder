@@ -13,6 +13,14 @@
 # An enrichment run is a background thread over the pending opportunities in priority order (BR-31), in batches, committing after
 # each batch. Its state is a stored document (`forecast_enrich_runs`) so a restart leaves it `interrupted`, resumable from where it
 # stopped. One run at a time (409).
+#
+# In plain words: when we import the CRM feasibility file, the deals are only marked "pending". This file is the part that
+# does the reading afterwards (feasibility.py and enrichment.py do the actual work; this is the HTTP layer and the thread
+# that drives them). It also holds the list of node codes we could not recognise, so a person can fix them.
+# Everything here is for forecasting managers and InfraDev NDA (`_require_all`). Writes also need a named user.
+# The ideas to hold: a run lives in two places at once, a stored document (survives a restart) and, while it is working, a
+# live copy in `_live` with its thread. And resolving a code does not fix any deal itself. It just puts the deals that use
+# that code back to "pending", so the next run reads them again with the new rule in place.
 # ─────────────────────────────────────────────────────────────────────────────
 import threading
 import uuid
@@ -33,28 +41,39 @@ from .forecast_crm import _require_all, make_importer
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
+# Names of the two document tables (the JSONB tables, or the bundled JSON files when there is no database).
 RUNS_TABLE = "forecast_enrich_runs"
 CODES_TABLE = "forecast_unmapped_codes"
 RUN_FALLBACKS = 800                 # route-finder calls per run (gaps in a chain); beyond it options are left for later
+# How long pause / cancel waits for the worker thread to stop before it answers anyway. The thread only checks between deals,
+# so a deal that is slow to read can make it take a while.
 JOIN_SECONDS = 20
 
 
 # ── Unmapped Node Codes ──────────────────────────────────────────────────────
 
+# How a deal is named in the list of codes. Someone without NDA access gets an opaque id and the name "NDA deal", with no CRM id,
+# so the list cannot be used to learn that a confidential deal exists or what it is called.
 def _opp_label(p: Project, viewer: Viewer) -> dict:
     if p.nda and not viewer.sees_nda:
         return {"id": logic._opaque(p.id), "crm_id": None, "name": "NDA deal"}
     return {"id": p.id, "crm_id": p.opportunity_id, "name": p.name}
 
 
+# One row of the list. The code stores at most 30 opportunity ids (the count next to it is exact), and we show only five of them.
+# Ids that no longer match a deal are dropped quietly.
 def _code_item(u: UnmappedCode, by_crm: dict[str, Project], viewer: Viewer) -> dict:
     opps = [_opp_label(by_crm[i], viewer) for i in u.opportunity_ids[:30] if i in by_crm][:5]
     return {"code": u.code, "status": u.status, "uses": u.uses, "opportunity_count": u.opportunity_count, "opportunities": opps,
             "first_seen": u.first_seen, "last_seen": u.last_seen, "resolution": u.resolution}
 
 
+# GET the Unmapped Node Codes page data: the codes plus a count per status. Forecasting and InfraDev
+# NDA only.
 @router.get("/unmapped-codes")
 def list_unmapped_codes(request: Request, status: Literal["open", "resolved", "all"] = "open", q: str = Query("", max_length=60)):
+    # Counts always cover every code. Only `want` (the rows) is narrowed by the status and the search text.
+    # "resolved" means anything that is not open (mapped, target site or error).
     viewer = viewer_from_request(request)
     _require_all(viewer)
     docs = load_forecast_docs(CODES_TABLE, UnmappedCode)
@@ -64,11 +83,13 @@ def list_unmapped_codes(request: Request, status: Literal["open", "resolved", "a
     want = [u for u in docs if status == "all" or (status == "open") == (u.status == "open")]
     if q.strip():
         want = [u for u in want if q.strip().lower() in u.code.lower()]
+    # Open ones first, and within that the most used first, so the biggest problems are at the top.
     want.sort(key=lambda u: (u.status != "open", -u.uses, u.code))
     by_crm = {p.opportunity_id: p for p in load_projects() if p.opportunity_id and p.source == "crm"}
     return {"items": [_code_item(u, by_crm, viewer) for u in want], "counts": counts}
 
 
+# The body of "resolve": the details of a brand new Target Site, when the person chooses to create one while resolving.
 class NewSiteIn(BaseModel):
     name: str = Field(min_length=1)
     city: str = Field(min_length=1)
@@ -78,6 +99,8 @@ class NewSiteIn(BaseModel):
     facility: Optional[str] = None
 
 
+# What the person decided for a code. Four actions: attach it to a Target Site (existing or new), map it to one of our nodes,
+# mark it as an error (a typo or junk), or reopen it. Only the fields for the chosen action are used.
 class ResolveIn(BaseModel):
     action: Literal["target_site", "map", "error", "reopen"]
     target_site_id: Optional[str] = None
@@ -86,8 +109,13 @@ class ResolveIn(BaseModel):
     note: Optional[str] = Field(default=None, max_length=300)
 
 
+# It does not read any deal itself. It only flags deals for the next run. `resolve_code` is the caller.
 def requeue_users_of(code: str, viewer: Viewer) -> int:
     """Mark every opportunity that uses the code `pending` again (never one an architect has verified, nor one that needs no reading)."""
+    # We ask the importer which codes each deal carries, and put the deals that carry this one back to "pending".
+    # Merged deals and NDA deals the viewer cannot see are skipped, so resolving a code never touches a deal they have
+    # no right to. `enrichment.mark` leaves a verified deal alone, or one that needs no reading, so only "pending" results
+    # are saved and counted.
     imp = make_importer()
     today = _today()
     changed: list[Project] = []
@@ -103,16 +131,22 @@ def requeue_users_of(code: str, viewer: Viewer) -> int:
     return len(changed)
 
 
+# POST a person's decision on one code. This is a write, so it needs a named user with a role
+# (`require_identity`) as well as the all-deals check.
 @router.post("/unmapped-codes/{code}/resolve")
 def resolve_code(code: str, body: ResolveIn, request: Request):
+    # A person settles one unmapped code. Steps: check who is asking, find the code, undo whatever an earlier decision did,
+    # apply the new decision, save the code, put the deals that use it back in the queue, and write an audit line.
     viewer = viewer_from_request(request)
     require_identity(viewer)
     _require_all(viewer)
+    # Codes are matched ignoring case, so "syeq" finds "SYEQ".
     key = code.strip().upper()
     doc = next((u for u in load_forecast_docs(CODES_TABLE, UnmappedCode) if u.code.upper() == key), None)
     if doc is None:
         raise HTTPException(status_code=404, detail="That code is not in the list.")
     before = doc.status
+    # `res` is the record of this decision. It is stored on the code, and `_undo` reads it later to take the decision back.
     res: dict = {"action": body.action, "by": viewer.user or "unknown", "at": _now(), "note": body.note}
     if body.action == "reopen":
         _undo(doc)
@@ -121,12 +155,15 @@ def resolve_code(code: str, body: ResolveIn, request: Request):
         _undo(doc)
         upd = {"status": "error", "resolution": res}
     elif body.action == "map":
+        # Map: from now on this code means this node. Confidential nodes are refused here.
         node = next((n for n in load_nodes() if n.id == (body.node_id or "")), None)
         if node is None or node.confidential:
             raise HTTPException(status_code=422, detail="Choose one of our nodes to map this code to.")
         _undo(doc)
         rule = AliasRule(id=uuid.uuid4().hex[:10], pattern=doc.code, kind="endpoint",
                          endpoint=ForecastEndpoint(level="pop", node_id=node.id), created_by=viewer.user, created_at=_now())
+        # A code can only have one rule. Compare the rules by their tokens (so spacing and case do not matter) and delete any
+        # old one for the same text first, otherwise two rules would both claim the code.
         from ..forecast import wizard
         key_t = tuple(wizard.tokens(rule.pattern))
         for old in load_forecast_docs("forecast_alias_rules", AliasRule):
@@ -136,6 +173,8 @@ def resolve_code(code: str, body: ResolveIn, request: Request):
         res.update(node_id=node.id, alias_rule_id=rule.id)
         upd = {"status": "mapped", "resolution": res}
     else:                                                    # target_site
+        # Target site: the code stands for a place we do not have a node at yet. Either create a new Target Site from the
+        # form, or pick an existing one that has not been deleted.
         sites = load_target_sites()
         created = False
         if body.new_target_site is not None:
@@ -152,12 +191,16 @@ def resolve_code(code: str, body: ResolveIn, request: Request):
         _undo(doc)
         res.update(target_site_id=site.id, created_site=created)
         upd = {"status": "target_site", "resolution": res}
+    # Save the code, then re-queue the deals. That second step is what makes the decision take effect: they will be read again
+    # on the next run. The answer says how many were re-queued, so the page can show it.
     upsert_forecast_doc(CODES_TABLE, doc.model_copy(update=upd))
     requeued = requeue_users_of(doc.code.upper(), viewer)
     _audit(viewer, "unmapped_code", doc.code, [("status", before, upd["status"])])
     return {"code": doc.code, "status": upd["status"], "requeued": requeued}
 
 
+# Called before every new decision, so changing your mind leaves no leftovers. A Target Site is only removed (soft delete)
+# if this code created it and no other code points at it.
 def _undo(doc: UnmappedCode) -> None:
     """Take back what an earlier resolution did: its alias rule, and a Target Site it created (when nothing else uses it)."""
     res = doc.resolution or {}
@@ -173,6 +216,9 @@ def _undo(doc: UnmappedCode) -> None:
 
 # ── Enrichment runs ──────────────────────────────────────────────────────────
 
+# Process-wide state for the background runs. It lives in memory, so it is per server process and is gone after a restart
+# (the stored run documents are what survive).
+# `_lock` guards starting, resuming and controlling a run. `_state_lock` is separate and only guards the hand-over at the end.
 _live: dict[str, EnrichRun] = {}          # runs with a thread working now
 _threads: dict[str, threading.Thread] = {}
 _ctl: dict[str, str] = {}                 # run id → "pause" | "cancel"
@@ -180,6 +226,7 @@ _lock = threading.Lock()
 _state_lock = threading.RLock()           # a run's final save and its leaving `_live` happen together, so a reader never sees it half-way (and never marks a finished run interrupted)
 
 
+# What the browser gets for a run. The queue of ids and the NDA flag are internal, so they are left out.
 def _public(run: EnrichRun) -> dict:
     out = run.model_dump(exclude={"ids", "include_nda"})
     out["remaining"] = max(0, run.total - run.done)
@@ -189,6 +236,8 @@ def _public(run: EnrichRun) -> dict:
 def _all_runs() -> list[EnrichRun]:
     """Stored runs, newest first, with a running one replaced by its live copy. A run stored as running with no thread (the process
     restarted) is `interrupted`."""
+    # Careful: a plain read can write. If a stored run says "running" but has no live thread, the server must have restarted
+    # while it worked, so we mark it interrupted and save that. Interrupted runs can be resumed from where they stopped.
     out = []
     with _state_lock:
         for r in load_forecast_docs(RUNS_TABLE, EnrichRun):
@@ -202,6 +251,7 @@ def _all_runs() -> list[EnrichRun]:
     return out
 
 
+# One run by id, or a 404. It goes through `_all_runs` so it sees the live copy of a running run.
 def _find(run_id: str) -> EnrichRun:
     r = next((x for x in _all_runs() if x.id == run_id), None)
     if r is None:
@@ -209,10 +259,14 @@ def _find(run_id: str) -> EnrichRun:
     return r
 
 
+# The run that is working now, if any. Used to enforce "one run at a time".
 def _running() -> Optional[EnrichRun]:
     return next((r for r in _all_runs() if r.state == "running"), None)
 
 
+# What to read in a new run. `scope`: pending (the default), failed, all_unverified (every open deal with no
+# architect-verified solution) or ids (exactly the ones listed). `limit` and `min_asv` narrow it. `batch_size` is how many
+# deals are read between saves.
 class StartIn(BaseModel):
     scope: Literal["pending", "failed", "all_unverified", "ids"] = "pending"
     ids: list[str] = []
@@ -221,6 +275,8 @@ class StartIn(BaseModel):
     batch_size: int = Field(default=25, ge=1, le=200)
 
 
+# Pick the deals for a run, highest priority first. Merged deals and NDA deals the viewer cannot see are never included.
+# The limit is applied AFTER sorting, so "limit 50" means the 50 most important deals, not an arbitrary 50.
 def _targets(body: StartIn, viewer: Viewer) -> list[Project]:
     wanted = set(body.ids)
     out = []
@@ -243,8 +299,13 @@ def _targets(body: StartIn, viewer: Viewer) -> list[Project]:
     return ordered[:body.limit] if body.limit else ordered
 
 
+# POST: start a new run over the deals picked by `StartIn`. Returns the run straight away; the work
+# happens on a background thread.
 @router.post("/enrichment/start")
 def start_run(body: StartIn, request: Request):
+    # Only one run at a time (409 otherwise). The check and the creation happen under one lock so two clicks cannot both start.
+    # The run is saved before its thread starts, so even a very early crash leaves a record. With nothing to read, we save
+    # a run that is already "done" and start no thread.
     viewer = viewer_from_request(request)
     require_identity(viewer)
     _require_all(viewer)
@@ -266,6 +327,7 @@ def start_run(body: StartIn, request: Request):
     return _public(run)
 
 
+# Start the worker thread for a run (new or resumed). It is a daemon thread, so it does not hold the server open on shutdown.
 def _spawn(run: EnrichRun) -> None:
     _live[run.id] = run
     _ctl.pop(run.id, None)
@@ -274,16 +336,24 @@ def _spawn(run: EnrichRun) -> None:
     t.start()
 
 
+# Write the run's state to its stored document. The worker calls this after every batch, and once
+# more at the end.
 def _save(run: EnrichRun) -> None:
     upsert_forecast_doc(RUNS_TABLE, run)
 
 
+# The worker. It reads the run's deals in batches, and after each batch it saves the deals and the run, so a crash or a
+# pause loses at most one batch of work. `run.done` is the number of deals already handled, which is also where a resumed
+# run picks up. A pause or cancel is a note in `_ctl` that we look at before each deal, so the thread stops cleanly
+# between deals rather than being killed.
+# One deal failing never stops the run: it is counted as failed, its error is kept (capped), and we go on.
 def _work(run: EnrichRun) -> None:
     stop: Optional[str] = None
     try:
         importer = make_importer(max_fallbacks=RUN_FALLBACKS)
         today = _today()
         while run.done < len(run.ids):
+            # Reload the deals for every batch, so each batch starts from the current copies of the deals, not ones loaded when the run began.
             by_id = {p.id: p for p in load_projects()}
             changed: list[Project] = []
             for pid in run.ids[run.done:run.done + run.batch_size]:
@@ -291,6 +361,7 @@ def _work(run: EnrichRun) -> None:
                 if stop:
                     break
                 p = by_id.get(pid)
+                # A deal that has gone since the run began (merged away or deleted) is just counted and passed over.
                 if p is None:
                     run.done += 1
                     continue
@@ -310,6 +381,7 @@ def _work(run: EnrichRun) -> None:
             _save(run)
             if stop:
                 break
+        # The loop is over. Work out why: a pause, a cancel, or we simply reached the end.
         if stop == "pause":
             run.state = "paused"
         elif stop == "cancel":
@@ -317,9 +389,12 @@ def _work(run: EnrichRun) -> None:
         else:
             run.state, run.finished_at = "done", _now()
     except Exception as exc:  # noqa: BLE001
+        # Something outside a single deal went wrong (loading data, building the importer). The whole run is marked failed.
         run.state, run.finished_at = "failed", _now()
         run.errors = [*run.errors, {"opportunity_id": "", "message": f"{type(exc).__name__}: {exc}"[:300]}]
     finally:
+        # Always leave the live tables, even after a failure. Saving the final state and leaving `_live` happen together under
+        # `_state_lock`, so `_all_runs` never sees a finished run that is still in `_live` or a finished run it thinks was cut off.
         with _state_lock:
             run.current = None
             _save(run)
@@ -328,6 +403,9 @@ def _work(run: EnrichRun) -> None:
             _ctl.pop(run.id, None)
 
 
+# Pause, resume or cancel. Resume starts a new thread that carries on from `run.done`. Pause and cancel on a live run just leave
+# a note for the worker and wait up to JOIN_SECONDS for it to stop. If there is no thread (the run is already paused, or
+# interrupted by a restart), there is nothing to stop, so we only change the stored state.
 def _control(run_id: str, action: str, viewer: Viewer) -> dict:
     with _lock:
         run = _find(run_id)
@@ -351,12 +429,14 @@ def _control(run_id: str, action: str, viewer: Viewer) -> dict:
             _save(run)
             _audit(viewer, "enrichment", run.id, [("cancelled", None, run.done)])
             return _public(run)
+        # The join is outside the lock on purpose. Waiting for a slow deal must not block every other run request.
         _ctl[run.id] = action
     thread.join(timeout=JOIN_SECONDS)
     _audit(viewer, "enrichment", run_id, [(action, None, _find(run_id).done)])
     return _public(_find(run_id))
 
 
+# The pause, resume and cancel endpoints all do the same checks and then hand over to `_control`.
 @router.post("/enrichment/runs/{run_id}/pause")
 def pause_run(run_id: str, request: Request):
     viewer = viewer_from_request(request)
@@ -381,6 +461,8 @@ def cancel_run(run_id: str, request: Request):
     return _control(run_id, "cancel", viewer)
 
 
+# GET the runs, newest first, and one run by id. These only read, so they need the all-deals check
+# but no named user.
 @router.get("/enrichment/runs")
 def list_runs(request: Request, limit: int = Query(20, ge=1, le=100)):
     _require_all(viewer_from_request(request))
@@ -395,6 +477,9 @@ def get_run(run_id: str, request: Request):
 
 @router.get("/enrichment/status")
 def enrichment_status(request: Request):
+    # The numbers for the enrichment page. `counts` is by each deal's enrich status (merged deals are left out). `by_stage` splits
+    # the pending and done ones by pipe stage (pre_opp, CRM opp, CRM opp + feasibility). `run` is the running run if there is
+    # one, else the latest. `history` is the last ten.
     viewer = viewer_from_request(request)
     _require_all(viewer)
     counts = {"pending": 0, "done": 0, "skipped": 0, "failed": 0, "verified": 0, "total_open": 0}

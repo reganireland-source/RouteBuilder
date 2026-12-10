@@ -17,6 +17,17 @@
 #   GET/POST /forecast/alias-rules · DELETE /forecast/alias-rules/{rid}
 #
 # Import and merge rules: spec BR-01, BR-02, BR-03, BR-17 and §11.
+# Where it sits: the Import, Enrichment Wizard and Settings tabs (ImportTab.tsx,
+# EnrichmentWizard.tsx, SettingsTab.tsx) call these routes. The file parsing and the new / changed
+# / absent comparison live in forecast/crm_import.py. The reading of text lives in
+# forecast/wizard.py and auto_enrich.py. This file wires them to HTTP, applies the permission
+# rules and writes to storage.
+# The one idea: an import is always a plan first. validate builds the plan and returns it as a
+# preview with no writes. apply builds the same plan and then writes it. The import only writes
+# the CRM's fields, never an architect's work (BR-02).
+# There are two file shapes ("profiles"): the older CRM export, and the feasibility file (detected
+# by a "Feasibility Number" column). Both go through the same plan and apply code.
+# The text reader behind the wizard and the parser is rule-based. There is no AI or LLM in it.
 # ─────────────────────────────────────────────────────────────────────────────
 import json
 import re
@@ -40,15 +51,20 @@ from .forecast import SolutionIn, _audit, _check_endpoints, _editable, _now, _ou
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
+# Uploads over 10 MB are refused.
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
 RUN_CANDIDATE_POOL = 100          # candidate paths per route search in an enrichment run (the one-off wizard asks for 1,000)
 
 
+# The one settings document, id "default". If nobody has saved settings yet, the defaults from
+# ForecastSettings are used. Other modules (export, analytics) import this too.
 def get_settings() -> ForecastSettings:
     docs = load_forecast_docs("forecast_settings", ForecastSettings)
     return next((d for d in docs if d.id == "default"), ForecastSettings())
 
 
+# Forecasting Management or InfraDev NDA only. Used for anything that touches the whole book
+# (import, history, bulk enrichment).
 def _require_all(viewer: Viewer) -> None:
     if not viewer.sees_all:
         raise HTTPException(status_code=403, detail="Only Forecasting Management or InfraDev NDA can do this.")
@@ -56,6 +72,7 @@ def _require_all(viewer: Viewer) -> None:
 
 # ── Settings ─────────────────────────────────────────────────────────────────
 
+# Any forecasting persona may read the settings. Only Forecasting changes them, below.
 @router.get("/settings")
 def read_settings(request: Request):
     require_role(viewer_from_request(request), "sales", FORECASTING, INFRADEV)
@@ -68,6 +85,8 @@ def write_settings(body: ForecastSettings, request: Request):
     require_identity(viewer)
     if FORECASTING not in viewer.roles and not viewer.app_admin:
         raise HTTPException(status_code=403, detail="Only Forecasting Management can change forecast settings.")
+    # Settings are one document, so we force the id to "default". Changes to bands, horizon and
+    # currency are audit-logged (BR-15).
     old = get_settings()
     new = body.model_copy(update={"id": "default"})
     upsert_forecast_doc("forecast_settings", new)
@@ -78,6 +97,8 @@ def write_settings(body: ForecastSettings, request: Request):
 
 # ── CRM import ───────────────────────────────────────────────────────────────
 
+# Reads the upload, one byte past the limit, so a too-big file is refused without reading all of
+# it.
 async def _read_upload(file: UploadFile) -> tuple[str, bytes]:
     content = await file.read(MAX_IMPORT_BYTES + 1)
     if len(content) > MAX_IMPORT_BYTES:
@@ -87,6 +108,9 @@ async def _read_upload(file: UploadFile) -> tuple[str, bytes]:
     return file.filename or "upload.csv", content
 
 
+# The older CRM format: parse the file, map its columns, read the rows into opportunities, then
+# compare with what is stored. Returns everything the preview and the apply need. A file we cannot
+# read becomes a 422 with the message from crm_import, which is written for the user.
 def _plan_for(filename: str, content: bytes):
     settings = get_settings()
     try:
@@ -99,12 +123,15 @@ def _plan_for(filename: str, content: bytes):
     return rows, mapping, unmapped, incoming, errors, crm_import.plan(incoming, projects), projects
 
 
+# How a stored deal is named in a preview. An NDA deal shows as "NDA deal" with an opaque id
+# unless the viewer has InfraDev NDA (BR-09).
 def _existing_label(p: Project, viewer: Viewer) -> dict:
     if p.nda and not viewer.sees_nda:
         return {"id": logic._opaque(p.id), "name": "NDA deal", "nda": True}
     return {"id": p.id, "name": p.name, "customer": p.customer, "nda": p.nda}
 
 
+# Same job as _plan_for, for the feasibility profile.
 def _plan_profile(filename: str, content: bytes):
     """The feasibility profile: rows → opportunities with their feasibilities → the usual new / changed / unchanged plan."""
     try:
@@ -116,19 +143,28 @@ def _plan_profile(filename: str, content: bytes):
     return read, crm_import.plan(read.incoming, projects), projects
 
 
+# Today's reference data (nodes, segments, systems, alias rules, Target Sites, resolved node
+# codes) that the feasibility reader looks places up in.
 def _catalog() -> feasibility.Catalog:
     return feasibility.Catalog(load_nodes(), load_segments(), load_systems(), load_forecast_docs("forecast_alias_rules", AliasRule),
                                load_target_sites(), load_forecast_docs("forecast_unmapped_codes", UnmappedCode))
 
 
+# Builds the feasibility reader. The route finder is only given when the setting
+# auto_enrich_routes is on, otherwise deals are read without route options.
 def make_importer(finder: Optional[auto_enrich.RouteFinder] = None, max_fallbacks: int = feasibility.MAX_FALLBACKS) -> feasibility.Importer:
     """The feasibility reader on today's reference data (nodes, systems, segments, alias rules, code resolutions)."""
     use_finder = (finder or _finder(RUN_CANDIDATE_POOL)) if get_settings().auto_enrich_routes else None
     return feasibility.Importer(_catalog(), _gazetteer(), use_finder, _today(), max_fallbacks=max_fallbacks)
 
 
+# The preview for a feasibility file: the same plan as the older format, plus an analysis of what
+# is in the file, from the importer (how many paths could be read, which pipe stages, and so on).
+# Nothing is written.
 def _validate_feasibility(viewer: Viewer, filename: str, content: bytes) -> dict:
     read, plan, _ = _plan_profile(filename, content)
+    # A deal whose detail this viewer may not see. Its field changes are withheld from the preview
+    # (details_hidden).
     hidden = lambda p: p.nda and not viewer.sees_nda  # noqa: E731
     out = make_importer().analyse(read.incoming)
     new = []
@@ -142,6 +178,8 @@ def _validate_feasibility(viewer: Viewer, filename: str, content: bytes) -> dict
             item["match"] = {**_existing_label(pre, viewer), "pre_opportunity_id": None if hidden(pre) else pre.pre_opportunity_id,
                              "why": why, "explicit": not why.startswith("similar")}
         new.append(item)
+    # "to_read" is how many new deals the later enrichment run will read: open ones with no
+    # not_counted_reason. The rest are skipped, and the page shows both numbers.
     to_read = skipped = 0
     for inc in plan.new:
         to_read += 1 if inc.fields.get("status") == "open" and not inc.fields.get("not_counted_reason") else 0
@@ -163,6 +201,9 @@ def _validate_feasibility(viewer: Viewer, filename: str, content: bytes) -> dict
     }
 
 
+# Preview of an import: what is new, changed, unchanged, gone, back, and which new deals look like
+# a pre-opportunity. Writes nothing, so it is safe to run as often as you like. Needs Forecasting
+# or InfraDev NDA.
 @router.post("/import/validate")
 async def validate_import(request: Request, file: UploadFile = File(...)):
     viewer = viewer_from_request(request)
@@ -170,6 +211,8 @@ async def validate_import(request: Request, file: UploadFile = File(...)):
     filename, content = await _read_upload(file)
     if feasibility.detect(filename, content):
         return _validate_feasibility(viewer, filename, content)
+    # The older format. The answer has the same shape as the feasibility one above, minus the
+    # feasibility analysis.
     rows, mapping, unmapped, incoming, errors, plan, _ = _plan_for(filename, content)
     hidden = lambda p: p.nda and not viewer.sees_nda  # noqa: E731
     new = []
@@ -197,6 +240,9 @@ async def validate_import(request: Request, file: UploadFile = File(...)):
     }
 
 
+# Does the import. `merges` is what the person ticked in the preview: for each CRM id, the
+# pre-opportunity to merge it with (an empty string means "do not merge"). The work is in
+# run_import.
 @router.post("/import/apply")
 async def apply_import(request: Request, file: UploadFile = File(...), merges: str = Form("{}")):
     """Apply a snapshot. `merges` = JSON {crm_id: pre-opportunity project id}
@@ -218,8 +264,13 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
     each opportunity is only marked pending / skipped for the separate enrichment run, §9); the older CRM format still reads
     new and changed deals as it is applied."""
     if feasibility.detect(filename, content):
+        # Two paths follow. This one is the feasibility profile, which is imported flat. The older
+        # CRM format further down reads new and changed deals as it applies them.
         read, plan, projects = _plan_profile(filename, content)
         today = _today()
+        # Feasibility profile. Nothing is read now: each deal is only marked as waiting for the
+        # separate enrichment run, or as skipped with a reason. That keeps a big file fast. flat
+        # counts both outcomes for the result.
         flat = {"queued": 0, "skipped": {}}
 
         def mark(p: Project) -> Project:
@@ -230,6 +281,9 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
                 flat["skipped"][reason] = flat["skipped"].get(reason, 0) + 1
             return out
 
+        # Which changes to a stored deal mean it must be read again. These are the text fields the
+        # reader uses, plus the feasibility data, and a change to the Order Type or Products
+        # columns.
         def reread(diffs: list[dict]) -> bool:
             for d in diffs:
                 if d["field"] in ("crm_lines", "name", "description", "feasibilities", "status", "not_counted_reason"):
@@ -245,15 +299,22 @@ def run_import(viewer: Viewer, filename: str, content: bytes, confirmed: dict[st
         batch.errors = [*batch.errors, *[f"Warning: {w}" for w in read.warnings]]
         upsert_forecast_doc("forecast_imports", batch)
         # the Unmapped Node Codes list: every code that is none of our nodes, an alias rule or an earlier resolution
+        # Rebuild the Unmapped Node Codes list from every stored deal. This has to come after the
+        # batch is saved (load_projects() is called again here), so the counts include the deals
+        # just imported.
         codes = make_importer().registry(load_projects(), load_forecast_docs("forecast_unmapped_codes", UnmappedCode))
         upsert_forecast_docs("forecast_unmapped_codes", codes)
         out = batch.model_dump()
         out["unmapped_codes"] = {"open": sum(1 for c in codes if c.status == "open"), "total": len(codes)}
         return out
+    # The older CRM format. Here new and changed deals are read as they are applied. tally counts
+    # how each came out.
     rows, _, _, incoming, errors, plan, projects = _plan_for(filename, content)
     enricher = _enricher(finder)
     tally = {"auto_high": 0, "auto_low": 0, "unenriched": 0, "kept_verified": 0}
 
+    # Only deals nobody has verified are touched (BR-19). enricher returns None for a deal an
+    # architect owns, which we count and leave as it is.
     def enrich(p: Project) -> Project:
         """BR-19: auto-enrich new and changed CRM deals nobody has verified."""
         out = enricher(p)
@@ -274,6 +335,7 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
     `reread(diffs)` says whether a changed deal needs it."""
     today = _today()
     by_id = {p.id: p for p in projects}
+    # The import batch is the record of this upload (shown in the import history).
     batch = CrmImportBatch(id=id_prefix + uuid.uuid4().hex[:12], uploaded_by=viewer.user or "unknown", uploaded_at=_now(),
                            filename=filename, row_count=row_count, opportunities=len(incoming), errors=list(errors))
     # One write for the whole snapshot, not one per deal (a real export has thousands).
@@ -283,10 +345,16 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
     def save(p: Project) -> None:
         pending[p.id] = p
 
+    # Audit entries for the changes people argue about: merges, and changes of status,
+    # probability, NDA and close quarter (BR-15). They are collected and written once at the end.
     def note(entity_id: str, changes: list) -> None:
         events.extend(ForecastAudit(id=uuid.uuid4().hex, at=_now(), user=viewer.user or "unknown", entity="opportunity",
                                     entity_id=entity_id, field=f, before=b, after=a) for f, b, a in changes if b != a)
     for inc in plan.new:
+        # New deals. If the user confirmed a merge target for this CRM id, use it. If they did not
+        # say, an explicit match (a RouteBuilder ID in the file, or a pre-opportunity that already
+        # records this CRM id) merges by itself, while a mere similar-name match does not. An
+        # empty string from the user means they unticked it.
         p = crm_import.new_project(inc, id_prefix + uuid.uuid4().hex[:12], today)
         pre_id = confirmed.get(inc.crm_id)
         match = plan.matches.get(inc.crm_id)
@@ -296,6 +364,9 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
             pre_id = None
         pre = by_id.get(pre_id) if pre_id else None
         if pre is not None and pre.source == "pre_opportunity" and pre.status != "merged":
+            # A pre-opportunity under NDA can only be merged by someone with InfraDev NDA. The
+            # import does not stop. The deal is added without the merge and the problem is listed
+            # in the batch errors.
             if pre.nda and not viewer.sees_nda:
                 batch.errors.append(f"{inc.crm_id}: matching pre-opportunity is under NDA — ask InfraDev NDA to merge it.")
             else:
@@ -306,6 +377,8 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
         p = enrich(p)
         save(p)
         batch.added.append(inc.crm_id)
+    # Changed deals: write the CRM fields, and read the deal again only if `reread` says its text
+    # or lines changed.
     for p, inc, diffs in plan.changed:
         new = crm_import.apply_incoming(p, inc, today)
         if reread(diffs):
@@ -314,25 +387,33 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
         batch.changed.append(inc.crm_id)
         note(p.id, [(d["field"], d["before"], d["after"]) for d in diffs
                     if d["field"] in ("status", "crm_probability", "nda", "close_quarter")])
+    # Unchanged deals only get today's date as "last seen".
     for p, _inc in plan.unchanged:
         save(p.model_copy(update={"crm_last_seen": today}))
+    # A deal that was absent and is back in the file: write it, read it again, and log the status
+    # change.
     for p, inc in plan.reappeared:
         new = enrich(logic.normalise(crm_import.apply_incoming(p, inc, today)))
         save(new)
         batch.reappeared.append(inc.crm_id)
         note(p.id, [("status", "absent", new.status)])
+    # A deal missing from the file leaves the forecast but keeps all its work. A missing row is
+    # not a loss, so it does not become lost (BR-03).
     for p in plan.absent:
         save(p.model_copy(update={"status": "absent", "updated_at": today}))
         batch.absent.append(p.opportunity_id or p.id)
         note(p.id, [("status", p.status, "absent")])
+    # Now the single write, then the audit entries and the batch record.
     upsert_projects(list(pending.values()))
     append_forecast_audit(events)
+    # The feasibility path passes tally=False, because it reads nothing at import time.
     if tally is not False:
         batch.auto_enriched = tally
     upsert_forecast_doc("forecast_imports", batch)
     return batch
 
 
+# The last 50 imports, newest first.
 @router.get("/import/history")
 def import_history(request: Request):
     _require_all(viewer_from_request(request))
@@ -342,11 +423,16 @@ def import_history(request: Request):
 
 # ── Pre-opportunity ↔ CRM merge (BR-17) ──────────────────────────────────────
 
+# Manual merge of a pre-opportunity into a CRM deal (BR-17), for when the import did not link
+# them.
 class MergeIn(BaseModel):
     crm_opportunity: str = Field(min_length=1, description="Project id of the CRM opportunity")
 
 
 @router.post("/opportunities/{project_id}/merge")
+# Both deals must be ones the caller may edit. The check after merging refuses the merge if the
+# combined option shares would break their rules (BR-06). The pre-opportunity is saved first and
+# the CRM deal second.
 def merge_pre_opportunity(project_id: str, body: MergeIn, request: Request):
     viewer = viewer_from_request(request)
     pre = _editable(project_id, viewer)
@@ -366,16 +452,22 @@ def merge_pre_opportunity(project_id: str, body: MergeIn, request: Request):
 
 # ── Enrichment Wizard (ALG-09) ───────────────────────────────────────────────
 
+# The lookup tables the text reader uses to find places, cable systems and aliases in free text.
 def _gazetteer() -> wizard.Gazetteer:
     return wizard.Gazetteer(load_nodes(), load_target_sites(), load_systems(),
                             load_forecast_docs("forecast_alias_rules", AliasRule), load_segments())
 
 
+# A route finder over today's network. candidate_pool is how many candidate paths each search
+# looks at.
 def _finder(candidate_pool: Optional[int] = None) -> auto_enrich.RouteFinder:
     return auto_enrich.RouteFinder(load_nodes(), {s.id: s for s in load_target_sites()}, load_segments(), load_systems(),
                                    candidate_pool=candidate_pool)
 
 
+# Gives back a function that auto-enriches one deal. A deal with feasibility records is read by
+# the feasibility importer, any other deal from its text. The importer is built on first use and
+# reused, so a run with no feasibility deals never builds one.
 def _enricher(finder: Optional[auto_enrich.RouteFinder] = None):
     """project → auto-enriched project, or None if an architect owns it. A deal with feasibilities is read on the structured
     path (the feasibility importer), any other on the text path."""
@@ -394,6 +486,11 @@ def _enricher(finder: Optional[auto_enrich.RouteFinder] = None):
 
 
 @router.post("/wizard/{project_id}")
+# The Enrichment Wizard's first step: read the deal's CRM text and give back proposed solutions
+# for the architect to confirm. Nothing is saved here. Each proposal gets a confidence level
+# (auto_high or auto_low), and with_routes adds route options, which is the slow part. The browser
+# has its own copy of the reader for the Solution Parser box (utils/solutionText.ts). Both are
+# held to one shared test fixture.
 def wizard_proposals(project_id: str, request: Request, with_routes: bool = True):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
@@ -404,6 +501,8 @@ def wizard_proposals(project_id: str, request: Request, with_routes: bool = True
         finder = _finder()
         for prop in props:
             prop["options"] = finder.options(prop)
+    # Which CRM text exists for this deal (how many line items, whether other CRM columns were
+    # kept). Returned next to the proposals.
     texts = {"crm_lines": len(p.crm_lines or []), "has_crm_fields": bool(p.crm_fields)}
     return {"proposals": props, "inputs": texts}
 
@@ -448,6 +547,7 @@ class WizardAccepted(SolutionIn):
     options: list[WizardOption] = []
 
 
+# What the architect confirmed in the wizard.
 class WizardApplyIn(BaseModel):
     proposals: list[WizardAccepted] = Field(min_length=1)
     # The architect's confirmed reading replaces the earlier automatic one.
@@ -455,10 +555,15 @@ class WizardApplyIn(BaseModel):
 
 
 @router.post("/wizard/{project_id}/apply")
+# The architect confirms the wizard's proposals. Each one becomes a verified solution with its
+# chosen route options (BR-20). This is one of the ways a solution becomes verified: a person did
+# it.
 def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
     sols, circuits = list(p.solutions), list(p.circuits)
+    # The confirmed reading replaces the earlier automatic one. Only unverified solutions and
+    # their circuits are removed. Verified ones stay.
     if body.replace_auto:
         auto_ids = {s.solution_id for s in sols if s.enrichment != "verified"}
         sols = [s for s in sols if s.solution_id not in auto_ids]
@@ -473,6 +578,7 @@ def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         sols.append(sol)
+        # A protected solution needs a protect route on every option (BR-07).
         for opt in prop.options:
             if sol.protected and opt.protect_route_snapshot is None:
                 raise HTTPException(status_code=422, detail=f"'{sol.name}': a protected option needs a protect path.")
@@ -480,6 +586,8 @@ def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
                                            order=len(circuits), label=opt.label, search_label=opt.search_label,
                                            route_snapshot=opt.route_snapshot,
                                            protect_route_snapshot=opt.protect_route_snapshot if sol.protected else None))
+    # The deal goes into the forecast now. _save refuses (422) if the option shares break their
+    # rules (BR-06).
     saved = _save(p.model_copy(update={"solutions": sols, "circuits": circuits, "in_forecast": True}))
     _audit(viewer, "opportunity", p.id, [("wizard", None, [s.name for s in sols[added_from:]])])
     return _out(saved, viewer)
@@ -488,6 +596,8 @@ def wizard_apply(project_id: str, body: WizardApplyIn, request: Request):
 # ── Automatic enrichment (spec §4a) ──────────────────────────────────────────
 
 @router.post("/opportunities/{project_id}/auto-enrich")
+# Re-read one deal automatically. A deal an architect has verified is refused with a 409, because
+# automatic reading must never overwrite people (BR-19).
 def auto_enrich_one(project_id: str, request: Request):
     viewer = viewer_from_request(request)
     p = _editable(project_id, viewer)
@@ -499,11 +609,15 @@ def auto_enrich_one(project_id: str, request: Request):
     return _out(saved, viewer)
 
 
+# Which deals to re-read.
 class AutoEnrichIn(BaseModel):
     ids: list[str] = []     # empty = every open deal in the forecast nobody has verified
 
 
 @router.post("/auto-enrich")
+# Re-read many deals now. It reads each deal in the request, or every open deal when ids is empty,
+# and skips deals an architect has verified. Deals under NDA are skipped for anyone without
+# InfraDev NDA. The result is the tally of how each came out.
 def auto_enrich_many(body: AutoEnrichIn, request: Request):
     viewer = viewer_from_request(request)
     require_identity(viewer)
@@ -530,6 +644,8 @@ def auto_enrich_many(body: AutoEnrichIn, request: Request):
 
 # ── Alias rules ──────────────────────────────────────────────────────────────
 
+# An alias rule teaches the text reader a local word: this text means this place (endpoint), this
+# cable system, or "ignore it".
 class AliasIn(BaseModel):
     pattern: str = Field(min_length=1, max_length=120)
     kind: Literal["endpoint", "system", "ignore"]
@@ -544,6 +660,9 @@ def list_alias_rules(request: Request):
 
 
 @router.post("/alias-rules", status_code=201)
+# Any forecasting persona can teach the reader. A new rule replaces an older one with the same
+# words. The text is compared after wizard.tokens, so spacing and punctuation do not matter. The
+# newest teaching wins.
 def create_alias_rule(body: AliasIn, request: Request):
     viewer = viewer_from_request(request)
     require_identity(viewer)
@@ -564,6 +683,7 @@ def create_alias_rule(body: AliasIn, request: Request):
 
 
 @router.delete("/alias-rules/{rule_id}", status_code=204)
+# Only the person who made a rule, or Forecasting / InfraDev, can delete it.
 def delete_alias_rule(rule_id: str, request: Request):
     viewer = viewer_from_request(request)
     require_identity(viewer)

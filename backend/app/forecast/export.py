@@ -21,6 +21,14 @@
 #
 # Cells that start with = + - @ are written as text, so a deal called
 # "=HYPERLINK(…)" in the CRM cannot run as a formula in Excel.
+# Where it sits: api/forecast_export.py builds an Inputs object, calls build_master(), then
+# to_xlsx() or to_csv_zip(). Nothing else uses this file.
+# The one idea: every tab is a Sheet made of Blocks (a title, a note, column names and plain
+# Python rows). All the "what goes in this tab" code builds those objects. Only the two writers at
+# the bottom know about Excel or CSV. That keeps the content easy to test without opening a
+# spreadsheet.
+# Most summaries carry two bases: RouteWise (circuits counted once, what we sell) and SegmentWise
+# (every cable segment the circuit uses, what we build).
 # ─────────────────────────────────────────────────────────────────────────────
 import csv
 import io
@@ -38,6 +46,8 @@ from . import demand, logic, redaction, search
 from .access import Viewer
 from .places import country_name
 
+# Screen names for the internal codes. These are the words people see in column headings, so a
+# change here changes the file.
 BAND_LABEL = {"firm": "Firm", "likely": "Likely", "speculative": "Speculative", "won": "Won", "watchlist": "Watchlist"}
 REASON_LABEL = {
     "serviceable": "Serviceable", "unrouted": "No route yet", "no_presence": "No presence (Target Site)",
@@ -49,6 +59,8 @@ LEVEL_LABEL = {"verified": "Verified", "auto_high": "Auto · high confidence", "
 # ── Sheet model ──────────────────────────────────────────────────────────────
 
 @dataclass
+# One table on a tab. Most tabs hold a single block. The Overview and Read me tabs stack several,
+# each with its own title. note is a short explanation shown above the column names.
 class Block:
     columns: list[str]
     rows: list[list]
@@ -57,6 +69,9 @@ class Block:
 
 
 @dataclass
+# One tab. kind is used for the tab colour and by the Read me (the guide tab is left out of its
+# own row counts). Excel will not accept a tab name longer than 31 characters or with the
+# characters listed beside the name field, so keep new names short.
 class Sheet:
     name: str                # ≤ 31 characters, no : \ / ? * [ ]
     kind: str                # guide | summary | raw | reference
@@ -65,6 +80,9 @@ class Sheet:
 
 
 @dataclass
+# Everything the builders need, handed over by the API layer. The API decides who is asking and
+# which deals the filters keep. This module only turns that into sheets. svcs is the list of
+# counted demand lines (demand.Service), the same thing the Analytics page works from.
 class Inputs:
     viewer: Viewer
     projects: list[Project]
@@ -85,6 +103,8 @@ class Inputs:
 
 # ── Small helpers ────────────────────────────────────────────────────────────
 
+# Round floats to 3 places. Anything that is not a float (ints, text, None) passes through
+# untouched.
 def _n(x, places: int = 3):
     return round(x, places) if isinstance(x, float) else x
 
@@ -93,6 +113,7 @@ def _yn(b) -> str:
     return "Yes" if b else "No"
 
 
+# Stored probabilities are 0 to 1. The file shows percent, one decimal.
 def _pct(p) -> Optional[float]:
     return None if p is None else round(p * 100, 1)
 
@@ -112,6 +133,8 @@ def _chain(ids: Iterable[str]) -> str:
     return " | ".join(ids)
 
 
+# For a viewer without InfraDev NDA, swaps the ids of NDA cables and landings inside a route for
+# opaque ones (redaction.Cloak). Viewers who may see everything get the route back unchanged.
 def _cloaked(i: "Inputs", snapshot: Optional[dict]) -> Optional[dict]:
     return i.cloak.snapshot(snapshot) if i.cloak is not None else snapshot
 
@@ -124,6 +147,8 @@ def _snap_nodes(snapshot: Optional[dict]) -> list[str]:
     return list((snapshot or {}).get("nodes") or [])
 
 
+# True for an NDA deal this viewer may only see as quantities (BR-09). Not the same as _visible
+# below: a hidden deal can still be listed, just with its detail left blank.
 def _hidden(p: Project, viewer: Viewer) -> bool:
     return bool(p.nda and not viewer.sees_nda)
 
@@ -133,6 +158,8 @@ def _visible(p: Project, i: Inputs) -> bool:
     return logic.can_view(p, i.viewer) and (i.allowed_ids is None or p.id in i.allowed_ids)
 
 
+# Turns a list of segment ids into the cable systems they belong to, in order, with a repeat
+# collapsed into one name. Five segments of the same cable in a row read as one system.
 def _systems_chain(segment_ids: list[str], net: demand.Network) -> str:
     names: list[str] = []
     for sid in segment_ids:
@@ -146,6 +173,8 @@ def _systems_chain(segment_ids: list[str], net: demand.Network) -> str:
 
 # ── Summary tabs ─────────────────────────────────────────────────────────────
 
+# Demand at the end of the window: the last quarter of the running total, added up over the bands
+# the export shows.
 def _total(g: dict, metric: str, bands: list[str]) -> float:
     return sum(g["cumulative"][metric][b][-1] for b in bands)
 
@@ -163,11 +192,18 @@ def _summary(name: str, groups: dict, i: Inputs, lead: list[str], lead_fn: Calla
     shown apart). Band columns and totals are the cumulative demand at the end of the window; the quarter columns are the
     running total at the end of each quarter."""
     bands, qs = i.bands, i.quarters
+    # Step 1: rank the groups, biggest first. We sort on capacity-equivalent demand (Gbps eq) and
+    # break ties on fibre pairs.
     ranked = sorted(groups.values(), key=lambda g: (_total(g, "eq_gbps", bands), _total(g, "fp", bands)), reverse=True)
+    # Step 2: work out the column list. The band columns, the totals and the per-quarter running
+    # totals are always RouteWise. The SegmentWise columns are left out for the PoP tab, because a
+    # PoP has no segments of its own.
     seg_cols = ["SegmentWise total (Gbps eq)", "SegmentWise wet (Gbps eq)", "SegmentWise terrestrial (Gbps eq)", "SegmentWise total (FP eq)"] if segmentwise else []
     cols = [*lead, "Deals", *[f"{BAND_LABEL[b]} · RouteWise (Gbps eq)" for b in bands], "RouteWise total (Gbps eq)", "RouteWise lit (Gbps)",
             "RouteWise fibre & spectrum (FP)", "RouteWise total (FP eq)", *seg_cols, *(after[0] if after else []),
             *[f"RouteWise cum. {q}" for q in qs], *([f"SegmentWise cum. {q}" for q in qs] if segmentwise else [])]
+    # Step 3: one row per group. The quarter columns are the running total at the end of each
+    # quarter (including demand that started before the window), added up over the bands.
     rows = []
     for g in ranked:
         seg_vals = [_n(_sw(g, None, "sw_eq_gbps")), _n(_sw(g, "wet", "sw_eq_gbps")), _n(_sw(g, "terrestrial", "sw_eq_gbps")),
@@ -182,6 +218,9 @@ def _summary(name: str, groups: dict, i: Inputs, lead: list[str], lead_fn: Calla
     return Sheet(name, "summary", [Block(cols, rows, note=note)], freeze_cols=freeze)
 
 
+# The country tab counts a service once for each country its ends are in. So a Singapore to Tokyo
+# circuit shows up under both SG and JP, and a circuit inside one country counts once. Unknown or
+# "?" countries are skipped.
 def _country_records(svcs: list[demand.Service], net: demand.Network) -> list[demand.Record]:
     out = []
     for s in svcs:
@@ -208,6 +247,9 @@ def _pop_nodes(s: demand.Service) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(ends)), list(dict.fromkeys(ends))
 
 
+# Two lists of records for the PoP tab. "touching" has a record for every PoP a service's routes
+# pass or end at. "ending" has only the PoPs it terminates at. The tab shows both (Terminating and
+# Transited) and the difference between them is the transit part.
 def _pop_records(svcs: list[demand.Service], net: demand.Network) -> tuple[list[demand.Record], list[demand.Record]]:
     touching, ending = [], []
     for s in svcs:
@@ -219,11 +261,17 @@ def _pop_records(svcs: list[demand.Service], net: demand.Network) -> tuple[list[
     return touching, ending
 
 
+# The Overview tab: the headline numbers, the quarter-by-quarter tables, the "can we serve it
+# today" split and the enrichment coverage. Everything is added up from by_reason, so each service
+# lands in exactly one group and the groups add up to the grand total.
 def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
     qs, bands = i.quarters, i.bands
+    # Grouping by serviceability (serviceable / no route yet / no presence / not on our system)
+    # means a service sits in exactly one group. That makes the sum over groups the true total.
     by_reason = demand.aggregate(demand.records(i.svcs, "reason", net), qs)
     head_cols = ["Measure", *[BAND_LABEL[b] for b in bands], "Total"]
 
+    # One headline row: a value per band and a total. Added over every serviceability group.
     def head(label: str, metric: str) -> list:
         vals = [sum(g["cumulative"][metric][b][-1] for g in by_reason.values()) for b in bands]
         return [label, *[_n(v) for v in vals], _n(sum(vals))]
@@ -234,6 +282,8 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
             return [label, *["" for _ in bands], _n(sum(_sw(g, kind, metric) for g in by_reason.values()))]
         return [label, *[_n(v) for v in vals], _n(sum(vals))]
 
+    # The headline block. Note the RouteWise versus SegmentWise rows: the same demand counted two
+    # ways, not two different pieces of demand. They must not be added together.
     headline = Block(head_cols, [
         head("RouteWise · lit capacity (Gbps)", "gbps"), head("RouteWise · dark fibre & spectrum (FP)", "fp"),
         head("RouteWise · everything as capacity (Gbps eq)", "eq_gbps"), head("RouteWise · everything as fibre pairs (FP eq)", "eq_fp"),
@@ -245,6 +295,8 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
        "RouteWise = the capacity of the end-to-end circuits (what we sell). SegmentWise = the capacity of every segment those circuits use, summed (what we build and plan): "
        "a 100G circuit over 2 wet and 2 terrestrial hops is 100G RouteWise and 400G SegmentWise (200G wet + 200G terrestrial). Demand with no route yet has RouteWise only.")
 
+    # One quarter row. mode is "cumulative" (running total at the end of that quarter) or "new"
+    # (demand whose need-by quarter is that quarter).
     def qrow(k: int, mode: str, metric: str = "eq_gbps") -> list:
         vals = [sum(g[mode][metric][b][k] for g in by_reason.values()) for b in bands]
         return [qs[k], *[_n(v) for v in vals], _n(sum(vals))]
@@ -259,6 +311,8 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
     new_sw = Block(qcols, [qrow(k, "new", "sw_eq_gbps") for k in range(len(qs))],
                    title="SegmentWise · new demand by quarter (Gbps eq)", note="The same new demand counted on every segment it uses.")
 
+    # Serviceability table. Every reason gets a row even when it is empty, so the table has the
+    # same shape each time.
     reason_rows = []
     for key in demand.REASONS:
         g = by_reason.get(key)
@@ -267,6 +321,9 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
     reasons = Block(["Serviceability", "Deals", "RouteWise total (Gbps eq)", "RouteWise total (FP eq)", "SegmentWise total (Gbps eq)"], reason_rows, title="Can we serve it today?",
                     note="Per service: Target Site end → no presence; path over a Prospective Cable → not on our system; no route yet → no route yet.")
 
+    # Coverage (BR-18): how many deals sit at each enrichment level and how much demand is waiting
+    # on verification. Only verified and auto high-confidence levels count in the demand numbers,
+    # and this table is how a reader sees the rest.
     cov = demand.coverage(projects, include_won=i.include_won)
     coverage = Block(["Enrichment level", "Deals", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Counted in demand?"], [
         [LEVEL_LABEL[k], v["deals"], _n(v["gbps"]), _n(v["fp"]), _yn(k in ("verified", "auto_high"))] for k, v in cov["levels"].items()
@@ -276,6 +333,8 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
 
 # ── Raw tabs ─────────────────────────────────────────────────────────────────
 
+# Column order of the Deals tab. _deals builds a dict keyed by these names and reads it back with
+# v.get(c, ""), so a column that is not filled in (for a hidden NDA deal, say) is simply blank.
 DEAL_COLS = [
     "Deal ID", "Code", "Name", "Source", "Status", "In forecast", "Counted level", "Routing", "NDA", "Customer", "Segment (CRM)",
     "Vertical", "Seller", "Solution architect", "Stage", "Commit status", "Close quarter", "CRM probability %", "Override %",
@@ -285,6 +344,10 @@ DEAL_COLS = [
 ]
 
 
+# The Deals tab: one row per deal this viewer may see, every status, counted or not. It reuses
+# search.build_row, the same row the Deals page shows, so the numbers match the screen.
+# Quantities (weighted demand, level, close quarter) are filled for every row. Names, customer,
+# people, notes and lead detail are only filled when the viewer may see the deal in full.
 def _deals(i: Inputs) -> Sheet:
     rows = []
     for p in sorted(i.projects, key=lambda x: (x.name or "").lower()):
@@ -316,6 +379,8 @@ def _deals(i: Inputs) -> Sheet:
     return Sheet("Deals", "raw", [Block(DEAL_COLS, rows, note="One row per deal you may see — every status, counted or not. An NDA deal you may not see in full shows quantities only.")], freeze_cols=3)
 
 
+# Why a solution is in the Solutions tab but not in any demand number. The checks run in the order
+# the demand engine drops things, so the first one that applies is the real reason.
 def _not_counted_reason(p: Project, sol, i: Inputs) -> str:
     if not p.in_forecast:
         return "Deal not in the forecast (watchlist or not yet added)"
@@ -369,6 +434,7 @@ def routing_text(r, net: demand.Network) -> str:
     return "; ".join(parts)
 
 
+# Column order of the Solutions tab.
 SOLUTION_COLS = [
     "Deal ID", "Deal", "Customer", "Solution ID", "Solution", "A end", "A city", "A country", "Z end", "Z city", "Z country",
     "Service type", "Bandwidth (Gbps)", "Spectrum fraction", "Quantity", "Protected", "Routing constraints", "Commercial", "RFS quarter", "Solution probability %",
@@ -377,11 +443,18 @@ SOLUTION_COLS = [
 ]
 
 
+# The Solutions tab: one row per solution, including ones that are not counted yet (the "Why not
+# counted" column says why). counted is the set of (deal, solution) pairs that produced at least
+# one demand line under this export's filters.
+# An NDA deal the viewer cannot see in full is left out of this tab completely. Everything in a
+# solution row is detail (end points, price, routing), so there is nothing left that is
+# quantities-only. Its quantities still appear in the Deals and Demand Lines tabs.
 def _solutions(i: Inputs, counted: set) -> Sheet:
     rows = []
     for p in sorted(i.projects, key=lambda x: (x.name or "").lower()):
         if not _visible(p, i) or _hidden(p, i.viewer):
             continue
+        # normalise + summary give the same per-solution weighted figures the deal screen shows.
         n = logic.normalise(p)
         summ = logic.summary(n)
         for s in n.solutions:
@@ -398,12 +471,17 @@ def _solutions(i: Inputs, counted: set) -> Sheet:
     return Sheet("Solutions", "raw", [Block(SOLUTION_COLS, rows, note="One row per solution — including ones not yet counted (see 'Why not counted').")], freeze_cols=5)
 
 
+# Column order of the Circuit Options tab.
 CIRCUIT_COLS = [
     "Deal ID", "Deal", "Solution ID", "Solution", "Circuit ID", "Label", "Share %", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Route km",
     "Latency ms", "Segments", "Segment count", "Protect segments", "Protect km", "Cable systems", "PoPs on route", "Uses a Prospective Cable", "Serviceability",
 ]
 
 
+# The Circuit Options tab: one row per circuit option, with its routes as segment ids joined by
+# "|". reasons maps (deal, circuit) to the serviceability the demand engine gave it. Hidden NDA
+# deals are skipped, for the same reason as in the Solutions tab.
+# Protect km is only filled when there is a protect route, so a blank means unprotected, not zero.
 def _circuits(i: Inputs, reasons: dict) -> Sheet:
     rows = []
     for p in sorted(i.projects, key=lambda x: (x.name or "").lower()):
@@ -417,6 +495,8 @@ def _circuits(i: Inputs, reasons: dict) -> Sheet:
                 fig = opts.get(c.circuit_id, {})
                 snap, psnap = _cloaked(i, c.route_snapshot) or {}, _cloaked(i, c.protect_route_snapshot)
                 primary, protect = _snap_segments(snap), _snap_segments(psnap)
+                # Does any segment on either path belong to a Prospective Cable (ownership
+                # "target", a planned cable we hold no rights on)?
                 target = any(_enum(getattr(i.net.segments.get(sid), "ownership", None)) == "target" for sid in [*primary, *protect])
                 rows.append([
                     p.id, p.name, s.solution_id, s.name, c.circuit_id, c.label or c.search_label or "", _pct(fig.get("share")),
@@ -429,6 +509,7 @@ def _circuits(i: Inputs, reasons: dict) -> Sheet:
     return Sheet("Circuit Options", "raw", [Block(CIRCUIT_COLS, rows, note="One row per circuit option. 'Segments' lists the cable segments end to end, separated by |.")], freeze_cols=5)
 
 
+# Column order of the Demand Lines tab.
 LINE_COLS = [
     "Deal ID", "Deal", "Customer", "Solution ID", "Solution", "Circuit ID", "Quarter", "Band", "Serviceability",
     "A end", "A city", "A country", "Z end", "Z city", "Z country", "City pair", "Country pair",
@@ -438,12 +519,21 @@ LINE_COLS = [
 ]
 
 
+# The Demand Lines tab. This is the raw feed behind every summary: one row per demand line (a
+# circuit option of a counted solution, or a solution with no route yet at city-pair level). That
+# is what lets a reader re-cut the summaries in a pivot.
+# For each line we compute the RouteWise figure (the circuit once) and the SegmentWise figure
+# (every segment it uses), and how many of those segments are wet or terrestrial.
+# A deal the viewer cannot see at all is skipped. An NDA deal they can only see as quantities
+# keeps its numbers, but the id is opaque and the name, end points, route and size are left out.
 def _lines(i: Inputs) -> Sheet:
     rows = []
     for s in i.svcs:
         p = s.opp
         if not logic.can_view(p, i.viewer):
             continue
+        # A record for the whole service with no grouping key, so values() gives the RouteWise
+        # numbers and split() the SegmentWise ones.
         whole = demand.service_record(s, i.net)
         eq, sp = whole.values(), whole.split()
         kinds = [demand._kind_of(i.net, sid) for sid in whole.segs]
@@ -477,6 +567,9 @@ def _lines(i: Inputs) -> Sheet:
     return Sheet("Demand Lines", "raw", [Block(LINE_COLS, rows, note="The raw feed behind every summary tab: one row per circuit option of each counted solution (a solution with no route yet is one row at city-pair level).")], freeze_cols=2)
 
 
+# The two reference tabs, so a reader can join the ids in the raw tabs to names. net is the
+# viewer's own view of the network, so NDA cables already carry opaque names here. Capacities are
+# stored in Tbps and written in Gbps (x 1000), to match the rest of the file.
 def _reference(i: Inputs) -> list[Sheet]:
     net = i.net
     segs = []
@@ -500,8 +593,13 @@ def _reference(i: Inputs) -> list[Sheet]:
 
 # ── The guide ────────────────────────────────────────────────────────────────
 
+# The Read me tab. It says who exported, what access they had, which window and filters apply,
+# what each tab is, and how to read RouteWise and SegmentWise. If you add or rename a tab, update
+# the per dict below, otherwise its "One row per" cell comes out blank. The wording in the units
+# block also names tabs, so check that too.
 def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
     v = i.viewer
+    # Say in plain words what this person's access let them see.
     if v.sees_nda:
         access = "InfraDev NDA — every deal in full, NDA deals included."
     elif v.sees_all:
@@ -531,6 +629,7 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["Counted demand", "Solutions that are verified, or read automatically with high confidence. Others appear in the Solutions tab with the reason they are not counted."],
     ], title="How to read the numbers")
     kinds = {"summary": "Summary", "raw": "Raw", "reference": "Reference", "guide": "Guide"}
+    # What one row means on each tab. Tabs not listed here get a blank.
     per = {"Overview": "section", "Country Demand": "country", "Country Pair Demand": "country pair", "Sub-region Pair Demand": "sub-region pair", "City Pair Demand": "city pair",
            "Cable System Demand": "cable system", "Segment Demand": "cable segment", "PoP Demand": "PoP", "Customer Demand": "customer",
            "Deals": "deal", "Solutions": "solution", "Circuit Options": "circuit option", "Demand Lines": "circuit option of a counted solution",
@@ -543,11 +642,19 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
 
 # ── Build ────────────────────────────────────────────────────────────────────
 
+# Builds every tab, in the order they appear in the file. The Read me goes first but is built
+# last, because it lists the other tabs and their row counts.
+# Step 1: aggregate demand at each level. Step 2: wrap each aggregate in a summary tab. Step 3:
+# add the Customer tab if allowed. Step 4: build the raw and reference tabs. Step 5: build the
+# Read me.
 def build_master(i: Inputs) -> list[Sheet]:
     net, qs = i.net, i.quarters
     svcs = i.svcs
     sees_people = i.viewer.sees_all
 
+    # Group the demand lines by one key (country pair, system, segment ...) and add up the
+    # quarters. Every line counts on every group it belongs to, which is why the segment, system
+    # and PoP tabs do not add up to the grand total.
     def agg(group: str, attr_of=None) -> dict:
         return demand.aggregate(demand.records(svcs, group, net, attr_of=attr_of), qs)
 
@@ -557,11 +664,17 @@ def build_master(i: Inputs) -> list[Sheet]:
     pairs_city = agg("city_pair")
     systems = agg("system")
     segments = agg("segment")
+    # Adds free capacity and "over free" figures to each segment group, in place. The Segment tab
+    # shows them next to the demand.
     demand.segment_extras(segments, net)
+    # The PoP tab is built from records made in this file (see _pop_records), which read the PoPs
+    # off each circuit's route snapshot, instead of going through demand.records.
     touching_recs, ending_recs = _pop_records(svcs, net)
     pops = demand.aggregate(touching_recs, qs)
     ends = demand.aggregate(ending_recs, qs)
 
+    # Pair groups are keyed "A|B". A group with no "|" gets a blank second half instead of
+    # failing.
     def parts(g: dict) -> list[str]:
         return g["key"].split("|") if "|" in g["key"] else [g["key"], ""]
 
@@ -571,6 +684,8 @@ def build_master(i: Inputs) -> list[Sheet]:
         _summary("Country Pair Demand", pairs_c, i, ["Country A", "Country B", "Pair"],
                  lambda g: [_country_name(parts(g)[0]), _country_name(parts(g)[1]), g["label"]],
                  "Demand between pairs of countries: each service counts once, on its end-to-end pair.", freeze=3),
+        # Sub-regions are TeleGeography's 13, mapped from the country by forecast/subregions.py.
+        # That table is our own best reading of their geography, not their data.
         _summary("Sub-region Pair Demand", pairs_sub, i, ["Sub-region A", "Sub-region B", "Pair"], lambda g: [parts(g)[0], parts(g)[1], g["label"]],
                  "Demand between pairs of TeleGeography sub-regions: each service counts once, on its end-to-end pair.", freeze=3),
         _summary("City Pair Demand", pairs_city, i, ["City A", "City B", "Pair"], lambda g: [parts(g)[0], parts(g)[1], g["label"]],
@@ -580,12 +695,17 @@ def build_master(i: Inputs) -> list[Sheet]:
                  "Demand on each cable system: a service counts once for every system its paths cross.", freeze=2),
     ]
 
+    # The leading columns of the Segment tab: id, name, its system, who owns it, end PoPs, length
+    # and design capacity per fibre pair.
     def seg_lead(g: dict) -> list:
         s = net.segments.get(g["key"])
         sy = net.systems.get(s.system_id) if s else None
         return [g["key"], g["label"], sy.name if sy else (g.get("system_id") or ""), g.get("ownership") or "",
                 s.start_node_id if s else "", s.end_node_id if s else "", _n(s.length_km) if s else None, g.get("design_t")]
 
+    # The columns after the demand on the Segment tab: free capacity, demand as a share of free,
+    # and a Yes/No for "demand at the end of the window is more than what is free". Won and
+    # watchlist bands are left out of that share.
     def seg_after(g: dict) -> list:
         free = g.get("free_gbps")
         counted = sum(g["cumulative"]["eq_gbps"][b][-1] for b in g["cumulative"]["eq_gbps"] if b not in ("won", "watchlist"))
@@ -601,6 +721,8 @@ def build_master(i: Inputs) -> list[Sheet]:
         n = net.nodes.get(g["key"])
         return [g["key"], n.name if n else "", _enum(n.type) if n else "", (n.city or "") if n else "", _country_name(n.country) if n else ""]
 
+    # Terminating demand is what ends at the PoP. Transited is the rest of what touches it (never
+    # below zero). This split is the reason there are two record lists for PoPs.
     def pop_after(g: dict) -> list:
         term = ends.get(g["key"])
         t_eq = _total(term, "eq_gbps", i.bands) if term else 0.0
@@ -612,11 +734,15 @@ def build_master(i: Inputs) -> list[Sheet]:
         "Demand at each PoP (RouteWise only — a PoP has no segments of its own): every service counts once at each PoP its route touches — 'Terminating' where it starts or ends, 'Transited' where it passes through.",
         after=(["Terminating (Gbps eq)", "Transited (Gbps eq)", "Deals terminating"], pop_after), freeze=2, segmentwise=False))
 
+    # The Customer tab names accounts, so only Forecasting and InfraDev get it. Sellers do not.
+    # attr_of already files NDA deals under "NDA deals" for anyone without InfraDev NDA.
     if sees_people:
         cust = demand.aggregate(demand.records(svcs, "customer", net, attr_of=i.attr_of), qs)
         summaries.append(_summary("Customer Demand", cust, i, ["Customer"], lambda g: [g["label"]],
                                   "Demand by customer. NDA deals appear as 'NDA deals' unless you hold InfraDev NDA.", freeze=1))
 
+    # The set the Solutions tab uses for its Counted column, and the serviceability per circuit
+    # that the Circuit Options tab shows.
     counted = {(s.opp.id, s.solution_id) for s in svcs}
     reasons = {(s.opp.id, s.option_id): s.reason for s in svcs if s.option_id}
     raw = [_deals(i), _solutions(i, counted), _circuits(i, reasons), _lines(i)]
@@ -626,10 +752,16 @@ def build_master(i: Inputs) -> list[Sheet]:
 
 # ── Writers ──────────────────────────────────────────────────────────────────
 
+# Tab colours: green for the Read me, blue for summaries, grey for raw data, light grey for
+# reference.
 _TAB = {"guide": "16A34A", "summary": "3B82F6", "raw": "64748B", "reference": "A8B2C1"}
 _HEAD_FILL = PatternFill("solid", fgColor="1F2A44")
 
 
+# Called on every cell that goes into the file. openpyxl stores a string that starts with = as a
+# formula, and Excel runs a CSV cell that starts with = + - or @. A deal called "=HYPERLINK(...)"
+# in the CRM would then execute when someone opens the export. A leading quote turns it back into
+# plain text (the quote shows in the cell, which is the price of being safe).
 def _safe(v):
     """A cell that starts like a formula is written as text (CSV/Excel formula injection)."""
     if isinstance(v, str) and v and v[0] in "=+-@\t\r":
@@ -637,12 +769,15 @@ def _safe(v):
     return v
 
 
+# Writes the sheets into one workbook, in memory, and returns the file bytes.
 def to_xlsx(sheets: list[Sheet]) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
     for sh in sheets:
         ws = wb.create_sheet(sh.name)
         ws.sheet_properties.tabColor = _TAB[sh.kind]
+        # Column widths come from the headers and only the first 400 rows, which keeps big sheets
+        # quick. They are capped, so one very long value cannot make a column enormous.
         width: dict[int, int] = {}
         r = 1
         for b in sh.blocks:
@@ -668,12 +803,17 @@ def to_xlsx(sheets: list[Sheet]) -> bytes:
                     if r - head <= 400:
                         width[ci] = max(width.get(ci, 0), min(len(str(v)), 60))
                 r += 1
+            # Filter buttons and frozen panes only make sense when the tab is a single table. On
+            # tabs with stacked blocks (Overview, Read me) they would cut across the wrong rows.
+            # The freeze keeps the header row and the first freeze_cols columns in view.
             if len(sh.blocks) == 1 and b.rows:
                 ws.auto_filter.ref = f"A{head}:{get_column_letter(len(b.columns))}{r - 1}"
                 ws.freeze_panes = ws.cell(head + 1, sh.freeze_cols + 1)
             r += 1
         for ci, w in width.items():
             ws.column_dimensions[get_column_letter(ci)].width = max(9, w + 2)
+        # The Read me is prose, so it gets wide fixed columns and wrapped text instead of auto
+        # widths.
         if sh.kind == "guide":
             ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 30, 120
             for row in ws.iter_rows():
@@ -701,5 +841,8 @@ def to_csv_zip(sheets: list[Sheet]) -> bytes:
                 w.writerow([_safe(c) for c in b.columns])
                 for row in b.rows:
                     w.writerow([_safe(v) if v is not None else "" for v in row])
+            # The tab number in the file name keeps the files in tab order when the zip is opened.
+            # The text we write starts with a byte-order mark (an invisible first character), so
+            # Excel reads accents correctly.
             z.writestr(f"{n:02d}-{sh.name.replace(' ', '_')}.csv", "﻿" + buf.getvalue())
     return out.getvalue()

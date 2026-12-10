@@ -16,6 +16,14 @@
  *
  * Keyboard: ↑ ↓ to move, Enter to pick, Esc to close. The query language (owner:priya, prob>=50 …) still works.
  */
+// Where it sits: FilterBar renders it. It
+// reads the cable, city and PoP lists from SearchRefsContext (the shell fills that once), and the
+// deal values with their counts (`facets`) come from the server's last search.
+// The suggestions are worked out here in the browser from those lists, so there is no request per
+// keystroke. A pick just updates the filters (`onChange`), and the page then asks the server for
+// the matching deals.
+// Idea: free text still searches everything. The picker is only there so a word can become a
+// precise filter.
 import { useContext, useMemo, useRef, useState } from 'react'
 import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
@@ -33,6 +41,9 @@ type Badge = 'SYSTEM' | 'SEGMENT' | 'POP' | 'CLS' | 'CITY' | 'COUNTRY' | 'CITY P
 
 interface Suggestion { key: string; badge: Badge; label: string; sub?: string; apply: Partial<DealFilters> }
 
+// Colours for the chips. The network kinds reuse the colours of RouteBuilder's own asset search, so
+// a SYSTEM or a POP looks the same in both apps. The deal values (seller, vertical, stage and so
+// on) are grey, except customer.
 const BADGE_ACCENT: Record<Badge, (t: Theme) => string> = {
   SYSTEM: KIND_ACCENT.system, SEGMENT: KIND_ACCENT.segment, POP: KIND_ACCENT.node, CLS: KIND_ACCENT.node, CITY: KIND_ACCENT.city, COUNTRY: KIND_ACCENT.country, 'CITY PAIR': KIND_ACCENT.city, 'COUNTRY PAIR': KIND_ACCENT.country, 'SUB-REGION PAIR': KIND_ACCENT.country,
   CUSTOMER: t => t.yellow, SELLER: t => t.textMuted, ARCHITECT: t => t.textMuted, MARKET: t => t.textMuted, VERTICAL: t => t.textMuted, STAGE: t => t.textMuted,
@@ -47,8 +58,10 @@ function TypeBadge({ badge }: { badge: Badge }) {
   )
 }
 
+// At most this many suggestions of each kind, so one kind can't fill the whole list.
 const PER_GROUP = 4   // per kind
 
+// Everything before `token`, or the whole string if it isn't there.
 function cutAt(s: string, token: string): string {
   const i = s.indexOf(token)
   return i >= 0 ? s.slice(0, i) : s
@@ -57,17 +70,23 @@ function cutAt(s: string, token: string): string {
 /** A country's usual name, trimmed so it matches the way the network data spells it. */
 function countryName(code: string): string | null {
   try {
+    // The browser knows country names in English, e.g. "Hong Kong SAR China". The network data just
+    // says "Hong Kong", so we trim the bracket and the SAR.
     const name = new Intl.DisplayNames(['en'], { type: 'region' }).of(code)
     return name ? cutAt(cutAt(name, ' ('), ' SAR').trim() : null
   } catch { return null }
 }
 
 /** Short ways of writing a country that the data spells out ("us" and "usa" are the United States). */
+// Short ways of writing a country that the data spells out in full.
 const COUNTRY_WORDS: Record<string, string> = { us: 'united states', usa: 'united states', america: 'united states', uk: 'united kingdom', britain: 'united kingdom', uae: 'united arab emirates', hk: 'hong kong', korea: 'south korea' }
+// Words that only link two places ("Singapore to Tokyo"), so they are not searched for.
 const JOINERS = new Set(['to', 'and', 'via', 'v', 'vs', 'between', 'from'])
 
 /** The words of what was typed, with the joiners dropped: "Singapore to Tokyo", "Singapore-Tokyo", "sg ↔ tokyo" → singapore, tokyo. */
 function termsOf(text: string): string[][] {
+  // Split on spaces, commas, slashes, arrows and dashes, so "Singapore-Tokyo" and "sg ↔ tokyo" both
+  // come out as two words.
   const words = text.toLowerCase().split(/[\s,/→↔\-–—|+&]+/).filter(w => w && !JOINERS.has(w))
   return words.map(w => {
     // Two-letter country codes ("sg", "au") only mean a country next to another word: alone they are just letters being typed.
@@ -84,17 +103,23 @@ function termsOf(text: string): string[][] {
 function has(hay: string, needle: string): boolean {
   const h = hay.toLowerCase()
   const terms = termsOf(needle)
+  // One word: it can match anywhere ("ngap" finds Singapore). `needle` is already lower case here.
   if (terms.length <= 1) return h.includes(needle) || (terms[0] ?? []).some(w => h.includes(w))
   const words = h.split(/[^\p{L}\p{N}]+/u)
   return terms.every(alts => alts.some(a => (a.includes(' ') ? h.includes(a) : words.some(w => w.startsWith(a)))))
 }
 
 /** Values of one facet that contain the text, minus the ones already picked. */
+// Suggestions from one list of the deals' own values (customers, sellers and so on). The server
+// gives each value with how many deals have it. Values already picked are left out. Picking one
+// adds it to that filter's list.
 function fromFacet(badge: Badge, key: keyof DealFilters, facet: FacetValue[] | undefined, text: string, picked: string[], label = (v: string) => v): Suggestion[] {
   return (facet ?? []).filter(f => has(f.value, text) && !picked.includes(f.value)).slice(0, PER_GROUP)
     .map(f => ({ key: `${String(key)}:${f.value}`, badge, label: label(f.value), sub: `${f.count} deal${f.count === 1 ? '' : 's'}`, apply: { [key]: [...picked, f.value] } as Partial<DealFilters> }))
 }
 
+// Cable systems and segments, by name or id. We also remember each name in `cableLabels` so the
+// filter chip can show the name and not just an id.
 function fromCables(refs: SearchRefs, text: string, f: DealFilters): Suggestion[] {
   const systems = refs.systems.filter(s => (has(s.name, text) || has(s.id, text)) && !f.onSystem.includes(s.id)).slice(0, PER_GROUP)
     .map(s => ({ key: `sys:${s.id}`, badge: 'SYSTEM' as const, label: s.name, sub: s.id, apply: { onSystem: [...f.onSystem, s.id] } }))
@@ -104,6 +129,8 @@ function fromCables(refs: SearchRefs, text: string, f: DealFilters): Suggestion[
   return [...systems, ...segments]
 }
 
+// Cities (each name once, even if several nodes are in it) and countries. A country is matched on
+// its English name, which we work out from its code.
 function fromPlaces(refs: SearchRefs, text: string, picked: string[]): Suggestion[] {
   const cities = [...new Map(refs.cities.map(c => [c.city.toLowerCase(), c])).values()]
     .filter(c => has(c.city, text) && !picked.includes(c.city)).slice(0, PER_GROUP)
@@ -115,11 +142,14 @@ function fromPlaces(refs: SearchRefs, text: string, picked: string[]): Suggestio
 
 /** PoPs and landing stations, found by name (first) or node id; picking one filters to the deals whose circuits terminate there. */
 function fromPops(refs: SearchRefs, text: string, picked: string[], facet: FacetValue[] | undefined): Suggestion[] {
+  // Name matches come first, then id matches, so typing a name is not drowned out by an id that
+  // happens to contain it.
   const free = (refs.pops ?? []).filter(p => !picked.includes(p.id))
   const byName = free.filter(p => has(p.name, text))
   const byId = free.filter(p => !byName.includes(p) && has(p.id, text))
   const counts = new Map((facet ?? []).map(f => [f.value, f.count]))
   return [...byName, ...byId].slice(0, PER_GROUP).map(p => {
+    // Remember the readable name so the PoP chip can show the id and the name, not only the code.
     popLabels.set(p.id, `${p.id} · ${p.name}`)
     const where = [...new Set([p.city, countryName(p.country) ?? p.country].filter(Boolean))].join(', ')
     const deals = counts.get(p.id) ?? 0
@@ -129,12 +159,17 @@ function fromPops(refs: SearchRefs, text: string, picked: string[], facet: Facet
 }
 
 /** `owner:priya`, `-stage:lost` — a field term of the query language, typed on purpose. */
+// True for things like owner:priya or -stage:lost, a term of the query language. When someone types
+// one on purpose we stay out of the way and offer no suggestions.
 function isQueryTerm(q: string): boolean {
   const colon = q.indexOf(':')
   return colon > 0 && /^-?[a-z]+$/.test(q.slice(0, colon))
 }
 
 /** `people` is false for a viewer who sees only their own deals: customer, seller, architect and stage are other people's values and have no picker for them, so they are not offered. */
+// Pure function: the same inputs give the same list. The order matters: when two places are typed we put the
+// pairs first (that is what was meant). Otherwise customers, cables, places and PoPs come first and
+// the pairs follow.
 export function suggestionsFor(text: string, f: DealFilters, facets: Facets, refs: SearchRefs, people = true): Suggestion[] {
   const q = text.trim().toLowerCase()
   if (q.length < 1 || isQueryTerm(q)) return []                // empty, or a query-language term (owner:priya) typed on purpose
@@ -171,11 +206,17 @@ export function SmartSearch({ filters, onChange, facets, people = true }: {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Worked out again only when the filters, the facets or the lists change.
   const items = useMemo(() => suggestionsFor(filters.q, filters, facets, refs, people), [filters, facets, refs, people])
+  // The list is only shown while the box is open, there is text, and there is something to offer.
+  // It closes on blur after a short delay (set on the input), so a click on a suggestion still
+  // lands.
   const show = open && filters.q.trim() !== '' && items.length > 0
 
   // The typed text becomes the picked filter, so the box is ready for the next thing.
   const pick = (s: Suggestion) => { onChange({ q: '', ...s.apply }); setActive(-1); inputRef.current?.focus() }
+  // Keyboard: arrows move, Enter picks the highlighted row, Escape closes. With nothing
+  // highlighted, Enter does nothing special.
   const onKey = (e: React.KeyboardEvent) => {
     if (!show) return
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(items.length - 1, a + 1)) }

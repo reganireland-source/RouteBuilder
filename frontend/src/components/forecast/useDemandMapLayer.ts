@@ -9,6 +9,18 @@
  * Lines use the SAME geometry as the network drawn underneath (geoLines), so a demand
  * line sits exactly on its cable. The quarter is the cumulative position on the slider.
  */
+// Where this sits: RouteForecaster's map mode in the core map. DemandShell holds the demand view
+// (bands, unit, dates, slice) and calls this hook. The hook fetches the numbers from the server and
+// returns plain drawing data (lines, circles, the open deal). components/DemandMapLayer.tsx then
+// draws it. Nothing here touches the map itself.
+// There are three modes. Demand = how much is wanted per segment. Serviceability = can the network
+// carry it (headroom). Segment use = how one chosen segment is consumed. The mode and the grain
+// (segment, city pair, country pair, sub-region pair) decide which fetches happen and which lines
+// come out.
+// Two things to remember when reading. The map always shows a cumulative figure up to the quarter
+// on the slider. And a pair line (city, country, sub-region) is RouteWise and is only an aggregate
+// drawn between two centres, it is not a cable. Segment lines are SegmentWise and sit on a real
+// cable.
 import { useMemo } from 'react'
 import { api } from '../../api/client'
 import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, MarketShare, SegmentAffinity, SegmentUse, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
@@ -27,8 +39,12 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// The pink used for the deal that is open in the side panel, so it stands out from the demand
+// colours.
 export const DEAL_COLOR = '#ff4fa3'
 
+// What the hook hands back to the page. Most fields are only there so the page can show counts, a
+// loading state, and the slider range.
 export interface MapLayerState {
   layer: DemandLayerData | null
   quarters: string[]
@@ -46,11 +62,20 @@ export interface MapLayerState {
   siteCount: number
 }
 
+// The demand of one group at slider position `qi`, added up over the chosen bands. `metric` is
+// eq_gbps (everything converted to Gbps) or eq_fp (everything converted to fibre pairs), so the
+// unit is the same for every line. The series is cumulative, so no summing over quarters is needed.
+// Won is skipped on purpose: a won deal is not forecast demand and must not make a line thicker
+// (BR-14).
 function valueAt(g: DemandGroup, bands: string[], metric: 'eq_gbps' | 'eq_fp', qi: number): number {
   return bands.reduce((s, b) => s + (b === 'won' ? 0 : g.series.cumulative[metric][b as 'firm']?.[qi] ?? 0), 0)
 }
 
 /** Where an end point is: a PoP, a Target Site, or the middle of a city's nodes. */
+// Turns one end of a circuit into a point on the map. A PoP and a Target Site have their own
+// coordinates. A city has none, so we take the middle of all our nodes in that city (matched by
+// name, case ignored, and by country if the end names one). Returns null when we can't place it,
+// and the caller just skips it.
 export function endpointPlace(ep: ForecastEndpoint | null, nodes: CableNode[], nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>):
   { lat: number; lng: number; label: string; key: string } | null {
   if (!ep) return null
@@ -69,6 +94,9 @@ export function endpointPlace(ep: ForecastEndpoint | null, nodes: CableNode[], n
 }
 
 /** The legs of a solution's routed options, drawn along the cables they use. */
+// The routed part of a deal: for every circuit option of one solution, follow its saved route
+// (route_snapshot) segment by segment and draw each segment along its real geometry. A circuit
+// whose segments are all unknown to us gets no leg at all, so nothing odd is drawn.
 function routedLegs(opp: ForecastOpportunity, solutionId: string, solutionName: string, nodesById: Record<string, CableNode>, segById: Record<string, CableSegment>): DealLeg[] {
   const legs: DealLeg[] = []
   for (const c of opp.circuits.filter(x => x.solution_id === solutionId)) {
@@ -83,6 +111,10 @@ function routedLegs(opp: ForecastOpportunity, solutionId: string, solutionName: 
   return legs
 }
 
+// Builds the pink overlay for the deal open in the panel. Per solution there are two kinds of line.
+// One is a straight A to Z line (endToEnd: true), which is what the customer asked for. The others
+// are the routed options along real cables. Plus a dot for each end point. A deal the viewer isn't
+// allowed to see (opp.redacted, NDA) draws nothing. Returns null if there is nothing to draw.
 export function dealOverlay(opp: ForecastOpportunity, nodes: CableNode[], segments: CableSegment[], sites: TargetSite[]): DemandLayerData['deal'] {
   if (opp.redacted) return null
   const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
@@ -100,9 +132,16 @@ export function dealOverlay(opp: ForecastOpportunity, nodes: CableNode[], segmen
   return legs.length || points.size ? { name: opp.name, color: DEAL_COLOR, legs, points: [...points.values()] } : null
 }
 
+// Fmt is how to write a number on a tooltip: `fp` says the unit is fibre pairs, otherwise Gbps.
+// Look is the map mode, the serviceability style and the grain, passed around together.
 interface Fmt { fp: boolean; fmt: (v: number) => string }
 interface Look { mode: MapMode; as: ServiceAs; grain: MapGrain }
 
+// One line per segment that carries demand (SegmentWise). Step 1: pick the segments with a value
+// above a tiny threshold that we also know the geometry of. Step 2: find the biggest value (and the
+// biggest headroom) so thickness is scaled to the busiest segment. Step 3: ask demandLook or
+// serviceLook for the colour and width. Prospective cables (ownership 'target') are drawn dashed
+// because we don't have rights on them yet.
 function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], onPick?: (key: string) => void): DemandLine[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
@@ -124,9 +163,16 @@ function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, no
 }
 
 /** Where a city or a country is: the middle of its nodes (longitudes taken in the map's Pacific-normalised space). */
+// The centre point of every city (market) or country, used as the two ends of an aggregate pair
+// line. We take the plain average of the nodes. Longitudes are first pushed through normalizeLng,
+// so a place that straddles the date line (Pacific) doesn't average out to the wrong side of the
+// world.
 function placesOf(nodes: CableNode[], grain: MapGrain): Map<string, { lat: number; lng: number }> {
   const sums = new Map<string, { lat: number; lng: number; n: number }>()
   for (const n of nodes) {
+    // The name we group by is a market (BR-91) for the city grain, then a guess from the
+    // coordinates, then the plain city. So Greater Tokyo is one point rather than Chikura and
+    // friends being separate.
     const name = grain === 'country_pair' ? n.country : (n.market || geoMarket(n.country, n.lat, n.lng) || n.city)      // a city pair is a MARKET pair (Greater Tokyo, not Chikura)
     if (!name || n.lat == null || n.lng == null) continue
     const e = sums.get(name) ?? { lat: 0, lng: 0, n: 0 }
@@ -138,6 +184,9 @@ function placesOf(nodes: CableNode[], grain: MapGrain): Map<string, { lat: numbe
 type Place = { lat: number; lng: number }
 
 /** One aggregate line per city pair, country pair or sub-region pair: the RouteWise capacity between the two places. */
+// One line per pair of places, between their two centres. The group key is "A|B". A pair with both
+// ends in the same place has no line to draw (the sub-region view handles that with a circle, see
+// insideCircles). The label says it is an aggregate so nobody reads it as a cable.
 function pairLines(t: T, view: DemandView, qi: number, f: Fmt, grain: MapGrain, places: Map<string, Place>): DemandLine[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const rows = view.groups.map(g => {
@@ -155,6 +204,9 @@ function pairLines(t: T, view: DemandView, qi: number, f: Fmt, grain: MapGrain, 
 }
 
 /** Sub-region pairs inside ONE sub-region (East Asia ↔ East Asia) have no line: a circle at its centre, sized by our demand. */
+// The same-place pairs from pairLines, drawn as a circle at the centre, sized by the square root of
+// demand so area (not radius) follows the amount. 8 plus up to 16 is just a pixel size range that
+// looked right.
 function insideCircles(t: T, view: DemandView, qi: number, f: Fmt, places: Map<string, Place>): DemandCircle[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const rows = view.groups.map(g => ({ g, v: valueAt(g, view.bands, metric, qi), p: places.get(g.key.split('|')[0]), same: g.key.split('|')[0] === g.key.split('|')[1] }))
@@ -168,6 +220,10 @@ function insideCircles(t: T, view: DemandView, qi: number, f: Fmt, places: Map<s
 
 /** TeleGeography's market under our demand: a wide faint line per sub-region pair (a circle for a pair inside one sub-region), sized by its
  *  used capacity or its growth that year. The tooltip puts our new demand and share beside it. */
+// The market file's numbers drawn faintly under our own demand: used capacity at the end of the
+// year, or the growth added that year. Wide, pale lines (opacity 0.3, `under: true`) so our lines
+// sit on top. The tooltip adds our new lit demand and our share of the market growth when we have
+// any. This data is only loaded for Forecasting and InfraDev NDA, see useMarketRows.
 function marketLayer(t: T, rows: MarketRow[], overlay: MarketOverlay, year: number, places: Map<string, Place>): { lines: DemandLine[]; circles: DemandCircle[] } {
   const val = (r: MarketRow) => (overlay === 'growth' ? r.market_growth_gbps : r.market_end_gbps) ?? 0
   const usable = rows.filter(r => r.sub1 && r.sub2 && val(r) > 0 && places.get(r.sub1) && places.get(r.sub2))
@@ -175,6 +231,7 @@ function marketLayer(t: T, rows: MarketRow[], overlay: MarketOverlay, year: numb
   const what = overlay === 'growth' ? `growth added in ${year}` : `used capacity, end ${year}`
   const ours = (r: MarketRow): string => {
     if (r.ours_new_gbps <= 0) return ''
+    // Share is stored as a fraction. This turns it into a percent with one decimal.
     const share = r.share === null ? '' : ` (${Math.round(r.share * 1000) / 10}% of the market’s growth)`
     return ` · our new lit demand ${fmtGbps(r.ours_new_gbps)}${share}`
   }
@@ -190,12 +247,16 @@ function marketLayer(t: T, rows: MarketRow[], overlay: MarketOverlay, year: numb
   return { lines, circles }
 }
 
+// Pick the right line builder: pair lines for any grain above segment, otherwise real segments.
 function linesOf(t: T, view: DemandView | null, qi: number, f: Fmt, look: Look, nodes: CableNode[], segments: CableSegment[], places: Map<string, Place>, onPick?: (key: string) => void): DemandLine[] {
   if (!view) return []
   if (look.grain !== 'segment') return pairLines(t, view, qi, f, look.grain, places)
   return segmentLines(t, view, qi, f, look, nodes, segments, onPick)
 }
 
+// A circle for each Target Site (a place we are not at yet) that has demand. Target Sites are not
+// in the network, so they can't be a line on a cable. They show as green circles with the unmet
+// demand.
 function siteCircles(t: T, view: DemandView, qi: number, f: Fmt): DemandCircle[] {
   const metric = f.fp ? 'eq_fp' : 'eq_gbps'
   const rows = view.groups.filter(g => g.target_site && g.lat != null).map(g => ({ g, v: valueAt(g, view.bands, metric, qi) })).filter(r => r.v > 1e-9)
@@ -207,6 +268,8 @@ function siteCircles(t: T, view: DemandView, qi: number, f: Fmt): DemandCircle[]
 }
 
 /** The box that holds a drawn deal (its end points and routes), for "zoom to the deal"; null if there is nothing to frame. */
+// The box around everything the deal draws, so the map can zoom to it. Returns [[south, west],
+// [north, east]].
 export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number, number], [number, number]] | null {
   const pts: [number, number][] = [...deal.points.map(p => [p.lat, p.lng] as [number, number]), ...deal.legs.flatMap(l => l.paths.flat())]
   if (pts.length === 0) return null
@@ -215,6 +278,8 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
+// Everything the two builders below need, bundled so we don't pass ten arguments. Built once inside
+// the memo.
 interface Ctx {
   t: T
   view: DemandView | null
@@ -232,6 +297,9 @@ interface Ctx {
 type Drawn = { lines: DemandLine[]; circles: DemandCircle[] }
 
 /** Segment use mode: every other segment faded (to click on), the focus's pairs or partners, and the focus on top. */
+// Segment use mode. Layers from the bottom: every other segment faded (so you can still click one
+// to change the focus), then either the pairs that consume the focus segment ('by') or the segments
+// used together with it ('with'), then the focus segment on top.
 function segmentUseData(c: Ctx, o: { focusKey: string | null; segView: SegView; use: SegmentUse | null; aff: SegmentAffinity | null }): Drawn {
   const nodesById = Object.fromEntries(c.nodes.map(n => [n.id, n]))
   const segById = Object.fromEntries(c.segments.map(x => [x.id, x]))
@@ -244,6 +312,8 @@ function segmentUseData(c: Ctx, o: { focusKey: string | null; segView: SegView; 
 }
 
 /** Demand and Serviceability modes: the lines, the sub-region circles and the market under them. */
+// Demand and Serviceability modes. Bottom to top: the market under-layer (sub-region view only),
+// the demand lines, and on top the circles (inside-a-sub-region circles and Target Sites).
 function demandData(c: Ctx, o: { overlay: MarketOverlay; market: MarketShare | null; year: number }): Drawn {
   const under = o.overlay !== 'off' && o.market ? marketLayer(c.t, o.market.rows, o.overlay, o.year, c.places) : { lines: [], circles: [] }
   const inside = c.shown === 'subregion_pair' && c.view ? insideCircles(c.t, c.view, c.qi, c.f, c.places) : []
@@ -253,15 +323,21 @@ function demandData(c: Ctx, o: { overlay: MarketOverlay; market: MarketShare | n
   }
 }
 
+// Just a shorter name for the filters the shell holds.
 type Query = DemandViewFilters
 
 /** The sub-region centres, only while the sub-region map is showing. */
+// The centres of the sub-regions come from the server. We only ask when the sub-region map is
+// actually showing. null means not loaded yet.
 function useSubregionPlaces(enabled: boolean, shown: MapGrain): Map<string, Place> | null {
   const subs = useFetch<{ subregions: { name: string; lat: number; lng: number }[] }>(enabled && shown === 'subregion_pair' ? () => api.getSubregions() : null, [enabled, shown])
   return subs.data ? new Map(subs.data.subregions.map(x => [x.name, { lat: x.lat, lng: x.lng }])) : null
 }
 
 /** TeleGeography's market for the year of the slider, only while the overlay is on. */
+// The market file for ONE year (from_year = to_year), the year the slider is on. The dependency
+// list names the filter fields one by one, not the `dv` object, so a new object with the same
+// values doesn't refetch.
 function useMarketRows(enabled: boolean, overlay: MarketOverlay, year: number, dv: Query): MarketShare | null {
   const market = useFetch<MarketShare>(enabled && overlay !== 'off' ? () => api.getMarketShare(demandQuery(dv, { from_year: year, to_year: year })) : null,
     [enabled, overlay, year, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
@@ -269,12 +345,19 @@ function useMarketRows(enabled: boolean, overlay: MarketOverlay, year: number, d
 }
 
 /** Where Segment use starts: the wet segment with the most demand (a subsea one is the usual question), else the busiest of all. */
+// If no segment was picked, start on the wet (subsea) segment with the most demand, since that is
+// the usual question. The server ranks groups biggest first, so `find` gives the busiest. Falls back
+// to the busiest of any type.
 function defaultFocus(view: DemandView | null, segments: CableSegment[]): string | null {
   const wet = new Set(segments.filter(x => String(x.type) === 'wet').map(x => x.id))
   return view?.groups.find(g => wet.has(g.key))?.key ?? view?.groups[0]?.key ?? null
 }
 
 /** The consumption or the affinity of the focus segment, whichever view is on. */
+// Fetches either 'consumed by' (who uses the focus segment) or 'affinity' (what is used together
+// with it), depending on the view. Only one of the two fetches runs, the other gets null and stays
+// idle. Affinity asks for wet segments only, at most 40, and ignores partners under 5% share,
+// otherwise the map fills with noise.
 function useSegmentUse(focusKey: string | null, segView: SegView, dv: Query): { use: SegmentUse | null; aff: SegmentAffinity | null; loading: boolean } {
   const metric = dv.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
   const deps = [focusKey, segView, metric, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
@@ -283,6 +366,9 @@ function useSegmentUse(focusKey: string | null, segView: SegView, dv: Query): { 
   return { use: use.data, aff: aff.data, loading: use.loading || aff.loading }
 }
 
+// The hook the page calls. Inputs: `enabled` (is the map in forecast mode at all), `dv` (the shared
+// demand view), `qiWanted` (slider position, may be null), the network (nodes, segments, sites),
+// the deal open in the panel (`selected`), and the mode options. Output: see MapLayerState.
 export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off', segFocus = null, segView = 'by' }: {
   enabled: boolean
   dv: DemandViewFilters
@@ -303,8 +389,12 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   segFocus?: string | null
   segView?: SegView
 }): MapLayerState {
+  // Serviceability and Segment use are judged per segment, so they ignore the grain the user
+  // picked.
   const shown: MapGrain = mode === 'demand' ? grain : 'segment'      // serviceability and segment use are judged per segment
   const t = useTheme()
+  // Two fetches in parallel: the groups at the shown grain, and the Target Site groups. `limit` is
+  // how many groups we ask for. When not enabled we pass null and nothing is fetched.
   const load = enabled ? () => Promise.all([
     api.getDemand(demandQuery(dv, { group_by: shown, limit: 2000 })),
     api.getDemand(demandQuery(dv, { group_by: 'site', limit: 500 })),
@@ -312,15 +402,23 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   const { data, error, loading } = useFetch<[DemandView, DemandView]>(load,
     [enabled, shown, dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
 
+  // The slider position is clamped to the quarters we really have, because the list can change when
+  // filters change. Default is index 3 when the page hasn't picked one. The year is the year of
+  // that quarter and is only used for the market overlay.
   const quarters = data?.[0].quarters ?? []
   const qi = quarters.length ? Math.max(0, Math.min(qiWanted ?? 3, quarters.length - 1)) : 0
   const year = Number((quarters[qi] ?? '').slice(0, 4)) || new Date().getFullYear()
   const subPlaces = useSubregionPlaces(enabled, shown)
+  // The market overlay only makes sense on the sub-region map, so it is forced off everywhere else.
   const overlay = shown === 'subregion_pair' ? marketOverlay : 'off'
   const market = useMarketRows(enabled, overlay, year, dv)
   const focusKey = mode === 'segmentuse' ? (segFocus ?? defaultFocus(data?.[0] ?? null, segments)) : null
   const segUse = useSegmentUse(focusKey, segView, dv)
 
+  // Build the drawing data. It is memoised because the map redraws everything when this object
+  // changes, so it must only change when an input really changed. Remember to add any new input to
+  // the dependency list or the map goes stale. The deal overlay is added last, on top of whichever
+  // mode is on.
   const layer = useMemo<DemandLayerData | null>(() => {
     if (!enabled) return null
     const fp = dv.unit === 'fp'
@@ -333,6 +431,8 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
     return { ...base, deal: selected ? dealOverlay(selected, nodes, segments, sites) : null }
   }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subPlaces, market, overlay, year, focusKey, segView, segUse.use, segUse.aff])
 
+  // The list for the segment search box in Segment use mode. Empty in other modes so we don't build
+  // it for nothing.
   const segmentRows = useMemo(() => (mode === 'segmentuse' && shown === 'segment' ? segRows(data?.[0].groups ?? [], dv.unit) : []), [mode, shown, data, dv.unit])
   const focus = focusKey ? { key: focusKey, label: segments.find(x => x.id === focusKey)?.name ?? focusKey } : null
   return {

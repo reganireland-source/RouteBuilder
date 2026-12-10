@@ -1,10 +1,16 @@
+// What this file is: the list of deals on the Deals tab. DealsTab owns the data, the filters and the
+// paging, and passes us the rows plus a small set of callbacks (ListActions). We only draw and report clicks.
+// Inside, the pieces are: DealList (picks the layout), CompactRow and TableRow (one deal each), and a few
+// small in-place controls (Pick, CloseCell, ProbCell, ArchitectCell, CountToggle, LevelCell, OverrideEditor).
+// The one idea to hold: whether a field can be edited here depends on where the deal came from.
+// editRules() below is the single place that decides it. If a control looks missing, check that first.
 /**
  * DealList — the list of deals, with the key fields editable IN PLACE.
  *
  * Two layouts, chosen by the width of the list itself (not the window), so the
  * same component is right in RouteForecaster's side panel and in a wide popup:
- *   compact  two lines per deal — name, level, demand; then customer · seller and
- *            the little dropdowns. Dense: a dozen deals fit on a screen.
+ *   compact  a few short lines per deal — name, level, demand; then customer · seller and
+ *            the little dropdowns; then level and systems. Dense: a dozen deals fit on a screen.
  *   table    columns, for a wide list (sortable headers).
  *
  * In situ (no need to open the deal): close quarter, probability, architect,
@@ -28,13 +34,21 @@ import { ENRICHMENT, asvTitle, enrichmentColor, fmtAsv, fmtDemand, pct, plural, 
 type T = ReturnType<typeof useTheme>
 export type Patch = ForecastOpportunityInput
 
+// The 1200 is measured on the list's own box, not the window. See useBoxWidth below.
 /** Width at which the list switches from two-line rows to a table. */
 const TABLE_MIN = 1200
 /** A Pick's own border (1) and left padding (5): the text sits this far in from the cell's edge. */
 const FLUSH = 6
+// The probability choices offered for a pre-opportunity. If the deal already has some other value
+// (say 33%), ProbCell adds it to the list so the dropdown can still show it.
 const STEPS = [0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 95, 100]
 
+// The table layout. This string is shared by the header row and every deal row, so the columns line up.
+// It has to have as many tracks as HEADERS has entries (12), in the same order.
 const COLUMNS = '20px minmax(200px,2.2fr) minmax(130px,1.4fr) minmax(120px,1.1fr) 100px 92px 76px 62px minmax(120px,1fr) 92px 214px 40px'
+// `sort` is the key sent to the server when the header is clicked (no `sort` means not sortable).
+// `from` is a small tag showing where the column's data comes from: CRM (the imported snapshot) or
+// RB (RouteBuilder, i.e. worked out or entered by us).
 const HEADERS: { label: string; sort?: string; align?: 'right'; from?: 'CRM' | 'RB' }[] = [
   { label: '' }, { label: 'Deal', sort: 'name', from: 'CRM' }, { label: 'Customer', sort: 'customer', from: 'CRM' },
   { label: 'Seller · architect', sort: 'owner', from: 'CRM' }, { label: 'Stage', sort: 'stage', from: 'CRM' },
@@ -43,6 +57,16 @@ const HEADERS: { label: string; sort?: string; align?: 'right'; from?: 'CRM' | '
   { label: 'Demand', sort: 'demand', align: 'right', from: 'RB' }, { label: 'Enrichment', sort: 'level', from: 'RB' }, { label: 'In', from: 'RB' },
 ]
 
+// Decides which fields a viewer can change straight from the list. The rules come from the CRM
+// import (spec section 24.1): the CRM owns the close quarter and the CRM probability, so we cannot edit
+// those on a CRM deal. A pre-opportunity is a lead we entered ourselves, so we own all of it.
+//   can          the server says this viewer may edit it, it is not NDA-redacted, and it is still open.
+//   close        only for a pre-opportunity (a CRM deal's close quarter comes from the CRM).
+//   probDirect   a pre-opportunity with no override: just set the probability.
+//   probOverride everything else we may edit: the probability is overridden with a reason (BR-04).
+//   architect    a pre-opportunity always, a CRM deal only while the CRM has not named one.
+//   count        the "in the forecast" tick.
+//   verify       the one-click Verify, only for deals read automatically with high confidence (BR-20).
 /** What a viewer may change on a row, in place. */
 export function editRules(d: DealRow) {
   const can = d.can_edit && !d.redacted && d.status === 'open'
@@ -58,6 +82,9 @@ export function editRules(d: DealRow) {
   }
 }
 
+// We choose the layout by the width of the list's own box, not the window, because the same list sits in a
+// narrow side panel in one place and a wide popup in another. It starts at 0 and gets the real width once
+// the element is on the page, so the first paint is the compact layout.
 /** The width of an element, kept up to date (used to choose a layout by the room there actually is). */
 export function useBoxWidth(): [React.RefObject<HTMLDivElement>, number] {
   const ref = useRef<HTMLDivElement>(null)
@@ -72,6 +99,9 @@ export function useBoxWidth(): [React.RefObject<HTMLDivElement>, number] {
   return [ref, w]
 }
 
+// What DealsTab gives the list. `onEdit` sends `patch` to the server. `optimistic` is the same change
+// written as a DealRow, so the row can show it at once while the save is running. DealsTab re-reads the
+// page afterwards, so the real figures replace the guess. `busyId` is the deal being saved or verified.
 export interface ListActions {
   onOpen: (id: string) => void
   onEdit: (id: string, patch: Patch, optimistic: Partial<DealRow>) => void
@@ -82,11 +112,15 @@ export interface ListActions {
   selectedId?: string | null
 }
 
+// Picks the layout (table when wide, two-line rows when not) and handles the empty and busy states.
+// `filtered` only changes the empty message: filters on means "remove a filter", filters off means
+// the system has no deals yet. `loaded` stops us showing "No deals" before the first answer arrives.
 export function DealList({ items, sort, dir, onSort, busy, filtered, loaded, actions }: {
   items: DealRow[]; sort: string; dir: 'asc' | 'desc'; onSort: (k: string) => void; busy: boolean; filtered: boolean; loaded: boolean; actions: ListActions
 }) {
   const t = useTheme()
   const [ref, width] = useBoxWidth()
+  // Below 520px even the compact row is too tight, so it puts the flags on their own line (see CompactRow).
   const table = width >= TABLE_MIN
   return (
     <div ref={ref}>
@@ -114,6 +148,8 @@ function Row({ t, d, a, table, narrow }: { t: T; d: DealRow; a: ListActions; tab
   return table ? <TableRow t={t} d={d} a={a} /> : <CompactRow t={t} d={d} a={a} narrow={narrow} />
 }
 
+// One column heading. A sortable heading is a button with aria-sort set, so a screen reader can say
+// which column is sorted and which way. The arrow shows the direction for sighted users.
 function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: (typeof HEADERS)[number]; active: boolean; dir: 'asc' | 'desc'; onSort: (k: string) => void }) {
   if (!h.sort) {
     // Not sortable: drawn exactly like a sortable header (same case, spacing and padding) so the row of headings sits on one line.
@@ -138,6 +174,11 @@ function HeaderCell({ t, h, active, dir, onSort }: { t: T; h: (typeof HEADERS)[n
 /** Keeps a click or key inside an in-place control from opening the deal. */
 const still = { onClick: (e: React.SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: React.KeyboardEvent) => e.stopPropagation() }
 
+// The in-place dropdown. It looks like plain text until you hover or focus it, so the list stays quiet
+// but you can see what is editable. A native <select> is used on purpose: it works with the keyboard
+// and on touch screens for free. When `disabled` it is drawn as plain text and the `title` says why.
+// `flush` is only for table columns: it pulls the control left by the width of its own border and
+// padding, so the text lines up with the plain text above and below it.
 /** A little dropdown that reads as plain text until you point at it. */
 function Pick({ t, value, options, onChange, label, disabled, width, title, flush }: {
   t: T; value: string; options: [string, string][]; onChange: (v: string) => void; label: string; disabled?: boolean; width?: number; title?: string
@@ -160,6 +201,8 @@ function Pick({ t, value, options, onChange, label, disabled, width, title, flus
   )
 }
 
+// Close quarter. The list always includes the deal's current quarter, even if it is in the past and no
+// longer in the next-16-quarters list, so the dropdown never shows a blank for a real value.
 function CloseCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; flush?: boolean }) {
   const can = editRules(d).close
   const opts: [string, string][] = [['', 'Not set'], ...[...new Set([d.close_quarter, ...quarterOptions()].filter(Boolean) as string[])].map(q => [q, q] as [string, string])]
@@ -167,6 +210,11 @@ function CloseCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; flush
     title={can ? undefined : 'From the CRM — change it there'} onChange={v => a.onEdit(d.id, { close_quarter: v || null }, { close_quarter: v || null })} />
 }
 
+// Three cases, depending on editRules:
+//   1. a pre-opportunity: a plain dropdown that sets the probability directly;
+//   2. a CRM deal we may edit: a button that opens OverrideEditor (you must give a reason);
+//   3. anything else: plain text.
+// A pencil mark shows that the figure is an override, and the tooltip gives the CRM's own number.
 function ProbCell({ t, d, a, onOverride, flush }: { t: T; d: DealRow; a: ListActions; onOverride: () => void; flush?: boolean }) {
   const r = editRules(d)
   const pctVal = Math.round(d.probability * 100)
@@ -187,6 +235,8 @@ function ProbCell({ t, d, a, onOverride, flush }: { t: T; d: DealRow; a: ListAct
   )
 }
 
+// The solution architect for a deal. The names come from the facets (people who appear on some deal),
+// plus the deal's current one. Names are stored lower-case and shown in title case.
 function ArchitectCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; flush?: boolean }) {
   const can = editRules(d).architect
   const names = [...new Set([d.architect ?? '', ...a.architects])].filter(Boolean)
@@ -195,6 +245,8 @@ function ArchitectCell({ t, d, a, flush }: { t: T; d: DealRow; a: ListActions; f
     title={can ? undefined : 'From the CRM — change it there'} onChange={v => a.onEdit(d.id, { solution_architect: v || null }, { architect: v || null })} />
 }
 
+// The "in the forecast" tick. Unticking a pre-opportunity also makes it a watchlist signal (BR-36:
+// an open pre-opportunity that is not in the forecast), which is why the optimistic update sets watchlist too.
 function CountToggle({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   if (!editRules(d).count) return <span title={d.in_forecast ? 'In the forecast' : 'Not in the forecast'} style={{ fontSize: 11, color: t.textFaint }}>{d.in_forecast ? '✓' : '—'}</span>
   return (
@@ -205,6 +257,8 @@ function CountToggle({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   )
 }
 
+// Shows how far the deal has been enriched (see ENRICHMENT in forecastUi) and, when the deal is ready,
+// a Verify button. Only a person can verify, and the server still checks (BR-20).
 function LevelCell({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   const lvl = ENRICHMENT[d.enrichment_status]
   const color = enrichmentColor(t, d.enrichment_status)
@@ -248,6 +302,8 @@ function EnrichFlag({ t, status }: { t: T; status: DealRow['enrich_status'] }) {
   return null
 }
 
+// The little badges on a deal: NDA lock, pipe stage, auto-enrichment state, IRU / lease, and the lead
+// type / watchlist / stale marks. The same set is used in both layouts.
 function Flags({ t, d }: { t: T; d: DealRow }) {
   return (
     <>
@@ -267,11 +323,18 @@ function Flags({ t, d }: { t: T; d: DealRow }) {
 
 /** Record ids and codes: data, so set like data. */
 const MONO: React.CSSProperties = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '1em' }
+// The look of a row. The selected deal (the one open beside the list) gets a tint and a blue bar on its left edge.
 const rowBase = (t: T, selected = false): React.CSSProperties => ({ borderBottom: `1px solid ${t.border}`, cursor: 'pointer', background: selected ? t.blue + '14' : 'transparent', boxShadow: selected ? `inset 3px 0 0 ${t.blue}` : 'none' })
+// Rows are focusable, so Enter should open the deal like a click does.
 const onEnter = (open: () => void) => (e: React.KeyboardEvent) => { if (e.key === 'Enter') open() }
 
 // ── Compact (two-line) row ───────────────────────────────────────────────────
 
+// Three lines per deal. Line 1: enrichment dot, name, weighted demand. Line 2: flags, customer and seller,
+// ASV and the in-place controls. Line 3: enrichment level, CRM stage, and solution / system counts.
+// The demand is struck through when the deal does not count yet (BR-18: only verified and
+// high-confidence solutions are added up), and the (i) mark gives the reason. `narrow` moves the flags onto their own line.
+// `override` is local state: whether the override form is open under this row.
 function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; narrow: boolean }) {
   const [override, setOverride] = useState(false)
   const lvl = ENRICHMENT[d.enrichment_status]
@@ -313,6 +376,8 @@ function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; nar
 
 // ── Table row ────────────────────────────────────────────────────────────────
 
+// The same deal as CompactRow, laid out in the COLUMNS grid. The cells here must stay in the same
+// order as HEADERS. `override` works the same way as in CompactRow.
 function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
   const [override, setOverride] = useState(false)
   const lvl = ENRICHMENT[d.enrichment_status]

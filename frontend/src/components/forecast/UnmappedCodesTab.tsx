@@ -12,6 +12,13 @@
  *
  * Resolving marks every opportunity that uses the code as waiting for auto-enrichment again (never one an architect has verified);
  * nothing is re-read on the spot. The notice offers "Run auto-enrichment now". The panels open inline under the code, not in a modal.
+ *
+ * Where it sits: one tab of the RouteForecaster shell. It reads and writes through api.getUnmappedCodes and
+ * api.resolveUnmappedCode, which are served by backend/app/api/forecast_feasibility.py. The shell passes in the
+ * node list and the Target Site list, and gets told the open count so it can show a badge on the navigation.
+ * The idea to hold: a code is a to-do item. It starts open, and one resolution moves it out of the list. The
+ * server does the real work (saving the alias rule, queueing the deals again). This file is the form for it.
+ * The role check here only hides the page. The server refuses everyone else as well.
  */
 import { useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
@@ -24,22 +31,33 @@ import { TargetSiteForm } from './TargetSiteForm'
 import { useFetch } from './useFetch'
 import { errText } from './forecastUi'
 
+// The theme object type, so the helper components below can take `t` as a prop.
 type T = ReturnType<typeof useTheme>
+// Which slice of the list to show. 'resolved' is everything that is no longer open.
 type Filter = 'open' | 'resolved' | 'all'
+// Which of the three inline forms is open under a code (at most one at a time).
 type Panel = 'target_site' | 'map' | 'error'
+// The "save this resolution" call that every form gets. It throws if the server refuses.
 type Run = (body: ResolveCodeInput) => Promise<void>
 
 const FILTERS: { id: Filter; label: string }[] = [{ id: 'open', label: 'Open' }, { id: 'resolved', label: 'Resolved' }, { id: 'all', label: 'All' }]
+// The wording for the green notice after a resolution, one line per action.
 const DONE: Record<ResolveCodeInput['action'], string> = {
   target_site: 'linked to a Target Site', map: 'mapped to a node', error: 'marked as an error', reopen: 'reopened',
 }
 const STATUS_TEXT: Record<UnmappedCodeStatus, string> = { open: 'Open', target_site: 'Target Site', mapped: 'Mapped to a node', error: 'Error' }
+// How many node matches we list in the "Map to a node" search. Enough to pick from, short enough to scan.
 const NODE_HITS = 8
 
+// "3 opportunities queued for re-enrichment". Exported so tests can use the same wording.
 export const requeuedText = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'opportunity' : 'opportunities'} queued for re-enrichment`
+// Dates arrive as full ISO timestamps. We only show the day part.
 const day = (iso: string): string => iso.slice(0, 10)
 
 /** Nodes whose id, name, city or country contain every word typed — id matches first. */
+// Why every word has to match: typing "singapore sin2" narrows the list instead of widening it.
+// Why the id-first sort: someone pasting a code like "SIN2" wants the node with that id on top, not
+// a node that only mentions it in its name. Ties fall back to alphabetical by id so the order is stable.
 export function findNodes(nodes: CableNode[], text: string, max = NODE_HITS): CableNode[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
@@ -54,6 +72,8 @@ export function findNodes(nodes: CableNode[], text: string, max = NODE_HITS): Ca
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
+// The page. It owns the filter (open / resolved / all), the search text, and the last notice.
+// `allowed` is a courtesy check that mirrors the server rule (Forecasting or InfraDev NDA only).
 export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, onCount, onEnrichment }: {
   viewer: ForecastViewer
   nodes: CableNode[]
@@ -69,21 +89,30 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
   const phone = useNarrow()
   const allowed = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [filter, setFilter] = useState<Filter>('open')
+  // `draft` is what is in the search box right now. `q` is what we actually search for, a moment later.
   const [draft, setDraft] = useState('')
   const [q, setQ] = useState('')
+  // Bumped after any change (or on "Try again") to make useFetch ask the server again.
   const [version, setVersion] = useState(0)
   const [notice, setNotice] = useState<{ text: string; requeued: number } | null>(null)
+  // Holds the pending search timeout, so a new keystroke can cancel the old one.
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // Passing null instead of a loader means "don't fetch", so people without access make no request.
   const { data, error, loading } = useFetch(allowed ? () => api.getUnmappedCodes(filter, q) : null, [filter, q, version])
+  // Lookups by id, so each card can turn a node or site id into a readable name without searching a list.
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
 
+  // Wait 300ms after the last keystroke before searching, so we don't hit the server on every letter.
   function search(v: string) {
     setDraft(v)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setQ(v), 300)
   }
 
+  // Save one resolution. It throws on a refusal, and the card that called it shows the message.
+  // After it works we show the notice, re-read the list, and refresh the open count for the badge
+  // separately, because the list we are looking at may be filtered and its count would be wrong.
   async function resolve(code: string, body: ResolveCodeInput) {
     const r = await api.resolveUnmappedCode(code, body)
     setNotice({ text: `${code} ${DONE[body.action]}`, requeued: r.requeued })
@@ -118,6 +147,8 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
 }
 
 /** The line after a resolution: what was done, how many opportunities are now waiting, and the way to run the enrichment. */
+// Resolving only marks the deals as waiting. Nothing is re-read until someone starts a run, because a
+// run can be slow on a big book. "pending" is the scope that picks up exactly those waiting deals.
 function Notice({ t, text, requeued, onRun }: { t: T; text: string; requeued: number; onRun: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -138,6 +169,7 @@ function Notice({ t, text, requeued, onRun }: { t: T; text: string; requeued: nu
   )
 }
 
+// Everything a code card needs from the page, bundled so we pass one prop down instead of seven.
 interface RowCtx {
   nodes: CableNode[]
   nodesById: Record<string, CableNode>
@@ -148,6 +180,8 @@ interface RowCtx {
   resolve: (code: string, body: ResolveCodeInput) => Promise<void>
 }
 
+// The Open / Resolved / All buttons with their counts, and the search box. The counts come from the
+// server and cover every code, whatever the current search is.
 function Toolbar({ t, filter, onFilter, counts, draft, onSearch }: {
   t: T; filter: Filter; onFilter: (f: Filter) => void; counts: Record<UnmappedCodeStatus, number> | null; draft: string; onSearch: (v: string) => void
 }) {
@@ -171,6 +205,8 @@ function Toolbar({ t, filter, onFilter, counts, draft, onSearch }: {
   )
 }
 
+// The message when the list is empty. The open case is spelled out because an empty list is good news
+// there, but it also happens when no feasibility file has been imported yet.
 function emptyText(filter: Filter, q: string): string {
   if (q.trim()) return `No codes match "${q.trim()}".`
   if (filter === 'open') return 'No unmapped node codes. Every code on the feasibilities imported so far is mapped to a node, a Target Site or marked as an error — or no feasibility file has been imported yet.'
@@ -178,6 +214,8 @@ function emptyText(filter: Filter, q: string): string {
   return 'No node codes yet. They appear here when a feasibility file is imported.'
 }
 
+// The list of cards. `data === null` means nothing has loaded yet. While a newer fetch is running we
+// keep the old rows on screen, dimmed, so the page doesn't flash empty between searches.
 function CodeList({ t, data, loading, filter, q, ctx }: { t: T; data: UnmappedCode[] | null; loading: boolean; filter: Filter; q: string; ctx: RowCtx }) {
   if (data === null) return <div style={{ fontSize: 12, color: t.textFaint }}>{loading ? 'Loading…' : ''}</div>
   if (data.length === 0) {
@@ -192,16 +230,19 @@ function CodeList({ t, data, loading, filter, q, ctx }: { t: T; data: UnmappedCo
 
 // ── One code ─────────────────────────────────────────────────────────────────
 
+// Orange for open (needs someone), blue for a Target Site, green for mapped, grey for an error.
 function statusColor(t: T, s: UnmappedCodeStatus): string {
   return { open: t.orange, target_site: t.blue, mapped: t.green, error: t.textMuted }[s]
 }
 
+// Node id and name for display. If the node is no longer in our list we fall back to the bare id.
 function nodeText(id: string | null | undefined, nodesById: Record<string, CableNode>): string {
   if (!id) return 'a node'
   const n = nodesById[id]
   return n ? `${n.id} · ${n.name}` : id
 }
 
+// Same for a Target Site. A resolution stores only the id, so the name has to be looked up here.
 function siteText(id: string | null | undefined, sitesById: Record<string, TargetSite>): string {
   if (!id) return 'a Target Site'
   const s = sitesById[id]
@@ -217,18 +258,23 @@ export function describeResolution(item: UnmappedCode, ctx: Pick<RowCtx, 'nodesB
   return 'Marked as an error'
 }
 
+// One unmapped code: the code, how much it is used, the deals that use it, and what to do about it.
+// An open code shows the three action buttons. A resolved one shows what was decided and a Reopen button.
 function CodeCard({ t, item, ctx }: { t: T; item: UnmappedCode; ctx: RowCtx }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const isOpen = item.status === 'open'
 
+  // Runs a resolution. On success the form closes. On a refusal it stays open with the message.
+  // `busy` greys the buttons while the request is running, so a double click can't send it twice.
   const run: Run = async body => {
     setBusy(true); setError(null)
     try { await ctx.resolve(item.code, body); setPanel(null) }
     catch (e) { setError(errText(e)) }
     finally { setBusy(false) }
   }
+  // Clicking the open form's button again closes it. Clicking another switches to that form.
   const toggle = (p: Panel) => { setError(null); setPanel(panel === p ? null : p) }
 
   return (
@@ -257,11 +303,14 @@ function CodeCard({ t, item, ctx }: { t: T; item: UnmappedCode; ctx: RowCtx }) {
   )
 }
 
+// The small coloured word next to the code.
 function StatusChip({ t, status }: { t: T; status: UnmappedCodeStatus }) {
   const c = statusColor(t, status)
   return <span style={{ fontSize: 11, fontWeight: 800, padding: '0 6px', borderRadius: 3, color: c, border: `1px solid ${c}77`, background: c + '14', whiteSpace: 'nowrap' }}>{STATUS_TEXT[status]}</span>
 }
 
+// The deals that use this code, as links that open the deal. The server sends only the first few, so
+// we say how many more there are. `item.opportunity_count` is the full number.
 function Opportunities({ t, item, onOpenDeal }: { t: T; item: UnmappedCode; onOpenDeal: (id: string) => void }) {
   const more = item.opportunity_count - item.opportunities.length
   if (item.opportunities.length === 0) return null
@@ -278,6 +327,7 @@ function Opportunities({ t, item, onOpenDeal }: { t: T; item: UnmappedCode; onOp
   )
 }
 
+// The three ways to resolve an open code. Each button opens its own form under the card.
 function OpenActions({ t, panel, onToggle }: { t: T; panel: Panel | null; onToggle: (p: Panel) => void }) {
   const items: { id: Panel; label: string; title: string }[] = [
     { id: 'target_site', label: 'Target Site', title: 'A place we are not present: the demand counts as unmet demand there' },
@@ -294,6 +344,7 @@ function OpenActions({ t, panel, onToggle }: { t: T; panel: Panel | null; onTogg
   )
 }
 
+// Shown on a resolved code: what was decided, who did it and when, plus the note they left.
 function ResolutionLine({ t, item, ctx }: { t: T; item: UnmappedCode; ctx: RowCtx }) {
   const r = item.resolution
   return (
@@ -308,6 +359,7 @@ function ResolutionLine({ t, item, ctx }: { t: T; item: UnmappedCode; ctx: RowCt
 
 interface PanelProps { t: T; busy: boolean; error: string | null; run: Run; onCancel: () => void }
 
+// Picks which of the three forms to show. The shared props (busy, error, run, cancel) are the same for all.
 function ActionPanel({ t, code, panel, ctx, busy, error, run, onCancel }: PanelProps & { code: string; panel: Panel; ctx: RowCtx }) {
   const common = { t, busy, error, run, onCancel }
   if (panel === 'target_site') return <SitePanel {...common} code={code} sites={ctx.sites} onSites={ctx.onSites} />
@@ -315,6 +367,8 @@ function ActionPanel({ t, code, panel, ctx, busy, error, run, onCancel }: PanelP
   return <ErrorPanel {...common} code={code} />
 }
 
+// The box around each form: title, one line of explanation, the fields, any error, then the buttons.
+// Escape cancels, so you can back out of a form without reaching for the mouse.
 function PanelFrame({ t, title, hint, actions, error, onCancel, children }: {
   t: T; title: string; hint: string; actions?: React.ReactNode; error: string | null; onCancel: () => void; children: React.ReactNode
 }) {
@@ -330,6 +384,8 @@ function PanelFrame({ t, title, hint, actions, error, onCancel, children }: {
   )
 }
 
+// A small caps label wrapped around a field. Wrapping (instead of a separate label tag) means clicking
+// the label focuses the field.
 function FieldLabel({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -339,6 +395,7 @@ function FieldLabel({ t, label, children }: { t: T; label: string; children: Rea
   )
 }
 
+// The optional note that is saved with a resolution, so the next person knows why.
 function NoteField({ t, value, onChange }: { t: T; value: string; onChange: (v: string) => void }) {
   return (
     <FieldLabel t={t} label="Note (optional)">
@@ -348,14 +405,20 @@ function NoteField({ t, value, onChange }: { t: T; value: string; onChange: (v: 
   )
 }
 
+// An empty or whitespace-only note is sent as "no note" rather than as an empty string.
 const noteOf = (v: string): string | undefined => (v.trim() === '' ? undefined : v.trim())
 
+// Form for "Target Site": link the code to a place we are not present. You can pick a Target Site that
+// already exists, or create one here with the code as its starting name.
 function SitePanel({ t, code, sites, onSites, busy, error, run, onCancel }: PanelProps & { code: string; sites: TargetSite[]; onSites: (s: TargetSite[]) => void }) {
+  // A site that has already been promoted to a real node isn't a target any more, so it is left out.
   const free = sites.filter(s => !s.promoted_to_node_id)
   const [mode, setMode] = useState<'existing' | 'new'>(() => (free.length > 0 ? 'existing' : 'new'))
   const [siteId, setSiteId] = useState('')
   const [note, setNote] = useState('')
 
+  // A new site was just created. We add it to the shared list, re-read the list from the server (so the
+  // page has the saved version), and then link the code to it straight away, so it is one step for the user.
   function created(site: TargetSite) {
     onSites([...sites.filter(s => s.id !== site.id), site])
     api.getTargetSites().then(onSites).catch(() => undefined)
@@ -391,11 +454,14 @@ function SitePanel({ t, code, sites, onSites, busy, error, run, onCancel }: Pane
   )
 }
 
+// Form for "Map to a node": the code is a bad or alternate spelling of a node we have. The server
+// remembers it as an alias rule, so the next import resolves it without anyone looking.
 function MapPanel({ t, code, nodes, busy, error, run, onCancel }: PanelProps & { code: string; nodes: CableNode[] }) {
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<CableNode | null>(null)
   const [note, setNote] = useState('')
   const hits = useMemo(() => findNodes(nodes, text), [nodes, text])
+  // The Map button stays off until a node is picked, and while a save is running.
   const ready = !!picked && !busy
   const go = (
     <button type="button" disabled={!ready} onClick={() => { if (picked) void run({ action: 'map', node_id: picked.id, note: noteOf(note) }) }}
@@ -415,6 +481,7 @@ function MapPanel({ t, code, nodes, busy, error, run, onCancel }: PanelProps & {
   )
 }
 
+// The search results under the box. Before anything is typed we show a hint instead of 8 random nodes.
 function NodeHits({ t, text, hits, picked, onPick, total }: { t: T; text: string; hits: CableNode[]; picked: CableNode | null; onPick: (n: CableNode) => void; total: number }) {
   if (!text.trim()) return <div style={{ fontSize: 11.5, color: t.textFaint }}>Type to search {total.toLocaleString()} nodes.</div>
   if (hits.length === 0) return <div style={{ fontSize: 11.5, color: t.textFaint }}>No node matches “{text.trim()}”.</div>
@@ -436,6 +503,8 @@ function NodeHits({ t, text, hits, picked, onPick, total }: { t: T; text: string
   )
 }
 
+// Form for "Error": the code is simply wrong. It stays in the list as unresolved, with no end point.
+// The deal keeps counting at the city pair if the text allows it.
 function ErrorPanel({ t, code, busy, error, run, onCancel }: PanelProps & { code: string }) {
   const [note, setNote] = useState('')
   const go = (

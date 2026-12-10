@@ -21,6 +21,16 @@
 # "SIM-" / created_by "sample-data"; design capacities it set are reset.
 #
 # Dates are relative to today, so the data is always forward-looking.
+# Where it sits: only api/forecast_sample.py imports this file. It calls load(), clear(),
+# is_loaded(), snapshot() and _counts(). The Simulated demand box in Settings is the only screen
+# that reaches it.
+# The one idea: the data is repeatable and removable. Random generators use fixed seeds, so the
+# same call gives the same deals, and everything created is tagged ("sim-" ids, "SIM-" segments,
+# created_by "sample-data", CRM ids that look like 0068s...SIM) so clear() can find exactly what
+# load() made and nothing else.
+# The week-1 CRM deals are not written straight into storage. They are turned into a CSV and
+# pushed through the real import (run_import), so the demo also exercises the import, the
+# auto-enrichment and the merge code.
 # ─────────────────────────────────────────────────────────────────────────────
 import csv
 import hashlib
@@ -46,15 +56,25 @@ from . import lead_taxonomy as lead
 from .logic import haversine_km
 from .access import Viewer
 
+# Every id this file makes starts with this, which is how clear() recognises it.
 PREFIX = "sim-"
+# Route searches are the slow part of a load. This dict is handed to the RouteFinder, so a second
+# load in the same server process reuses the answers and finishes much faster. It is lost when the
+# server restarts.
 _ROUTE_CACHE: dict = {}      # route searches survive between loads in one process
+# The created_by value on things that have no sim- id of their own (Target Sites, alias rules).
+# clear() finds them by it.
 SEED_USER = "sample-data"
 
 # ── The cast ─────────────────────────────────────────────────────────────────
 
+# Sellers and architects are lower case because the CRM import lower-cases people's names when it
+# reads them (crm_import.read_rows), so that is how they end up stored anyway.
 OWNERS = ["priya nair", "daniel kwok", "mei lin chen", "tom walker", "ana silva", "kenji sato"]
 ARCHITECTS = ["hiro tanaka", "olivia grant", "rahul mehta"]
 
+# Invented customers for the small demo set, grouped by sector. _bulk_deals skips the Hyperscaler
+# group. The hyperscaler deals are all hand-written in _hand_deals.
 SECTORS: dict[str, list[str]] = {
     "BFSI": ["Meridian Global Bank", "Atlas Reinsurance Group", "Harbor & Vale Capital Markets", "Sunrise Payments", "Kestrel Insurance"],
     "Manufacturing": ["Northwind Industrial", "Takumi Motors", "Aurora Semiconductors", "Brightline Logistics"],
@@ -66,10 +86,18 @@ SECTORS: dict[str, list[str]] = {
 }
 
 # Design capacity per fibre pair (Tbps) for systems with none set.
+# Design capacity per fibre pair in Tbps, for systems that have none set. Without it the
+# fibre-pair and capacity conversion (BR-21) has nothing to work with. Keyed by system id. Any
+# system not listed gets the default below. These are demo figures.
+# Careful: clear() resets any system whose design capacity equals the number in this table, so a
+# person who typed the same number by hand would lose it too.
 DESIGN_FP_T = {"SMW3": 0.3, "AJC": 2.0, "AAG": 2.5, "SMW4": 4.0, "EAC": 4.0, "C2C": 5.0, "APG": 10.0, "TERRESTRIAL": 20.0}
 DESIGN_FP_DEFAULT_T = 16.0
 
 # City-pair corridors: (A, A country, Z, Z country, monthly price of 100G in USD).
+# The busy city pairs that generated deals are placed on. A is the first city, Z the second. The
+# last number is the monthly price of one 100G circuit in USD, which _price scales for other
+# sizes.
 CORRIDORS = [
     ("Singapore", "SG", "Hong Kong", "HK", 12000), ("Singapore", "SG", "Tokyo", "JP", 20000),
     ("Hong Kong", "HK", "Tokyo", "JP", 15000), ("Singapore", "SG", "Sydney", "AU", 26000),
@@ -81,6 +109,9 @@ CORRIDORS = [
 ]
 
 # Greenfield campuses: name, facility, operator, city, country, lat, lng, intel.
+# Greenfield data-centre campuses we have no presence at. They become Target Sites, so a deal can
+# end at a place that is not on our network yet. The facility code (JB1, HCM1 ...) is how deals
+# and _site() refer to them.
 TARGET_SITES = [
     ("JB1 Hyperscale Campus", "JB1", "Simcore Data Centres", "Johor Bahru", "MY", 1.4927, 103.7414,
      "Three hyperscalers are building here; today everything is backhauled to Singapore."),
@@ -91,6 +122,9 @@ TARGET_SITES = [
     ("Laem Chabang Gateway", "LCB1", "Gulf Sim Facilities", "Chonburi", "TH", 13.0827, 100.8830, "Eastern seaboard industrial estate."),
 ]
 
+# Teaching rules for the text reader, as (text, kind, target). "pop" points the text at a PoP id,
+# "city" at a city, and None means "ignore this word". See _add_aliases. Two demo deals use SGDC1
+# on purpose, so the teaching rule has something to act on.
 ALIAS_RULES = [("SGDC1", "pop", "SGCL"), ("TYO", None, None), ("PERTH CBD", "city", "Perth")]
 
 
@@ -106,8 +140,11 @@ SEGMENT_VERTICALS: dict[str, list[str]] = {
     "Hyperscale & Cloud": ["Hyperscaler", "Media & OTT", "Technology"],
     "Public Sector": ["Government", "Healthcare & Pharma"],
 }
+# How common each customer segment is among the generated accounts at scale. Bigger number, more
+# accounts.
 SEGMENT_WEIGHT = {"Global Accounts": 14, "Enterprise": 34, "Mid-Market": 24, "Wholesale & Carrier": 12, "Hyperscale & Cloud": 8, "Public Sector": 8}
 
+# Maps the small demo set's sectors onto the segment and vertical names the CRM would hold.
 SECTOR_CLASS = {  # the small demo set's sectors → (segment, vertical)
     "BFSI": ("Enterprise", "BFSI"), "Manufacturing": ("Enterprise", "Manufacturing"), "Technology": ("Mid-Market", "Technology"),
     "Carrier": ("Wholesale & Carrier", "Carrier"), "OTT": ("Hyperscale & Cloud", "Media & OTT"),
@@ -115,6 +152,9 @@ SECTOR_CLASS = {  # the small demo set's sectors → (segment, vertical)
 }
 
 
+# (segment, vertical) for a demo account. Anything unknown falls back to Enterprise / Technology.
+# Accounts called "Confidential ..." are the NDA hyperscaler. Meridian is picked out first so it
+# lands in Global Accounts instead of Enterprise.
 def classify(account: str) -> tuple[str, str]:
     """(segment, vertical) of a demo-set account."""
     if account.startswith("Confidential"):
@@ -127,6 +167,8 @@ def classify(account: str) -> tuple[str, str]:
     return ("Enterprise", "Technology")
 
 
+# Word lists used to make up account names at scale ("Cobalt" + "Software" ...). Pure invention,
+# any resemblance to a real company is chance.
 NAME_PREFIX = ["Orion", "Atlas", "Meridian", "Helios", "Nimbus", "Aurora", "Vertex", "Cobalt", "Quantix", "Zenith", "Stratus", "Cirrus",
                "Northwind", "Harbor", "Kestrel", "Sunrise", "Brightline", "Globex", "Titan", "Pacifica", "Equator", "Oriental",
                "Atlantic", "Summit", "Pinnacle", "Evergreen", "Silverline", "Bluewater", "Redwood", "Ironbridge", "Lakeshore",
@@ -153,6 +195,8 @@ FIRST = ["Aiko", "Ben", "Carla", "Dev", "Elena", "Farid", "Grace", "Hana", "Ivan
 LAST = ["Tan", "Walker", "Silva", "Nair", "Sato", "Kwok", "Okafor", "Lindqvist", "Moreau", "Haddad", "Petrov", "Reyes", "Novak", "Banerjee",
         "Kim", "Fischer", "Costa", "Ahmed", "Larsen", "Mendes", "Ito", "Brooks", "Cheng", "Dubois", "Evans", "Fraser", "Gupta", "Hughes",
         "Ivanov", "Jensen", "Khan", "Lopez", "Murphy", "Nguyen", "Ortiz", "Patel", "Quinn", "Rossi", "Singh", "Turner"]
+# Like CORRIDORS but for the big data set. The last number is a relative weight: how often deals
+# land on that pair.
 SCALE_CORRIDORS = [
     ("Singapore", "SG", "Hong Kong", "HK", 12000, 14), ("Singapore", "SG", "Tokyo", "JP", 20000, 9), ("Hong Kong", "HK", "Tokyo", "JP", 15000, 8),
     ("Singapore", "SG", "Sydney", "AU", 26000, 7), ("Sydney", "AU", "Los Angeles", "US", 42000, 6), ("Tokyo", "JP", "Los Angeles", "US", 38000, 7),
@@ -169,6 +213,9 @@ SCALE_CORRIDORS = [
 ]
 
 
+# Makes up names until there are n of them. The ones in `taken` come first, so the named demo
+# people stay in the list. `avoid` keeps sellers and architects from sharing a name. Names are
+# lower case, like the importer's.
 def _people(rng: random.Random, n: int, taken: list[str], avoid: tuple = ()) -> list[str]:
     out = list(taken)
     seen = set(out) | set(avoid)
@@ -182,11 +229,16 @@ def _people(rng: random.Random, n: int, taken: list[str], avoid: tuple = ()) -> 
 
 # ── Date helpers ─────────────────────────────────────────────────────────────
 
+# First day of the calendar quarter that is `offset` quarters from today's (0 = this quarter, 1 =
+# next, -1 = last).
 def _quarter_start(offset: int, today: date) -> date:
     idx = today.year * 4 + (today.month - 1) // 3 + offset
     return date(idx // 4, (idx % 4) * 3 + 1, 1)
 
 
+# A close date a few weeks into that quarter. It is seeded from the deal id by the caller, so the
+# same deal gets the same date in week 1 and week 2. Otherwise the week-2 import would report
+# every close date as changed.
 def _close(offset: int, today: date, rng: random.Random) -> str:
     return (_quarter_start(offset, today) + timedelta(days=rng.randint(10, 80))).isoformat()
 
@@ -198,49 +250,74 @@ def _quarter_label(offset: int, today: date) -> str:
 
 # ── CRM snapshot generation ──────────────────────────────────────────────────
 
+# The columns of the fake CRM export, in Salesforce style. The names are ones crm_import already
+# knows (OPP_FIELDS / LINE_FIELDS), so the normal header mapping picks them up. The Product /
+# A-End / Z-End / Bandwidth ... columns are the line items.
 COLUMNS = ["Opportunity ID", "Opportunity Name", "Account Name", "Segment", "Industry", "Opportunity Owner", "Solution Architect", "Stage",
            "Probability (%)", "Forecast Category", "Close Date", "Created Date", "Type", "Lead Source", "Amount",
            "Next Step", "Description", "Product", "A-End", "Z-End", "Bandwidth", "Quantity", "Term (months)",
            "Required Date", "Target Price", "NDA", "RouteBuilder ID"]
 
+# The probability (in percent) a deal gets by default at each stage. The generators nudge it by a
+# few points so not every deal at a stage has the same figure.
 STAGE_PROB = {"Prospecting": 10, "Qualification": 20, "Needs Analysis": 30, "Proposal/Price Quote": 50,
               "Negotiation/Review": 75, "Closed Won": 100, "Closed Lost": 0}
+# The CRM's forecast category for each stage. It feeds the Commit status column.
 STAGE_CATEGORY = {"Prospecting": "Pipeline", "Qualification": "Pipeline", "Needs Analysis": "Pipeline",
                   "Proposal/Price Quote": "Best Case", "Negotiation/Review": "Commit", "Closed Won": "Closed",
                   "Closed Lost": "Omitted"}
 
 
+# Salesforce-style opportunity id. The 0068s start and SIM end are what clear() looks for to find
+# CRM deals that a downloaded week-2 file created later.
 def _sf_id(n: int) -> str:
     """A 15-character Salesforce-style opportunity id."""
     return f"0068s{n:07d}SIM"
 
 
+# One line item of a deal, as the columns of a CSV row. price is per circuit per month. Everything
+# is a string because that is what a CSV holds.
 def _line(product: str, a: str, z: str, bw: str = "", qty: int = 1, term: int = 36, price: Optional[float] = None,
           rfs: str = "") -> dict:
     return {"Product": product, "A-End": a, "Z-End": z, "Bandwidth": bw, "Quantity": str(qty),
             "Term (months)": str(term), "Required Date": rfs, "Target Price": f"{price:.0f}" if price else ""}
 
 
+# A lit wavelength line. The product text ("Wavelength 100G - Protected") is part of what the text
+# reader sees for this line.
 def _lit(a: str, z: str, bw: int, qty: int, protected: bool, price: float, term: int = 36, rfs: str = "") -> dict:
     prot = "Protected" if protected else "Unprotected"
     return _line(f"Wavelength {bw}G - {prot}", a, z, f"{bw}G", qty, term, price, rfs)
 
 
+# Monthly price per circuit. A bigger circuit costs more but not in proportion (the 0.82 power
+# means 400G is about 3.1 times a 100G, not 4 times). Protected adds 45%. A random 28% either way
+# spreads the prices so the price curve has something to show. Rounded to the nearest hundred.
 def _price(rng: random.Random, base_100g: float, bw: int, protected: bool) -> float:
     """Monthly price per circuit: scales sub-linearly with size, +45% protected."""
     p = base_100g * (bw / 100) ** 0.82 * (1.45 if protected else 1.0) * rng.uniform(0.72, 1.28)
     return round(p, -2)
 
 
+# The hand-written deals, each there to show one thing: a global RFP bid three ways, hyperscaler
+# lit / dark fibre / spectrum, an NDA deal, text-only deals the wizard has to read, vague deals it
+# cannot, and closed deals.
+# Careful: other code finds some of these deals by their exact name (snapshot() week 2 edits them,
+# _verify_some and _link_rfp look them up). Rename one here and those steps fail or quietly skip
+# it.
 def _hand_deals(today: date, rng: random.Random) -> list[dict]:
     """The deals that each show off one feature."""
     deals: list[dict] = []
 
+    # Adds one deal. `lines` are the line items (empty = text only, no lines). amount is the CRM
+    # Amount. The lead source is picked at random.
     def add(name, account, owner, sa, stage, prob, offset, desc, lines=(), nda=False, typ="New Business", amount=0, step=""):
         deals.append({"name": name, "account": account, "owner": owner, "sa": sa, "stage": stage, "prob": prob,
                       "offset": offset, "desc": desc, "lines": list(lines), "nda": nda, "type": typ,
                       "amount": amount, "step": step, "source": rng.choice(["Partner", "RFP portal", "Referral", "Inbound", "Event"])})
 
+    # The two partner bids reuse lines of the direct bid. That is deliberate: it is the same
+    # customer need bid three ways, and _link_rfp links them so it counts once (BR-08).
     # 1. The global RFP: bid directly and through two carriers.
     rfp = [
         _lit("Singapore", "Hong Kong", 100, 2, True, 21000), _lit("Singapore", "Tokyo", 100, 2, True, 33000),
@@ -336,6 +413,10 @@ def _hand_deals(today: date, rng: random.Random) -> list[dict]:
     return deals
 
 
+# Pipeline for the small demo set: `count` generated deals on the busy corridors, with a spread of
+# prices. About 55% have a line item, 20% have clear free text, 15% name two places with no size,
+# and 10% say nothing we can read. That mix gives the importer every level of enrichment to work
+# on.
 def _bulk_deals(today: date, rng: random.Random, count: int) -> list[dict]:
     """Generated pipeline on the busy corridors, with a spread of prices."""
     out = []
@@ -373,11 +454,18 @@ def _bulk_deals(today: date, rng: random.Random, count: int) -> list[dict]:
     return out
 
 
+# Sizes of the big data set. SCALE_DEALS includes the hand-written deals.
 SCALE_DEALS = 3000          # CRM opportunities at scale (the demo set is part of them)
 SCALE_PRE_OPPS = 200        # manual pre-opportunities at scale
 SCALE_SELLERS, SCALE_ARCHITECTS, SCALE_ACCOUNTS = 100, 50, 700
 
 
+# The fixed cast for the big data set: sellers, architects and accounts. It is cached and seeded,
+# so a week-2 file generated later agrees with week 1 about who works with whom. Each seller
+# focuses on one or two segments and works with two architects. Each account belongs to one seller
+# and gets one of that seller's two architects.
+# The weights make a few accounts big and most small. The account at position i gets a weight of
+# 1 divided by (i + 1) to the power 0.55, a gentle long tail.
 @lru_cache(maxsize=1)
 def _roster() -> dict:
     """Sellers, architects and accounts for the scale data set — fixed, so a
@@ -406,6 +494,10 @@ def _roster() -> dict:
             "weights": [1 / ((i + 1) ** 0.55) for i in range(len(accounts))]}
 
 
+# Generated pipeline for the big data set. About 6% won and 8% lost, 1.5% NDA. Hyperscalers get
+# bigger circuits, and some dark fibre and spectrum. Of the rest, about 58% have one clear line,
+# 10% are RFPs with 2 to 8 lines, 14% have clear free text only, 9% name places with no size, and
+# 9% say nothing readable. The `first` argument is not used.
 def _scale_deals(today: date, rng: random.Random, count: int, first: int) -> list[dict]:
     """Generated pipeline: every enrichment state, every service type, RFPs
     with many lines, won / lost / NDA, spread over sellers and architects."""
@@ -416,6 +508,7 @@ def _scale_deals(today: date, rng: random.Random, count: int, first: int) -> lis
     for _ in range(count):
         acc = rng.choices(r["accounts"], weights=r["weights"])[0]
         a, ac, z, zc, base, _w = rng.choices(cors, weights=cw)[0]
+        # Half the time flip the direction so A to Z and Z to A both appear.
         if rng.random() < 0.5:
             a, z = z, a
         closed = rng.random()
@@ -464,6 +557,9 @@ def _scale_deals(today: date, rng: random.Random, count: int, first: int) -> lis
     return out
 
 
+# All CRM deals of the simulation, same seed every time. The hand-written ones come first and take
+# ids 1, 2, 3 ... then the generated ones. snapshot() relies on that order to tell them apart. In
+# the small set the generated part is 24 deals, which makes the 53 the docs mention.
 def _all_crm_deals(today: date, scale: bool = False) -> list[dict]:
     rng = random.Random(20260)
     deals = _hand_deals(today, rng)
@@ -475,6 +571,10 @@ def _all_crm_deals(today: date, scale: bool = False) -> list[dict]:
     return deals
 
 
+# Turns deals into CSV rows, one row per line item. A deal with no lines gets one row with the
+# line columns blank. Opportunity-level columns repeat on every row of a deal, like a real export.
+# rb_ids maps a CRM id to a RouteBuilder id, used so week 2 can name a pre-opportunity to merge
+# with.
 def _rows(deals: list[dict], today: date, rb_ids: Optional[dict[str, str]] = None) -> list[dict]:
     rows = []
     rb_ids = rb_ids or {}
@@ -485,6 +585,7 @@ def _rows(deals: list[dict], today: date, rb_ids: Optional[dict[str, str]] = Non
             "Segment": d.get("segment") or classify(d["account"])[0], "Industry": d.get("vertical") or classify(d["account"])[1],
             "Opportunity Owner": d["owner"], "Solution Architect": d["sa"], "Stage": d["stage"],
             "Probability (%)": str(max(0, min(100, d["prob"]))), "Forecast Category": STAGE_CATEGORY[d["stage"]],
+            # Seeded from the deal id, see _close.
             "Close Date": _close(d["offset"], today, random.Random(d["id"])),
             "Created Date": (today - timedelta(days=rng.randint(20, 240))).isoformat(), "Type": d["type"],
             "Lead Source": d["source"], "Amount": str(d["amount"]), "Next Step": d["step"], "Description": d["desc"],
@@ -495,6 +596,8 @@ def _rows(deals: list[dict], today: date, rb_ids: Optional[dict[str, str]] = Non
     return rows
 
 
+# CSV bytes with a byte-order mark and every field quoted, the way an Excel export looks.
+# crm_import.parse_file copes with both.
 def _csv(rows: list[dict]) -> bytes:
     out = io.StringIO()
     w = csv.DictWriter(out, fieldnames=COLUMNS, quoting=csv.QUOTE_ALL)
@@ -503,6 +606,9 @@ def _csv(rows: list[dict]) -> bytes:
     return out.getvalue().encode("utf-8-sig")
 
 
+# Builds the fake weekly CRM file the import is tried on. Week 1 is the whole set. Week 2 is a
+# week later, built on the same deals, with some changes so the import has something to show for
+# each case.
 def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[str, str]] = None, scale: bool = False) -> tuple[str, bytes]:
     """(filename, CSV bytes) of the simulated weekly CRM export. Week 2 moves
     a few deals along, drops some, adds new ones, and carries the RouteBuilder
@@ -511,12 +617,18 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
     deals = _all_crm_deals(today, scale)
     if week >= 2:
         by_name = {d["name"]: d for d in deals}
+        # Week 2 changes, in order: about 22% of open deals shift probability by 10 to 20 points,
+        # then four named deals change (one won, one lost, one probability raised, one re-worded),
+        # then three deals drop out of the file (they go to "absent", BR-03), and finally three
+        # new ones are added.
         w2_rng = random.Random(99)
         for d in deals:
             if d["stage"] in ("Closed Won", "Closed Lost"):
                 continue
             if w2_rng.random() < 0.22:
                 d["prob"] = max(5, min(95, d["prob"] + w2_rng.choice([-15, -10, 10, 15, 20])))
+        # The named deals are picked on purpose, so the demo has one of each case. The re-worded
+        # one now states a size, so the import re-reads it and enriches it again (BR-19).
         by_name["Equator Mobile - Auckland backhaul upgrade"].update(stage="Closed Won", prob=100)
         by_name["Vertex Cloud Software - SaaS PoP expansion"].update(stage="Closed Lost", prob=0)
         by_name["Cirrus Cloud - Trans-Pacific Capacity Hong Kong-LA"].update(prob=90)
@@ -527,9 +639,17 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
         deals = [d for d in deals if d["name"] not in dropped]
         if scale:                # a realistic week at scale: ~1.5% fall out of the export, ~1.3% are new
             hand = len(_hand_deals(today, random.Random(20260)))
+            # Only generated deals that are still open can drop out of the file. The hand-written
+            # ones are skipped by id and closed ones by stage, so the named demo deals stay put.
             pool = [d for d in deals if int(d["id"][5:12]) > hand and d["stage"] not in ("Closed Won", "Closed Lost")]
             gone = {d["id"] for d in w2_rng.sample(pool, 45)}
             deals = [d for d in deals if d["id"] not in gone]
+        # The three new deals of week 2. The first one is the "Oriental Link" deal that carries
+        # the RouteBuilder id of a pre-opportunity, so the import merges the two by itself.
+        # Careful: at scale (3,000 deals) ids 500 to 502 already belong to generated deals in the
+        # file, so these three share an id with them. The importer reads rows with the same id as
+        # one deal, so at scale the new deals do not come through as new and the merge demo does
+        # not fire. In the small set there is no clash.
         extra = [
             {"name": "Oriental Link Carrier - Seoul-Tokyo 100G", "account": "Oriental Link Carrier", "owner": "daniel kwok",
              "sa": "olivia grant", "stage": "Proposal/Price Quote", "prob": 50, "offset": 1, "desc": "2 x 100G Seoul to Tokyo for peering.",
@@ -552,6 +672,8 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
                 d["id"] = _sf_id(n)
             extra += more
         deals += extra
+        # Only the first new deal carries a pre-opportunity code, and only when the caller found
+        # one.
         rb = {}
         if pre_codes and pre_codes.get("merge"):
             rb[extra[0]["id"]] = pre_codes["merge"]
@@ -561,6 +683,7 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
 
 # ── Network additions ────────────────────────────────────────────────────────
 
+# Everything the simulation put in the deal store, found by its id prefix.
 def _sim_projects() -> list[Project]:
     return [p for p in load_projects() if p.id.startswith(PREFIX)]
 
@@ -569,12 +692,20 @@ def is_loaded() -> bool:
     return bool(_sim_projects())
 
 
+# The best node for a city: one in that city and country that is on at least one segment (so a
+# route can actually start there), landing stations first. None if there is none.
 def _pick_node(city: str, country: str, nodes, connected: set):
     pool = [n for n in nodes if (n.city or "").lower() == city.lower() and n.country == country and n.id in connected]
     pool.sort(key=lambda n: str(getattr(n.type, "value", n.type)) != "landing_station")
     return pool[0] if pool else None
 
 
+# First give every system without a design capacity one (the tables above), skipping our own SIM-
+# ones. Then add one planned cable, "Java-Australia Express", between the Jakarta and Perth nodes,
+# owned as "target": a Prospective Cable we hold no rights on, to show routes over cables we do
+# not own.
+# If Jakarta or Perth has no landing in the loaded network, the cable is skipped and a note says
+# so. The same note also shows if the cable is already there.
 def _add_network(note: list[str]) -> None:
     for sy in load_systems():
         if sy.design_capacity_per_fp_t is None and not sy.id.startswith("SIM-"):
@@ -586,6 +717,9 @@ def _add_network(note: list[str]) -> None:
         upsert_system(CableSystem(id="SIM-TGT-JAVA", name="Java-Australia Express (planned, no rights)",
                                   description="Simulated planned cable we hold no rights on — a Prospective Cable.",
                                   design_capacity_per_fp_t=24.0))
+        # A straight line between the two nodes, plus 25% because a cable does not run straight.
+        # Latency is km / 200 (light in fibre does about 200 km per millisecond, one way).
+        # Reliability and cost weight are demo values.
         km = haversine_km(a.lat, a.lng, b.lat, b.lng) * 1.25
         upsert_segment(CableSegment(id="SIM-TGT-JKT-PER", name="Java-Australia Express Jakarta-Perth", system_id="SIM-TGT-JAVA",
                                     start_node_id=a.id, end_node_id=b.id, type="wet", length_km=round(km), reliability=0.9995,
@@ -594,6 +728,9 @@ def _add_network(note: list[str]) -> None:
         note.append("Prospective Cable not created (Jakarta or Perth has no cable landing).")
 
 
+# Creates the Target Sites. Codes come from next_target_site_code, which looks at the sites
+# already there (including the ones just made), so two sites in one city get different numbers.
+# Returns them by facility code so the deals can refer to "HCM1" and so on.
 def _add_sites(note: list[str]) -> dict[str, TargetSite]:
     existing = load_target_sites()
     out: dict[str, TargetSite] = {}
@@ -607,6 +744,8 @@ def _add_sites(note: list[str]) -> dict[str, TargetSite]:
     return out
 
 
+# Adds the teaching rules from ALIAS_RULES. A "pop" rule is only added when that PoP exists in the
+# loaded network. The city rule is always Australia (it is only used for Perth).
 def _add_aliases(nodes) -> None:
     ids = {n.id for n in nodes}
     for pattern, kind, target in ALIAS_RULES:
@@ -625,6 +764,7 @@ def _add_aliases(nodes) -> None:
 
 # ── Manual pre-opportunities ─────────────────────────────────────────────────
 
+# Small helpers to write an end point of a hand-written solution.
 def _city(city: str, cc: str) -> ForecastEndpoint:
     return ForecastEndpoint(level="city", city=city, country=cc)
 
@@ -633,6 +773,12 @@ def _site(sites: dict[str, TargetSite], facility: str) -> ForecastEndpoint:
     return ForecastEndpoint(level="target_site", target_site_id=sites[facility].id)
 
 
+# One solution of a hand-written pre-opportunity, as a plain dict that _build_manual reads.
+# `options` is how many route options to search for and attach (0 means leave it unrouted, used
+# for Target Site ends that have no network yet). `include_target` lets the route use the planned
+# cable. `shares` sets option shares by hand. comm="unknown" is read as a lease (BR-64), and the
+# price basis follows the commercial construct whatever `basis` says, so `basis` here is only for
+# readability.
 def _sol(name, a, z, *, st="lit", bw=None, frac=None, qty=1, prot=False, comm="unknown", rfs=None, prob=1.0,
          price=None, win=None, basis="monthly", options=1, include_target=False, shares=None, architect="olivia grant"):
     return {"name": name, "a": a, "z": z, "st": st, "bw": bw, "frac": frac, "qty": qty, "prot": prot, "comm": comm,
@@ -640,6 +786,13 @@ def _sol(name, a, z, *, st="lit", bw=None, frac=None, qty=1, prot=False, comm="u
             "target": include_target, "shares": shares, "arch": architect}
 
 
+# The hand-written pre-opportunities (leads someone typed in before the CRM had them). Each one
+# shows a case: a plain SD-WAN deal, a lead that looks like part of the global RFP (the note says
+# to merge it once confirmed), an NDA deal, dark fibre, spectrum, Target Site ends with no route
+# yet, a route over the planned cable, a probability override with a reason (BR-04), a won deal,
+# and one the week-2 file merges by id.
+# `close` is a quarter label. q(k) is k quarters from now. The keys are also used by HAND_CLASS
+# below to give each its lead type and evidence.
 def _manual_specs(today: date, sites: dict[str, TargetSite]) -> list[dict]:
     q = lambda k: _quarter_label(k, today)  # noqa: E731
     spec = lambda **kw: kw  # noqa: E731
@@ -697,6 +850,7 @@ def _manual_specs(today: date, sites: dict[str, TargetSite]) -> list[dict]:
 
 # Relative frequency of each lead type among manual entries, and how they usually end:
 # (weight, chance it reaches the CRM, chance a CRM deal from it is won, chance a non-converter is retired not lost).
+# The lead type codes come from forecast/lead_taxonomy.py.
 TYPE_PROFILE = {
     "rfp_prealert": (6, 0.45, 0.35, 0.7), "rfp_in_prep": (5, 0.70, 0.45, 0.6), "budgetary_quote": (5, 0.35, 0.30, 0.7),
     "stated_requirement": (8, 0.40, 0.40, 0.7), "capacity_plan": (4, 0.55, 0.55, 0.6), "workshop_trial": (3, 0.50, 0.45, 0.6),
@@ -708,6 +862,7 @@ TYPE_PROFILE = {
     "public_tender": (2, 0.15, 0.20, 0.8), "rumour": (3, 0.05, 0.20, 0.9), "conference_chatter": (2, 0.08, 0.25, 0.9),
     "press_hiring": (2, 0.10, 0.25, 0.9), "whitespace": (3, 0.06, 0.30, 0.9),
 }
+# Evidence levels each family tends to have. A level listed twice is twice as likely.
 EVIDENCE_BY_FAMILY = {
     "customer_procurement": ["confirmed_written", "confirmed_verbal", "confirmed_verbal"],
     "account_lifecycle": ["confirmed_verbal", "inference", "confirmed_written"],
@@ -719,17 +874,23 @@ SOURCES = ["Customer CTO", "Procurement lead", "Account manager", "Partner refer
            "Conference conversation", "Press release", "Existing contract record", "Technical workshop"]
 
 
+# A lead type, picked at random with the weights from TYPE_PROFILE.
 def _pick_type(rng: random.Random) -> str:
     codes = list(TYPE_PROFILE)
     return rng.choices(codes, weights=[TYPE_PROFILE[c][0] for c in codes])[0]
 
 
+# A random classification: (type, evidence, who told us, days ago it was heard, date basis). Same
+# shape as the entries in HAND_CLASS.
 def _class_for(rng: random.Random, ltype: str) -> tuple:
     fam = lead.FAMILY_OF[ltype]
     return (ltype, rng.choice(EVIDENCE_BY_FAMILY[fam]), rng.choice(SOURCES), rng.randint(5, 120),
             rng.choices(lead.DATE_BASIS_CODES, weights=[3, 4, 4, 2])[0])
 
 
+# `count` generated pre-opportunities for the big data set, each with one to three solutions (60 /
+# 28 / 12%). Some hyperscaler ones are dark fibre. The architect on each solution is the
+# account's.
 def _scale_manual_specs(today: date, count: int) -> list[dict]:
     """Pre-opportunities sellers shaped before (or without) a CRM record."""
     rng = random.Random(4242)
@@ -781,12 +942,17 @@ HAND_CLASS = {
 }
 
 
+# Turns "2027-Q2" into a date in the middle of that quarter, the 15th of its middle month.
 def _decision_date(close: str) -> str:
     """A date inside a quarter label like '2027-Q2' (the middle month, the 15th)."""
     y, n = close.split("-Q")
     return date(int(y), (int(n) - 1) * 3 + 2, 15).isoformat()
 
 
+# The lead-classification fields of a project (BR-34, BR-35, BR-37), or an empty dict when the
+# spec has none. Decision date and need-by date are both set to the middle of the close quarter. A
+# competitor is filled in only for the types that ask for one. in_forecast comes from the type's
+# watchlist default (BR-36), so weak and rumour-based leads start on the watchlist.
 def _class_kwargs(sp: dict, today: date) -> dict:
     """Project fields for a spec's classification, or {} when it has none."""
     c = sp.get("cls") or HAND_CLASS.get(sp.get("key", ""))
@@ -803,6 +969,12 @@ def _class_kwargs(sp: dict, today: date) -> dict:
     }
 
 
+# Turns the specs into saved-shape Projects. For each solution we make a ForecastSolution that
+# starts as verified, by the named architect, so it counts right away (BR-18). Then ask the route
+# finder for options and attach them as circuits. Protect routes are only kept for protected
+# solutions.
+# Pre-opportunity codes are numbered from the projects loaded so far plus the ones already made in
+# this loop, so two new ones never get the same code.
 def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_so_far: list[Project], note: list[str]) -> list[Project]:
     out: list[Project] = []
     today = date.today().isoformat()
@@ -822,12 +994,16 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
                 continue
             prop = {"a_end": {"endpoint": s["a"].model_dump()}, "z_end": {"endpoint": s["z"].model_dump()},
                     "protected": s["prot"], "systems_hint": []}
+            # Ask for at least two candidates, then keep the first `options` of them below. When
+            # the solution is meant to use the planned cable, keep only routes that really do
+            # cross a target segment. If none do, say so in the notes instead of failing.
             found = finder.options(prop, limit=max(2, s["options"]), include_target=s["target"])
             if s["target"]:
                 found = [o for o in found if any(seg.get("ownership") == "target" for seg in o["route_snapshot"].get("segments", []))]
                 if not found:
                     note.append(f"'{sp['name']}': no route over the planned Prospective Cable was found.")
             for k, opt in enumerate(found[:s["options"]]):
+                # An explicit share marks the option as hand-set (share_overridden).
                 share = s["shares"][k] if s["shares"] and k < len(s["shares"]) else None
                 circuits.append(ProjectCircuit(
                     circuit_id=uuid.uuid4().hex[:8], solution_id=sid, order=len(circuits), label=opt["label"],
@@ -836,6 +1012,9 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
                     share=share, share_overridden=share is not None))
         override = sp.get("override")
         cls = _class_kwargs(sp, date.today())
+        # `{"in_forecast": True, **cls}`: a classified lead can override in_forecast (watchlist
+        # leads are False), and everything else starts in the forecast. crm_probability on a
+        # pre-opportunity is the creator's own estimate (BR-04).
         p = Project(
             id=pid, name=sp["name"], customer=sp["customer"], owner=sp["owner"], solution_architect=sp["sa"],
             segment=sp.get("segment") or classify(sp["customer"])[0], vertical=sp.get("vertical") or classify(sp["customer"])[1],
@@ -851,9 +1030,16 @@ def _build_manual(specs: list[dict], finder: auto_enrich.RouteFinder, projects_s
 
 # ── History: how earlier signals ended (feeds the conversion analytics) ──────
 
+# How often each reason is picked when an earlier signal was closed out without being won. See
+# BR-39.
 RETIRE_WEIGHTS = {"went_to_competitor": 4, "cancelled": 3, "timing_slipped": 3, "no_longer_relevant": 2, "duplicate": 1}
 
 
+# Earlier leads with a known outcome, so the conversion and win-rate analytics (BR-40, lead_stats)
+# have something to measure. Every one is in_forecast False, so none of them adds demand.
+# For each: either it reached the CRM (a stub CRM deal, won or lost, plus the pre-opportunity
+# marked merged into it) or it did not (retired or lost, with a reason). TYPE_PROFILE says how
+# likely each type is to convert, win and be retired rather than lost.
 def _history(today: date, count: int) -> list[Project]:
     """Earlier manual signals with an outcome: retired or lost (with a reason),
     or merged into a CRM opportunity that was then won, lost or is in progress.
@@ -878,6 +1064,10 @@ def _history(today: date, count: int) -> list[Project]:
             created_at=heard.isoformat(), crm_probability=rng.choice([0.2, 0.3, 0.5]),
         )
         roll = rng.random()
+        # Reached the CRM. The stub is always won or lost, never open: an open stub would show up
+        # as "absent" in the week-2 import. Its opportunity id has the 0068s...SIM shape so
+        # clear() finds it. The pre-opportunity code is the normal shape with an H before the
+        # number.
         if roll < p_conv:                               # reached the CRM
             n_crm += 1
             closed = heard + timedelta(days=rng.randint(20, 160))
@@ -889,6 +1079,7 @@ def _history(today: date, count: int) -> list[Project]:
                                opportunity_id=f"0068s{9000000 + n_crm:07d}SIM", status=status, in_forecast=False, close_quarter=None,
                                lead_type=ltype, lead_family=lead.FAMILY_OF[ltype], evidence=evidence, heard_on=heard.isoformat(),
                                created_at=closed.isoformat(), updated_at=closed.isoformat(), pre_opportunity_id=base["pre_opportunity_id"]))
+            # absorbed_into_crm is the reason reserved for merges (BR-39).
             out.append(Project(**base, status="merged", merged_into=crm_id, retired_reason="absorbed_into_crm",
                                retired_on=closed.isoformat(), updated_at=closed.isoformat()))
         else:
@@ -903,7 +1094,11 @@ def _history(today: date, count: int) -> list[Project]:
 
 # ── Market intel ─────────────────────────────────────────────────────────────
 
+# Invented rivals for the intel records.
 COMPETITORS = ["Rival Net", "Southern Pacific Carrier", "Orient Backbone", "Pacific Wholesale", "Meridian Fibre", "Atlas Transit"]
+# Templates for market intel. The braces are filled in by _intel_records: {c} competitor, {a} and
+# {z} the cities, {cust} a customer, {cc} a country code. Intel is qualitative, it has no quantity
+# and never counts as demand (BR-42).
 INTEL_TEMPLATES = [  # (type, title, impact, kind of places, summary)
     ("comp_pricing", "{c} cuts {a}-{z} 100G pricing", "price_pressure", "pair", "Wholesale price reported roughly 15% lower for 3-year terms."),
     ("comp_win_loss", "{c} wins {cust}", "threat", "customer", "Customer moved its APAC network to {c}; our circuits are up for review."),
@@ -919,6 +1114,10 @@ INTEL_TEMPLATES = [  # (type, title, impact, kind of places, summary)
 ]
 
 
+# Makes `count` intel records by going round the templates, with random places, customers and
+# dates. A data-centre opening points at a Target Site instead of a city when its record number
+# divides by 3. Only some types get an effective date, and status is mostly open, with some
+# actioned or expired.
 def _intel_records(today: date, count: int, sites: dict[str, TargetSite]) -> list[MarketIntel]:
     rng = random.Random(1212)
     r = _roster()
@@ -955,6 +1154,13 @@ def _intel_records(today: date, count: int, sites: dict[str, TargetSite]) -> lis
 
 # ── Load / clear ─────────────────────────────────────────────────────────────
 
+# Creates the whole simulation. Order matters. The network additions come first, because the route
+# finder is built from the segments and systems as they are at that moment, so the planned cable
+# has to exist by then. The week-1 file is imported next, through run_import, so the deals exist
+# before the manual ones are built (their pre-opportunity codes are numbered from what is already
+# there). History and intel follow. The last three steps need the imported deals to exist: mark
+# some as verified, link the RFP, set win prices on won deals.
+# Any error here is caught by api/forecast_sample.py, which calls clear().
 def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None, scale: bool = False) -> dict:
     """Create the simulation. `run_import(viewer, filename, content, confirmed,
     id_prefix, finder)` is the CRM import (passed in to avoid importing the API
@@ -972,6 +1178,8 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     finder = auto_enrich.RouteFinder(nodes, {s.id: s for s in load_target_sites()}, load_segments(), load_systems(),
                                      cache=_ROUTE_CACHE)
 
+    # Only for the progress message. 53 is the small set: the 29 hand-written deals plus 24
+    # generated.
     deals = SCALE_DEALS if scale else 53
     say(f"Importing the week-1 CRM snapshot ({deals:,} opportunities) and auto-enriching it (a route search per distinct corridor)", finder)
     filename, content = snapshot(1, today, scale=scale)
@@ -993,14 +1201,20 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     _link_rfp()
     _set_win_prices()
     counts = _counts()
+    # The summary the page shows. Lists in the import batch are turned into counts.
     return {"batch": {k: (v if not isinstance(v, list) else len(v)) for k, v in batch.items()}, "manual": len(projects),
             "target_sites": len(sites), "notes": notes, "route_searches": finder.searches, "scale": scale, **counts}
 
 
+# The sample CRM deals by name, for the steps that look up a named deal.
 def _crm_by_name() -> dict[str, Project]:
     return {p.name: p for p in _sim_projects() if p.source == "crm"}
 
 
+# Marks part of the pipeline as already verified by an architect, so the demo shows all levels at
+# once. The named deals are always verified. At scale, about 40% of the rest that read as
+# auto_high are too. The choice comes from an md5 of the id, not random(), so a reload picks the
+# same ones. md5 is only used as a stable shuffle here.
 def _verify_some(scale: bool = False) -> None:
     """Simulated architects have already verified part of the pipeline: the
     named demo deals, and at scale about 40% of the high-confidence readings."""
@@ -1026,6 +1240,9 @@ def _verify_some(scale: bool = False) -> None:
     upsert_projects(changed)
 
 
+# Links the three Meridian RFP bids into one group, so the shared circuits count once (100% to the
+# direct bid, 0% to the two partner bids, BR-08). If one of the three is missing the step is
+# skipped.
 def _link_rfp() -> None:
     crm = _crm_by_name()
     direct = crm.get("Meridian Global Bank - Global Network Services RFP 2027")
@@ -1033,6 +1250,8 @@ def _link_rfp() -> None:
     p2 = crm.get("Oriental Link - Meridian Bank GNS RFP (partner bid)")
     if not (direct and p1 and p2):
         return
+    # Imported here, not at the top, to keep this module free of the API layer when it loads.
+    # run_import is passed into load() for the same reason.
     from ..api.forecast_groups import _apply_defaults
     group = LinkedGroup(id=PREFIX + uuid.uuid4().hex[:8], name="Meridian Global Bank GNS RFP", created_by=SEED_USER,
                         created_at=date.today().isoformat() + "T00:00:00Z",
@@ -1045,6 +1264,8 @@ def _link_rfp() -> None:
     upsert_forecast_doc("forecast_linked_groups", group)
 
 
+# Gives each won deal a win price of 93% of its target price, rounded to tens, so there is a gap
+# between target and win to show. A solution with no target price gets none.
 def _set_win_prices() -> None:
     changed = []
     for p in _sim_projects():
@@ -1054,6 +1275,8 @@ def _set_win_prices() -> None:
     upsert_projects(changed)
 
 
+# How many sample CRM deals and pre-opportunities exist, and how the open, in-forecast ones split
+# by enrichment level. Used by the status call and the load result.
 def _counts() -> dict:
     ps = _sim_projects()
     levels: dict[str, int] = {}
@@ -1065,9 +1288,13 @@ def _counts() -> dict:
             "by_enrichment": levels}
 
 
+# Removes everything the simulation made, found by the tags (see the header). Safe to call when
+# nothing is loaded.
 def clear() -> dict:
     removed = {"projects": 0, "target_sites": 0, "segments": 0, "systems": 0, "alias_rules": 0, "groups": 0, "imports": 0, "intel": 0}
     # Sample ids, plus CRM deals a later sample snapshot (week 2) created.
+    # Projects: our sim- ids, plus CRM deals that a downloaded week-2 file created when someone
+    # imported it (their ids have no prefix, so they are found by the 0068s...SIM shape).
     ids = [p.id for p in load_projects()
            if p.id.startswith(PREFIX) or ((p.opportunity_id or "").startswith("0068s") and (p.opportunity_id or "").endswith("SIM"))]
     removed["projects"] = delete_projects(ids)
@@ -1075,17 +1302,21 @@ def clear() -> dict:
         if s.created_by == SEED_USER:
             delete_target_site_row(s.id)
             removed["target_sites"] += 1
+    # The segment's capacity row goes first, then the segment itself.
     for seg in load_segments():
         if seg.id.startswith("SIM-"):
             delete_capacity_row(seg.id)
             delete_segment_row(seg.id)
             removed["segments"] += 1
+    # Our own SIM- systems are deleted. For the others, the design capacity we set is put back to
+    # blank, but only where it still equals our value.
     for sy in load_systems():
         if sy.id.startswith("SIM-"):
             delete_system_row(sy.id)
             removed["systems"] += 1
         elif sy.design_capacity_per_fp_t == DESIGN_FP_T.get(sy.id, DESIGN_FP_DEFAULT_T):
             upsert_system(sy.model_copy(update={"design_capacity_per_fp_t": None}))
+    # The remaining document tables: delete anything whose id starts with the prefix.
     for table, model, key in (("forecast_alias_rules", AliasRule, "alias_rules"), ("forecast_linked_groups", LinkedGroup, "groups"),
                               ("forecast_imports", CrmImportBatch, "imports"), ("forecast_intel", MarketIntel, "intel")):
         for doc in load_forecast_docs(table, model):

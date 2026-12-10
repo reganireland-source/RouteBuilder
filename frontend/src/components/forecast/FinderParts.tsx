@@ -2,6 +2,11 @@
  * FinderParts — the pieces of the Option Finder: the tabs (Available / Prospective / InfraDev NDA), a result row, and the tray that holds
  * everything ticked across the tabs and lets the architect give each option its percentage before adding them all.
  */
+// Where it sits: OptionFinder.tsx owns the state and the search (useFinderSearch.ts and
+// finderSearch.ts run it) and uses these pieces to draw the tabs, each result row and the tray.
+// Idea: a solution can have several circuit options and the customer ends up picking one. So each
+// option you add carries a percentage, its chance of being the one. Those shares must total 100% or
+// less (BR-06), and the tray shows how much is left.
 import { onFill } from '../../utils/contrast'
 import { NumberInput } from '../NumberInput'
 import { useTheme } from '../../theme'
@@ -14,6 +19,8 @@ import type { Candidate, FinderTab } from './finderSearch'
 
 type T = ReturnType<typeof useTheme>
 
+// The three tabs are the three cable kinds from BR-66. Available is cables we hold rights on or can
+// lease, Prospective is publicly known but not ours, and InfraDev NDA is confidential.
 export const TAB_LABEL: Record<FinderTab, string> = { available: 'Available', prospective: 'Prospective', nda: 'InfraDev NDA' }
 export const TAB_HINT: Record<FinderTab, string> = {
   available: 'Cables we hold rights on, or can readily lease.',
@@ -21,11 +28,13 @@ export const TAB_HINT: Record<FinderTab, string> = {
   nda: 'Confidential InfraDev NDA cables. An option on one makes the deal an NDA deal.',
 }
 
+// Green, orange and pink for Available, Prospective and InfraDev NDA.
 function tabColor(t: T, tab: FinderTab): string {
   if (tab === 'available') return t.green
   return tab === 'prospective' ? t.orange : t.pink
 }
 
+// A route the architect has ticked, and the tab it was found on.
 export interface Picked { c: Candidate; tab: FinderTab }
 
 /** The tabs: where to look for routes. A count shows what the search found there, and a badge what is already ticked. */
@@ -35,6 +44,8 @@ export function FinderTabs({ t, tabs, active, counts, searching, ticked, onPick 
   return (
     <div role="tablist" aria-label="Kinds of cable" style={{ display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: `1px solid ${t.border}`, paddingBottom: 6 }}>
       {tabs.map(tab => {
+        // `counts` is how many routes the search has found for this tab so far. While a tab has no
+        // answer yet and the search is still running we show dots instead of a number.
         const on = active === tab
         const color = tabColor(t, tab)
         return (
@@ -51,12 +62,20 @@ export function FinderTabs({ t, tabs, active, counts, searching, ticked, onPick 
   )
 }
 
+// The small outlined label used for PROSPECTIVE CABLE, INFRADEV NDA and the tab name in the tray.
 const chipStyle = (color: string): React.CSSProperties => ({ fontSize: 11, fontWeight: 700, color, border: `1px solid ${color}88`, borderRadius: 3, padding: '0 5px' })
 
+// One route found by the search. The checkbox ticks it for the tray, "Add option" adds just this
+// one straight away.
+// `showPair` is on when the list mixes several end pairs, so each row says which pair it belongs
+// to.
 export function ResultRow({ t, n, c, tab, systemsById, segmentNames, busy, showPair, ticked, onTick, onAdd }: {
   t: T; n: number; c: Candidate; tab: FinderTab; systemsById: Record<string, CableSystem>; segmentNames?: Record<string, string>; busy: boolean; showPair: boolean
   ticked: boolean; onTick: () => void; onAdd: () => void
 }) {
+  // An assumed loop means the route lands at a leased cable's partner landing station, so the last
+  // stretch into our own site is a local loop we assume rather than own (BR-69). We flag it so
+  // nobody reads it as owned backhaul.
   const loop = routeUsesAssumedLoop(c.primary) || routeUsesAssumedLoop(c.protect)
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 6, background: ticked ? t.blue + '18' : t.bgDeep, flexWrap: 'wrap' }}>
@@ -80,6 +99,8 @@ export function ResultRow({ t, n, c, tab, systemsById, segmentNames, busy, showP
 }
 
 /** Whole percentages that add up to 100: 100 ÷ n, the remainder going to the first ones. */
+// Example: 3 options gives 34, 33, 33. Whole numbers only, because the share boxes take whole
+// percentages.
 export function evenShares(n: number): number[] {
   if (n <= 0) return []
   const base = Math.floor(100 / n)
@@ -87,6 +108,11 @@ export function evenShares(n: number): number[] {
   return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0))
 }
 
+// Turns a found route into what the API wants for a new option. With no share (`null`) we leave the
+// share unset, so the server splits what is left evenly (BR-06). With a share the architect typed
+// or accepted, we send it as a fraction and mark it as set by hand.
+// `search_label` remembers which end pair the route came from. The route is saved as a snapshot of
+// what the search returned.
 export function toOption(c: Candidate, systemsById: Record<string, CableSystem>, share: number | null): ForecastOptionInput {
   const label = routeSystems(c.primary, systemsById) + (c.protect ? ` / protect ${routeSystems(c.protect, systemsById)}` : '')
   const base = { label, search_label: c.pair, route_snapshot: c.primary as Route, protect_route_snapshot: c.protect }
@@ -97,12 +123,18 @@ export function toOption(c: Candidate, systemsById: Record<string, CableSystem>,
  * Everything ticked, across the tabs. Each option gets a percentage — shared evenly until the architect types their own — and the total
  * says what is left. Existing options that were not given a percentage share what these leave.
  */
+// `manual` is false while we are just splitting evenly, and turns true once the architect types
+// their own number. "Split evenly" only makes sense after that, so it is disabled before.
+// Adding is blocked when the total goes over 100%. Under 100% is fine: what is left stays for the
+// solution's other options.
 export function FinderTray({ t, picked, shares, manual, busy, onShare, onEven, onRemove, onAdd }: {
   t: T; picked: Picked[]; shares: number[]; manual: boolean; busy: boolean
   onShare: (key: string, value: number) => void; onEven: () => void; onRemove: (key: string) => void; onAdd: () => void
 }) {
   if (picked.length === 0) return null
   const total = shares.reduce((s, v) => s + v, 0)
+  // Going over 100% would break the share rule, so the button below is disabled and the total turns
+  // red.
   const over = total > 100
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 8, border: `1px solid ${t.green}66`, background: t.green + '0f' }}>

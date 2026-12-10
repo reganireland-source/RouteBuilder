@@ -7,6 +7,12 @@
  * circuits' end-to-end city, country and sub-region pair. Below it, AFFINITY: the segments the same circuits use together, the demand they
  * share and why — segments that share most of their demand have to be planned together, or capacity is stranded.
  */
+// Where it sits: the "Segment use" view of Analytics (AnalyticsTab mounts it). It reads two server
+// answers for one chosen segment: how its demand is consumed (BR-93) and which other segments are
+// consumed with it (BR-94). The sums are in backend segment_use.py.
+// The picked segment (`focus`) lives in AnalyticsTab, so another view can send you here with a
+// segment already chosen.
+// Everything here is SegmentWise, because it is about what a segment carries.
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { AffinityPair, CableNode, CableSegment, CableSystem, DemandView, SegmentUse, SegmentUseClass, SegmentUseRow, SegmentAffinity } from '../../types'
@@ -21,7 +27,10 @@ import { segmentRows } from '../../utils/segmentSearch'
 type T = ReturnType<typeof useTheme>
 type Level = 'city_pair' | 'country_pair' | 'subregion_pair'
 
+// The three ways to group the circuits that use the segment, by their own end points. "City pair"
+// really means a market pair (BR-91).
 const LEVEL_LABEL: Record<Level, string> = { city_pair: 'City pair (market)', country_pair: 'Country pair', subregion_pair: 'Sub-region pair' }
+// The three classes of use (BR-93), from the point of view of the segment's two ends.
 const CLASS_LABEL: Record<SegmentUseClass, string> = { end_to_end: 'End to end', one_end: 'One end (onward)', through: 'Through (transit)' }
 const CLASS_HELP: Record<SegmentUseClass, string> = {
   end_to_end: 'both ends of the circuit are this segment’s two ends — demand FOR this segment',
@@ -30,17 +39,24 @@ const CLASS_HELP: Record<SegmentUseClass, string> = {
 }
 const CLASSES: SegmentUseClass[] = ['end_to_end', 'one_end', 'through']
 
+// The same colours the map uses for these three classes.
 function classColor(t: T, c: SegmentUseClass): string {
   return { end_to_end: t.green, one_end: t.blue, through: t.textFaint }[c]
 }
 
+// Which demand figure to ask for. Fibre pairs, everything as capacity, or (for the "separate" unit)
+// lit Gbps only, because a table cell holds one number.
 function metricOf(unit: Filters['unit']): string {
   if (unit === 'fp') return 'eq_fp'
   return unit === 'separate' ? 'gbps' : 'eq_gbps'
 }
 
+// A share as a percentage. Anything above zero but under 1% shows as "<1%" so it does not read as
+// nothing.
 const pct = (v: number) => (v < 0.01 && v > 0 ? '<1%' : `${Math.round(v * 100)}%`)
 
+// The bar showing how the segment's demand splits into end to end, one end and through. Each part
+// is as wide as its share of the total (`|| 1` avoids dividing by zero).
 function ClassBar({ t, use, fmt }: { t: T; use: SegmentUse; fmt: (v: number) => string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -62,6 +78,8 @@ function ClassBar({ t, use, fmt }: { t: T; use: SegmentUse; fmt: (v: number) => 
   )
 }
 
+// The circuits behind the demand, grouped by the chosen pair level. Only the first 40 rows are
+// shown.
 function PairTable({ t, rows, fmt }: { t: T; rows: SegmentUseRow[]; fmt: (v: number) => string }) {
   const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700, whiteSpace: 'nowrap' }
   const td: React.CSSProperties = { padding: '4px 8px', borderBottom: `1px solid ${t.border}`, color: t.text }
@@ -92,6 +110,8 @@ function PairTable({ t, rows, fmt }: { t: T; rows: SegmentUseRow[]; fmt: (v: num
   )
 }
 
+// The top half: the class bar and the pair table for one segment. It fetches again when the
+// segment, the unit or any demand filter changes.
 function Consumption({ t, f, segment, fmt }: { t: T; f: Filters; segment: string; fmt: (v: number) => string }) {
   const [level, setLevel] = useState<Level>('city_pair')
   const metric = metricOf(f.unit)
@@ -120,12 +140,17 @@ function Consumption({ t, f, segment, fmt }: { t: T; f: Filters; segment: string
   )
 }
 
+// How two segments relate. In series: next to each other on one path. Protect pair: one is a
+// primary and the other its diverse path. Same routes: used by the same circuits but not adjacent.
 function RelationChip({ t, r }: { t: T; r: AffinityPair['relation'] }) {
   const color = { 'in series': t.blue, 'protect pair': t.pink, 'same routes': t.orange }[r]
   const text = { 'in series': 'in series — adjacent on one path', 'protect pair': 'protect pair — primary and its diverse path', 'same routes': 'same routes — not adjacent' }[r]
   return <span style={{ color, fontWeight: 700, fontSize: 11.5 }}>{text}</span>
 }
 
+// Segments consumed together. `share_a` is the share of segment A's demand that also uses B, so it
+// is also what would be stranded if B were not there. If either share is half or more we flag "plan
+// together" (BR-94), so capacity is not stranded by planning them apart.
 function AffinityTable({ t, rows, fmt, focus, onFocus }: { t: T; rows: AffinityPair[]; fmt: (v: number) => string; focus: string; onFocus: (id: string) => void }) {
   const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700, whiteSpace: 'nowrap' }
   const td: React.CSSProperties = { padding: '5px 8px', borderBottom: `1px solid ${t.border}`, color: t.text, verticalAlign: 'top' }
@@ -163,6 +188,9 @@ function AffinityTable({ t, rows, fmt, focus, onFocus }: { t: T; rows: AffinityP
   )
 }
 
+// The bottom half. Wet segments only by default, because backhaul is mostly in series by
+// construction and would drown out the interesting pairs. `min_share: 0.1` hides pairs that share
+// less than 10% of their demand, and we ask for the 30 largest.
 function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: string; fmt: (v: number) => string; onFocus: (id: string) => void }) {
   const [wet, setWet] = useState(true)
   const [scope, setScope] = useState<'this' | 'all'>('this')
@@ -189,6 +217,9 @@ function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: 
   )
 }
 
+// The first fetch is only there to feed the segment picker: every segment that carries demand, from
+// the same demand view as the other tabs. If nothing is chosen yet we start on the first one in
+// that list.
 export function SegmentUsePanel({ t, f, focus, onFocus, nodes, segments, systems }: {
   t: T; phone: boolean; f: Filters; focus: string | null; onFocus: (id: string | null) => void; nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]
 }) {

@@ -1,3 +1,11 @@
+// One solution inside a deal, drawn as a card, plus the form to create or edit it. A solution is the thing
+// we sell ("Singapore-Tokyo protected 100G"). Its circuit options are the real cable routes that could carry
+// it. Used by OpportunityEditor (the deal screen, the Queue tab and the Deals tab all open that).
+// The pieces: SolutionCard (the card), OptionRow (one route option), SolutionForm (the editor, also used when
+// a new solution is added) and a few small helpers. Routes are found by OptionFinder, which this file opens.
+// The idea to hold: a solution is demand, an option is a route, and the customer takes ONE option. So the
+// options share the solution's demand between them (they add up to 100%). The maths is on the server (ALG-01
+// and ALG-03 in algorithms.md). The card only shows the numbers it is given, in `opp.summary`.
 /**
  * SolutionCard — one solution of an opportunity (the end product, e.g.
  * "Singapore–Tokyo Protected 100G") with its circuit options.
@@ -35,8 +43,12 @@ import {
 
 type T = ReturnType<typeof useTheme>
 
+// The sizes offered in the "Bandwidth per circuit" list, in Gbps. If a solution already has some other
+// size (the parser can read odd ones), the form adds it to the list so it can still be shown.
 const BANDWIDTHS = [1, 10, 100, 400, 800, 1000]
 
+// The starting point for a new solution: one 100G lit lease, direct sale, probability 100%.
+// Used by the "add a solution" form. `probability: 1` means this solution does not reduce the deal's own probability.
 export function blankSolution(): ForecastSolutionInput {
   return {
     name: '', a_end: null, z_end: null, service_type: 'lit', bandwidth_gbps: 100, spectrum_fraction: null, quantity: 1,
@@ -45,6 +57,9 @@ export function blankSolution(): ForecastSolutionInput {
   }
 }
 
+// The lookups every part of a solution needs: the nodes, segments, systems and Target Sites to turn ids into
+// names and to pick end points, and the currency for prices. The deal screen builds it once and passes it down.
+// `canNda` is true only for InfraDev NDA users, and lets the Option Finder offer InfraDev NDA cables.
 interface Ctx {
   nodes: CableNode[]
   /** The network's segments, so the deal's map can draw a circuit along its cables. */
@@ -64,6 +79,13 @@ interface Ctx {
 
 export type SolutionFormCtx = Ctx
 
+// The card for one solution. Top block: name, enrichment level, the two ends, the facts line, the weighted
+// demand and the buttons. Then the edit form (when open) and the list of circuit options, with the Option Finder under them.
+//   editable   the viewer may change this deal. Without it every button is hidden.
+//   onVerify   confirms the solution as correct. The server may refuse (BR-20), so we show its reason on the card.
+//   openFinder opens the Option Finder straight away, for a solution that was just made from text.
+// Weighted demand here is the RouteWise figure (the whole circuit counted once, which is what we sell).
+// The same demand counted on every segment (SegmentWise) is in Analytics.
 export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx, editable, onSave, onDelete, onAddOption, onUpdateOption, onDeleteOption, onVerify, onViewRoute, onFullSelect }: {
   opp: ForecastOpportunity
   solution: ForecastSolution
@@ -89,8 +111,11 @@ export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx
   const [finding, setFinding] = useState(openFinder)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [verifyError, setVerifyError] = useState<string | null>(null)
+  // The server's default for a solution is `verified` (models.py), so we do the same when the field is missing.
   const level = ENRICHMENT[solution.enrichment ?? 'verified']
   const levelColor = enrichmentColor(t, solution.enrichment ?? 'verified')
+  // The server's own numbers for this solution and for each option (weighted demand and share). We do not
+  // recompute them here, so the card cannot disagree with the Deals list or Analytics.
   const sum = opp.summary.solutions[solution.solution_id]
   const options = opp.circuits.filter(c => c.solution_id === solution.solution_id)
 
@@ -170,6 +195,7 @@ export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx
   )
 }
 
+// Only an indirect sale (through a partner) gets a note. channel_share is the part of the circuit that is ours.
 function channelFact(s: ForecastSolution): string | null {
   if (s.channel !== 'indirect') return null
   const via = s.channel_partner ? ' via ' + s.channel_partner : ''
@@ -179,6 +205,9 @@ function channelFact(s: ForecastSolution): string | null {
 /** The price basis follows the commercial construct: an IRU is paid once, up front; a lease monthly. */
 const basisOf = (c: ForecastSolutionInput['commercial']): ForecastSolutionInput['price_basis'] => (c === 'iru' ? 'one_off' : 'monthly')
 
+// The grey one-line summary: size, protected or not, lease or IRU, RFS (ready for service) quarter, the
+// solution's own probability, target and win prices, and channel. Empty ones are dropped by filter(Boolean).
+// An IRU is paid once, so its price is shown "one-off". A lease is shown "/mo".
 function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency: string }) {
   const per = s.commercial === 'iru' ? ' one-off' : '/mo'
   const facts = [
@@ -194,6 +223,12 @@ function SolutionFacts({ t, s, currency }: { t: T; s: ForecastSolution; currency
   return <div style={{ fontSize: 11, color: t.textFaint, marginTop: 3 }}>{facts.join(' · ')}</div>
 }
 
+// One circuit option: its route as a chain of segment codes (with the protect path under it when the solution
+// is protected), the length, any warnings, the share and the weighted demand.
+// `share` and `weighted` come from the server (the card passes them in). The share box is the only thing
+// you can edit here: typing a number overrides the even split for that option. "reset" goes back to even.
+// The server refuses overridden shares that total more than 100% (ALG-03), and we show its message under the route.
+// The box is read with parsePercent (so "50%" works). Text that is not a number is saved as 0%.
 function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weighted, onUpdate, onDelete, onViewRoute }: {
   t: T; c: ProjectCircuit; solution: ForecastSolution; color: string; pattern: CircuitPattern; ctx: Ctx; editable: boolean
   onViewRoute?: (route: Route, label: string) => void
@@ -202,9 +237,13 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The route is stored as a snapshot on the option, so the deal does not change if the network is edited later.
+  // `protect` is the second path, only there for a protected solution.
   const route = c.route_snapshot as Route
   const protect = (c.protect_route_snapshot ?? null) as Route | null
 
+  // Saves a new share. The whole option is sent back with only the share changed, because the update replaces the
+  // option. `null` means "back to even", and the server then works the split out again (share_overridden false).
   async function setShare(value: number | null) {
     setError(null)
     try {
@@ -248,6 +287,11 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
   )
 }
 
+// The form for a solution's definition. It has two modes.
+//   autosave = true   editing an existing solution: every change is saved a moment later, no Save button
+//                     (see useAutosave). "Done" just flushes any pending save and closes.
+//   autosave = false  adding a new solution: nothing is saved until you press the button.
+// Prices, probability and the like all go into one object `d`, and every control writes back into it.
 /** Create or edit a solution's definition. */
 export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false, saveLabel = 'Save solution' }: {
   ctx: Ctx
@@ -259,17 +303,21 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
   autosave?: boolean
 }) {
   const t = useTheme()
+  // `d` is a working copy. We start from `initial` and never touch the saved solution until a save goes through.
   const [d, setD] = useState<ForecastSolutionInput>(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const quarters = quarterOptions()
 
+  // Used only when autosave is off. Two things are filled in on the way out: the price basis (it always
+  // follows lease or IRU, so it is not asked for) and a name made from the ends if the name was left empty.
   async function save() {
     setSaving(true); setError(null)
     try { await onSave({ ...d, price_basis: basisOf(d.commercial), name: d.name.trim() || autoName(d, ctx) }) }
     catch (e) { setError(errText(e)) }
     finally { setSaving(false) }
   }
+  // `canSave` is the autosave switch. When it is false the hook never fires, so a new solution is not saved by accident.
   // Editing an existing solution saves itself (constant saving); adding a new one still waits for "Add".
   const auto = useAutosave({ value: d, canSave: autosave, save: v => onSave({ ...v, price_basis: basisOf(v.commercial), name: v.name.trim() || autoName(v, ctx) }) })
   async function done() {
@@ -360,10 +408,14 @@ export function SolutionForm({ ctx, initial, onSave, onCancel, autosave = false,
   )
 }
 
+// What the "quantity" box counts, by what is sold.
 const QTY_LABEL: Record<ForecastSolutionInput['service_type'], string> = {
   lit: 'Circuits', fibre: 'Fibre pairs', spectrum: 'Spectrum slices',
 }
 
+// A lit solution needs a bandwidth, a spectrum one a fraction, a dark fibre one neither. When the type
+// changes we clear the field that no longer applies, so the server never sees a half-filled mix.
+// Lit falls back to 100G and spectrum to a quarter when there was nothing.
 /** Switching what is sold keeps only the size field that applies. */
 function withServiceType(d: ForecastSolutionInput, service_type: ForecastSolutionInput['service_type']): ForecastSolutionInput {
   if (service_type === 'lit') return { ...d, service_type, bandwidth_gbps: d.bandwidth_gbps ?? 100, spectrum_fraction: null }
@@ -371,6 +423,8 @@ function withServiceType(d: ForecastSolutionInput, service_type: ForecastSolutio
   return { ...d, service_type, bandwidth_gbps: null, spectrum_fraction: null }
 }
 
+// The name we give a solution when none is typed: "Singapore-Tokyo Protected 100G".
+// A PoP end shows its city, otherwise the end's own city is used (BR-62: names use the place, not the station).
 function autoName(d: ForecastSolutionInput, ctx: Ctx): string {
   const end = (ep: ForecastSolutionInput['a_end']) => {
     if (!ep) return '?'

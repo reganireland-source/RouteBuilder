@@ -16,6 +16,15 @@
  * The bottom tier covers what is picked (a city pair, a country pair or a sub-region pair); with nothing picked it covers all demand —
  * the same segment under several city pairs is one block — so it is never quietly narrowed to one pair.
  */
+// Where this sits: the Demand Pyramid panel (BR-89), shown on the Analytics page. The parent passes
+// in the shared demand view `f`. The server returns the tiers as flat lists
+// (/forecast/demand/pyramid). The layout maths (block widths, what fades, zoom) is in
+// pyramidLayout.ts and has no React in it. This file only fetches, holds the click state, and
+// draws.
+// Two bases in one picture is the thing to keep straight. Tiers 1 to 3 follow the basis the user
+// picked. The bottom tier (wet segments and backhaul) is always SegmentWise, so in RouteWise there
+// is a visible line where the basis changes. State owned here: basis, unit kind, the picked block
+// per tier (`pick`), the wanted zoom, and the backhaul toggle.
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { DemandPyramid, PyramidBlock } from '../../types'
@@ -33,25 +42,37 @@ import { useFetch } from './useFetch'
 type T = ReturnType<typeof useTheme>
 type Kind = 'gbps' | 'fp'
 
+// Height of one tier row in pixels.
 const ROW_H = 46
+// Fibre-pair metrics are written in FP, everything else in Gbps.
 const fmtOf = (metric: string) => (metric.endsWith('fp') ? fmtFp : fmtGbps)
 
+// Which server metric to ask for. The unit is either one converted number (eq_fp or eq_gbps) or
+// 'separate', where lit capacity and dark fibre/spectrum are shown on their own and `kind` says
+// which. SegmentWise metrics are the same names with an `sw_` prefix.
 function metricOf(basis: Basis, kind: Kind, unit: Filters['unit']): string {
   let base: string = unit === 'fp' ? 'eq_fp' : 'eq_gbps'
   if (unit === 'separate') base = kind
   return (basis === 'segment' ? 'sw_' : '') + base
 }
 
+// Each tier is a shade of the basis colour (the hex suffix is the alpha, strongest at the top).
+// Backhaul blocks are green so they stand out from the wet segments.
 function tierColor(t: T, basis: Basis, tier: number, kind?: string): string {
   if (kind === 'backhaul') return t.green
   return basisColor(t, basis) + ['ff', 'ee', 'dd', 'cc', 'bb'][tier]
 }
 
+// Zoom-in cursor on a block that a second click will zoom into, pointer if it can be picked, plain
+// if it can't (the folded 'Other' block).
 function cursorOf(b: Laid, zoomable: boolean): string {
   if (zoomable) return 'zoom-in'
   return b.selectable ? 'pointer' : 'default'
 }
 
+// One block. Its left and width are shares of the whole row, already worked out by the layout.
+// `strength` fades it when something else is picked. A block that can't be selected (the folded
+// 'Other') is drawn fainter still.
 function Block({ t, b, color, fmt, selected, zoomable, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; selected: boolean; zoomable: boolean; onClick: () => void }) {
   return (
     <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)}${zoomable ? ' · click again to zoom in' : ''}`}
@@ -86,10 +107,16 @@ function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect
   )
 }
 
+// The small text after a tier's title: the basis name, plus 'zoomed in' when this tier fills the
+// width.
 const zoomNote = (basis: Basis, zoomedIn: boolean) => BASIS_NAME[basis] + (zoomedIn ? ' · zoomed in' : '')
+// Find a block's label from its key, for the breadcrumb trail.
 const labelOf = (rows: PyramidBlock[] | undefined, key: string | null) => rows?.find(r => r.key === key)?.label ?? ''
 
 /** The first three tiers' own total for what the bottom tier covers (all demand, or the picked block), and its name. */
+// The bottom tier is 'for' something: all demand, or the sub-region pair, country pair or city pair
+// that is picked. This returns that thing's RouteWise total and name, so the note can say "(its
+// RouteWise is ...)" next to the SegmentWise figure.
 function scopeInfo(d: DemandPyramid | null | undefined, scope: Scope): { value: number; label: string } {
   if (!d || scope.kind === 'all') return { value: d?.total.value ?? 0, label: 'all demand' }
   const rows = { sub: d.subregions, country: d.countries, city: d.cities }[scope.kind]
@@ -98,6 +125,11 @@ function scopeInfo(d: DemandPyramid | null | undefined, scope: Scope): { value: 
 }
 
 /** Everything the chart draws: the two fetches, then the layout. */
+// Does the two fetches and the layout. In RouteWise two requests are made: the chosen metric for
+// the top three tiers, and the matching sw_ metric for the bottom tier. In SegmentWise the one
+// request serves both. `deps` lists the filter fields one by one so the fetch only reruns when a
+// real value changes. `loading` is only true for a first load, so the old picture stays up while a
+// refresh runs.
 function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: Pick, zoomWanted: Zoom, showBackhaul: boolean) {
   const metric = metricOf(basis, kind, f.unit)
   const segMetric = metricOf('segment', kind, f.unit)
@@ -106,6 +138,7 @@ function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: 
   const top = useFetch<DemandPyramid>(() => api.getPyramid(query(f, { metric })), [metric, ...deps])
   const seg = useFetch<DemandPyramid>(route ? () => api.getPyramid(query(f, { metric: segMetric })) : null, [segMetric, route, ...deps])
   const data = top.data
+  // The segment tier is always SegmentWise, so in RouteWise it comes from the second fetch.
   const bottom = route ? seg.data : data      // the segment tier is always SegmentWise
   const tiers = tiersOf({ subregions: data?.subregions ?? [], countries: data?.countries ?? [], cities: data?.cities ?? [], blocks: bottom?.blocks ?? [], total: data?.total.value ?? 0 },
     { phone, route, pick, zoomWanted, showBackhaul })
@@ -121,6 +154,8 @@ function Swatch({ color, children }: { color: string; children: React.ReactNode 
   return <li><span aria-hidden style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: color, marginRight: 5 }} />{children}</li>
 }
 
+// The plain-words explanation under the chart. Two wordings, because the bottom tier is a different
+// basis from the rest in RouteWise but not in SegmentWise.
 function Explanation({ t, route }: { t: T; route: boolean }) {
   const text = route
     ? 'Drawn to scale: a block’s width is its share of the total, and each tier sits under the block it breaks down. The bottom tier is SegmentWise — every segment a circuit uses, summed (a protect path adds its own) — because a share of a segment would mean nothing. Its total is larger than the city pair above, so it uses the full width.'
@@ -137,6 +172,8 @@ const linkBtn = (t: T, on = true): React.CSSProperties => ({
 })
 
 /** Show or hide the backhaul blocks: SegmentWise backhaul can dwarf the subsea, so hiding it lets the wet segments fill the row. */
+// Backhaul (the terrestrial part inside a country) can be much bigger than the subsea segments in
+// SegmentWise. Hiding it rescales the row so the wet segments fill it.
 function BackhaulToggle({ t, on, onChange }: { t: T; on: boolean; onChange: (v: boolean) => void }) {
   const btn = (active: boolean): React.CSSProperties => ({
     padding: '2px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none',
@@ -154,6 +191,7 @@ function BackhaulToggle({ t, on, onChange }: { t: T; on: boolean; onChange: (v: 
 }
 
 /** What the next click does, in words — the whole interaction is: click to highlight, click again to zoom, Back to undo. */
+// The hint beside the trail. It says what the next click will do.
 function hintOf(pick: Pick, zoom: Zoom): string {
   if (zoom > 0) return 'Zoomed in. Back returns to the wider view.'
   if (pick.sub || pick.country || pick.city) return 'Highlighted. Click it again to zoom in, or click another block.'
@@ -161,6 +199,9 @@ function hintOf(pick: Pick, zoom: Zoom): string {
 }
 
 /** The way back: one step out each time (zoom out, then un-highlight), with the trail of where you are. */
+// The breadcrumb and Back button. Back moves out one step at a time, first zooming out, then un-
+// highlighting. Esc does the same (the key handler is in PyramidPanel). Each crumb jumps straight
+// to that zoom level.
 function Trail({ t, pick, labels, zoom, onBack, onCrumb }: {
   t: T; pick: Pick; labels: { sub: string; country: string; city: string }; zoom: Zoom; onBack: () => void; onCrumb: (z: Zoom | 'all') => void
 }) {
@@ -190,6 +231,7 @@ function Trail({ t, pick, labels, zoom, onBack, onCrumb }: {
 }
 
 /** Where Back goes next: out one zoom level, else off the deepest pick. */
+// The words on the Back button: where it will land. Empty means there is nothing to go back to.
 function backLabel(pick: Pick, zoom: Zoom, labels: { sub: string; country: string; city: string }): string {
   if (zoom === 3) return labels.country
   if (zoom === 2) return labels.sub
@@ -199,6 +241,10 @@ function backLabel(pick: Pick, zoom: Zoom, labels: { sub: string; country: strin
   return ''
 }
 
+// The panel. The click loop for every tier is the same: first click picks (highlights) a block, a
+// second click on the same block zooms into it, Back undoes one step. Picking a deeper block also
+// fills in the parents above it, which is why clickCity looks up its sub-region through its
+// country.
 export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters }) {
   const [basis, setBasis] = useState<Basis>('route')
   const [kind, setKind] = useState<Kind>('gbps')
@@ -211,9 +257,15 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const segColor = basisColor(t, 'segment')
   const routeExtra = v.route ? ` (its RouteWise is ${fmt(v.scopeRoute)})` : ''
   const wetOnly = showBackhaul ? '' : ' · wet segments only, rescaled'
+  // The note for the bottom tier. It always says SegmentWise and what it covers, and in RouteWise
+  // it adds the RouteWise figure for the same thing so the two bases can be compared without being
+  // mixed.
   const bottomNote = `SegmentWise · for ${v.scopeLabel} · ${segFmt(v.blockTotal)}${wetOnly}${routeExtra}`
   // The click loop: click a block to highlight it; click it again to zoom in; Back undoes the last step.
   const subOfCountry = (key: string | null) => v.data?.countries.find(c => c.key === key)?.parent ?? null
+  // Choosing a different block resets everything below it. Clicking the block that is already
+  // picked zooms in one level. The checks on `v.zoom` stop a click from zooming further than the
+  // tier allows.
   const clickSub = (b: Laid) => {
     if (pick.sub !== b.key) { setPick({ sub: b.key, country: null, city: null }); setZoom(0) } else if (v.zoom === 0) setZoom(1)
   }
@@ -223,6 +275,8 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
   const clickCity = (b: Laid) => {
     if (pick.city !== b.key) { setPick({ sub: subOfCountry(b.parent), country: b.parent, city: b.key }); if (v.zoom >= 3) setZoom(2) } else if (v.zoom < 3) setZoom(3)
   }
+  // One step out: zoom out first, then drop the deepest pick, and from a lone sub-region pick go
+  // back to nothing picked.
   const back = () => {
     if (v.zoom > 0) setZoom((v.zoom - 1) as Zoom)
     else if (pick.city) setPick({ ...pick, city: null })
@@ -233,6 +287,9 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
     if (z === 'all') { setPick({ sub: null, country: null, city: null }); setZoom(0) } else setZoom(z)
   }
   const active = v.zoom > 0 || pick.sub !== null
+  // Esc goes Back, but only while something is picked or zoomed. There is no dependency list on
+  // purpose, so the listener is re-attached on each render and always calls the latest `back` (it
+  // reads the current pick and zoom).
   useEffect(() => {
     if (!active) return undefined
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') back() }

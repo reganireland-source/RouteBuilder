@@ -12,6 +12,9 @@
  * applied. People and stage filters are for Forecasting Management only
  * (`people`), matching what the server allows.
  */
+// Used by: the Deals list, SliceBar (Dashboard, Analytics, Pipeline, Leads) and MapSliceSearch.
+// The filters are held by the caller. This file only draws them and reports changes. The facet
+// counts come from a server search, so they match the list being shown (BR-29, BR-54).
 import { useContext, useState } from 'react'
 import type { DealFilters, FacetDim, FacetValue } from '../../types'
 import { useTheme } from '../../theme'
@@ -25,11 +28,17 @@ import { SearchRefsContext } from './searchRefs'
 type T = ReturnType<typeof useTheme>
 type Facets = Record<FacetDim, FacetValue[]> | null
 
+// Display names for stored values. The server stores short codes (crm, fibre, lost ...) and
+// the pickers and chips show these friendlier words. Anything not listed shows as stored.
 const SOURCE_LABEL: Record<string, string> = { crm: 'CRM', pre_opportunity: 'Pre-opportunity' }
 const SERVICE_LABEL: Record<string, string> = { fibre: 'Dark', spectrum: 'Spectrum', lit: 'Lit' }
 const STATUS_LABEL: Record<string, string> = { open: 'Open', won: 'Won', lost: 'Lost', absent: 'Absent from CRM', merged: 'Merged', retired: 'Retired' }
 const LEVEL_FORMAT = (v: string) => (v in ENRICHMENT ? `${ENRICHMENT[v as keyof typeof ENRICHMENT].icon} ${ENRICHMENT[v as keyof typeof ENRICHMENT].label}` : v)
 
+// One filter picker. dim is the facet name the server sends back, key is the field on DealFilters
+// it edits. people = only for viewers who may filter by people (Forecasting Management).
+// more = hidden behind "More filters". tag says who owns the field: CRM (replaced by every
+// weekly import) or RB (RouteBuilder's own, kept).
 interface PickerDef {
   dim: FacetDim
   key: keyof DealFilters
@@ -40,6 +49,9 @@ interface PickerDef {
   tag?: 'CRM' | 'RB'
 }
 
+// The list of pickers, in the order they appear. To add a filter you add a line here, plus the
+// matching dimension on the server and a field on DealFilters. The chips below are built from
+// this same list, so a picker and its chip can't drift apart.
 const PICKERS: PickerDef[] = [
   { dim: 'customer', key: 'customer', label: 'Customer', people: true, tag: 'CRM' },
   { dim: 'city_pair', key: 'cityPair', label: 'City pair', tag: 'RB' },
@@ -65,6 +77,8 @@ const PICKERS: PickerDef[] = [
   { dim: 'evidence', key: 'evidence', label: 'Evidence', format: leadLabel, more: true, tag: 'RB' },
 ]
 
+// The click-to-insert examples in the search help. Each one is a real query the server's search
+// understands (BR-46), so if the search syntax changes, change these too.
 const EXAMPLES: [string, string][] = [
   ['tokyo bank', 'every word must match — then pick what it is (customer, cable, place…)'],
   ['"global rfp"', 'an exact phrase'],
@@ -81,6 +95,11 @@ const EXAMPLES: [string, string][] = [
   ['evidence:rumour', 'how sure we are the signal is real'],
 ]
 
+// This is a controlled component. The filters live in the parent (the Deals page, or the
+// shared slice for Analytics and the Map) and we only report changes with onChange(patch).
+// That is how the Deals list and the Analytics slice always mean the same thing.
+// Three shapes: full (search plus pickers), compact (search and one Filters button, for lists
+// that need the room) and searchOnly (just the search and chips, used on the map).
 export function FilterBar({ filters, onChange, facets, blank, people, compact = false, searchOnly = false }: {
   filters: DealFilters
   onChange: (patch: Partial<DealFilters>) => void
@@ -101,8 +120,12 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
   const [help, setHelp] = useState(false)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState(false)
+  // Pickers show unless it is search-only, and in compact mode only after the Filters button is pressed.
   const showPickers = !searchOnly && (!compact || open)
+  // Hide people-only pickers from viewers who may not use them. The server refuses them as well,
+  // this just stops us offering something that would fail. 'More filters' ones wait until asked.
   const shownPickers = PICKERS.filter(p => (people || !p.people) && (!p.more || more))
+  // How many filters are on right now, for the count on the buttons.
   const n = activeFilterCount(filters)
 
   return (
@@ -145,7 +168,10 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
   )
 }
 
+// The extra filters that are not lists of values: a probability range and a few yes / no / any
+// switches. They are kept apart from the pickers because they have no counts to show.
 function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void }) {
+  // A three-way switch: Any (empty string), yes or no. The empty string means 'not filtering'.
   const tri = (label: string, key: 'nda' | 'linked' | 'inForecast' | 'protectedOnly' | 'watchlist' | 'stale', yes: string, no: string) => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
@@ -154,6 +180,7 @@ function MoreFilters({ t, filters, onChange }: { t: T; filters: DealFilters; onC
       </select>
     </label>
   )
+  // A fixed set of probability steps to choose from, so nobody types a percentage (BR-52).
   const num = (label: string, key: 'probMin' | 'probMax') => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
       {label}
@@ -186,6 +213,9 @@ function cableChips(filters: DealFilters, onChange: (p: Partial<DealFilters>) =>
   ]
 }
 
+// One removable chip per active filter, so you can always see why a list is short and take a
+// filter off with one click. The value pickers' chips are built from PICKERS, the rest by hand.
+// The last chip, 'My deals', is the scope setting (only my own deals).
 function Chips({ t, filters, onChange, people }: { t: T; filters: DealFilters; onChange: (p: Partial<DealFilters>) => void; people: boolean }) {
   const chips: { key: string; text: string; remove: () => void }[] = []
   for (const p of PICKERS) {

@@ -6,6 +6,9 @@
  * pivot. Excel workbook, or a zip of CSV files (one per tab). What you get follows your access: NDA deals appear as
  * quantities only unless you hold InfraDev NDA, and a seller's raw tabs hold their own deals.
  */
+// Where it sits: the Export page of RouteForecaster, loaded on demand by DemandShell. It builds the
+// query and asks api.downloadMasterExport to fetch and save the file. The workbook itself is made by
+// the server, so everything this viewer may see is decided there (BR-09, BR-58), not on this page.
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { ForecastViewer } from '../../types'
@@ -17,6 +20,9 @@ import { errText, quarterOptions } from './forecastUi'
 type T = ReturnType<typeof useTheme>
 type Format = 'xlsx' | 'csv'
 
+// The tabs in the workbook, with the one-line description shown on the page. These are only text
+// for the user. The real tabs are built on the server (GET /forecast/export/master, BR-58),
+// so if a tab is added or renamed there, change this list by hand.
 const SUMMARY: [string, string][] = [
   ['Overview', 'Headline demand by band, cumulative and new demand by quarter, can-we-serve-it split, enrichment coverage'],
   ['Country Demand', 'Demand in each country (a service counts once for each end’s country)'],
@@ -27,6 +33,7 @@ const SUMMARY: [string, string][] = [
   ['PoP Demand', 'Demand at each PoP — terminating there and transiting through'],
   ['Customer Demand', 'Demand by customer (Forecasting and InfraDev NDA only)'],
 ]
+// Raw tabs: one row per thing, so anyone can pivot them and check a summary figure.
 const RAW: [string, string][] = [
   ['Deals', 'One row per deal — every status, counted or not'],
   ['Solutions', 'One row per solution, with why it is or is not counted'],
@@ -35,12 +42,15 @@ const RAW: [string, string][] = [
   ['Ref Segments · Ref PoPs', 'The network’s segments and PoPs, to join against'],
 ]
 
+// What this viewer will actually get. The server decides this (NDA people only get quantities, a
+// seller gets only their own deals in the raw tabs). This sentence just tells the user up front.
 function accessNote(v: ForecastViewer): string {
   if (v.roles.includes('infradev_nda')) return 'You hold InfraDev NDA, so every deal is in full — NDA deals included.'
   if (v.roles.includes('forecasting')) return 'NDA deals appear as quantities only: no name, customer, end points or route.'
   return 'You get the summary tabs for the whole forecast, and raw tabs for your own deals only.'
 }
 
+// The Export page: pick a format and an optional quarter range, press one button, get one file.
 export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
   const t = useTheme()
   const [format, setFormat] = useState<Format>('xlsx')
@@ -49,8 +59,13 @@ export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
   const [won, setWon] = useState(false)
   const [watch, setWatch] = useState(false)
   const [state, setState] = useState<{ busy: boolean; done?: string; error?: string }>({ busy: false })
+  // The next 24 quarters, for both quarter dropdowns.
   const qs = quarterOptions(24)
 
+  // Build the query string and let the API client download the file. Blank from/to are left out,
+  // so the server uses its own defaults (this quarter, and the default horizon). won/watchlist are
+  // sent as the string 'true' and only when ticked, because by default the export leaves both out
+  // (won demand is not forecast, BR-14, and watchlist is kept off the firm numbers, BR-36).
   async function download() {
     setState({ busy: true })
     try {
@@ -114,12 +129,15 @@ export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
   )
 }
 
+// The line next to the button. An error wins, then the result of the last download, and before
+// the first download a reminder of what is counted in the numbers (BR-18).
 function statusText(s: { done?: string; error?: string }): string {
   if (s.error) return `⚠ ${s.error}`
   if (s.done) return `✓ Downloaded ${s.done}`
   return 'Demand is weighted by probability and counts verified and high-confidence solutions.'
 }
 
+// Small upper-case caption style, used for the group labels.
 const cap = (t: T): React.CSSProperties => ({ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' })
 
 function Radio({ t, checked, onChange, label }: { t: T; checked: boolean; onChange: () => void; label: string }) {
@@ -142,6 +160,7 @@ function Quarter({ t, label, value, onChange, options, blank }: { t: T; label: s
   )
 }
 
+// A card listing tabs and what is in each. Plain reading material, no state.
 function TabList({ t, title, hint, items }: { t: T; title: string; hint: string; items: [string, string][] }) {
   return (
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: '10px 14px' }}>

@@ -7,6 +7,10 @@
  *   City         just a city, when the customer hasn't chosen a site yet;
  *                its routes terminate at that city's cable landing station
  */
+// Used by: the solution card, the enrichment wizard and the settings tab. It calls nothing on the
+// server itself, it searches the lists it is given. Creating a Target Site is done by TargetSiteForm.
+// The one idea: an end point is stored at the level the customer actually knows (BR-13), and a
+// PoP, a Target Site and a bare city are all complete answers.
 import { useMemo, useRef, useState } from 'react'
 import type { CableNode, ForecastEndpoint, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
@@ -17,15 +21,23 @@ import { TargetSiteForm } from './TargetSiteForm'
 type T = ReturnType<typeof useTheme>
 type Level = ForecastEndpoint['level']
 
+// The three precision levels for one end of a solution. A customer may know the exact PoP, or only
+// the building we want to reach (Target Site), or just the city. All three are valid ends.
 const LEVELS: { id: Level; label: string }[] = [
   { id: 'pop', label: 'PoP' }, { id: 'target_site', label: 'Target Site' }, { id: 'city', label: 'City' },
 ]
+// Cap on suggestions shown in the dropdown. Long lists are not useful in a dropdown, you type to narrow.
 const MAX_HITS = 8
 
+// One line in the dropdown: what to show, what to store if it is clicked.
 interface Hit { key: string; label: string; sub: string; value: ForecastEndpoint }
 
+// Works out the dropdown lines for the chosen level and the text typed so far. It searches the
+// lists we already hold in the browser, there is no server call. An empty box matches everything,
+// so opening the dropdown straight away shows the first few.
 function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[]): Hit[] {
   const query = q.trim().toLowerCase()
+  // True if any of the fields contains the typed text (case does not matter).
   const has = (...parts: (string | null | undefined)[]) => !query || parts.some(p => (p ?? '').toLowerCase().includes(query))
   if (level === 'pop') {
     const pops: Hit[] = nodes.filter(n => has(n.id, n.name, n.city)).slice(0, MAX_HITS)
@@ -46,10 +58,15 @@ function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[
       value: { level: 'city', city: c.city, country: c.country } }))
 }
 
+// How many PoPs we have in a city. Matched on city and country together, because city names repeat.
 function popCount(nodes: CableNode[], c: { city: string; country: string }): number {
   return nodes.filter(n => n.city?.toLowerCase() === c.city.toLowerCase() && n.country === c.country).length
 }
 
+// One end of a forecast solution (A end or Z end, the caller passes the label). It owns only
+// the UI state: which level tab is open, the search text, whether the dropdown is open and
+// whether the 'create Target Site' form is showing. The chosen end point itself belongs to the
+// parent (value / onChange). Picking an end closes everything and clears the search.
 export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCreated }: {
   label: string
   value: ForecastEndpoint | null
@@ -64,10 +81,16 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Lookups so the line under the title can name the chosen end (a stored end only holds ids).
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
+  // Only work out suggestions while the dropdown is open.
   const hits = open ? hitsFor(level, q, nodes, sites) : []
 
+  // The search box closes itself 150 ms after it loses focus, not at once. A click on a suggestion
+  // lands after the blur, so closing straight away would remove the list before the click. (The
+  // suggestions use onMouseDown for the same reason.) Picking an end hands it to the parent, then
+  // closes the list, clears the search and hides the create form.
   const pick = (ep: ForecastEndpoint) => { onChange(ep); setOpen(false); setQ(''); setCreating(false) }
 
   return (
@@ -113,6 +136,7 @@ export function EndpointPicker({ label, value, onChange, nodes, sites, onSiteCre
   )
 }
 
+// The small PoP / Target Site / City switch. Changing level reopens the list and refocuses the box.
 function LevelSwitch({ t, level, onChange }: { t: T; level: Level; onChange: (l: Level) => void }) {
   return (
     <div role="group" aria-label="End point level" style={{ display: 'inline-flex', border: `1px solid ${t.border}`, borderRadius: 6, overflow: 'hidden' }}>

@@ -7,26 +7,38 @@
  * form that edits it, in the parser that read it, and in the circuit finder that applies it. With `onChange` each chip has
  * a × that removes that one constraint; without it they are a quiet read-only line.
  */
+// Used by: the solution card, the circuit finder, the enrichment wizard and the text parser panels.
+// routingChips() is the one place that turns constraints into words, and the component only draws them.
 import type { CableNode, CableSystem, RouteConstraints } from '../../types'
 import { NO_ROUTING } from '../../types'
 import { useTheme } from '../../theme'
 
+// Lookups that turn stored ids into names. The chips only hold ids, so whoever draws them must
+// pass these in. segmentNames is optional, and an id with no name is shown as the id.
 export interface ChipLookups {
   nodesById: Record<string, CableNode>
   systemsById: Record<string, CableSystem>
   segmentNames?: Record<string, string>
 }
 
+// One chip. polarity says how to read it: include (via), avoid, or info (a limit or a preference).
+// remove() takes the current constraints and returns them without this one, so the caller never
+// has to know how each kind of chip is stored.
 export interface RoutingChip { key: string; polarity: 'include' | 'avoid' | 'info'; text: string; remove: (r: RouteConstraints) => RouteConstraints }
 
+// Country codes to English names. If the browser can't do that, fall back to the code.
 const countryNames = (() => {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }) } catch { return null }
 })()
+// Some names come with a long note in brackets, which we cut off to keep the chip short.
 const countryLabel = (code: string): string => (countryNames?.of(code) ?? code).replace(/ \(.*$/, '')
 
 const without = (list: string[], gone: string[]) => list.filter(x => !gone.includes(x))
 
 /** The nodes named in a list, folded so a whole avoided city is one chip rather than a dozen PoP codes. */
+// Nodes become chips here. An avoided city usually has many PoPs, and a chip for each would be a
+// wall of codes, so PoPs of one avoided city are folded into one chip ('avoid Tokyo (3 PoPs)').
+// A city with only one avoided PoP, and every 'via' node, stays as its own chip by PoP code.
 function nodeChips(ids: string[], lk: ChipLookups, polarity: 'include' | 'avoid'): RoutingChip[] {
   const key = polarity === 'include' ? 'must_include_nodes' : 'must_avoid_nodes'
   const byCity = new Map<string, string[]>()
@@ -50,16 +62,21 @@ function nodeChips(ids: string[], lk: ChipLookups, polarity: 'include' | 'avoid'
   return out
 }
 
+// The small mark in front of a chip: plus for via, minus for avoid, a diamond for limits.
 const GLYPH = { include: '＋', avoid: '−', info: '◆' } as const
 
+// What the 'optimise for' choice is called in words.
 const OBJECTIVE: Record<string, string> = { latency: 'lowest latency', distance: 'shortest', hops: 'fewest hops', ownership: 'most on-net', capacity: 'most capacity' }
 
+// Turns the stored constraints into a flat list of chips. NO_ROUTING fills in anything missing,
+// so an old solution that has no routing at all gives an empty list and not an error.
 export function routingChips(r: RouteConstraints | undefined, lk: ChipLookups): RoutingChip[] {
   const c = { ...NO_ROUTING, ...r }
   const chips: RoutingChip[] = [
     ...nodeChips(c.must_include_nodes, lk, 'include'),
     ...nodeChips(c.must_avoid_nodes, lk, 'avoid'),
   ]
+  // The simple id lists (systems, segments, countries), one wording each way.
   const lists: [keyof RouteConstraints, 'include' | 'avoid', (id: string) => string][] = [
     ['must_include_systems', 'include', id => `via ${lk.systemsById[id]?.name ?? id}`],
     ['must_avoid_systems', 'avoid', id => `avoid ${lk.systemsById[id]?.name ?? id}`],
@@ -82,6 +99,8 @@ export function routingChips(r: RouteConstraints | undefined, lk: ChipLookups): 
 
 export const hasRouting = (r: RouteConstraints | undefined, lk: ChipLookups): boolean => routingChips(r, lk).length > 0
 
+// Draws the chips. With onChange the chips can be removed one at a time (the editing form). Without
+// it they are plain text (the solution card). Green is via, red is avoid, blue is a limit.
 export function RoutingChips({ routing, lookups, onChange, empty }: {
   routing: RouteConstraints | undefined
   lookups: ChipLookups

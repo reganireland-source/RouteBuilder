@@ -9,10 +9,17 @@
  *   • leaving the form (opening another deal) saves any pending change first
  *   • `canSave` holds a save back while the form is mid-thought (e.g. an override with no reason yet)
  */
+// Where it sits: OpportunityEditor and SolutionCard use it, so there is no Save button on a deal
+// (BR-50). SaveStatus is the little line that says what is happening.
+// Idea: we compare the form's value, as JSON, with what we believe is stored. If they differ the
+// form is "dirty" and a timer saves it. Everything else here is about not saving twice, not saving
+// out of order, and not saving in a loop when the server says no.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTheme } from '../../theme'
 import { errText } from './forecastUi'
 
+// idle: nothing to do. pending: has changes, timer running. saving: request in flight. saved: last
+// save worked. error: last save failed.
 export type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error'
 
 export interface Autosave<V> {
@@ -26,24 +33,37 @@ export interface Autosave<V> {
   accept: (v: V) => void
 }
 
+// `save` is the call that stores the value. `canSave` can hold saving back (for example an override
+// that still needs its reason). `delay` is 0.7 s by default, the same as the rule in BR-50.
 export function useAutosave<V>({ value, save, canSave = true, delay = 700 }: {
   value: V
   save: (v: V) => Promise<void>
   canSave?: boolean
   delay?: number
 }): Autosave<V> {
+  // The form's value as text. Comparing text is a simple way to know whether anything really
+  // changed.
   const json = JSON.stringify(value)
   const [stored, setStored] = useState(json)        // what is on the server, as far as this form knows
   const [state, setState] = useState<SaveState>('idle')
   const [error, setError] = useState<string | null>(null)
   const dirty = json !== stored
   // Refs below are only touched in effects and callbacks, never while rendering.
+  // The newest value, save function and canSave, kept in a ref so the timer and the queued save
+  // always use the latest ones without having to be set up again.
   const latest = useRef({ value, save, canSave })
+  // Runs after every render to keep that ref current.
   useEffect(() => { latest.current = { value, save, canSave } })
+  // Nothing is sent twice in a row: if the value is the one we last sent, we skip.
   const lastSent = useRef(json)                     // the last value sent (a value is never sent twice in a row)
   const failed = useRef<string | null>(null)        // the value whose save failed (not retried until it changes)
+  // Saves are chained one after another, so a slow save can never finish after and overwrite a
+  // newer one.
   const queue = useRef<Promise<void>>(Promise.resolve())
 
+  // Adds one save to the end of the queue. When its turn comes it reads the newest value, skips if
+  // nothing changed or saving is held back, and otherwise saves. A failure is kept as text and
+  // shown, never thrown.
   const run = useCallback((): Promise<void> => {
     queue.current = queue.current.then(async () => {
       const v = latest.current.value
@@ -62,6 +82,9 @@ export function useAutosave<V>({ value, save, canSave = true, delay = 700 }: {
   }, [])
 
   useEffect(() => {
+    // The timer: start it when there is something to save. If this exact value already failed we
+    // don't try again until it changes, so a server that keeps saying no can't cause a loop. The
+    // cleanup restarts the countdown on every keystroke.
     if (!dirty || !canSave || failed.current === json) return
     const id = setTimeout(() => void run(), delay)
     return () => clearTimeout(id)
@@ -70,6 +93,8 @@ export function useAutosave<V>({ value, save, canSave = true, delay = 700 }: {
   // Leaving the form with a change still waiting: store it.
   useEffect(() => () => { void run() }, [run])
 
+  // For when the page re-reads the record after a save: tell us what is stored now, so that is not
+  // mistaken for a new change.
   const accept = useCallback((v: V) => { const j = JSON.stringify(v); lastSent.current = j; failed.current = null; setStored(j) }, [])
   // "pending" is simply "has unsaved changes and nothing is happening right now".
   let shown: SaveState = state
@@ -78,6 +103,7 @@ export function useAutosave<V>({ value, save, canSave = true, delay = 700 }: {
 }
 
 /** The quiet status line that goes with an autosaving form. */
+// A quiet status line. A hint (for example "needs a reason") wins while there are unsaved changes.
 export function SaveStatus({ auto, hint }: { auto: Pick<Autosave<never>, 'state' | 'error' | 'dirty' | 'saveNow'>; hint?: string | null }) {
   const t = useTheme()
   let text = ''

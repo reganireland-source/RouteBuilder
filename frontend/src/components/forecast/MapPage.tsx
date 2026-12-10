@@ -6,6 +6,9 @@
  * cables thicker with more demand and coloured by headroom, unmet demand at Target Sites,
  * and the deal you last opened. Click a cable for the deals behind it.
  */
+// Where it sits: the Map page of RouteForecaster, opened from DemandShell. It calls useDemandMapLayer
+// to get the lines, and DemandMapControls for the card. The one idea: the map is RouteBuilder's own
+// map component, passed in as renderMap. We draw demand on it, we do not make a second map.
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, MarketStatus, TargetSite } from '../../types'
@@ -22,6 +25,8 @@ import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './map
 /** How the shared map should be framed and cleared for the demand layer. */
 export interface MapView { hideNetwork: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
 
+// Turns a deal id into a small positive number. The map re-zooms when this key changes, so the
+// same deal gives the same key and we don't zoom again unless something real has changed.
 function hashKey(s: string): number {
   let h = 0
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0
@@ -29,11 +34,19 @@ function hashKey(s: string): number {
 }
 
 /** Is TeleGeography data loaded, and may this viewer see it (Forecasting / InfraDev NDA)? */
+// The market data is a licensed file that is never in the repo, so it may not be loaded at all.
+// Only people with the right to see it (people = Forecasting or InfraDev NDA) even ask. For
+// everyone else the call is skipped (null) and the overlay is simply unavailable.
 function useMarketAvailable(people: boolean): boolean {
   const status = useFetch<MarketStatus>(people ? () => api.getMarket() : null, [people])
   return !!status.data?.loaded
 }
 
+// This page owns the map's own choices (mode, grain, quarter, which cable is picked, deal focus),
+// and asks useDemandMapLayer to turn those plus the demand filters into lines to draw. The map
+// itself is passed in as renderMap, so RouteBuilder's own map component is reused and we only
+// supply the layer. The shared demand filters (dv) come from the shell, not from here, which is
+// why the Dashboard and Analytics agree with the map.
 export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites, deal, onClearDeal, onOpenDeal, onCarry, people }: {
   /** The shared map, drawing the layer; `view` says whether to hide the network underneath and where to zoom. */
   renderMap: (layer: DemandLayerData | null, view: MapView) => React.ReactNode
@@ -53,13 +66,20 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   people: boolean
 }) {
   const t = useTheme()
+  // The element the control card is drawn into. A callback ref (setHost) puts it in state, so the
+  // card appears as soon as the element exists.
   const [host, setHost] = useState<HTMLElement | null>(null)
+  // Which quarter the slider is on. null means 'not chosen yet', and the hook then starts on
+  // its own default (the fourth quarter).
   const [qi, setQi] = useState<number | null>(null)
+  // A cable clicked on the map (in Demand and Serviceability). In Segment use mode a click sets
+  // segFocus instead, see onPickSegment below.
   const [picked, setPicked] = useState<string | null>(null)
   const [mode, setMode] = useState<MapMode>('demand')
   const [serviceAs, setServiceAs] = useState<ServiceAs>('abs')
   const [grain, setGrain] = useState<MapGrain>('segment')
   const [marketOverlay, setMarketOverlay] = useState<MarketOverlay>('off')
+  // The one segment Segment use mode is looking at.
   const [segFocus, setSegFocus] = useState<string | null>(null)
   const [segView, setSegView] = useState<SegView>('by')
   const marketAvailable = useMarketAvailable(people)
@@ -67,18 +87,26 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const [focus, setFocus] = useState<DemandFocus>('fade')
   const [hideNetwork, setHideNetwork] = useState(false)
   const [zoomN, setZoomN] = useState(0)
+  // All the data work happens in this hook. The market overlay is forced off when the data
+  // isn't available, so a stale 'on' choice can't ask for something we can't show.
   const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: mode === 'segmentuse' ? setSegFocus : setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off', segFocus, segView })
+  // The name is null for a deal the viewer may not see (NDA redacted), so nothing about it is shown.
   const dealName = deal && !deal.redacted ? deal.name : null
+  // Memoised so the map doesn't redraw unless the layer or the focus really changed.
   const layer = useMemo(() => (state.layer ? { ...state.layer, focus } : null), [state.layer, focus])
   const bounds = layer?.deal ? dealBounds(layer.deal) : null
   // A new deal (or "Zoom to deal") bumps the key, which is what makes the map move.
   const fitBounds = bounds && deal ? { bounds, key: hashKey(deal.id) * 100 + zoomN } : undefined
   const view: MapView = { hideNetwork: !!dealName && hideNetwork, fitBounds }
+  // Looks up a segment's name and cable system for the carry-over buttons. Falls back to the id
+  // when a segment is not in the list we hold.
   const describe = (key: string) => {
     const seg = segments.find(s => s.id === key)
     const sys = seg ? systems.find(s => s.id === seg.system_id) : undefined
     return { label: seg?.name ?? key, systemId: seg?.system_id ?? null, systemLabel: sys?.name ?? seg?.system_id ?? null }
   }
+  // The map's search edits the slice inside the shared demand filters. sliceKey is the slice as
+  // text, so the data hooks that depend on it re-run exactly when the slice changes.
   const changeSlice = (p: Partial<DealFilters>) => setDv(prev => { const sl = { ...prev.slice, ...p }; return { ...prev, slice: sl, sliceKey: JSON.stringify(sl) } })
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
@@ -106,6 +134,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
 }
 
 /** A small segmented choice ("Other demand: Show · Fade · Hide"). */
+// A small segmented choice, for example Other demand: Show / Fade / Hide.
 function Seg<V extends string>({ t, label, value, onChange, options }: {
   t: ReturnType<typeof useTheme>; label: string; value: V; onChange: (v: V) => void; options: [V, string][]
 }) {

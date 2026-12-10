@@ -14,6 +14,22 @@
  * The vocabulary (textLexicon.ts) is GENERATED from the server's; backend/tests/test_forecast_text_engines.py runs the
  * same cases through both engines, so they cannot drift apart unnoticed. The server stays the home of the CRM import.
  */
+// Where it sits: the Solution Parser (components/forecast/SolutionParser.tsx) and TSABuddy
+// (utils/tsaBuddy.ts, used by NlpChat.tsx) call `parseSolutionLines` with a `Gazetteer` built from
+// the network. The server has the same engine in backend/app/forecast/wizard.py, and most functions
+// here have a twin there with a similar name (`proposeText` is `propose_text`, `readUnits` is
+// `read_units`, `landEnds` is `_land_ends`, and so on). Read the Python file for the longer
+// explanations.
+//
+// The one idea: a Gazetteer is a table of every phrase we know. A Reader walks the words, finds the
+// longest known phrase at each spot, and decides what it is from the cue word in front of it ("via"
+// or "avoid" or none). Places with no cue are end points, everything with a cue is a routing
+// constraint.
+//
+// The two copies must give identical answers. Regexes are copied by hand, word lists are generated
+// into textLexicon.ts, and both engines are run against
+// backend/tests/fixtures/solution_text_cases.json (`npm run test:parser`). So if you change a
+// pattern, a cue list or a rule here, change wizard.py and the fixture too.
 /* eslint-disable sonarjs/regex-complexity, sonarjs/super-linear-regex --
    the keyword patterns below are the server engine's (wizard.py) character for character; splitting them would only make
    the two harder to keep identical. They run on short typed text, never on untrusted bulk input. */
@@ -25,6 +41,7 @@ import type {
 } from '../types'
 import { NO_ROUTING } from '../types'
 
+// The word lists from textLexicon.ts as Sets, so lookups are quick. Shorter names are used below.
 const STOP = new Set<string>(STOPWORDS)
 const INCLUDE = new Set<string>(INCLUDE_CUES)
 const AVOID = new Set<string>(AVOID_CUES)
@@ -34,10 +51,13 @@ const ENDS_SCOPE = new Set<string>(SCOPE_END)
 
 // ── Normalising ──────────────────────────────────────────────────────────────
 
+// Lower case and strip accents (the same job as fold() in wizard.py). Everything is read through
+// this first.
 export function fold(text: string): string {
   return (text ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
 }
 
+// The words of a text: letters and digits only. This is the unit the gazetteer is keyed on.
 export const tokens = (text: string): string[] => fold(text).match(/[a-z0-9]+/g) ?? []
 
 /** Words in reading order, with "|" where one thought ends (; · newline, or a full stop). */
@@ -49,6 +69,10 @@ export function stream(text: string): string[] {
 /** Python difflib's SequenceMatcher.ratio() for short strings — used to forgive a misspelt city. */
 export function ratio(a: string, b: string): number {
   if (!a.length && !b.length) return 1
+  // Finds the longest run of characters the two strings share, then does the same on the left and
+  // right of it. The score is twice the matched characters over the total length, which is what
+  // difflib gives. The server uses difflib, and this copy exists so a fuzzy city match scores the
+  // same in both.
   const blocks = (alo: number, ahi: number, blo: number, bhi: number): number => {
     let best = { i: alo, j: blo, k: 0 }
     for (let i = alo; i < ahi; i++) {
@@ -66,15 +90,26 @@ export function ratio(a: string, b: string): number {
 
 // ── Gazetteer ────────────────────────────────────────────────────────────────
 
+// One thing we know a phrase for. `priority`: the lower number wins a tie (0 taught alias, 1 node
+// id, 2 Target Site, 3 city, 4 node name, 5 city abbreviation). `short` is how a solution name
+// shows the end when the label is not what we want (a landing station shows its city).
 interface Place { endpoint: ForecastEndpoint; label: string; confidence: 'alias' | 'exact' | 'fuzzy'; priority: number; short?: string }
+// A place found in the text. start and end are word positions, not characters, so places can be
+// kept in reading order.
 export interface Mention { start: number; end: number; place: Place; text: string }
 
+// Small builders for the three kinds of end point.
 const popEnd = (id: string): ForecastEndpoint => ({ level: 'pop', node_id: id })
 const cityEnd = (city: string, country: string): ForecastEndpoint => ({ level: 'city', city, country })
 const siteEnd = (id: string): ForecastEndpoint => ({ level: 'target_site', target_site_id: id })
 
+// What matching a phrase gives: what kind of thing it was, how many words it took, and the value (a
+// Place, or the id of a system, segment or country).
 type Hit = { kind: 'ignore' | 'place' | 'segment' | 'system' | 'country'; n: number; value: Place | string | null }
 
+// What a Gazetteer is built from. Segments, sites and rules are optional so a caller with only
+// nodes and systems still works (but without segments nothing counts as connected, so cities have
+// no landing stations).
 export interface GazetteerData {
   nodes: CableNode[]
   systems: CableSystem[]
@@ -83,6 +118,10 @@ export interface GazetteerData {
   rules?: AliasRule[]
 }
 
+// What reading one piece of text found, before it becomes proposals. `places` are the plain
+// mentions, so the end points. `routing` is the include / avoid lists plus the technical options.
+// `chips` and `unresolved` are for the person: what we understood, and what we saw but could not
+// use.
 export interface Reading {
   places: Mention[]
   softSystems: string[]
@@ -95,7 +134,12 @@ export interface Reading {
 
 export interface CountryMention { start: number; end: number; code: string; text: string }
 
+// The lookup table. Built once from the network (and re-built when the nodes, systems, segments or
+// taught rules change) and then used for every keystroke.
 export class Gazetteer {
+  // The tables. Keys are the words of a phrase joined with a space. `phrases` is places (end
+  // points). Systems, segments and countries are separate because they are only constraints or soft
+  // hints.
   phrases = new Map<string, Place>()
   ignore = new Set<string>()
   systemPhrases = new Map<string, string>()
@@ -113,6 +157,8 @@ export class Gazetteer {
   maxLen = 1
 
   constructor(d: GazetteerData) {
+    // Work out which nodes touch a segment, how many (`degree`, a city's best node is its hub), and
+    // which systems land where.
     this.connected = new Set((d.segments ?? []).flatMap(s => [s.start_node_id, s.end_node_id]))
     for (const s of d.segments ?? []) for (const x of [s.start_node_id, s.end_node_id]) this.degree.set(x, (this.degree.get(x) ?? 0) + 1)
     for (const s of d.segments ?? []) for (const x of [s.start_node_id, s.end_node_id]) this.nodeSystems.set(x, (this.nodeSystems.get(x) ?? new Set()).add(s.system_id))
@@ -120,6 +166,9 @@ export class Gazetteer {
     d.systems.forEach(s => this.systemLabel.set(s.id, s.name))
     ;(d.segments ?? []).forEach(s => this.segmentLabel.set(s.id, s.name))
     const liveSites = (d.sites ?? []).filter(s => !(s as { deleted?: boolean }).deleted)
+    // Fill the phrase table in a fixed order. Taught aliases first (priority 0). The abbreviations
+    // step has to come after the cities step because it points at the city entries. This is the
+    // same order as Gazetteer.__init__ in wizard.py.
     this.addAliasRules(d.rules ?? [], d.nodes, liveSites)
     this.addNodes(d.nodes)
     this.addSites(liveSites)
@@ -129,6 +178,7 @@ export class Gazetteer {
     this.addSegments(d.segments ?? [])
     for (const [phrase, code] of Object.entries(COUNTRY_PHRASES)) this.countryKeys.set(tokens(phrase).join(' '), code)
     this.indexCityNodes(d.nodes)
+    // The longest phrase in words. match() never looks further ahead than this.
     const lens = [...this.phrases.keys(), ...this.systemPhrases.keys(), ...this.segmentPhrases.keys(), ...this.countryKeys.keys(), ...this.ignore].map(k => (k ? k.split(' ').length : 0))
     this.maxLen = Math.max(1, ...lens)
   }
@@ -142,6 +192,8 @@ export class Gazetteer {
     if (!cur || place.priority < cur.priority) this.phrases.set(key, place)
   }
 
+  // Taught words. An `ignore` rule makes a word mean nothing, a `system` rule points it at a cable
+  // system, an `endpoint` rule makes it a place.
   private addAliasRules(rules: AliasRule[], nodes: CableNode[], sites: TargetSite[]): void {
     for (const r of rules) {
       const key = tokens(r.pattern).join(' ')
@@ -151,6 +203,7 @@ export class Gazetteer {
     }
   }
 
+  // Every node by id and by name. A node is a PoP.
   private addNodes(nodes: CableNode[]): void {
     for (const n of nodes) {
       const label = `${n.id} · ${n.name}`
@@ -159,6 +212,8 @@ export class Gazetteer {
     }
   }
 
+  // Target Sites by id, name and facility. A site that has been promoted to a node is skipped, the
+  // node covers it.
   private addSites(sites: TargetSite[]): void {
     for (const s of sites) {
       if (s.promoted_to_node_id) continue
@@ -167,6 +222,8 @@ export class Gazetteer {
     }
   }
 
+  // Cities. The first node of a city makes the entry, and it needs a country too, so a waypoint
+  // with a city but no country is not a place.
   private addCities(nodes: CableNode[]): void {
     for (const n of nodes) {
       if (!n.city || !n.country || this.cities.has(n.city.toLowerCase())) continue
@@ -176,6 +233,7 @@ export class Gazetteer {
     }
   }
 
+  // City shorthands (SG, TYO ...), only for cities that have nodes.
   private addAbbreviations(): void {
     for (const [abbr, city] of Object.entries(ABBREVIATIONS)) {
       const place = this.cities.get(city.toLowerCase())
@@ -183,6 +241,7 @@ export class Gazetteer {
     }
   }
 
+  // Cable systems by id and name. A taught system alias from earlier is never overwritten.
   private addSystems(systems: CableSystem[]): void {
     for (const sy of systems) {
       for (const phrase of new Set([sy.id, sy.name])) {
@@ -193,6 +252,7 @@ export class Gazetteer {
     }
   }
 
+  // Cable segments by id and name.
   private addSegments(segments: CableSegment[]): void {
     for (const sg of segments) {
       for (const phrase of new Set([sg.id, sg.name])) {
@@ -214,6 +274,8 @@ export class Gazetteer {
     }
   }
 
+  // The text shown for a taught alias: "id · name" for a PoP or a Target Site, "City (city)" for a
+  // city.
   private labelOf(ep: ForecastEndpoint, nodes: CableNode[], sites: TargetSite[]): string {
     if (ep.level === 'pop') {
       const n = nodes.find(x => x.id === ep.node_id)
@@ -226,6 +288,8 @@ export class Gazetteer {
     return `${ep.city} (city)`
   }
 
+  // The longest known phrase starting at word i. At each length it tries ignore rules, places,
+  // segments, systems, countries in that order, so a place beats a segment with the same words.
   private match(toks: string[], i: number): Hit | null {
     for (let n = Math.min(this.maxLen, toks.length - i); n > 0; n--) {
       const key = toks.slice(i, i + n).join(' ')
@@ -319,9 +383,12 @@ export class Gazetteer {
   }
 }
 
+// The proper name of a country code, or the code itself if we have no name.
 const countryName = (code: string): string => COUNTRY_DISPLAY[code as keyof typeof COUNTRY_DISPLAY] ?? code
 const countryMessage = (code: string): string => `${countryName(code)} is a country — pick a city or PoP for the end point (or say “via / avoid ${countryName(code)}”)`
 
+// Which list in the routing constraints each kind of thing goes into (a city is turned into its
+// nodes).
 const KIND = { node: 'nodes', city: 'nodes', segment: 'segments', system: 'systems', country: 'countries' } as const
 
 /** The capitals "US" are the United States where a place is expected ("SG to US"); the pronoun "us" is lower case, and a cable name such
@@ -335,15 +402,21 @@ class Reader {
   chips: ReadChip[] = []
   unresolved: string[] = []
   countries: CountryMention[] = []
+  // The constraints being collected, one list per RouteConstraints field.
   cons: Record<ListKey, string[]> = {
     must_include_nodes: [], must_avoid_nodes: [], must_include_segments: [], must_avoid_segments: [], must_include_systems: [],
     must_avoid_systems: [], must_include_countries: [], must_avoid_countries: [],
   }
+  // The cue in force: null (none, so a place is an end point), 'include' or 'avoid'. A cue sets it,
+  // and it stays until a thought ends, a scope-ending word (to, from, but ...) or an unknown word
+  // that is not filler.
   private scope: 'include' | 'avoid' | null = null
   private i = 0
 
   constructor(private gaz: Gazetteer, private toks: string[]) {}
 
+  // Record one constraint, once. `ident` can be a list because avoiding a city means avoiding every
+  // node in it. The chip is what the person sees.
   private constrain: Constrain = (polarity, what, ident, label, matched) => {
     const ids = Array.isArray(ident) ? ident : [ident]
     const key = `must_${polarity}_${KIND[what]}` as ListKey
@@ -357,9 +430,12 @@ class Reader {
     while (this.i < this.toks.length) this.step()
   }
 
+  // One word at a time: a thought break, a cue, "no X", or a phrase from the gazetteer.
   private step(): void {
     const t = this.toks[this.i]
+    // End of a thought: any cue stops applying.
     if (t === '|') { this.scope = null; this.i++; return }
+    // A cue word sets the scope. A negator just before it flips it, so "not via X" avoids X.
     if (INCLUDE.has(t) || AVOID.has(t)) {
       this.scope = AVOID.has(t) || (this.i > 0 && NEGATE.has(this.toks[this.i - 1])) ? 'avoid' : 'include'
       this.i++
@@ -370,6 +446,7 @@ class Reader {
       this.i++
       return
     }
+    // Try the longest known phrase starting here.
     const hit = this.gaz.lookup(this.toks, this.i)
     if (hit) this.onHit(hit)
     else this.onMiss(t)
@@ -389,12 +466,16 @@ class Reader {
     this.i++
   }
 
+  // A place with no cue is an end point. With a cue it is a constraint on the route.
   private placeMention(place: Place, matched: string, n: number): void {
     if (this.scope === null) this.places.push({ start: this.i, end: this.i + n, place, text: matched })
     else this.gaz.constrainPlace(this.scope, place, matched, this.constrain, this.unresolved)
     this.i += n
   }
 
+  // A system with no cue is only a preference (softer, `systems_hint`). With a cue it is a hard
+  // rule. A segment is always a constraint, an include if no cue. A country with no cue is not an
+  // end point, see onCountry.
   private onHit(hit: Hit): void {
     const matched = this.toks.slice(this.i, this.i + hit.n).join(' ')
     if (hit.kind === 'ignore') { this.i += hit.n; return }
@@ -411,6 +492,8 @@ class Reader {
     else this.constrain(this.scope, 'system', id, this.gaz.systemLabel.get(id) ?? id, matched)
   }
 
+  // A country with no cue is not an end point, so say so. But remember where it was: landEnds can
+  // still use it if a cable system is named (BR-62).
   private onCountry(code: string, matched: string): void {
     const name = countryName(code)
     if (this.scope === null) {
@@ -435,12 +518,18 @@ type Constrain = (polarity: 'include' | 'avoid', what: 'node' | 'city' | 'segmen
 
 // ── Technical phrases: diversity, hop limits, objective, Prospective Cables ───────
 
+// The technical phrases are routing options rather than places or cables: diversity, hop limits,
+// what to optimise for, and "allow Prospective Cables". They are matched on their own, then cut out
+// of the text (withoutTechnical) so their words are not read again as cues or cable names. The
+// patterns are the same as in wizard.py. Careful: HOPS_RE has the g flag, so only use it with
+// matchAll / replace, a .test() on it would remember where it stopped.
 const DIVERSITY_RES: [RegExp, NonNullable<RouteConstraints['diversity']>][] = [
   [/\b(?:wet|submarine|subsea|undersea)[ -]?(?:diverse|diversity|protected|protection|disjoint)\b/, 'wet'],
   [/\bnode[ -]?(?:diverse|diversity|disjoint)\b|\bfull[ -]?node\b/, 'full_nodes'],
 ]
 const TERRESTRIAL_DIVERSITY_RE = /\b(?:terrestrial|backhaul|land|tail)[ -]?(?:diverse|diversity|protected|protection)(?:\s+(?:at\s+)?(?:the\s+)?(origin|a[ -]?end|destination|z[ -]?end|both))?/
 const HOPS_RE = /\b(?:max(?:imum)?|up to|at most|no more than|limit(?:ed)? to)\s+(\d+)\s+(wet|submarine|subsea|undersea|terrestrial|land|backhaul)\s*(?:hops?|segments?|legs?|cables?)?\b/g
+// What to optimise for. The first pattern that matches wins, so the order is the priority.
 const OBJECTIVE_RES: [RegExp, NonNullable<RouteConstraints['optimise_for']>][] = [
   [/\b(?:lowest|low|minimum|minimal|min)[ -]?latency\b|\bfastest\b|\bquickest\b/, 'latency'],
   [/\bshortest\b|\bleast distance\b|\bminimum distance\b/, 'distance'],
@@ -450,6 +539,8 @@ const OBJECTIVE_RES: [RegExp, NonNullable<RouteConstraints['optimise_for']>][] =
 ]
 const TARGET_CABLES_RE = /\b(?:incl(?:ude|uding)?|allow(?:ing)?|with|using|via|plus)\s+(?:target|prospective)\s+cables?\b/
 
+// Read the routing options out of the text. Returns only the keys that were found. For diversity
+// and objective the first match wins. No end given on a terrestrial diversity means both ends.
 function technical(text: string): Partial<RouteConstraints> {
   const t = fold(text)
   const out: Partial<RouteConstraints> = {}
@@ -482,6 +573,8 @@ function withoutTechnical(text: string): string {
 
 // ── Units, terms, price, quarter ─────────────────────────────────────────────
 
+// The size and terms patterns, the same as in wizard.py. They run on folded text. NOT_PROTECTED_RE
+// is removed first so "no protection" does not read as protected.
 const PROTECT_RE = /\b(protected|protection|diverse|diversity|1\s*\+\s*1|dual\s+path|resilient|redundant|ring)\b/
 const NOT_PROTECTED_RE = /\b(?:no\s+protection|not\s+protected|without\s+protection|non[- ]protected|unprotected)\b/g
 const IRU_RE = /\biru\b/
@@ -490,21 +583,33 @@ const FIBRE_RE = /\b(dark\s+fib(?:re|er)|fib(?:re|er)\s+pairs?|\d+\s*fps?\b|fps?
 const FP_COUNT_RE = /\b(\d+)\s*(?:x\s*)?(?:fps?|fib(?:re|er)\s+pairs?|pairs?)\b|\b(?:fps?|pairs?)\s*x\s*(\d+)\b/
 const SPECTRUM_RE = /\b(spectrum|oss|open\s+spectrum|managed\s+spectrum|ghz)\b/
 const GHZ_RE = /\b(\d+(?:\.\d+)?)\s*ghz\b/
+// Spoken fractions of a fibre pair's spectrum. The first match wins, so "three quarters" has to
+// come before "quarter".
 const FRACTIONS: [RegExp, number][] = [
   [/\b(three\s+quarters?|3\s*\/\s*4|75\s*%)\b/, 0.75], [/\b(half|1\s*\/\s*2|50\s*%)\b/, 0.5], [/\b(third|1\s*\/\s*3)\b/, 1 / 3],
   [/\b(quarter|1\s*\/\s*4|25\s*%)\b/, 0.25], [/\b(eighth|1\s*\/\s*8|12\.5\s*%)\b/, 0.125], [/\b(full\s+spectrum|whole\s+spectrum|100\s*%)\b/, 1],
 ]
+// What a whole fibre pair is worth in GHz (the usable C-band), so "1200 GHz" is a quarter.
 const C_BAND_GHZ = 4800
+// A lit size like "100G", "2 x 100G", "100GE x 4", "1T". Group 1 is a count in front, 2 the number,
+// 3 the unit, 4 a count behind. The count is the quantity.
 const BW_RE = /(?:\b(\d+)\s*[x×*]\s*)?\b(\d+(?:\.\d+)?)\s*(tbps|tb|t|gbps|gbe|ge|gb|g|gig|mbps|mb|m)\b(?:\s*[x×*]\s*(\d+)\b)?/
 const TERM_RE = /\b(\d+)\s*(?:-\s*)?(years?|yrs?|y|months?|mths?|mo)\b/
+// A price has to follow a price word (target, price, budget, MRC, NRC), a currency symbol or a
+// currency code, with an optional k. A bare number is not a price.
 const PRICE_RE = /(?:\b(?:target|price|budget|mrc|nrc)\b(?:\s+price)?\s*(?:of|is|at|:|=)?\s*[$£€]?\s*|[$£€]\s*|\b(?:usd|aud|sgd|eur|gbp)\b\s*)(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/i
+// A quarter in either order: "2027-Q3" or "Q3 2027" / "Q3 FY27" (two-digit years are 20xx).
 const Q_RE = /(?:(\d{4})\s*[- ]?\s*Q([1-4]))|(?:Q([1-4])\s*[- ]?\s*(?:FY)?\s*(\d{2,4}))/i
 
+// Size and kind of service. `conf` says how sure each part is: exact (the text said it), guessed (a
+// default) or missing. That decides auto_high vs auto_low later.
 interface Units {
   service_type: 'lit' | 'fibre' | 'spectrum'; bandwidth_gbps: number | null; spectrum_fraction: number | null; quantity: number | null
   conf: Record<string, WizardConfidence>
 }
 
+// "N GHz" is a share of a whole fibre pair, otherwise a spoken fraction. Said spectrum but no
+// amount: assume a quarter and mark the size guessed.
 function readSpectrum(t: string, out: Units): void {
   out.service_type = 'spectrum'
   out.conf.service_type = 'exact'
@@ -515,6 +620,7 @@ function readSpectrum(t: string, out: Units): void {
   else { out.spectrum_fraction = 0.25; out.conf.size = 'guessed' }
 }
 
+// Dark fibre. The size is the fibre itself so it is exact, and the number of pairs is the quantity.
 function readFibre(t: string, out: Units): void {
   out.service_type = 'fibre'
   out.conf.service_type = 'exact'
@@ -523,11 +629,14 @@ function readFibre(t: string, out: Units): void {
   if (m) { out.quantity = Number(m[1] ?? m[2]); out.conf.quantity = 'exact' }
 }
 
+// A unit starting with t is terabit (x1000), starting with m is megabit (/1000), anything else is
+// already Gbps.
 const toGbps = (value: number, unit: string): number => {
   if (unit.startsWith('t')) return value * 1000
   return unit.startsWith('m') ? value / 1000 : value
 }
 
+// A lit bandwidth. The count can be in front ("2 x 100G") or behind ("100G x 2").
 function readLit(t: string, out: Units): void {
   const m = BW_RE.exec(t)
   if (!m) return
@@ -540,6 +649,8 @@ function readLit(t: string, out: Units): void {
   if (qty) { out.quantity = Number(qty); out.conf.quantity = 'exact' }
 }
 
+// Checked in this order, first match wins: spectrum, then dark fibre, then lit bandwidth. Starts
+// from lit with the service type guessed and the size missing.
 export function readUnits(text: string): Units {
   const t = fold(text)
   const out: Units = { service_type: 'lit', bandwidth_gbps: null, spectrum_fraction: null, quantity: null, conf: { service_type: 'guessed', size: 'missing', quantity: 'guessed' } }
@@ -549,6 +660,8 @@ export function readUnits(text: string): Units {
   return out
 }
 
+// Protection, IRU or lease, and the contract term as text. "unknown" means the text said nothing,
+// it is a reading and not a stored value.
 function readTerms(text: string): { protected: boolean; commercial: 'lease' | 'iru' | 'unknown'; term: string | null } {
   const t = fold(text)
   const term = TERM_RE.exec(t)
@@ -558,6 +671,7 @@ function readTerms(text: string): { protected: boolean; commercial: 'lease' | 'i
   return { protected: PROTECT_RE.test(t.replace(NOT_PROTECTED_RE, ' ')), commercial, term: term ? `${term[1]} ${term[2]}` : null }
 }
 
+// The first price in the text as a number ("target $14,000" gives 14000, "14k" gives 14000).
 export function readPrice(text: string): number | null {
   const m = PRICE_RE.exec(text ?? '')
   if (!m) return null
@@ -573,6 +687,7 @@ export function readQuarter(text: string): string | null {
   return `${Number(year) + (year.length === 2 ? 2000 : 0)}-Q${q}`
 }
 
+// The last day of a quarter. A typed RFS quarter becomes the service date the route search uses.
 export function quarterEnd(q: string): string {
   const [y, n] = q.split('-Q')
   return `${Number(y)}-${['03', '06', '09', '12'][Number(n) - 1]}-${['31', '30', '30', '31'][Number(n) - 1]}`
@@ -580,17 +695,25 @@ export function quarterEnd(q: string): string {
 
 // ── Proposals ────────────────────────────────────────────────────────────────
 
+// Number to text with at most 6 significant digits, so 1.2 does not become 1.2000000000000002.
 const g = (x: number): string => String(Number(x.toPrecision(6)))
+// 1000 Gbps and up shows as T ("1.2T"), the rest as G ("100G").
 const fmtGbps = (x: number): string => (x >= 1000 ? `${g(x / 1000)}T` : `${g(x)}G`)
+// A spectrum fraction as it is written in a solution name.
 const FRACTION_LABEL: Record<number, string> = { 0.25: '¼', 0.5: '½', 0.75: '¾', 1: 'Full', 0.125: '⅛' }
 const fractionLabel = (f: number | null): string => FRACTION_LABEL[f ?? 0] ?? `${Math.round((f ?? 0) * 100)}%`
+// "SYEQ · Singapore" gives "Singapore", "Tokyo (city)" gives "Tokyo". Used for solution names.
 const shortLabel = (label: string | null): string => (label ? label.split(' · ').slice(-1)[0].replace(' (city)', '') : '?')
 
+// One end of a proposal in the shape the API uses. A missing end has no endpoint and confidence
+// 'missing'.
 function endOf(m: Mention | null): ParsedSolution['a_end'] {
   if (!m) return { endpoint: null, label: null, confidence: 'missing', matched: null }
   return { endpoint: m.place.endpoint, label: m.place.label, confidence: m.place.confidence, matched: m.text }
 }
 
+// Chips for the routing options that are not an include or avoid. They only report what was
+// understood.
 function infoChips(r: RouteConstraints): ReadChip[] {
   const out: ReadChip[] = []
   const info = (what: ReadChip['what'], id: string, label: string) => out.push({ polarity: 'info', what, id, label, matched: '' })
@@ -609,13 +732,14 @@ export function classify(p: Pick<ParsedSolution, 'a_end' | 'z_end' | 'confidence
   return high(p.a_end.confidence) && high(p.z_end.confidence) && p.confidence.size === 'exact' && p.confidence.service_type === 'exact' ? 'auto_high' : 'auto_low'
 }
 
+// The size part of a solution name: "100G", "Dark Fibre" or "¼ Spectrum".
 function sizeName(u: Units): string {
   if (u.service_type === 'lit' && u.bandwidth_gbps) return fmtGbps(u.bandwidth_gbps)
   if (u.service_type === 'fibre') return 'Dark Fibre'
   return u.service_type === 'spectrum' ? `${fractionLabel(u.spectrum_fraction)} Spectrum` : ''
 }
 
-/** The pairs of places in a text, in reading order; the same corridor named twice (either way round) is one. */
+/** The explanatory chip for a landing station, e.g. "Singapore ends at TUAS (BiFrost landing station)". */
 function landingChip(gaz: Gazetteer, where: string, node: CableNode, count: number, systems: Set<string>): ReadChip {
   const names = [...systems].filter(x => gaz.nodeSystems.get(node.id)?.has(x)).sort().map(x => gaz.systemLabel.get(x) ?? x).join(' / ')
   const more = count > 1 ? ` — ${count} of its landing stations are there, name one to choose` : ''
@@ -650,6 +774,8 @@ function landEnds(gaz: Gazetteer, reading: Reading): Mention[] {
   return landed.sort((a, b) => a.start - b.start).map(x => x.m)
 }
 
+// Pair places in reading order: 1st with 2nd, 3rd with 4th. The same corridor named twice, either
+// way round, is one pair. A single place is a half-read pair (the Z end is missing).
 function pairUp(places: Mention[]): [Mention, Mention | null][] {
   const pairs: [Mention, Mention | null][] = []
   const seen = new Set<string>()
@@ -698,6 +824,7 @@ function forSystem(reading: Reading, system: string): Reading {
 }
 
 function proposeOne(text: string, gaz: Gazetteer, defaultQuarter: string | null, system?: string, eachGbps?: number): ParsedSolution[] {
+  // Step 1: read the text and take any named cable to its landing station.
   let reading = gaz.read(text)
   if (system) reading = forSystem(reading, system)
   const places: Mention[] = []
@@ -705,6 +832,8 @@ function proposeOne(text: string, gaz: Gazetteer, defaultQuarter: string | null,
     if (places.length && JSON.stringify(places[places.length - 1].place.endpoint) === JSON.stringify(m.place.endpoint)) continue
     places.push(m)
   }
+  // Step 2: size, terms, RFS quarter and price. Unlike the server's CRM text, typed text can state
+  // its own RFS and price.
   const units = readUnits(text)
   if (eachGbps) Object.assign(units, { bandwidth_gbps: eachGbps, quantity: null, service_type: 'lit', conf: { ...units.conf, size: 'exact', service_type: 'exact' } })
   const terms = readTerms(text)
@@ -712,13 +841,18 @@ function proposeOne(text: string, gaz: Gazetteer, defaultQuarter: string | null,
   if (diversity && diversity !== 'none') terms.protected = true       // asking for a diversity type implies a protect path
   const typedRfs = readQuarter(text)
   const price = readPrice(text)
+  // Step 3: one proposal per pair of places.
   const pairs = pairUp(places)
   const routing: RouteConstraints = { ...reading.routing, service_date: typedRfs ? quarterEnd(typedRfs) : null }
+  // An RFS read from the text is exact. Using the deal's close quarter instead is a guess. With
+  // neither it is missing.
   let rfsConf: WizardConfidence = 'missing'
   if (typedRfs) rfsConf = 'exact'
   else if (defaultQuarter) rfsConf = 'guessed'
   return pairs.map(([a, z]) => {
     const name = `${a?.place.short ?? shortLabel(endOf(a).label)}–${z?.place.short ?? shortLabel(endOf(z).label)}${terms.protected ? ' Protected' : ''} ${sizeName(units)}`.trim()
+    // One size in the text but several corridors, so it is no longer certain the size is for each.
+    // It drops from exact to guessed.
     const sizeConf = pairs.length > 1 && units.conf.size === 'exact' ? 'guessed' : units.conf.size
     const confidence: Record<string, WizardConfidence> = {
       ...units.conf, size: sizeConf, protected: terms.protected ? 'exact' : 'guessed',
@@ -731,6 +865,7 @@ function proposeOne(text: string, gaz: Gazetteer, defaultQuarter: string | null,
       systems_hint: reading.softSystems, target_price: price, level: 'auto_low', confidence, options: [], routing,
       routing_read: [...reading.chips, ...infoChips(routing)], unresolved: reading.unresolved,
     }
+    // The level is worked out last, because it depends on the confidences just filled in.
     prop.level = classify(prop)
     return prop
   })

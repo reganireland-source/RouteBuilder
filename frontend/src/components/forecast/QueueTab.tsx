@@ -1,3 +1,12 @@
+// The Queue tab: where a solution architect works through the deals that still need checking.
+// QueueTab (below) is the whole screen. It asks the server for a page of the queue
+// (backend/app/forecast/queue.py decides what is in it and in what order, we only show it), and for the
+// workload table when the viewer is allowed to see everyone's. Selecting a card opens the deal beside the
+// list, using the same OpportunityEditor the Deals tab uses, so editing works the same way in both places.
+// The idea to hold: a deal sits in one of three states, and verifying moves it out of the queue.
+//   not_started (unenriched) -> needs_completing (auto_low) -> ready (auto_high) -> verified (gone).
+// Only a person can verify (BR-20), so this screen never does it on its own. The bulk button
+// verifies many at once, but only after the architect confirms in a dialog.
 /**
  * QueueTab — the architect enrichment work queue (spec §25).
  *
@@ -30,16 +39,27 @@ import { OpportunityEditor } from './OpportunityEditor'
 import { asvTitle, enrichmentColor, errText, fmtAsv, fmtDemand, pct, plural, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
+// The data OpportunityEditor needs (cables, nodes and so on). We do not use it ourselves, we hand it on.
 type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
 type Mode = 'queue' | 'workload'
 
+// The filter buttons above the list. Their counts come from the server (r.counts).
 const STATE_FILTERS: { id: 'all' | QueueState; label: string }[] = [
   { id: 'all', label: 'Everything left' }, { id: 'ready', label: 'Ready to verify' },
   { id: 'needs_completing', label: 'Needs completing' }, { id: 'not_started', label: 'Not started' },
 ]
+// A queue state is the same thing as an enrichment level (see ENRICHMENT in forecastUi), so we borrow
+// the level's colour and the cards stay consistent with the Deals list.
 const STATE_LEVEL: Record<QueueState, 'unenriched' | 'auto_low' | 'auto_high'> = { not_started: 'unenriched', needs_completing: 'auto_low', ready: 'auto_high' }
+// `asv` and `priority` are the server's own sort keys (ASV = Annual Sales Value from the CRM).
+// Priority is demand x urgency x (0.5 + probability), worked out in queue.py. When a deal has an ASV, the ASV
+// stands in for demand. "state" puts the quick ones first.
 const SORTS = [{ id: 'asv', label: 'ASV (largest first)' }, { id: 'priority', label: 'Priority' }, { id: 'close', label: 'Closing soonest' }, { id: 'demand', label: 'Largest demand' }, { id: 'state', label: 'Ready first' }]
 
+// `viewer` says who is looking, `ctx` is passed to the editor, `onOpenDeal` jumps to the Deals tab,
+// and `onCount` tells the parent how many deals are left in MY queue (for the badge on the tab).
+// The state is mostly "what the server was asked for" (whose queue, which state filter, sort and page)
+// and "what is open" (the selected id, and its full record in `detail`).
 export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   viewer: ForecastViewer
   ctx: Ctx
@@ -48,8 +68,10 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
 }) {
   const t = useTheme()
   const phone = useNarrow()
+  // Forecasting and InfraDev NDA can look at anybody's queue and the workload table. Sales and architects see only their own.
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [mode, setMode] = useState<Mode>('queue')
+  // `architect` is 'me', 'unassigned', or an architect's name (lower-case, as the server stores it).
   const [architect, setArchitect] = useState('me')
   const [state, setState] = useState<'all' | QueueState>('all')
   // null = not chosen yet: largest ASV first, falling back to Priority when the CRM gave no ASV.
@@ -58,6 +80,7 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   const [result, setResult] = useState<QueueResult | null>(null)
   const [workload, setWorkload] = useState<WorkloadResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Bump `reload` to make the effects below fetch again. It is how we refresh after a verify or an assign.
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const [detail, setDetail] = useState<ForecastOpportunity | null>(null)
@@ -65,15 +88,20 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
   const [notice, setNotice] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
+  // Every effect here uses the `alive` flag. If the person clicks on before an answer comes back, the old
+  // answer is ignored instead of overwriting the newer one.
   // The queue page.
   useEffect(() => {
     if (mode !== 'queue') return
     let alive = true
+    // 50 deals per page. `sort ?? 'asv'` is the default before anything has been chosen.
     const q = new URLSearchParams({ architect, state, sort: sort ?? 'asv', offset: String(offset), limit: '50' })
     api.getQueue(q.toString())
       .then(r => {
         if (!alive) return
         setResult(r); setError(null)
+        // Why null: we cannot know until the first page is back whether any deal has an ASV. If none does,
+        // sorting by ASV would be meaningless, so we switch to Priority after the fact.
         // Nothing carries an ASV: the default order falls back to Priority.
         if (sort === null && !r.items.some(i => i.asv != null)) setSort('priority')
         if (architect === 'me') onCount(r.counts.not_started + r.counts.needs_completing + r.counts.ready)
@@ -98,15 +126,23 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
     return () => { alive = false }
   }, [selected])
 
+  // Where is the open deal in the list? `nextId` is the deal to move on to after verify or skip: the
+  // one below it, or the one above when it was the last. Wrapped in useCallback so it only changes with the list.
   const items = useMemo(() => result?.items ?? [], [result])
   const index = selected ? items.findIndex(i => i.id === selected) : -1
   const current = index >= 0 ? items[index] : null
   const nextId = useCallback(() => items[index + 1]?.id ?? items[index - 1]?.id ?? null, [items, index])
 
+  // Opening or closing a deal. We clear `detail` first so the previous deal does not flash while the next
+  // one loads. Closing (id null) re-reads the list, because the deal may have been verified or changed.
   const choose = (id: string | null) => { setDetail(null); setSelected(id); if (!id) setReload(n => n + 1) }
   const refresh = () => setReload(n => n + 1)
+  // Jump to somebody's queue (from the dropdown or a row in the workload table). It resets everything
+  // that belongs to the old list: the state filter, the page, and the open deal.
   const openArchitect = (name: string | null) => { setArchitect(name ?? 'unassigned'); setState('all'); setOffset(0); setSelected(null); setDetail(null); setMode('queue') }
 
+  // "Verify & next". The next id is worked out before the refresh, because refreshing changes the list
+  // and this deal will drop out of it. The server can refuse (BR-20), and then we show why and stay put.
   async function verifyAndNext() {
     if (!current) return
     setError(null)
@@ -118,6 +154,8 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
       choose(next)
     } catch (e) { setError(errText(e)) }
   }
+  // The bulk verify, after the confirm dialog. The server verifies each one only if it passes the same
+  // checks as a single Verify, and skips the others, so the notice says how many were left alone.
   async function verifyReady() {
     setConfirmBulk(false)
     setError(null)
@@ -128,11 +166,14 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
     } catch (e) { setError(errText(e)) }
   }
 
+  // On a phone there is only room for one pane: the list, or the open deal. On a wide screen both show.
   const showList = !phone || !selected
   const showDetail = !!selected && (!phone || !!selected)
   const who = whoLabel(architect)
 
   return (
+    // Layout, top to bottom: header (mode switch and whose queue), notice or error line, then either the workload
+    // table or [progress card, then the list and the open deal side by side]. The bulk-verify dialog is last.
     <div style={{ ...scrollerStyle(phone), flex: 1, minHeight: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {(!phone || !selected) && (
@@ -196,6 +237,7 @@ export function QueueTab({ viewer, ctx, onOpenDeal, onCount }: {
 
 // ── Header and progress ──────────────────────────────────────────────────────
 
+// The word in front of "queue" in the progress card: "Your queue", "Unassigned queue", "Priya's queue".
 function whoLabel(architect: string): string {
   if (architect === 'me') return 'Your'
   return architect === 'unassigned' ? 'Unassigned' : titleCase(architect) + "'s"
@@ -206,6 +248,8 @@ function bulkNotice(done: number, skipped: number): string {
   return skipped ? base + ' ' + skipped + ' could not be confirmed as they stand and were left alone.' : base
 }
 
+// The intro line, plus (for Forecasting and InfraDev NDA only) the switch between the queue and the
+// workload table, and a dropdown to look at somebody else's queue.
 function Header({ t, seesAll, mode, onMode, architect, onArchitect, workload }: {
   t: T; seesAll: boolean; mode: Mode; onMode: (m: Mode) => void; architect: string; onArchitect: (a: string) => void; workload: WorkloadResult | null
 }) {
@@ -236,6 +280,9 @@ function Header({ t, seesAll, mode, onMode, architect, onArchitect, workload }: 
   )
 }
 
+// The card above the list: how many open deals have been verified, a bar for that share, the filter
+// buttons, and the bulk "verify all ready" button. `left` is everything not verified yet.
+// Pending demand is what would be added to the forecast once these deals are verified.
 function Progress({ t, who, r, state, onState, onVerifyReady }: {
   t: T; who: string; r: QueueResult; state: 'all' | QueueState; onState: (s: 'all' | QueueState) => void; onVerifyReady: () => void
 }) {
@@ -275,6 +322,7 @@ function Progress({ t, who, r, state, onState, onVerifyReady }: {
   )
 }
 
+// "done" means the person has deals but all are verified. That reads differently from "no deals at all".
 function emptyText(r: QueueResult, done: boolean): string {
   if (done) return '🎉 Nothing left — every open deal here is verified.'
   if (r.unassigned) return 'No unassigned deals.'
@@ -297,6 +345,12 @@ function Empty({ t, r, seesAll, mode, onWorkload }: { t: T; r: QueueResult; sees
 
 // ── One queue card ───────────────────────────────────────────────────────────
 
+// One deal in the list. The border colour is the state's colour. The "#" number is the priority score
+// (higher means do it sooner). The bullets are the reasons the deal is not counted yet, from the server.
+// The Verify button is on the card only when the deal is ready, so a quick one needs no opening.
+// On the Unassigned list there is also an input to give the deal an architect.
+// It has a datalist, so you can pick a known architect or type a new name. Every card on that list
+// renders its own datalist with the same id.
 function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged }: {
   t: T; item: QueueItem; active: boolean; unassigned: boolean; architects: ArchitectLoad[]; onOpen: () => void; onChanged: () => void
 }) {
@@ -355,6 +409,10 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
 
 // ── Everyone's workload (Forecasting) ────────────────────────────────────────
 
+// The table only Forecasting and InfraDev NDA see: one row per architect (and one for unassigned), showing
+// how much each has verified and what is waiting. Click a row to open that person's queue.
+// "Urgent" counts unverified deals closing this quarter (or already late) or next quarter. The server
+// works the number out (api/forecast_queue.py).
 function Workload({ t, w, onOpen }: { t: T; w: WorkloadResult | null; onOpen: (name: string | null) => void }) {
   if (!w) return <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>
   const cell: React.CSSProperties = { padding: '6px 8px', borderBottom: `1px solid ${t.border}`, fontSize: 12, color: t.text }
@@ -396,6 +454,10 @@ function Workload({ t, w, onOpen }: { t: T; w: WorkloadResult | null; onOpen: (n
 
 // ── The deal being worked ────────────────────────────────────────────────────
 
+// The open deal. The buttons at the top (Verify & next, Skip, Open in Deals) work on the list's current
+// deal. Verify is disabled until the server says the deal is `ready` (it has bandwidth and both end
+// points). The Enrichment Wizard opens by itself (`autoWizard`) for any deal that is not yet ready,
+// because those are the ones that need reading first.
 function DetailPane({ t, phone, viewer, ctx, current, detail, selected, error, hasNext, onBack, onVerify, onSkip, onOpenDeal, onChanged, onMerged }: {
   t: T; phone: boolean; viewer: ForecastViewer; ctx: Ctx; current: QueueItem | null; detail: ForecastOpportunity | null; selected: string | null; error: string | null
   hasNext: boolean; onBack: () => void; onVerify: () => void; onSkip: () => void; onOpenDeal: () => void

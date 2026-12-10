@@ -23,6 +23,17 @@
  * by side ("1.5 FP + 2 T lit"), all as capacity, or all as fibre pairs, using
  * each cable's design capacity per fibre pair. Anything that cannot convert
  * is marked *.
+ *
+ * Where it sits: one page of the RouteForecaster shell (DemandShell), also usable inside RouteBuilder. It does
+ * no sums. Every number comes from the server's demand endpoints (api.getDemand, getUnmet, getProjection,
+ * getDrilldown, getPriceCurve), and this file only asks for them and draws them with the chart pieces in
+ * charts.tsx. The frame (filter panel above, view tabs below) is in AnalyticsChrome.tsx. Each tab is its
+ * own panel component further down, and each fetches its own data.
+ * The idea to hold: ONE set of filters (`f`, the demand view) feeds every tab, and it lives in the shell, not
+ * here, so the Dashboard and the Map show the same slice. A change in the filter panel changes every tab.
+ * Units: gbps is lit capacity in Gbps, fp is fibre pairs, eq_ means "converted to one unit using the cable's
+ * design capacity per fibre pair". sw_ is the SegmentWise version of the same figure. The numbers are weighted
+ * (capacity x probability) and only counted deals are in them (BR-18).
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
@@ -53,9 +64,12 @@ import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters, Mode } from './demandView'
 import type { UnitMode } from './forecastUi'
 
+// The map tab is lazy because it pulls in the whole map library, which most visits to this page never need.
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
 
+// The theme object type, for the panels below.
 type T = ReturnType<typeof useTheme>
+// The tabs. Which of these show depends on the viewer (see `tabs` in AnalyticsTab).
 type View = 'demand' | 'pyramid' | 'segments' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
 const VIEW_TABS: ViewTab<View>[] = [
   { id: 'demand', label: 'Demand', icon: 'demandbars' },
@@ -68,6 +82,9 @@ const VIEW_TABS: ViewTab<View>[] = [
   { id: 'market', label: 'Market', icon: 'market' },
 ]
 
+// What the "Group demand by" choices are called. These match the server's group_by values. Note that
+// 'segment' here is a CABLE segment, and 'customer_segment' is the customer's market segment (BR-28).
+// 'pop' and 'pop_route' are the two PoP views (BR-72): where circuits end, and where they end or pass through.
 const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', subregion_pair: 'Sub-region pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
   pop_route: 'Transiting plus Handoff traffic',
@@ -76,14 +93,20 @@ const GROUP_LABEL: Record<DemandGrouping, string> = {
 }
 
 /** The unit(s) to chart for a mode: one chart per metric. */
+// 'separate' is the only mode with two charts, because lit capacity (Gbps) and fibre pairs can't be
+// added together without a design capacity, so they stay apart. The other two modes convert everything
+// into one unit and need only one chart.
 function metricsFor(unit: UnitMode): { metric: DemandMetric; title: string; kind: 'gbps' | 'fp' }[] {
   if (unit === 'gbps') return [{ metric: 'eq_gbps', title: 'Demand as capacity', kind: 'gbps' }]
   if (unit === 'fp') return [{ metric: 'eq_fp', title: 'Demand as fibre pairs', kind: 'fp' }]
   return [{ metric: 'gbps', title: 'Lit capacity', kind: 'gbps' }, { metric: 'fp', title: 'Dark fibre and spectrum', kind: 'fp' }]
 }
 
+// How to print a number on a chart axis, depending on whether the chart is capacity or fibre pairs.
 const fmtKind = (kind: 'gbps' | 'fp') => (kind === 'fp' ? (v: number) => (v === 0 ? '0' : `${Math.round(v * 100) / 100}`) : (v: number) => (v === 0 ? '0' : fmtGbps(v)))
 
+// The page. It keeps only UI state that is local to Analytics: which tab is open, and which segment the
+// Demand tab asked the Segment use tab to focus on. The demand view `f` is owned by the parent.
 export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency, onOpenDeal, onShowDeals, f, setF, embedded = false }: {
   viewer: ForecastViewer
   nodes: CableNode[]
@@ -103,12 +126,22 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   const t = useTheme()
   const phone = useNarrow()
   const [view, setView] = useState<View>('demand')
+  // "How is this segment consumed?" on the Demand tab jumps to the Segment use tab with that segment picked.
   const [segFocus, setSegFocus] = useState<string | null>(null)
   const openSegment = (key: string) => { setSegFocus(key); setView('segments') }
+  // How much of the pipeline is counted. The Demand tab gets it back with its data and passes it up to
+  // here, so the banner and the folded summary can show it above every tab.
   const [coverage, setCoverage] = useState<ForecastCoverage | null>(null)
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
+  // The Map tab is dropped when embedded (the shell has a full Map page). The Market tab is for
+  // Forecasting and InfraDev NDA only, as it compares our demand with the market file.
   const tabs = VIEW_TABS.filter(x => !(embedded && x.id === 'map') && (x.id !== 'market' || seesAll))
+  // Two ways to change the shared filters. Both use the functional form of setF so two quick changes
+  // don't overwrite each other.
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
+  // Changing the deal slice also rewrites `sliceKey`, a JSON copy of the slice. The panels put that
+  // one string in their fetch dependencies, so they refetch when the slice changes without each
+  // having to compare a nested object.
   const setSlice = (patch: Partial<DealFilters>) => setF(prev => {
     const slice = { ...prev.slice, ...patch }
     return { ...prev, slice, sliceKey: JSON.stringify(slice) }
@@ -144,12 +177,16 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
 // ── Banner and toolbar ───────────────────────────────────────────────────────
 
 /** One line of what is counted, shown when the filter panel is folded away. */
+// "Counted" means verified plus auto-high-confidence, the two levels that add to demand (BR-18).
 function filterSummary(f: Filters, c: ForecastCoverage | null): string {
   const counted = c ? `${c.levels.verified.deals + c.levels.auto_high.deals} of ${c.deals} deals counted` : 'Filters'
   const slice = Object.values(f.slice).some(v => (Array.isArray(v) ? v.length > 0 : Boolean(v))) ? ' · slice applied' : ' · all deals'
   return `${counted} · ${f.bands.join(' + ')}${slice}`
 }
 
+// The gap warning at the top of the filters: how many deals actually count, how many don't yet, and
+// roughly how much demand is being left out. BR-18 says this has to be visible on every demand view,
+// so nobody mistakes a partly-enriched pipeline for the whole picture.
 function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
   if (!c || c.deals === 0) return null
   const notCounted = c.levels.unenriched.deals + c.levels.auto_low.deals
@@ -163,10 +200,15 @@ function CoverageBanner({ t, c }: { t: T; c: ForecastCoverage | null }) {
   )
 }
 
+// The row of controls that decide what is counted: unit, cumulative or new, date range, service type,
+// lease or IRU, and which probability bands (and won / watchlist) to include.
+// `showWhatIf` is only true on the Unmet tab, where the "Clear what-if" button makes sense.
 function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
   t: T; f: Filters; set: (p: Partial<Filters>) => void; toggleBand: (b: DemandBand) => void; showWhatIf: boolean
 }) {
+  // The next 20 quarters, for the From and To dropdowns.
   const qs = quarterOptions(20)
+  // One labelled dropdown. Written as a helper because the toolbar has six of them.
   const sel = (v: string, on: (v: string) => void, opts: [string, string][], label: string) => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
@@ -205,18 +247,23 @@ function Toolbar({ t, f, set, toggleBand, showWhatIf }: {
   )
 }
 
+// A quiet line used for loading, empty and error states inside the panels.
 function Message({ t, children, tone }: { t: T; children: React.ReactNode; tone?: string }) {
   return <div style={{ fontSize: 12.5, color: tone ?? t.textFaint, padding: '14px 4px' }}>{children}</div>
 }
 
 // ── Demand ───────────────────────────────────────────────────────────────────
 
+// Should this band be drawn? Won and watchlist have their own switches. The rest follow the ticked
+// firm / likely / speculative boxes.
 function bandShown(b: DemandBand, includeWon: boolean, includeWatchlist: boolean, enabled: DemandBand[]): boolean {
   if (b === 'won') return includeWon
   if (b === 'watchlist') return includeWatchlist
   return enabled.includes(b)
 }
 
+// Turn one group's numbers into the stacked series for a chart, one colour per band.
+// `src` is the group's data for the chosen mode (cumulative or new) and metric.
 function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, includeWon: boolean, enabled: DemandBand[], includeWatchlist = false): Series[] {
   const src = g.series[mode][metric]
   return (['firm', 'likely', 'speculative', 'won', 'watchlist'] as DemandBand[])
@@ -224,26 +271,45 @@ function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, incl
     .map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b), values: src[b] }))
 }
 
+// The Demand tab. Left: a ranked list of groups (cable systems, city pairs, customers ...). Right: the
+// picked group's detail and, after you click a quarter, the top deals for it. The list asks the server
+// for up to 200 groups, already ranked, so we don't sort anything here.
 function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUse }: {
   t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void; onSegmentUse: (key: string) => void
 }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
+  // RouteWise (circuits, what we sell) or SegmentWise (every segment used, what we build). It changes
+  // the ranking as well as the numbers shown. They are never added together (spec §30).
   const [basis, setBasis] = useState<Basis>('route')
+  // `picked` is the group key you clicked. `qIndex` is the clicked quarter column in the chart, which
+  // opens the "top deals" box. Both reset when the grouping changes, as the old keys no longer apply.
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
   const [projecting, setProjecting] = useState(true)   // the P10 · expected · P90 band is shown by default; the Projection switch turns it off
+  // The dependency list names every filter that changes the answer. We list them one by one instead of
+  // passing `f`, because `f` also holds things this tab ignores (like the what-if lists), and those
+  // shouldn't trigger a refetch.
   const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  // Pass the coverage numbers up so the banner above all tabs stays in step.
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
   const groups = data?.groups ?? []
+  // Show the clicked group, or the top one until you click something.
   const current = groups.find(g => g.key === picked) ?? groups[0] ?? null
+  // Which total to size the rank bars by. On the SegmentWise basis it's the sw_ version of the metric.
   const gKey = basis === 'segment' ? 'sw_eq_gbps' : 'eq_gbps'
   const fKey = basis === 'segment' ? 'sw_eq_fp' : 'eq_fp'
+  // The tiny 1e-9 stops a divide by zero when every group is empty.
   const max = Math.max(...groups.map(g => g.total[gKey]), 1e-9)
   const maxFp = Math.max(...groups.map(g => g.total[fKey]), 1e-9)
+  // The grouping choices. 'reason' belongs to the Unmet tab. Customer, seller and architect are people
+  // data, so only Forecasting and InfraDev NDA get them (the server enforces it too, BR-09).
   const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
+  // How long a group's bar is, from 0 to 1. In "separate" mode a group with no lit demand is sized by
+  // its fibre pairs instead, so fibre-only groups don't show an empty bar.
   const rankShare = (g: DemandGroup) => (f.unit === 'fp' || (f.unit === 'separate' && g.total[gKey] === 0) ? g.total[fKey] / maxFp : g.total[gKey] / max)
+  // The big number on a row is on the chosen basis, and the small text shows the other one.
   const primary = (g: DemandGroup) => (basis === 'segment' ? fmtSegTotal(g.total, f.unit) : fmtTotal(g.total, f.unit))
   const other = (g: DemandGroup) => (basis === 'segment' ? `RouteWise ${fmtTotal(g.total, f.unit)}` : `SegmentWise ${fmtSegTotal(g.total, f.unit)}`)
 
@@ -283,17 +349,24 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   )
 }
 
+// The part of the demand we could not turn into the chosen unit (it has no design capacity per fibre
+// pair). The chart footnote marks it with a *. In 'separate' mode nothing is converted, so nothing is left over.
 function unconvertedOf(g: DemandGroup, unit: UnitMode): number {
   if (unit === 'gbps') return g.total.unconv_fp
   return unit === 'fp' ? g.total.unconv_gbps : 0
 }
 
+// The small "design 20 Tbps per fibre pair" note, or a warning when a cable has none set. We only warn
+// for segments and systems.
 function designNoteOf(g: DemandGroup, groupBy: DemandGrouping): string {
   if (g.design_t) return ' · design ' + g.design_t + ' Tbps per fibre pair'
   return groupBy === 'segment' || groupBy === 'system' ? ' · no design capacity per FP set' : ''
 }
 
 /** A segment's Free capacity as a reference line in the chart's unit. */
+// Free capacity is stored in Gbps. For a fibre-pair chart we divide by the design capacity per pair
+// (in Tbps, hence x1000 to get Gbps). With no design capacity there is no honest line, so no line.
+// The fibre-pair-only chart in 'separate' mode (metric 'fp') gets no line either.
 function freeLine(g: DemandGroup, metric: DemandMetric, kind: 'gbps' | 'fp'): { label: string; value: number } | null {
   if (g.free_gbps == null || metric === 'fp') return null
   if (kind === 'gbps') return { label: 'Free ' + fmtGbps(g.free_gbps), value: g.free_gbps }
@@ -320,15 +393,24 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
 }
 
+// The right-hand side of the Demand tab for one group: its totals, the explanation of what RouteWise
+// and SegmentWise mean here, the "Demand passes Free capacity" warning, and the stacked charts.
 function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjecting, onSegmentUse }: {
   t: T; g: DemandGroup; view: DemandView; f: Filters; groupBy: DemandGrouping; qIndex: number | null; onQ: (i: number) => void
   projecting: boolean; onProjecting: (v: boolean) => void; onSegmentUse: (key: string) => void
 }) {
+  // In 'separate' mode we drop a chart that would be all zeros (RouteWise and SegmentWise).
   const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9 || g.total[swMetric(c.metric)] > 1e-9)
+  // Ask the projection endpoint only for the metrics we are about to draw, route and segment versions.
   const wanted = charts.flatMap(c => [c.metric, swMetric(c.metric)]).join(',')
+  // The Monte Carlo band (P10, expected, P90) drawn over the bars. When the switch is off the loader
+  // is null, so nothing is fetched. It is a separate request from the main one, so the bars can draw
+  // without waiting for the projection.
   const proj = useFetch<DemandProjection>(projecting ? () => api.getProjection(query(f, { group_by: groupBy, key: g.key, metrics: wanted })) : null,
     [projecting, wanted, g.key, groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const shown = projecting ? proj.data : null
+  // excess_gbps is, per quarter, how far cumulative demand is over the segment's Free capacity (0 when
+  // it fits). The first quarter above zero is when the segment becomes "full" (the augmentation signal).
   const full = g.excess_gbps ?? []
   const firstFull = full.findIndex(x => x > 0)
   const unconverted = unconvertedOf(g, f.unit)
@@ -368,9 +450,14 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
   )
 }
 
+// The box that opens when you click a quarter: the top 10 deals behind that bar. `others` is the rest,
+// including deals this viewer is not allowed to see, so the rows still add up to the bar.
+// Redacted (NDA) deals are shown as text only, with no link (the id would open a deal we can't show).
 function DrilldownPanel({ t, f, groupBy, basis, g, quarter, onOpenDeal, onClose }: {
   t: T; f: Filters; groupBy: DemandGrouping; basis: Basis; g: DemandGroup; quarter: string; onOpenDeal: (id: string) => void; onClose: () => void
 }) {
+  // Rank by the same measure the chart used: fibre pairs when the unit is fibre pairs, else capacity.
+  // The SegmentWise basis uses the sw_ version of that metric.
   const route: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
   const metric = basis === 'segment' ? swMetric(route) : route
   const { data, error } = useFetch<Drilldown>(() => api.getDrilldown(query(f, { group_by: groupBy, key: g.key, quarter, mode: f.mode, metric, limit: 10 })), [g.key, quarter, f.mode, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, groupBy, f.unit, basis, f.sliceKey])
@@ -415,6 +502,8 @@ function DrilldownPanel({ t, f, groupBy, basis, g, quarter, onOpenDeal, onClose 
 
 // ── Unmet demand ─────────────────────────────────────────────────────────────
 
+// Build the stacked chart for the Unmet tab: one colour per reason, summed over the bands in use.
+// `at` adds up the chosen bands for one reason in one quarter.
 function reasonSeriesOf(t: T, data: UnmetView, mode: Mode, metric: DemandMetric, includeWon: boolean, includeWatchlist = false): Series[] {
   const bands = data.bands.filter(b => (b !== 'won' || includeWon) && (b !== 'watchlist' || includeWatchlist))
   const at = (r: string, i: number) => bands.reduce((sum, b) => sum + (data.by_reason[r].series[mode][metric][b]?.[i] ?? 0), 0)
@@ -423,15 +512,22 @@ function reasonSeriesOf(t: T, data: UnmetView, mode: Mode, metric: DemandMetric,
   }))
 }
 
+// The small line under a Target Site: deal count and how far the nearest PoP of ours is.
 function siteSub(s: { deals: number; nearest_on_net?: { distance_km: number; node_id: string } | null }): string {
   const near = s.nearest_on_net ? ' · ' + s.nearest_on_net.distance_km + ' km from ' + s.nearest_on_net.node_id : ''
   return plural(s.deals, 'deal') + near
 }
 
+// The Unmet demand tab: demand we can't serve, and why. The reasons are serviceable, no route yet, no
+// presence (the end is a Target Site, a place with no PoP of ours), and not on our system (it needs a
+// Prospective Cable). Ticking a Target Site or cable runs a what-if: the server re-computes as if we were
+// there, and sends back `baseline_by_reason` so we can show "was X".
 function UnmetPanel({ t, phone, f, set, sites, systems }: {
   t: T; phone: boolean; f: Filters; set: (p: Partial<Filters>) => void; sites: TargetSite[]; systems: CableSystem[]
 }) {
+  // Target Sites are cut to the top 5 until you ask for all of them.
   const [showAll, setShowAll] = useState(false)
+  // `true` as the last argument to query() makes it include the what-if lists (assume_sites / cables).
   const { data, error, loading } = useFetch<UnmetView>(() => api.getUnmet(query(f, {}, true)),
     [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.assumeSites.join(), f.assumeCables.join(), f.sliceKey])
   const metric: DemandMetric = f.unit === 'fp' ? 'eq_fp' : 'eq_gbps'
@@ -440,12 +536,14 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
   const siteName = Object.fromEntries(sites.map(s => [s.id, s.name]))
   const sysName = Object.fromEntries(systems.map(s => [s.id, s.name]))
 
+  // useMemo so the chart gets the same array while nothing changed, and doesn't redraw for no reason.
   const reasonSeries = useMemo(() => (data ? reasonSeriesOf(t, data, f.mode, metric, f.includeWon, f.includeWatchlist) : []), [data, t, f.mode, metric, f.includeWon, f.includeWatchlist])
 
   if (error) return <Message t={t} tone={t.red}>⚠ {error}</Message>
   if (!data) return <Message t={t}>{loading ? 'Loading…' : 'No data.'}</Message>
   const totalOf = (r: string) => data.by_reason[r]?.total
   const sum = (m: DemandMetric) => Object.values(data.by_reason).reduce((s, x) => s + x.total[m], 0)
+  // Unmet share = everything except 'serviceable', as a fraction of everything.
   const unmetShare = sum(metric) > 0 ? (sum(metric) - (totalOf('serviceable')?.[metric] ?? 0)) / sum(metric) : 0
   const topSites = showAll ? data.target_sites : data.target_sites.slice(0, 5)
   const maxSite = Math.max(...data.target_sites.map(s => s.values[metric]), 1e-9)
@@ -522,6 +620,8 @@ function UnmetPanel({ t, phone, f, set, sites, systems }: {
   )
 }
 
+// A titled box for a ranked list, with an empty message. `children` may be an array that is all
+// false or empty, so `has` checks that something real is in there.
 function Ranking({ t, title, hint, empty, children }: { t: T; title: string; hint: string; empty: string; children: React.ReactNode }) {
   const has = Array.isArray(children) ? children.some(Boolean) && (children as unknown[]).flat().length > 0 : !!children
   return (
@@ -537,6 +637,10 @@ function Ranking({ t, title, hint, empty, children }: { t: T; title: string; hin
 
 // ── Map ──────────────────────────────────────────────────────────────────────
 
+// The Map tab: segment thickness is demand, colour is headroom against Free capacity. It asks for two
+// views at once, by segment (up to 2000, so effectively all) and by site, and hands both to DemandMap.
+// Promise.all sends the two requests together and waits for both. useCallback keeps the loader the
+// same function until `f` changes.
 function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNode[]; segments: CableSegment[] }) {
   const base = useCallback(() => Promise.all([
     api.getDemand(query(f, { group_by: 'segment', limit: 2000 })),
@@ -555,21 +659,31 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
 
 // ── Price ────────────────────────────────────────────────────────────────────
 
+// The Price tab: for one route, who would pay what, against the Free capacity there. Each deal with a
+// target (or win) price is one block of the staircase, ordered highest price first. Where the Free line
+// cuts the stairs is the price that clears our capacity. Quantities are RouteWise (the circuit we sell).
+// The units here ('lit', 'fibre') are the price units, which differ from the demand unit choice above.
 function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: string; seesAll: boolean }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('city_pair')
+  // `key` is the route you picked. Empty means "the richest one", worked out below.
   const [key, setKey] = useState('')
   const [unit, setUnit] = useState<'gbps' | 'fp' | 'lit' | 'fibre'>('gbps')
+  // monthly = lease prices, one_off = IRU prices. Deals are only compared on the same price basis.
   const [basis, setBasis] = useState<'monthly' | 'one_off'>('monthly')
   const [quarter, setQuarter] = useState('')
+  // First fetch: the list of routes to choose from. Second fetch (curve): the price curve for the chosen one.
   const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const options = routes.data?.groups ?? []
+  // Keep your pick if it is still in the list (the filters may have removed it), else fall back.
   const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options, unit)
   const curve = useFetch<PriceCurve>(chosen ? () => api.getPriceCurve(query(f, { group_by: groupBy, key: chosen, unit, basis, quarter })) : null,
     [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const unitIsFp = unit === 'fp' || unit === 'fibre'
   const fmtQty = (v: number) => (unitIsFp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
+  // The price is per Gbps for capacity units and per fibre pair for fibre units.
   const per = unit === 'lit' || unit === 'gbps' ? 'per Gbps' : 'per fibre pair'
   const fmtP = (v: number) => fmtMoney(v, currency)
+  // Colour each block by its confidence band, same colours as everywhere else.
   const points = (curve.data?.points ?? []).map(p => ({
     price: p.price, quantity: p.quantity, cumulative: p.cumulative, color: bandColor(t, p.band),
     label: p.label, detail: p.lines, bandLabel: BAND_LABEL[p.band],
@@ -617,6 +731,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
 }
 
 /** The route with the most demand in the price unit — a sensible first pick. */
+// An empty list gives ''.
 function richestRoute(groups: DemandGroup[], unit: 'gbps' | 'fp' | 'lit' | 'fibre'): string {
   const fibre = unit === 'fp' || unit === 'fibre'
   let best = groups[0]
@@ -626,6 +741,8 @@ function richestRoute(groups: DemandGroup[], unit: 'gbps' | 'fp' | 'lit' | 'fibr
   return best?.key ?? ''
 }
 
+// Two honest footnotes: deals on this route with no price (left off the staircase), and NDA deals
+// whose price is deal detail and so hidden from this viewer.
 function PriceNotes({ t, unpriced, ndaHidden }: { t: T; unpriced: number; ndaHidden: number }) {
   if (unpriced === 0 && ndaHidden === 0) return null
   return (
@@ -638,6 +755,7 @@ function PriceNotes({ t, unpriced, ndaHidden }: { t: T; unpriced: number; ndaHid
 
 interface TablePoint { price: number; quantity: number; cumulative: number; label: string; detail: string; bandLabel: string }
 
+// The same points as the staircase, as a table, for reading exact figures.
 function PriceTable({ t, points, per, fmtP, fmtQty }: {
   t: T; points: TablePoint[]; per: string; fmtP: (v: number) => string; fmtQty: (v: number) => string
 }) {

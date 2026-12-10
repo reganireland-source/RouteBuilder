@@ -8,6 +8,10 @@
 # The comparison with our demand is GET /forecast/demand/market-share (forecast_analytics.py). The data is licensed (© TeleGeography):
 # it is never in the repository and only Forecasting / InfraDev NDA load or see it.
 # ─────────────────────────────────────────────────────────────────────────────
+# Where it sits: three small endpoints around one stored document, the TeleGeography workbook.
+# Parsing lives in forecast/market.py, and the comparison with our demand is in
+# forecast_analytics.py. This file only checks who is asking, stores or removes the document, and
+# writes the audit line.
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from ..data_loader import delete_forecast_doc, load_forecast_docs, upsert_forecast_doc
@@ -19,6 +23,7 @@ from .forecast_crm import MAX_IMPORT_BYTES, _require_all
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 TABLE = "forecast_market_data"
+# There is only ever one market document, so it has a fixed id and an upload replaces the last one.
 DOC_ID = "telegeography"
 
 
@@ -26,6 +31,9 @@ def load_market() -> MarketData | None:
     return next(iter(load_forecast_docs(TABLE, MarketData)), None)
 
 
+# What the screen needs to know about the loaded file, without sending its rows.
+# `uncertain_countries` and `regions` ride along even when nothing is loaded, so the page can
+# explain the sub-regions.
 def _summary(md: MarketData | None) -> dict:
     notes = {"uncertain_countries": subregions.UNCERTAIN, "regions": subregions.REGION_OF}
     if md is None:
@@ -43,6 +51,16 @@ def market_status(request: Request):
 
 
 @router.post("/market")
+# Steps:
+#   1. Identity and role. Both are required, and _require_all means Forecasting or InfraDev NDA
+#      only.
+#   2. Read at most MAX_IMPORT_BYTES plus one byte. The extra byte lets us tell "exactly the
+#      limit"
+#      from "too big" without loading a huge upload into memory.
+#   3. Reject an empty file (422) and an oversize one (413).
+#   4. Parse. A file that is not the right workbook comes back as a 422 with the reason.
+#   5. Stamp who uploaded it and when, store it (replacing what was there) and write an audit
+#      line.
 async def upload_market(request: Request, file: UploadFile = File(...)):
     viewer: Viewer = viewer_from_request(request)
     require_identity(viewer)
@@ -64,6 +82,8 @@ async def upload_market(request: Request, file: UploadFile = File(...)):
 
 
 @router.delete("/market")
+# Removing nothing is not an error. It just returns the "not loaded" summary again, and only writes
+# an audit line when something was actually there.
 def remove_market(request: Request):
     viewer = viewer_from_request(request)
     require_identity(viewer)

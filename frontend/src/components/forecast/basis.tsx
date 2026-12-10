@@ -9,6 +9,10 @@
  * They are never merged or swapped silently: wherever a demand figure appears both are shown and named. These
  * pieces are shared by Analytics, the Dashboard and the map so they say it the same way.
  */
+// Where it sits: Analytics, the Dashboard, CablesPanel and the pyramid all use these, so a demand
+// figure is written the same way everywhere (BR-65).
+// Idea: never show just one number. RouteWise is what we sell, SegmentWise is what we build, and
+// they differ for the same circuit.
 import type { useTheme } from '../../theme'
 import type { DemandView, SegmentSplit } from '../../types'
 import { fmtSegTotal, fmtTotal } from './forecastUi'
@@ -24,6 +28,8 @@ export const BASIS_HINT: Record<Basis, string> = {
   route: 'The capacity of the end-to-end circuit, counted once.',
   segment: 'The capacity of every segment the circuit uses, summed (a protect path adds its own).',
 }
+// The worked example used in the tooltips and the footnote. The same circuit is 100 G one way and
+// 400 G the other.
 export const BASIS_EXAMPLE = 'A 100 G circuit over 2 wet and 2 terrestrial hops is 100 G RouteWise and 400 G SegmentWise (200 G wet + 200 G terrestrial).'
 
 /** The colour a basis is drawn in, so the two are told apart at a glance. */
@@ -32,12 +38,15 @@ export function basisColor(t: T, b: Basis): string {
 }
 
 /** "200 G wet · 200 G terrestrial" for a SegmentWise split, in the chosen unit. */
+// The SegmentWise number cut into wet and terrestrial. Empty text if the server sent no split.
 export function splitText(split: SegmentSplit | undefined, unit: UnitMode): string {
   if (!split) return ''
   return `${fmtSegTotal(split.wet, unit)} wet · ${fmtSegTotal(split.terrestrial, unit)} terrestrial`
 }
 
 /** One line carrying both numbers, named: "RouteWise 100 G · SegmentWise 400 G (200 G wet · 200 G terrestrial)". */
+// The workhorse: both numbers on one line, each named and coloured. The wet / terrestrial bracket
+// only appears when there is some SegmentWise demand to split.
 export function BasisLine({ t, totals, split, unit, style }: { t: T; totals: Totals; split?: SegmentSplit; unit: UnitMode; style?: React.CSSProperties }) {
   const seg = fmtSegTotal(totals, unit)
   return (
@@ -51,6 +60,7 @@ export function BasisLine({ t, totals, split, unit, style }: { t: T; totals: Tot
 }
 
 /** The headline pair: the whole forecast in both bases, with the wet / terrestrial split and what is not routed yet. */
+// The headline pair at the top of a view: the whole forecast in both bases.
 export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: UnitMode }) {
   const card = (b: Basis, value: string, sub: string) => (
     <div style={{ flex: '1 1 260px', minWidth: 0, padding: '8px 12px', borderRadius: 8, background: t.bgCard, border: `1px solid ${basisColor(t, b)}77` }}>
@@ -64,6 +74,8 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
     </div>
   )
   const o = view.overall
+  // Demand with no route yet has RouteWise but no SegmentWise (there are no segments to add up), so
+  // we tell the reader the SegmentWise figure leaves it out.
   const unrouted = view.unrouted && (view.unrouted.gbps > 1e-9 || view.unrouted.fp > 1e-9) ? view.unrouted : null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

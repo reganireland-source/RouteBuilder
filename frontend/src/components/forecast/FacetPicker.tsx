@@ -8,13 +8,21 @@
  * ticked stay in the list even when the other filters have emptied them, so
  * they can always be removed.
  */
+// Used by: FilterBar, once per filter. It holds only its own open / search text. The ticked values
+// and the counts belong to the parent. The one idea: counts are for 'what you would get if you ticked
+// this, with every other filter kept', which is why some rows show 0.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FacetValue } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle } from '../fullViewChrome'
 
+// Most rows drawn at once. The list can be hundreds long, so we draw the first 150 and ask the
+// user to type to narrow. This keeps the dropdown quick.
 const MAX_SHOWN = 150
 
+// The tag ('CRM' or 'RB') says who owns the field. CRM fields are replaced by every weekly import,
+// RB ones are kept (BR-27). The counts in `options` come from the server and already take every
+// other filter into account. We only draw them, we do not work them out here.
 export function FacetPicker({ label, options, selected, onChange, format, blankCount, disabled, hint, tag }: {
   label: string
   options: FacetValue[]
@@ -33,8 +41,12 @@ export function FacetPicker({ label, options, selected, onChange, format, blankC
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const ref = useRef<HTMLDivElement>(null)
+  // Stored values (like a seller's login) can look ugly, so the caller may give a display function.
   const show = format ?? ((v: string) => v)
 
+  // Close the dropdown on a click outside it, or on Escape. Escape is caught in the capture phase
+  // and stopped, so it only closes this list and does not also close a panel behind it. The cleanup
+  // removes both listeners when it closes, so nothing is left hanging.
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
@@ -44,6 +56,9 @@ export function FacetPicker({ label, options, selected, onChange, format, blankC
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
   }, [open])
 
+  // Build the visible rows. Anything ticked but missing from the server's options (because the other
+  // filters now return nothing for it) is added back with a count of 0. If we dropped it, the user
+  // could not untick it. Then apply the text search.
   const rows = useMemo(() => {
     const known = new Set(options.map(o => o.value))
     const merged = [...selected.filter(v => !known.has(v)).map(v => ({ value: v, count: 0 })), ...options]
@@ -52,6 +67,7 @@ export function FacetPicker({ label, options, selected, onChange, format, blankC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options, selected, text])
 
+  // Tick or untick a value.
   const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter(x => x !== v) : [...selected, v])
   const active = selected.length > 0
 

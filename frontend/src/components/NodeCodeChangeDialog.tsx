@@ -4,6 +4,12 @@
  * will move with it, then one confirm makes the change (POST /api/nodes/{id}/rename; see backend/app/node_rename.py for what is touched).
  * Free text that merely mentions the old code, and the audit history, are not rewritten. The old code can be kept as an alias so text that
  * still says it (a CRM file, a feasibility path) keeps resolving to the node.
+ *
+ * Where it sits: RefDataModal opens it for one node. It owns only the form state. The server does all the real work, and this
+ * dialog never touches a document itself.
+ * The flow is two steps with one button. First press runs a dry run (nothing is saved) and shows what would move. The same button
+ * then turns into "Change code to X", and pressing it runs the real change. Editing the code or the alias tick throws the preview
+ * away, so you can never confirm a change you have not looked at.
  */
 import { useState } from 'react'
 import { api } from '../api/client'
@@ -11,8 +17,13 @@ import type { CableNode, NodeCodeChangeResult } from '../types'
 import { useTheme } from '../theme'
 import { iconBtn, inputStyle } from './fullViewChrome'
 
+// What we let through in the box. The server has the final say, but checking here gives the message
+// before a round trip.
 const CODE_OK = /^[A-Za-z0-9_&-]{1,15}$/
 
+// The first thing wrong with the new code, as text for the person, or null if it is fine. An empty
+// box is not a problem (no red text while they have not typed yet). The Actions button is
+// disabled instead.
 function problemWith(code: string, node: CableNode, nodes: CableNode[]): string | null {
   if (!code) return null
   if (!CODE_OK.test(code)) return 'Letters, digits, hyphens, underscores and & only (up to 15)'
@@ -21,6 +32,9 @@ function problemWith(code: string, node: CableNode, nodes: CableNode[]): string 
   return null
 }
 
+// The dry run's answer: what will move to the new code. Each line is a kind of record and how many
+// records of that kind name the node. The number of places is added only when it is higher, which
+// happens when one record mentions the node in several places.
 function Preview({ result }: { result: NodeCodeChangeResult }) {
   const t = useTheme()
   return (
@@ -36,6 +50,9 @@ function Preview({ result }: { result: NodeCodeChangeResult }) {
   )
 }
 
+// The Cancel button and the one main button. The main button changes meaning: before a preview it
+// is "Preview" (a dry run), after one it is "Change code to X" (the real thing, in orange). It is
+// off while busy, and before the preview if the code is not usable.
 function Actions({ busy, blocked, previewed, newId, onClose, onRun }: { busy: boolean; blocked: boolean; previewed: boolean; newId: string; onClose: () => void; onRun: (dryRun: boolean) => void }) {
   const t = useTheme()
   const off = busy || (!previewed && blocked)
@@ -51,6 +68,7 @@ function Actions({ busy, blocked, previewed, newId, onClose, onRun }: { busy: bo
   )
 }
 
+// Shown after the real change has gone through.
 function Done({ result, onClose }: { result: NodeCodeChangeResult; onClose: () => void }) {
   const t = useTheme()
   return (
@@ -65,6 +83,8 @@ function Done({ result, onClose }: { result: NodeCodeChangeResult; onClose: () =
   )
 }
 
+// `nodes` is the full node list, only used to catch a code that is already taken. onDone tells the
+// parent to reload its data after a real change, and onClose closes the dialog.
 export function NodeCodeChangeDialog({ node, nodes, onClose, onDone }: { node: CableNode; nodes: CableNode[]; onClose: () => void; onDone: () => void }) {
   const t = useTheme()
   const [code, setCode] = useState('')
@@ -73,10 +93,16 @@ export function NodeCodeChangeDialog({ node, nodes, onClose, onDone }: { node: C
   const [done, setDone] = useState<NodeCodeChangeResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The code is trimmed and upper-cased before it is checked or sent. The box also shows capitals
+  // (a CSS transform), but what is held in `code` is exactly what was typed.
   const newId = code.trim().toUpperCase()
   const problem = problemWith(newId, node, nodes)
+  // A preview only counts if it was made for the code that is in the box now. The onChange handlers
+  // below clear it when the code or the alias tick changes, so the check here is the second guard.
   const previewed = preview !== null && preview.new_id === newId
 
+  // dryRun true: ask the server what would change and keep the answer as the preview. dryRun false:
+  // make the change, show Done and tell the parent. Both send the alias choice with the request.
   const run = async (dryRun: boolean) => {
     setBusy(true)
     setError(null)
@@ -92,6 +118,12 @@ export function NodeCodeChangeDialog({ node, nodes, onClose, onDone }: { node: C
   }
 
   const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }
+  // The dark backdrop closes the dialog when you press on it. target === currentTarget makes sure a
+  // press that began inside the panel does not count.
+  // The body has two states. Once the change has gone through, the form is replaced by the Done
+  // message. Before that, the form shows the Preview box only while the preview matches the code in
+  // the box (see previewed), and the main button stays off while nothing is typed or the code has a
+  // problem, until a preview exists.
   return (
     <div role="dialog" aria-modal="true" aria-label={`Change the code of ${node.id}`} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
       style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>

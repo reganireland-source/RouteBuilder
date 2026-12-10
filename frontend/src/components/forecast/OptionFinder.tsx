@@ -22,6 +22,17 @@
  * where you generate routes and tick "add to the solution"; then it brings you back here.
  * "Choose the PoPs myself" is the old way — one specific pair — kept behind a link.
  */
+// Where this sits: it opens under a solution card in a deal (BR-53) when an architect presses "+
+// Add circuit option". This file is the screen and the state. The actual searching is in
+// finderSearch.ts (plain functions, no React) and useFinderSearch.ts (runs it as one background job
+// and keeps the results per tab). FinderParts.tsx has the tabs, result rows and the tray at the
+// bottom. The routes themselves come from the same route search that RouteBuilder uses, we never
+// draw or compute routes here (BR-49).
+// The idea to hold on to: a city is not one node, so we search many pairings of nodes in stages,
+// cheapest first (BR-73), and keep the first answers where they are. The list only ever grows at
+// the end, so the row you are about to tick never moves. Two routes with the same wet segments
+// count as one option (BR-63). The ticks live here in `picked`, keyed by the route, so they survive
+// a tab change.
 import { useMemo, useState } from 'react'
 import type {
   CableNode, CableSegment, CableSystem, DiversityType, ForecastOptionInput, ForecastSolution, RouteConstraints, TargetSite,
@@ -44,6 +55,9 @@ type T = ReturnType<typeof useTheme>
 /** What "Full select" hands to RouteBuilder: the nodes to prefill the search with, and a name for the banner. */
 export interface FullSelectTarget { from: string; to: string; fromLabel: string; toLabel: string }
 
+// The protection choices for a protected solution (BR-07). The id is what the route search is
+// given. 'wet' is the subsea part only, the terrestrial ones are about the land legs at one or both
+// ends.
 const DIVERSITY: { id: DiversityType; label: string }[] = [
   { id: 'full', label: 'Fully diverse (no shared segments or nodes)' },
   { id: 'wet', label: 'Diverse subsea (no shared wet segments)' },
@@ -53,6 +67,11 @@ const DIVERSITY: { id: DiversityType; label: string }[] = [
   { id: 'terrestrial_destination', label: 'Diverse terrestrial at the destination' },
 ]
 
+// The finder. Inputs: the solution (its A and Z end and routing hints), the network (nodes and
+// segments), `connected` (nodes that have a cable, since a route can only start at one), the Target
+// Sites, and `canNda` (shows the InfraDev NDA tab). `onAdd` saves one option on the deal and
+// returns when done. `onFullSelect` is only passed in RouteForecaster, where it hands the solution
+// over to RouteBuilder.
 export function OptionFinder({ solution, nodes, segments = [], canNda = false, connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
@@ -74,9 +93,17 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   const t = useTheme()
   const sitesById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites])
   const nodesById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
+  // Cable systems the solution's text named. They help pick the right landing station when an end
+  // is a city.
   const named = solution.routing?.must_include_systems
+  // Which cable systems land at which node (worked out from the segments).
   const landings = useMemo(() => nodeSystemsOf(segments), [segments])
+  // Ids of InfraDev NDA cables. The search needs them to tell which routes belong on the InfraDev
+  // NDA tab.
   const confidential = useMemo(() => new Set(Object.values(systemsById).filter(s => s.confidential).map(s => s.id)), [systemsById])
+  // The nodes to search at each end, split into stages (landing stations only, then adding the
+  // primary PoP, then every candidate node). A PoP or a Target Site end is already one node and
+  // skips the first stage.
   const fromStages = useMemo(() => endStages(solution.a_end, nodes, sitesById, connected, named, landings), [solution.a_end, nodes, sitesById, connected, named, landings])
   const toStages = useMemo(() => endStages(solution.z_end, nodes, sitesById, connected, named, landings), [solution.z_end, nodes, sitesById, connected, named, landings])
   const fromNodes = fromStages.deep
@@ -85,6 +112,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   const tabs = TAB_ORDER.filter(x => x !== 'nda' || canNda)
   const [diversity, setDiversity] = useState<DiversityType>(initialDiversity(routing))
   const [tab, setTab] = useState<FinderTab>('available')
+  // Bumped by 'Search again'. It is part of the search key, so a new number forces a fresh search.
   const [rerun, setRerun] = useState(0)
   const [deep, setDeep] = useState(false)                                              // "Search deeper": the third stage
   const [choose, setChoose] = useState<{ from: string; to: string } | null>(null)    // "I'll choose the PoPs myself"
@@ -93,22 +121,37 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
 
+  // The searches to run, in order. If the user chose one exact pair of PoPs (`choose`), there is
+  // just the one stage for it.
   const stages = useMemo(() => stagePlans(fromStages, toStages, choose), [fromStages, toStages, choose])
+  // We can only search when both ends are set and at least one node with a cable exists at each
+  // end.
   const ready = !!solution.a_end && !!solution.z_end && stages.length > 0
+  // `base` is the key of this search (ends, stages, protection, routing, rerun). When it changes,
+  // old results are not shown. `hasDeep` says whether a 'Search deeper' stage exists.
   const { base, pairCount, hasDeep } = describePlan(stages, solution.protected, diversity, routing, rerun)
+  // The running log lines of the network being walked, only for show while the search runs.
   const crawl = useMemo(() => crawlLines(stages[0]?.pairs[0]?.[0] ?? '', segments, nodesById, systemsById, tab), [stages, segments, nodesById, systemsById, tab])
 
+  // One background search for ALL tabs at once. `results[tab]` appears when that tab's first stage
+  // is done. `forget` throws the results away so 'Search again' starts clean.
   const { results, searching, run, forget } = useFinderSearch({ ready, base, stages, deep, tabs, protectedSolution: solution.protected, diversity, routing, confidential })
   const current = results[tab]
   const shown = current?.list ?? null                         // null: this tab's search is not finished yet (it is queued or running)
 
+  // The ticked routes in tab order, so the tray reads in the same order as the tabs.
   const pickedList = TAB_ORDER.flatMap(x => Object.values(picked).filter(p => p.tab === x))
+  // The percentage each ticked route gets (they share the solution's demand, BR-06). Until the
+  // architect types one, it is an even split. Once they do, `pct` holds their numbers.
   const shares = pct ? pickedList.map(p => pct[sameRoute(p.c)] ?? 0) : evenShares(pickedList.length)
   const tickedPerTab = Object.fromEntries(TAB_ORDER.map(x => [x, pickedList.filter(p => p.tab === x).length])) as Record<FinderTab, number>
   const countsPerTab = Object.fromEntries(tabs.flatMap(x => (results[x] ? [[x, results[x].list.length]] : []))) as Partial<Record<FinderTab, number>>
 
+  // Every hook is above this line, so returning early here is safe.
   if (!solution.a_end || !solution.z_end) return <Note t={t}>Set both end points before adding options.</Note>
 
+  // Tick or untick a route. The key is the route itself (sameRoute), not the row number, so the
+  // tick stays when the list grows.
   const toggle = (c: Candidate) => {
     const k = sameRoute(c)
     setPct(null)                                                // the selection changed: back to an even split
@@ -119,6 +162,9 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
       return next
     })
   }
+  // Add the chosen routes one after another. They cannot go in parallel, because each answer from
+  // the server is the whole updated deal, so we wait for it before sending the next. If one fails
+  // we stop and show the error, and the finder stays open.
   async function addList(list: Picked[], percents: number[] | null) {
     setAdding(true); setAddError(null)
     try {
@@ -129,6 +175,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   }
   const fromLabel = endpointLabel(solution.a_end, nodesById, sitesById)
   const toLabel = endpointLabel(solution.z_end, nodesById, sitesById)
+  // The search error for this tab, else the error from adding.
   const error = current?.error ?? addError
   const lookups = { nodesById, systemsById, segmentNames }
 
@@ -168,10 +215,14 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
 }
 
 /** The diversity a search starts with: the one the solution's routing asked for, else full. */
+// Start the protection choice from what the solution's routing asked for. If it asked for none or
+// nothing, start with full diversity.
 function initialDiversity(routing: RouteConstraints | undefined): DiversityType {
   return routing?.diversity && routing.diversity !== 'none' ? routing.diversity : 'full'
 }
 
+// Shows the routing hints that came from the CRM text (cables to use or avoid, places) and are
+// applied to the search. Nothing is shown when there are none.
 function RoutingApplied({ t, routing, lookups }: { t: T; routing: RouteConstraints | undefined; lookups: ChipLookups }) {
   if (!hasRouting(routing, lookups)) return null
   return (
@@ -181,6 +232,8 @@ function RoutingApplied({ t, routing, lookups }: { t: T; routing: RouteConstrain
   )
 }
 
+// The empty-result message. It names the likely reasons: a tab other than Available, a protected
+// solution that needs a diverse second path, or routing constraints on the solution.
 function NoRoute({ t, tab, protectedSolution, constrained }: { t: T; tab: FinderTab; protectedSolution: boolean; constrained: boolean }) {
   const why = constrained ? ' that meets this solution’s routing constraints — edit the solution to relax one' : ''
   const where = tab === 'available' ? '' : ` over ${TAB_LABEL[tab]} cables`
@@ -188,6 +241,10 @@ function NoRoute({ t, tab, protectedSolution, constrained }: { t: T; tab: Finder
 }
 
 /** The search at work: the progress bar and terminal while this tab has nothing yet, then a slim bar while later stages keep looking. */
+// Two looks. While this tab has nothing yet: the big progress panel with the log. Once it has a
+// list but later stages are still running: a slim bar, and new routes will be added at the end. If
+// a different tab is being searched first, we say so, because switching tabs does not restart
+// anything.
 function SearchStatus({ run, base, tab, crawl, found, searching }: { run: Run; base: string; tab: FinderTab; crawl: string[]; found: boolean; searching: boolean }) {
   const mine = run.key === base
   const done = mine ? run.done : 0
@@ -202,6 +259,8 @@ function SearchStatus({ run, base, tab, crawl, found, searching }: { run: Run; b
   return <SearchBar done={done} total={total} label={`Looking for more — ${where}, ${run.tab ? TAB_LABEL[run.tab] : 'other'} cables. Anything new is added at the end of the list.`} />
 }
 
+// The one-line explainer. For a city pair the first stage is subsea only, so the city pair is
+// answered by its wet routes first (BR-73).
 function Intro({ t, choose, subsea }: { t: T; choose: boolean; subsea: boolean }) {
   if (choose) return <div style={{ fontSize: 12, color: t.textMuted }}>Searching the one pair of nodes you chose.</div>
   return (
@@ -214,6 +273,7 @@ function Intro({ t, choose, subsea }: { t: T; choose: boolean; subsea: boolean }
   )
 }
 
+// Only a protected solution has a protection choice.
 function Options({ t, protectedSolution, diversity, onDiversity }: { t: T; protectedSolution: boolean; diversity: DiversityType; onDiversity: (d: DiversityType) => void }) {
   if (!protectedSolution) return null
   return (
@@ -227,6 +287,9 @@ function Options({ t, protectedSolution, diversity, onDiversity }: { t: T; prote
   )
 }
 
+// The buttons at the bottom. Search deeper only shows when the deep stage exists and has not run
+// yet. Full select hands the solution to RouteBuilder, where routes are ticked and added. 'Choose
+// the PoPs myself' is the old way, one exact pair of nodes.
 function Footer({ t, canSearch, choosing, onSearchAgain, onDeeper, onFullSelect, onToggleChoose, onClose }: {
   t: T; canSearch: boolean; choosing: boolean
   onSearchAgain: () => void; onDeeper?: () => void; onFullSelect?: () => void; onToggleChoose: () => void; onClose: () => void

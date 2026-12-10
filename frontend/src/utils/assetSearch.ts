@@ -30,6 +30,10 @@
  *
  * Used by: components/AssetSearch.tsx.
  */
+// How it fits together: buildAssetIndex() flattens the network into one list of entries. The
+// component builds it once (memoised on the data) and then calls searchAssets() on every
+// keystroke. That part has to be cheap, so all the heavy work is in the index. Segment search in
+// the other box (segmentSearch.ts) is a separate, simpler thing.
 import type { CableNode, CableSegment, CableSystem } from '../types'
 
 export type AssetKind = 'node' | 'city' | 'system' | 'segment' | 'country'
@@ -56,6 +60,7 @@ interface Entry {
   code?: string
 }
 
+// Used only to break ties between hits with the same score (see searchAssets).
 const KIND_ORDER: Record<AssetKind, number> = {
   node: 0, city: 1, system: 2, segment: 3, country: 4,
 }
@@ -75,6 +80,7 @@ function nodeEntries(nodes: CableNode[]): Entry[] {
 /** Cities are DERIVED, not stored: a city exists because nodes claim it. Keyed
  *  on city+country so two "Portland"s in different countries stay distinct. */
 function cityEntries(nodes: CableNode[]): Entry[] {
+  // One entry per distinct city+country. count is how many nodes claim the city, shown as "3 nodes".
   const cities = new Map<string, { city: string; country: string; count: number }>()
   for (const n of nodes) {
     if (!n.city) continue
@@ -103,6 +109,8 @@ function systemEntries(systems: CableSystem[]): Entry[] {
 }
 
 function segmentEntries(segments: CableSegment[], nodes: CableNode[]): Entry[] {
+  // Segments only store the node codes at their two ends, so look the node names up for the
+  // sublabel. If a node is missing we fall back to showing its code.
   const nameById = new Map(nodes.map(n => [n.id, n.name]))
   const nodeName = (id: string) => nameById.get(id) ?? id
   return segments.map(seg => ({
@@ -165,6 +173,7 @@ const WORD_SPLIT = /[\s\-–—/(),.]+/
  * filter and rank in one pass.
  */
 function scoreContiguous(e: Entry, q: string): number | null {
+  // The query is already lower-cased by the caller, so everything here is lower-cased to match.
   const code = e.code?.toLowerCase()
   const label = e.label.toLowerCase()
 
@@ -201,6 +210,8 @@ function scoreTokens(e: Entry, tokens: string[]): number | null {
   const haystack = `${e.label} ${e.sublabel ?? ''} ${e.code ?? ''}`.toLowerCase()
   const words = haystack.split(WORD_SPLIT)
 
+  // Step 1: every word must appear somewhere in the label, sublabel or code. If not, no match.
+  // Step 2 (the return below): if each word also starts a word, that is the better tier (8).
   if (!tokens.every(tok => haystack.includes(tok))) return null
   return tokens.every(tok => words.some(w => w.startsWith(tok))) ? 8 : 9
 }
@@ -217,16 +228,21 @@ export function searchAssets(index: Entry[], query: string, limit = 12): AssetHi
 
   // Multi-word queries fall back to all-words-present matching when the query
   // does not appear as one contiguous run — see scoreTokens.
+  // tokens are the query split on spaces. Only used when there is more than one word.
   const tokens = q.split(/\s+/).filter(Boolean)
   const multiWord = tokens.length > 1
 
   const hits: AssetHit[] = []
   for (const e of index) {
+    // The contiguous match always wins if it exists. The scattered-words match is only tried
+    // when it does not, so it can never raise a worse hit above a better one.
     const score = scoreContiguous(e, q) ?? (multiWord ? scoreTokens(e, tokens) : null)
     if (score === null) continue
     hits.push({ kind: e.kind, id: e.id, label: e.label, sublabel: e.sublabel, score })
   }
 
+  // Lower score is better. Ties go to the more specific kind, then alphabetical, so the same
+  // query always gives the same order.
   hits.sort((a, b) =>
     a.score - b.score ||
     KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
@@ -263,6 +279,7 @@ export function segmentsForNode(nodeId: string, segments: CableSegment[], nodes:
       id: seg.id,
       label: seg.id,
       sublabel: `${nodeName(seg.start_node_id)} → ${nodeName(seg.end_node_id)}`,
+      // Score is not used here. These rows are listed under a node the user already picked, not ranked.
       score: 0,
       otherNodeCode: seg.start_node_id === nodeId ? seg.end_node_id : seg.start_node_id,
     }))

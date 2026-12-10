@@ -12,6 +12,15 @@
  * Signals, intel and classes are RouteBuilder's own, kept permanently. The CRM
  * is never changed by any of it.
  */
+// Where this sits: the Leads page of RouteForecaster. It is three views behind a tab strip: Signals
+// (the analytics, below), Market intel (IntelPanel), and Classes (a reference list). A "signal" is
+// a manual entry made before the deal is in the CRM, stored as a pre-opportunity (BR-34 to BR-41).
+// The classification lists come from the server through useLeadCatalogue, so there is one
+// definition.
+// The idea to hold on to: a signal has a class (what is driving it), evidence (how sure we are it
+// is real) and a date basis (how sure we are of the timing), and these are separate from the
+// probability, which a person always sets by hand (BR-38). Weak or rumour signals sit on the
+// watchlist: visible, but out of the firm forecast (BR-36).
 import { Kpi } from './Kpi'
 import { useState } from 'react'
 import { api } from '../../api/client'
@@ -28,8 +37,11 @@ import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
+// The three views behind the tab strip.
 type View = 'signals' | 'intel' | 'classes'
 
+// Just the tab strip and whichever view is chosen. `onOpenDeal` is passed down so a stale signal,
+// or one raised from intel, can open its deal page.
 export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
   viewer: ForecastViewer
   onShowDeals: (f: DealFilters) => void
@@ -64,6 +76,7 @@ export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
 
 function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
 
+// A titled block with an optional one-line hint, used all over this page.
 function Section({ t, title, hint, children }: { t: T; title: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -74,11 +87,17 @@ function Section({ t, title, hint, children }: { t: T; title: string; hint?: Rea
   )
 }
 
+// The analytics view. One request (lead analytics) for the slice chosen in the slice bar, then
+// tiles, bars by family, evidence and date certainty, the stale list and the conversion table.
+// Scope is forced to 'all' so it covers everyone's signals. `open()` sends the user to the Deals
+// page already filtered to open pre-opportunities, plus whatever was clicked.
 function Signals({ t, viewer, onShowDeals, onOpenDeal }: { t: T; viewer: ForecastViewer; onShowDeals: (f: DealFilters) => void; onOpenDeal: (id: string) => void }) {
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [slice, setSlice] = useState<DealFilters>(EMPTY_FILTERS)
   const key = JSON.stringify(slice)
   const { data, error, loading } = useFetch<LeadAnalytics>(() => api.getLeadAnalytics(dealQuery({ ...slice, scope: 'all' })), [key])
+  // Signals are pre-opportunities, so every link from here adds source = pre-opportunity and status
+  // = open.
   const open = (patch: Partial<DealFilters>) => onShowDeals({ ...slice, source: ['pre_opportunity'], status: ['open'], ...patch })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -168,6 +187,10 @@ function linkBtn(t: T): React.CSSProperties {
 // ── Conversion ───────────────────────────────────────────────────────────────
 
 /** How each kind of signal has actually turned out. Small samples are flagged, not hidden. */
+// How each kind of signal has turned out so far. Families get a shaded row, with their types
+// indented under them. 'Decided' means it was won or lost, or was retired or lost without ever
+// becoming a deal. Below `min_sample` decided signals (5 by default, BR-38) a row is marked 'few',
+// because a rate from two or three cases would mislead. Small samples are shown, not hidden.
 function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
   const { cat } = useLeadCatalogue()
   const min = data.conversion.min_sample
@@ -191,6 +214,9 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
             </thead>
             <tbody>
               {rows.map(r => {
+                // The most common reason a signal ended. 'absorbed_into_crm' is left out: that is a
+                // signal that became a CRM deal (a merge), which is already in the 'Reached the
+                // CRM' column, not a reason it ended badly.
                 const top = Object.entries(r.st.reasons).filter(([k]) => k !== 'absorbed_into_crm').sort((a, b) => b[1] - a[1])[0]
                 const few = r.st.resolved < min
                 return (
@@ -216,6 +242,9 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
 
 // ── Classes ──────────────────────────────────────────────────────────────────
 
+// The reference page: every family and type with what it means, its typical probability range and
+// whether it starts on the watchlist. All of it is read from the catalogue, nothing is typed in
+// here.
 function Classes({ t }: { t: T }) {
   const { cat } = useLeadCatalogue()
   if (!cat) return <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>

@@ -16,6 +16,10 @@
 #
 # Used by: api/nodes.py (POST /api/nodes/{id}/rename). The one-off migration m065 in db.py did this for EQ-SY1 → SYEQ.
 # ──────────────────────────────────────────────────────────────────
+# How to read this file. change_code() at the bottom is the one entry point. It calls check(), then
+# either _rewrite_database or _rewrite_files, which both lean on replace_ids. The same code runs for
+# a dry run and for the real thing. The only difference is whether the final write happens (the
+# `apply` flag), so what the preview says is what the change will do.
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -46,9 +50,14 @@ COLLECTIONS: tuple[tuple[str, str, str, str, str], ...] = (
     ("Forecast settings", "forecast_settings", "id", "data", "forecast_settings.json"),
     ("Settings", "config", "key", "value", "config.json"),
 )
+# solution_notes is handled separately from COLLECTIONS because it is a normal table with a plain
+# node_id column, not a JSONB document.
 NOTES_LABEL = "Solution notes"
 
 
+# Returns a new copy and never edits `obj`. It walks lists and dicts of any depth. It only changes a
+# string that is EXACTLY the old code, so "SYEQ" is replaced but "SYEQ2" or "rack at SYEQ" are not.
+# Dict keys count too, which is how the files keyed by node id (nodes, rules) get their key moved.
 def replace_ids(obj: Any, old: str, new: str) -> tuple[Any, int]:
     """`obj` with every string value (and dict key) that is EXACTLY `old` replaced by `new`; with the number of replacements.
     A string that merely contains the code ("Equinix EQ-SY1 rack", "EQ-SY10") is left alone."""
@@ -74,6 +83,7 @@ def replace_ids(obj: Any, old: str, new: str) -> tuple[Any, int]:
 
 
 @dataclass
+# One line of the preview, for one kind of document.
 class Change:
     label: str
     documents: int = 0          # rows / documents that change
@@ -81,6 +91,7 @@ class Change:
 
 
 @dataclass
+# What the endpoint sends back: the totals, and one Change per kind of document that is touched.
 class Result:
     old_id: str
     new_id: str
@@ -89,12 +100,16 @@ class Result:
     applied: bool = False
     alias_added: bool = False
 
+    # Kinds that would change nothing are left out of the list, so the preview only shows what is
+    # touched.
     def as_dict(self) -> dict:
         return {"old_id": self.old_id, "new_id": self.new_id, "node_name": self.node_name, "applied": self.applied, "alias_added": self.alias_added,
                 "changes": [{"label": c.label, "documents": c.documents, "references": c.references} for c in self.changes if c.documents or c.references],
                 "documents": sum(c.documents for c in self.changes), "references": sum(c.references for c in self.changes)}
 
 
+# `status` is the HTTP code the endpoint should answer with: 404 if the node is missing, 409 for the
+# others.
 class NodeCodeError(ValueError):
     """The change cannot be made; the message says why (it is shown to the person)."""
     def __init__(self, message: str, status: int = 409):
@@ -102,6 +117,9 @@ class NodeCodeError(ValueError):
         self.status = status
 
 
+# Both ids are normalised first (normalize_id also rejects a code that is not valid), so "syeq" and
+# "SYEQ" are one id. Then three things can fail, in this order: the old node does not exist (404),
+# the new code is the same as the old one, or the new code is already used by another node.
 def check(old: str, new: str) -> tuple[str, str]:
     """The two ids as stored (normalised), or NodeCodeError: the node must exist, the new code must be valid, different and free."""
     old = normalize_id(old, "node")
@@ -118,6 +136,12 @@ def check(old: str, new: str) -> tuple[str, str]:
 
 # ── JSON-file mode ───────────────────────────────────────────────────────
 
+# JSON-file mode. Steps:
+#   1. For each file that exists, load it and run replace_ids over the whole thing.
+#   2. If nothing in it named the code, move on.
+#   3. Otherwise note the change and remember the new content. Nothing is written yet.
+#   4. Only when `apply` is true, and only after every file has been worked out, write them all.
+# That order matters. If reading or parsing any file fails, nothing has been written yet.
 def _rewrite_files(old: str, new: str, apply: bool, res: Result) -> None:
     pending: list[tuple[Any, Any]] = []
     for label, _table, _pk, _col, filename in COLLECTIONS + ((NOTES_LABEL, "", "", "", "solution_notes.json"),):
@@ -128,6 +152,8 @@ def _rewrite_files(old: str, new: str, apply: bool, res: Result) -> None:
         changed, refs = replace_ids(content, old, new)
         if not refs:
             continue
+        # For a list file, count the entries that changed. A file that is not a list counts as one
+        # document.
         docs = sum(1 for before, after in zip(content, changed, strict=True) if before != after) if isinstance(content, list) else 1
         res.changes.append(Change(label, docs, refs))
         pending.append((path, changed))
@@ -138,6 +164,16 @@ def _rewrite_files(old: str, new: str, apply: bool, res: Result) -> None:
 
 # ── Postgres mode ────────────────────────────────────────────────────────
 
+# Postgres mode, one table. Steps:
+#   1. Pick the candidate rows: the key is the old code, or the JSON text contains it in quotes.
+#      The
+#      LIKE is only a cheap pre-filter. The exact test is replace_ids below.
+#   2. For each, replace the code inside the JSON.
+#   3. Skip it if nothing changed and the key was not the code.
+#   4. On a dry run stop here, so the counts are still reported.
+#   5. If the row's KEY was the old code (nodes, rules), insert it under the new key and delete
+#      the old
+#      row. Otherwise just update the JSON in place.
 def _rewrite_collection(cur, table: str, pk: str, col: str, old: str, new: str, apply: bool) -> Change | None:
     """One JSONB table: the rows that name the code (or are keyed by it), with the code replaced. Identifiers go through psycopg2.sql
     (quoted as identifiers), never string formatting; the values are parameters."""
@@ -162,6 +198,9 @@ def _rewrite_collection(cur, table: str, pk: str, col: str, old: str, new: str, 
     return Change("", docs, refs) if docs else None
 
 
+# All the tables go through ONE connection and one transaction. On a real change it commits at the
+# end. On a dry run it rolls back, and so does any error, so a half-done change never stays in the
+# database.
 def _rewrite_database(old: str, new: str, apply: bool, res: Result) -> None:
     conn = data_loader._get_conn()
     try:
@@ -190,6 +229,9 @@ def _rewrite_database(old: str, new: str, apply: bool, res: Result) -> None:
 
 # ── The operation ────────────────────────────────────────────────────────
 
+# Why this exists: a CRM file or a feasibility path may still say the old code. With this alias rule
+# the old text resolves to the renamed node and does not land in "Unmapped Node Codes". Returns
+# False if such a rule is already there.
 def _keep_old_code_as_alias(old: str, new: str, user: str) -> bool:
     """An alias rule old → new, so text that still says the old code resolves to the node. False when one for that text already exists."""
     rules = data_loader.load_forecast_docs("forecast_alias_rules", AliasRule)
@@ -201,6 +243,14 @@ def _keep_old_code_as_alias(old: str, new: str, user: str) -> bool:
     return True
 
 
+# Steps:
+#   1. Check the request (raises NodeCodeError if it is not allowed).
+#   2. Rewrite either the database or the files. On a dry run this only counts.
+#   3. Stop there if it was a dry run.
+#   4. Clear data_loader's cache. Several derived caches are keyed on the identity of the loaded
+#      lists,
+#      so they have to see fresh lists.
+#   5. Add the alias for the old code (unless asked not to), and write one audit line.
 def change_code(old_id: str, new_id: str, *, apply: bool, keep_old_as_alias: bool = True, user: str = "admin") -> Result:
     """Preview (`apply=False`) or make the change. Raises NodeCodeError when it cannot be made."""
     old, new = check(old_id, new_id)

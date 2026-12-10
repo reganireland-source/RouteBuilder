@@ -2,6 +2,11 @@
  * SitesTab — Target Sites: places we are not present but customers want service.
  * Demand there counts as unmet demand; promoting a site to a PoP moves its demand with it.
  */
+// Where it sits: the "Target Sites" tab (DemandShell mounts it). The new-site form is
+// TargetSiteForm. The server does the checks (duplicates, nearest on-net PoP).
+// Idea: a Target Site is a place we are not present. Demand there counts as unmet demand. Once we
+// get there it is promoted to a real PoP, and its demand moves to that PoP while the site stays on
+// record (BR-12, BR-24).
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { CableNode, ForecastViewer, TargetSite } from '../../types'
@@ -17,14 +22,20 @@ export function SitesTab({ t, phone, sites, viewer, nodes, onChanged }: {
 }) {
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Forecasting and InfraDev NDA can promote and delete any site. Anyone else can only delete a
+  // site they created. The server enforces this too, we just hide the buttons.
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
 
+  // Promoted sites can't be deleted (the button is hidden). A site that deals still use is refused
+  // by the server.
   async function remove(id: string) {
     setError(null)
     try { await api.deleteTargetSite(id); onChanged(sites.filter(s => s.id !== id)) }
     catch (e) { setError(errText(e)) }
   }
 
+  // Tell the server which PoP the site became. We only update the one row locally instead of
+  // reloading the list.
   async function promote(id: string, nodeId: string) {
     setError(null)
     try {
@@ -70,6 +81,9 @@ export function SitesTab({ t, phone, sites, viewer, nodes, onChanged }: {
   )
 }
 
+// The "Promote to PoP" picker. The PoP has to exist already, so it is made in Reference Data first.
+// We offer the 12 nearest nodes in the site's own country, nearest first. The distance is a rough
+// straight-line one in degrees, good enough just for ordering.
 function PromoteSite({ t, nodes, site, onPromote }: { t: T; nodes: CableNode[]; site: TargetSite; onPromote: (nodeId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [nodeId, setNodeId] = useState('')

@@ -18,12 +18,23 @@
 # to the WATCHLIST: kept visible, out of the firm forecast, includable on
 # purpose. The lists are code, not settings: change them here and the whole
 # feature follows.
+#
+# Where it sits: this file is only data plus two small helpers, nothing is stored here. The API
+# serves it to the browser as one JSON blob (`catalogue()`, GET /forecast/lead-classes) so the entry
+# forms build their drop-downs from it. api/forecast.py checks saved entries against the codes here,
+# api/forecast_leads.py does the same for market intel, and sample_data.py uses it to make demo
+# entries. Rules: BR-34 (classes), BR-35 (evidence), BR-36 (watchlist), BR-37 (date basis).
 # ─────────────────────────────────────────────────────────────────────────────
 from dataclasses import dataclass, field
 from typing import Optional
 
 # ── Evidence: how sure are we the signal is real ─────────────────────────────
 
+# Five levels, best first by `rank` (5 is the strongest). Evidence is separate from probability: it
+# says how sure we are the signal is real, not how likely we are to win it (BR-35). It does not
+# change the demand arithmetic. It drives the watchlist default (rumour starts on the watchlist),
+# the badges in lists, and the analytics. The intel list uses `rank` to order what it shows next to
+# a deal.
 EVIDENCE = [
     {"code": "confirmed_written", "label": "Confirmed in writing", "rank": 5,
      "description": "The customer said so in an email, RFP document or contract."},
@@ -40,6 +51,8 @@ EVIDENCE_CODES = [e["code"] for e in EVIDENCE]
 
 # ── How certain is a date ────────────────────────────────────────────────────
 
+# How far a date can be trusted. Estimate and placeholder dates are counted as untrusted in the
+# analytics (BR-37). An entry carries one of these as the basis of its dates.
 DATE_BASIS = [
     {"code": "hard", "label": "Hard date", "description": "A fixed, known date (RFP due, contract expiry)."},
     {"code": "customer_quarter", "label": "Customer-stated quarter", "description": "The customer gave a quarter or window."},
@@ -50,6 +63,9 @@ DATE_BASIS_CODES = [d["code"] for d in DATE_BASIS]
 
 # ── Why an entry ended without becoming a won deal ───────────────────────────
 
+# The reasons a signal can be closed without becoming a won deal. api/forecast.py refuses a code
+# that is not in this list. A person cannot pick `absorbed_into_crm`: only the merge with a CRM
+# opportunity sets it (BR-40).
 RETIRE_REASONS = [
     {"code": "went_to_competitor", "label": "Went to a competitor"},
     {"code": "cancelled", "label": "Cancelled by the customer"},
@@ -62,6 +78,7 @@ RETIRE_REASONS = [
 RETIRE_CODES = [r["code"] for r in RETIRE_REASONS]
 
 # Impact of a piece of market intel.
+# What a piece of market intel means for us. Only used by intel entries (BR-42).
 INTEL_IMPACT = [
     {"code": "more_demand", "label": "More demand for us"}, {"code": "less_demand", "label": "Less demand for us"},
     {"code": "price_pressure", "label": "Price pressure"}, {"code": "threat", "label": "Threat to an account or route"},
@@ -70,6 +87,12 @@ INTEL_IMPACT = [
 INTEL_IMPACT_CODES = [i["code"] for i in INTEL_IMPACT]
 
 
+# One kind of lead. `kind` says what it can be entered as: "demand" (has a route and a quantity),
+# "intel" (a note about the market), or "both". `prob` is the usual probability range in percent. It
+# is guidance shown beside the box, it is never filled in for the person. `requires` lists fields
+# the type needs. For a deal this is advice only, the server never refuses a deal for missing one
+# (BR-34). For market intel it is enforced (forecast_leads.py `_validate`). `watchlist` means new
+# entries of this type start out of the firm forecast (BR-36).
 @dataclass(frozen=True)
 class LeadType:
     code: str
@@ -82,6 +105,7 @@ class LeadType:
     watchlist: bool = False        # default OUT of the firm forecast
 
 
+# A group of related types, so the type picker can be shown in sections.
 @dataclass(frozen=True)
 class Family:
     code: str
@@ -90,10 +114,14 @@ class Family:
     types: list[LeadType] = field(default_factory=list)
 
 
+# A short way to build a LeadType below. `lo` and `hi` become the (low, high) probability range.
 def _t(code, family, label, kind, description, lo, hi, requires=(), watchlist=False) -> LeadType:
     return LeadType(code, family, label, kind, description, (lo, hi), tuple(requires), watchlist)
 
 
+# The full list: 7 families and 31 types. Order here is the order people see. Types with prob 0, 0
+# are intel only, so there is no probability to suggest. To add a type, add it here, nothing else
+# needs to know about it.
 FAMILIES: list[Family] = [
     Family("customer_procurement", "Customer procurement",
            "The customer is buying, or about to — the strongest signals.", [
@@ -180,10 +208,12 @@ FAMILIES: list[Family] = [
     ]),
 ]
 
+# Quick lookups built from the list above: type code to LeadType, and type code to its family code.
 TYPES: dict[str, LeadType] = {t.code: t for f in FAMILIES for t in f.types}
 FAMILY_OF: dict[str, str] = {t.code: t.family for t in TYPES.values()}
 
 
+# The LeadType for a code, or None for a blank or unknown code.
 def type_of(code: Optional[str]) -> Optional[LeadType]:
     return TYPES.get(code or "")
 

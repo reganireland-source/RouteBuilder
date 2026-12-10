@@ -18,6 +18,14 @@
  * RouteBuilder's own (kept permanently); segment, vertical, stage and seller
  * are read-only CRM values, replaced weekly.
  */
+// Where this sits: one page of RouteForecaster, for people who manage the enrichment work (BR-33).
+// One request to /forecast/pipeline returns everything on the page (totals, the groups of the
+// breakdown, the weekly trend, the biggest incomplete deals). The sub-components below only draw
+// parts of that one result.
+// The idea to hold on to: "complete" means verified by a person (BR-20). The other three levels are
+// all "not complete", and the page names them the way the architects do: ready to verify
+// (auto_high), needs completing (auto_low), not started (unenriched). Clicking anything hands a
+// filter to the Deals page through `onShowDeals`, it never edits anything here.
 import { Kpi } from './Kpi'
 import { useState } from 'react'
 import { api } from '../../api/client'
@@ -32,10 +40,17 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// Levels from least to most done. The bars and the funnel read this order backwards (verified
+// first) so a full bar looks like progress.
 const ORDER: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high', 'verified']
+// Every level except verified. This is the filter behind 'Show these deals'.
 const INCOMPLETE: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high']
+// The queue talks in states, the rest of the app in levels. This maps one to the other (BR-30).
 const STATE_LEVEL: Record<'ready' | 'needs_completing' | 'not_started', EnrichmentLevel> = { ready: 'auto_high', needs_completing: 'auto_low', not_started: 'unenriched' }
 
+// The ways to cut the pipeline. `crm` marks groupings that come from the CRM (read-only values
+// replaced every week), so we can say so under the picker. `people` ones (seller, architect) are
+// only offered to forecasting and InfraDev NDA viewers.
 const BREAKDOWNS: { id: PipelineGroupBy; label: string; people?: boolean; crm: boolean }[] = [
   { id: 'segment', label: 'Customer segment', crm: true }, { id: 'vertical', label: 'Vertical', crm: true },
   { id: 'close', label: 'Close quarter', crm: true }, { id: 'stage', label: 'CRM stage', crm: true },
@@ -44,6 +59,9 @@ const BREAKDOWNS: { id: PipelineGroupBy; label: string; people?: boolean; crm: b
 ]
 
 /** The Deals-tab filter for "the incomplete deals in this breakdown row". */
+// Turns one breakdown row into the Deals page filter that lists exactly the incomplete open deals
+// in it. If the row has no value there is nothing to add, so only the
+// incomplete and open filters stay (the table does not make such rows clickable anyway).
 function rowFilters(by: PipelineGroupBy, value: string | null, base: DealFilters): DealFilters {
   const f: DealFilters = { ...base, level: INCOMPLETE, status: ['open'] }
   if (value === null) return f
@@ -58,6 +76,9 @@ function rowFilters(by: PipelineGroupBy, value: string | null, base: DealFilters
   }
 }
 
+// The page. It owns the slice (the same filters as the Deals list) and which breakdown is chosen.
+// `scope: 'all'` is forced so the page always covers every deal and not only 'my deals'. `seesAll`
+// is the forecasting or InfraDev NDA check. The server hides NDA detail either way.
 export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
   viewer: ForecastViewer
   onShowDeals: (f: DealFilters) => void
@@ -68,6 +89,8 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [slice, setSlice] = useState<DealFilters>(EMPTY_FILTERS)
   const [by, setBy] = useState<PipelineGroupBy>('segment')
+  // A string version of the slice, because useFetch compares its dependencies by value and an
+  // object would look new on every render.
   const sliceKey = JSON.stringify(slice)
   const { data, error, loading } = useFetch<PipelineResult>(() => api.getPipeline(dealQuery({ ...slice, scope: 'all' }, { group_by: by })), [sliceKey, by])
 
@@ -99,8 +122,11 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
 
 // ── Headline and funnel ──────────────────────────────────────────────────────
 
+// A card is just the shared Kpi.
 function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
 
+// The four big numbers across the top. 'Demand waiting on verification' is demand that does not
+// count yet, shown next to what counts now.
 function Headline({ t, r, onShow }: { t: T; r: PipelineResult; onShow: () => void }) {
   const tt = r.totals
   const lv = tt.by_level
@@ -118,6 +144,8 @@ function Headline({ t, r, onShow }: { t: T; r: PipelineResult; onShow: () => voi
   )
 }
 
+// A thin stacked bar of the four levels. It is a picture, so it has an aria-label that reads the
+// counts out for screen readers.
 function LevelBar({ t, counts, total, height = 14 }: { t: T; counts: LevelCounts; total: number; height?: number }) {
   return (
     <div role="img" aria-label={ORDER.map(l => `${ENRICHMENT[l].label} ${counts[l]}`).join(', ')}
@@ -164,6 +192,10 @@ function ariaSort(active: boolean, desc: boolean): 'ascending' | 'descending' | 
   return desc ? 'descending' : 'ascending'
 }
 
+// Sort the breakdown rows for the column chosen. 'Close quarter' is a special case: for the label
+// column we keep the order the server sent instead of sorting the text. The 'waiting' sort adds lit
+// Gbps and 1,000 per fibre pair to get one number, the same rule the queue uses for value (BR-31).
+// It is only for ordering.
 function sorted(groups: PipelineGroup[], key: SortKey, desc: boolean, by: PipelineGroupBy): PipelineGroup[] {
   if (by === 'close' && key === 'label') return desc ? [...groups].reverse() : groups
   const val = (g: PipelineGroup): number | string => {
@@ -183,6 +215,10 @@ function sorted(groups: PipelineGroup[], key: SortKey, desc: boolean, by: Pipeli
   return desc ? out.reverse() : out
 }
 
+// The table. The sort state is local to the table. Clicking a header that is already the sort
+// column flips the direction. A new column starts descending, except the name column, which starts
+// A to Z. A row with no value (for example deals with no segment) has nothing to filter on, so it
+// is not clickable.
 function Breakdown({ t, r, by, onBy, seesAll, slice, onShow }: {
   t: T; r: PipelineResult; by: PipelineGroupBy; onBy: (b: PipelineGroupBy) => void; seesAll: boolean; slice: DealFilters; onShow: (f: DealFilters) => void
 }) {
@@ -243,11 +279,15 @@ function Breakdown({ t, r, by, onBy, seesAll, slice, onShow }: {
 
 // ── Trend and biggest incomplete ─────────────────────────────────────────────
 
+// The server sends week start dates as plain YYYY-MM-DD. The T00:00:00 makes the browser read it as
+// local midnight, otherwise a date-only string is read as UTC and can show as the day before.
 function weekLabel(iso: string): string {
   const d = new Date(iso + 'T00:00:00')
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
+// Deals verified per week. Each open deal is counted once, in the week of its latest
+// verification date.
 function Weekly({ t, r }: { t: T; r: PipelineResult }) {
   const weeks = r.weekly.map(w => w.week)
   const total = r.weekly.reduce((n, w) => n + w.verified, 0)
@@ -261,6 +301,9 @@ function Weekly({ t, r }: { t: T; r: PipelineResult }) {
   )
 }
 
+// The largest incomplete deals with a reason each. They are in the same order architects work in
+// (demand, urgency and probability, BR-31). A deal the viewer may not see (`redacted`) is shown but
+// can't be opened.
 function Biggest({ t, r, onOpen }: { t: T; r: PipelineResult; onOpen: (id: string) => void }) {
   return (
     <section style={{ flex: '1 1 440px', minWidth: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>

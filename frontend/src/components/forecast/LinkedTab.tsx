@@ -6,6 +6,12 @@
  * then be moved — 60/40 when it is unclear which channel wins — but the
  * server rejects more than 100% per need (ALG-04).
  */
+// Where it sits: the "Linked" tab of the RouteForecaster shell (DemandShell mounts it). It talks to
+// the linked-group endpoints (api.getLinkedGroups and friends). Its deal search is DealPicker.
+// Idea: the channel share is a multiplier on a solution's weighted demand. For one underlying need,
+// the direct share plus the indirect shares must not go over 100%, otherwise the same need would be
+// counted twice (BR-08, ALG-04). The server checks this and refuses with a 422. We show its
+// message.
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { DealRow, LinkedGroupInput, LinkedGroupView } from '../../types'
@@ -18,6 +24,9 @@ import { errText, fmtDemand, parsePercent, pct } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
+// The list of linked groups, plus the "+ Link deals" form. After any change we simply read the
+// groups again from the server (`load`), because it is the server that works out the weighted
+// demand and the defaults.
 export function LinkedTab() {
   const t = useTheme()
   const phone = useNarrow()
@@ -49,6 +58,9 @@ export function LinkedTab() {
   )
 }
 
+// Makes a new group. You add deals through the picker. The first deal you add becomes the direct
+// one and every later one starts as indirect, because a group has exactly one direct deal. The
+// server then gives the indirect deals' solutions 0% so the need counts once (100 / 0 / 0).
 function GroupForm({ t, onSave, onCancel }: {
   t: T; onSave: (b: LinkedGroupInput) => Promise<void>; onCancel: () => void
 }) {
@@ -64,6 +76,8 @@ function GroupForm({ t, onSave, onCancel }: {
     setError(null)
     try { await onSave({ name: name.trim(), members }) } catch (e) { setError(errText(e)) }
   }
+  // A group needs a name, at least two deals and exactly one direct deal. The same checks happen
+  // again on the server.
   const valid = name.trim() && members.length >= 2 && members.filter(m => m.role === 'direct').length === 1
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgCard }}>
@@ -92,21 +106,30 @@ function GroupForm({ t, onSave, onCancel }: {
   )
 }
 
+// Direct, or Indirect via the partner when we know who it is.
 function roleLabel(role: 'direct' | 'indirect', partner?: string | null): string {
   if (role === 'direct') return 'Direct'
   return partner ? 'Indirect via ' + partner : 'Indirect'
 }
 
+// One linked group with a row per solution. `draft` holds channel percentages the person has typed
+// but not saved, and `dups` holds changed "same need as" choices. Both are keyed by
+// "dealId/solutionId". Nothing is sent until "Save shares".
 function GroupCard({ t, g, onChanged }: { t: T; g: LinkedGroupView; onChanged: () => void }) {
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [dups, setDups] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
+  // The direct deals' solutions: the things an indirect solution can say it is the same need as.
   const directSols = g.members.filter(m => m.role === 'direct').flatMap(m => m.solutions.filter(s => s.key).map(s => ({ key: s.key!, name: s.name })))
+  // True while there is an unsaved edit. It shows the Save and Discard buttons.
   const dirty = Object.keys(draft).length > 0 || Object.keys(dups).length > 0
 
   async function save() {
     setError(null)
+    // Send only the solutions that were actually edited. Percent is what the person types, the
+    // server wants a fraction, and parsePercent does that. Something that does not read as a number
+    // becomes 0%.
     const items = g.members.flatMap(m => m.solutions.filter(s => {
       const id = `${m.opportunity_id}/${s.solution_id}`
       return id in draft || id in dups

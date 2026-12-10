@@ -1,8 +1,8 @@
 /**
  * Lead classification for a manual (non-CRM) entry — spec §27.
  *
- *   LeadClassFields      driver (family → type), evidence + source + heard-on,
- *                        decision / need-by dates with their basis
+ *   OptionalLead         the "More about this lead" box: driver (family → type), evidence,
+ *                        who told us, decision date. All optional.
  *   ProbabilityGuidance  the typical range for the class and, once there is
  *                        enough history, what actually happened. Guidance only:
  *                        the probability is always typed by a person.
@@ -10,6 +10,12 @@
  *   CloseOutBox          retire or mark lost, with a reason; reopen later
  *   RelatedIntel         market intel that touches this deal's customer, places or systems
  */
+// Where it sits: OpportunityEditor uses OptionalLead, ProbabilityGuidance, RelatedIntel and
+// CloseOutBox for a hand-entered lead (a pre-opportunity). DealsTab uses OptionalLead for the new-
+// entry form. LeadBadges shows up in the deal list, the Leads tab and the intel panel.
+// Idea: this is all context about a lead. None of it changes the demand sums. Evidence only drives
+// the watchlist default, the badges and analytics (BR-35). And the probability is never filled in
+// for the person (BR-38).
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type {
@@ -33,8 +39,11 @@ export interface LeadDraft {
   decision_date: string
 }
 
+// An empty draft, for a brand new entry.
 export const BLANK_LEAD: LeadDraft = { lead_type: '', evidence: '', evidence_source: '', decision_date: '' }
 
+// Turns a stored deal into the draft the form edits. Missing values become empty strings so the
+// inputs stay controlled.
 export function leadDraftOf(o: ForecastOpportunity): LeadDraft {
   return { lead_type: o.lead_type ?? '', evidence: o.evidence ?? '', evidence_source: o.evidence_source ?? '', decision_date: o.decision_date ?? '' }
 }
@@ -48,10 +57,14 @@ export function leadInput(d: LeadDraft): Partial<ForecastOpportunityInput> {
 }
 
 /** Would this class start on the watchlist (kept out of the firm forecast)? */
+// Rumour evidence, or a type that is flagged weak or speculative, starts on the watchlist: visible
+// but not in the firm forecast (BR-36). The server does the real defaulting. This copy lets the
+// form say so up front.
 export function startsOnWatchlist(cat: LeadCatalogue | null, d: Pick<LeadDraft, 'lead_type' | 'evidence'>): boolean {
   return d.evidence === 'rumour' || !!typeOf(cat, d.lead_type)?.watchlist
 }
 
+// A small uppercase caption above a form control. Only the look, no logic.
 function Labelled({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -62,6 +75,9 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
 
 /** Optional extra detail about a lead, tucked away at the bottom of an opportunity.
  *  Nothing in it is required and nothing in it changes the demand arithmetic. */
+// The box starts open if there is already a type or evidence on the record, so what someone entered
+// earlier is not hidden. `ro` is read-only (the viewer can't edit this deal). `set('field')`
+// returns a setter for that field.
 export function OptionalLead({ t, cat, d, set, ro, defaultOpen = false }: {
   t: T; cat: LeadCatalogue | null; d: LeadDraft; set: <K extends keyof LeadDraft>(k: K) => (v: LeadDraft[K]) => void
   ro: boolean; defaultOpen?: boolean
@@ -70,6 +86,7 @@ export function OptionalLead({ t, cat, d, set, ro, defaultOpen = false }: {
   const ty = typeOf(cat, d.lead_type)
   const watch = startsOnWatchlist(cat, d)
   const sel = { ...inputStyle(t), textTransform: 'none' as const, fontWeight: 400 }
+  // When the box is folded away, this one-line summary is shown next to the heading.
   const summary = [ty?.label, d.evidence ? leadLabel(d.evidence) : '', d.decision_date].filter(Boolean).join(' · ')
   return (
     <div style={{ borderTop: `1px dashed ${t.border}`, paddingTop: 8 }}>
@@ -115,6 +132,10 @@ export function OptionalLead({ t, cat, d, set, ro, defaultOpen = false }: {
 
 /** One quiet line: the usual range for this kind of lead and, once there is enough history, how they turned out.
  *  A guide only — the probability is always the person's to set. */
+// Guidance only. We show the usual range for this kind of lead and, once there are enough decided
+// signals of this kind, how many of them were won (BR-38). The server says when there are enough
+// (`enough_for_guidance`, five or more wins plus losses). Nothing here fills the probability box.
+// Intel has no quantity, so it gets no guidance.
 export function ProbabilityGuidance({ t, cat, leadType }: { t: T; cat: LeadCatalogue | null; leadType: string }) {
   const ty = typeOf(cat, leadType)
   const st = statsFor(cat, leadType)
@@ -127,12 +148,15 @@ export function ProbabilityGuidance({ t, cat, leadType }: { t: T; cat: LeadCatal
   )
 }
 
+// Small chips for lists and headers. `compact` is for tight rows: it drops the evidence chip and
+// trims the width.
 export function LeadBadges({ t, type, evidence, watchlist, stale, compact }: {
   t: T; type?: string | null; evidence?: string | null; watchlist?: boolean; stale?: boolean; compact?: boolean
 }) {
   const chip = (text: string, color: string, title?: string) => (
     <span key={text} title={title} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.03em', color, border: `1px solid ${color}77`, borderRadius: 3, padding: '0 5px', whiteSpace: 'nowrap', maxWidth: compact ? 150 : undefined, overflow: 'hidden', textOverflow: 'ellipsis' }}>{text}</span>
   )
+  // Rumour and our own inference are the weak levels of evidence, so they get the orange colour.
   const weak = evidence === 'rumour' || evidence === 'inference'
   return (
     <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -145,6 +169,8 @@ export function LeadBadges({ t, type, evidence, watchlist, stale, compact }: {
 }
 
 /** Retire, mark lost or reopen a manual entry. */
+// Retire, mark lost, or reopen a hand-entered signal (BR-39). It stays on record with its reason,
+// so we can learn which kinds of signal turn into deals, but it stops counting in the forecast.
 export function CloseOutBox({ t, cat, opp, onChanged }: {
   t: T; cat: LeadCatalogue | null; opp: ForecastOpportunity; onChanged: (o: ForecastOpportunity) => void
 }) {
@@ -154,9 +180,13 @@ export function CloseOutBox({ t, cat, opp, onChanged }: {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 'absorbed_into_crm' is left out on purpose. That reason is only for when a signal is merged
+  // into a CRM deal, and the server refuses it here.
   const reasons = (cat?.retire_reasons ?? []).filter(r => r.code !== 'absorbed_into_crm')
   const closed = opp.status === 'retired' || opp.status === 'lost'
 
+  // Shared by Close out and Reopen: show busy, call the API, hand the updated deal to the parent,
+  // show the error if it fails.
   async function run(p: Promise<ForecastOpportunity>) {
     setBusy(true); setError(null)
     try { onChanged(await p); setOpen(false) } catch (e) { setError(errText(e)) } finally { setBusy(false) }
@@ -204,6 +234,9 @@ export function CloseOutBox({ t, cat, opp, onChanged }: {
 }
 
 /** The intel lookup for a deal: its customer, the cities it touches and its Target Sites. */
+// Builds the query for the intel lookup (BR-42): the deal's customer, the cities it touches and its
+// Target Sites. The server ranks open intel by how many of these it matches. City names are lower-
+// cased so "Tokyo" and "tokyo" count once.
 function relatedQuery(opp: ForecastOpportunity, cityNames: string[]): string {
   const p = new URLSearchParams()
   if (opp.customer) p.set('customer', opp.customer)
@@ -216,10 +249,13 @@ function relatedQuery(opp: ForecastOpportunity, cityNames: string[]): string {
 }
 
 /** Open market intel that touches this deal's customer, cities or Target Sites. */
+// Shows nothing at all when there is no related intel, so a deal without any does not get an empty
+// section.
 export function RelatedIntel({ t, opp, cityNames, onOpenIntel }: {
   t: T; opp: ForecastOpportunity; cityNames: string[]; onOpenIntel?: (id: string) => void
 }) {
   const query = relatedQuery(opp, cityNames)
+  // With nothing to look up (no customer, no places) we pass `null` and skip the request.
   const { data: items } = useFetch<MarketIntel[]>(query ? () => api.getRelatedIntel(query) : null, [query])
 
   const [open, setOpen] = useState(false)

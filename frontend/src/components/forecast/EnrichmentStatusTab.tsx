@@ -1,3 +1,11 @@
+// The Auto-enrichment page (Forecasting Management and InfraDev NDA only). It is the control panel for a
+// background job on the server that reads CRM opportunities and turns their text into solutions. The page
+// does not do the reading, it only starts, pauses, resumes and stops that job and shows how it is going.
+// Data comes from useEnrichmentStatus, which polls the server every 2 seconds while a run is "running".
+// The reading itself is rule-based, there is no AI in it (BR-60).
+// The idea to hold: one run at a time. The page is either showing the current run (running, paused or
+// interrupted) or the Start form, never both. Finished runs go into the history list at the bottom.
+// Nothing here ever verifies a deal. Auto readings stay unverified until an architect uses the Queue tab (BR-19, BR-20).
 /**
  * EnrichmentStatusTab — Auto-enrichment (docs/routeforecaster/feasibility-import.md §9). Forecasting Management and InfraDev NDA only.
  *
@@ -23,15 +31,21 @@ import { useEnrichmentStatus } from './useEnrichmentStatus'
 
 type T = ReturnType<typeof useTheme>
 
+// We list at most 25 failed deals under "Problems", so one bad run cannot make the page endless.
 const ERROR_CAP = 25
+// No time-left guess until three deals are done. After one or two the pace is too noisy to mean anything.
 const MIN_DONE_FOR_ETA = 3
 
+// "Interrupted" is a run that was running when the server restarted. It has no worker any more, but it
+// keeps what it saved and can be resumed. "Stopped" (cancelled) cannot be resumed, a new run is started.
 const STATE_LABEL: Record<EnrichRunState, string> = {
   running: 'Running', paused: 'Paused', done: 'Finished', cancelled: 'Stopped', failed: 'Failed', interrupted: 'Interrupted',
 }
 const SCOPE_LABEL: Record<EnrichScope, string> = {
   pending: 'Pending', failed: 'Failed', all_unverified: 'All unverified', ids: 'Chosen deals',
 }
+// "ids" (chosen deals) is a scope the server accepts (forecast_feasibility.py) but this form does not
+// offer it, so a run here is always one of these three.
 const SCOPE_CHOICES: EnrichScope[] = ['pending', 'failed', 'all_unverified']
 const SCOPE_HINT: Record<EnrichScope, string> = {
   pending: 'the opportunities the import queued, and any queued again by a code you resolved',
@@ -40,9 +54,11 @@ const SCOPE_HINT: Record<EnrichScope, string> = {
   ids: 'the chosen opportunities',
 }
 
+// Two tiny formatters used all over the page: numbers with thousands separators, and "1 opportunity" / "2 opportunities".
 const n = (v: number): string => v.toLocaleString()
 const opps = (v: number): string => `${n(v)} ${v === 1 ? 'opportunity' : 'opportunities'}`
 
+// Orange means "needs you" (paused or interrupted), blue means busy, green means finished.
 function stateColor(t: T, s: EnrichRunState): string {
   const map: Record<EnrichRunState, string> = { running: t.blue, paused: t.orange, done: t.green, cancelled: t.textMuted, failed: t.red, interrupted: t.orange }
   return map[s]
@@ -57,20 +73,26 @@ export function fmtDuration(ms: number): string {
   return `${Math.floor(m / 60)} h ${m % 60} min`
 }
 
+// "2026-03-02T09:15:00..." becomes "2026-03-02 09:15". We just cut the ISO string, there is no time zone conversion.
 const stamp = (iso: string): string => iso.replace('T', ' ').slice(0, 16)
 
+// We pass in the time the status was read (`readAt`) instead of calling Date.now() here. That keeps the
+// number steady between polls and the render pure. A finished run stops at its finish time.
 /** Milliseconds a run has been going: to its end, else to when the status was read. */
 function elapsedMs(run: EnrichRun, readAt: number): number {
   const end = run.finished_at ? Date.parse(run.finished_at) : readAt
   return Math.max(0, end - Date.parse(run.started_at))
 }
 
+// A straight-line guess: average time per deal so far, times the deals left. It is only for a running run,
+// and only once MIN_DONE_FOR_ETA are done. The page labels it "rough" because deals vary a lot in size.
 /** A rough time left, from the pace so far; null until a few are done. */
 export function etaMs(run: EnrichRun, readAt: number): number | null {
   if (run.state !== 'running' || run.done < MIN_DONE_FOR_ETA || run.total <= run.done) return null
   return (elapsedMs(run, readAt) / run.done) * (run.total - run.done)
 }
 
+// Small helpers for the look of the page: a section heading and a bordered box (a labelled <section>).
 function Heading({ t, children }: { t: T; children: React.ReactNode }) {
   return <h2 style={{ margin: 0, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{children}</h2>
 }
@@ -85,6 +107,9 @@ function Panel({ t, label, children }: { t: T; label: string; children: React.Re
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
+// `onPending` reports the number of pending deals up to the parent, which shows it as a badge on the nav.
+// The role check is repeated here on purpose. The server refuses anyone else too, but this stops the
+// page from firing a request that would only fail.
 export function EnrichmentStatusTab({ viewer, onOpenDeal, onPending }: {
   viewer: ForecastViewer
   onOpenDeal: (id: string) => void
@@ -119,6 +144,9 @@ export function EnrichmentStatusTab({ viewer, onOpenDeal, onPending }: {
   )
 }
 
+// Chooses what to show under the counts. `active` means a run exists that has not ended: running,
+// paused, or interrupted (all three can be carried on, so we keep showing the run panel).
+// Otherwise we show the Start form.
 function StatusBody({ t, data, at, onChanged, onOpenDeal }: { t: T; data: EnrichmentStatus; at: number; onChanged: () => void; onOpenDeal: (id: string) => void }) {
   const run = data.run
   const active = !!run && (run.state === 'running' || run.state === 'paused' || run.state === 'interrupted')
@@ -136,6 +164,8 @@ function StatusBody({ t, data, at, onChanged, onOpenDeal }: { t: T; data: Enrich
 
 // ── Counts ───────────────────────────────────────────────────────────────────
 
+// The five counts, one per enrichment state of an opportunity. They come from the server in one go.
+// "Skipped" are deals that need no reading (closed, or not counted). "Verified" are never touched by auto-enrichment (BR-19).
 function Tiles({ t, c }: { t: T; c: EnrichmentStatus['counts'] }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -148,6 +178,8 @@ function Tiles({ t, c }: { t: T; c: EnrichmentStatus['counts'] }) {
   )
 }
 
+// One bar per pipe stage (pre-opportunity, CRM opp, CRM opp with feasibility) showing pending and done.
+// All the bars use the same scale, set by the biggest stage (`top`), so you can compare them by eye.
 function StageBars({ t, byStage }: { t: T; byStage: EnrichmentStatus['by_stage'] }) {
   const rows = PIPE_ORDER.map(s => ({ s, p: byStage?.[s]?.pending ?? 0, d: byStage?.[s]?.done ?? 0 }))
   const top = Math.max(1, ...rows.map(r => r.p + r.d))
@@ -167,6 +199,8 @@ function Swatch({ color }: { color: string }) {
   return <span aria-hidden style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: color, marginRight: 5 }} />
 }
 
+// The outer fill is the stage's total on that scale, in orange (pending). The blue part inside is the share of
+// that total which is done, so what is left shows as orange at the right-hand end.
 function StageBar({ t, stage, pending, done, top }: { t: T; stage: PipeStage; pending: number; done: number; top: number }) {
   const total = pending + done
   const width = (total / top) * 100
@@ -193,6 +227,9 @@ function StatePill({ t, state }: { t: T; state: EnrichRunState }) {
   return <span style={{ fontSize: 11, fontWeight: 800, padding: '1px 8px', borderRadius: 4, color: c, border: `1px solid ${c}`, background: c + '1f', whiteSpace: 'nowrap' }}>{STATE_LABEL[state]}</span>
 }
 
+// The panel for the run in progress (or paused / interrupted). The bar is drawn full width and then
+// shrunk with scaleX instead of changing its width, which lets the browser animate the growth smoothly.
+// The "Reading ..." line only shows while it is running, it names the deal being read right now.
 function RunPanel({ t, run, at, onChanged }: { t: T; run: EnrichRun; at: number; onChanged: () => void }) {
   const share = run.total > 0 ? Math.min(100, Math.round((run.done / run.total) * 100)) : 0
   const eta = etaMs(run, at)
@@ -229,6 +266,8 @@ function EtaText({ t, run, eta }: { t: T; run: EnrichRun; eta: number | null }) 
   return <span style={style}>About {fmtDuration(eta)} left (rough)</span>
 }
 
+// One small tag per possible outcome of reading a deal. The first three are the enrichment levels it can
+// land on; `kept_verified` is a deal an architect had already verified, which the run leaves alone.
 interface Chip { key: keyof EnrichRun['outcomes']; label: string; color: string; icon: string }
 
 function chipsFor(t: T): Chip[] {
@@ -257,6 +296,9 @@ function Outcomes({ t, run }: { t: T; run: EnrichRun }) {
   )
 }
 
+// Pause, Resume and Stop. Pause only shows while running; in any other state the button is Resume.
+// Stop asks first, because it cannot be undone. What was already read is kept and the rest stays pending.
+// After any call we ask the parent to re-read the status (`onChanged`), even when the call failed, so the screen shows the truth.
 function RunButtons({ t, run, onChanged }: { t: T; run: EnrichRun; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -282,6 +324,8 @@ function RunButtons({ t, run, onChanged }: { t: T; run: EnrichRun; onChanged: ()
 
 // ── Start ────────────────────────────────────────────────────────────────────
 
+// The form fields are held as text. This turns one into a number. An empty box is fine and means
+// "no limit". Anything else has to be above zero, and a whole number when `whole` is true.
 /** A blank is fine (no limit); otherwise a positive number (a whole one when `whole`). */
 function parsePositive(v: string, whole: boolean): { ok: boolean; value?: number } {
   const s = v.trim()
@@ -291,6 +335,8 @@ function parsePositive(v: string, whole: boolean): { ok: boolean; value?: number
   return valid ? { ok: true, value: x } : { ok: false }
 }
 
+// Works out how many deals the chosen scope would read, from the counts we already have, so the form can
+// say "5,000 opportunities would be read" before you press Start. "All unverified" is every open deal minus the verified ones.
 /** How many opportunities the scope would read, before the top-N and minimum-ASV narrowing. */
 function inScope(scope: EnrichScope, c: EnrichmentStatus['counts']): number {
   if (scope === 'failed') return c.failed
@@ -298,6 +344,10 @@ function inScope(scope: EnrichScope, c: EnrichmentStatus['counts']): number {
   return c.pending
 }
 
+// The form for starting a run. `scope` says which deals; the two optional boxes narrow it further:
+// "top N by ASV" (a limit) and "minimum ASV" (a floor). ASV is the CRM's Annual Sales Value.
+// `reads` is our estimate of how many will be read. With a minimum ASV we cannot know the exact number
+// here, so the text says "Up to". The Start button stays off while an input is bad or nothing is waiting.
 function StartForm({ t, c, onStarted }: { t: T; c: EnrichmentStatus['counts']; onStarted: () => void }) {
   const [scope, setScope] = useState<EnrichScope>('pending')
   const [top, setTop] = useState('')
@@ -361,6 +411,9 @@ function StartForm({ t, c, onStarted }: { t: T; c: EnrichmentStatus['counts']; o
 
 // ── Problems and history ─────────────────────────────────────────────────────
 
+// The deals in this run that could not be read, each with the message from the server. Clicking one opens
+// the deal. The server keeps only a capped list of errors, so `hidden` is the larger of that list and the
+// failed count, minus what we show. The advice is to start a run on "Failed" later.
 function Problems({ t, run, onOpenDeal }: { t: T; run: EnrichRun; onOpenDeal: (id: string) => void }) {
   const shown = run.errors.slice(0, ERROR_CAP)
   const hidden = Math.max(run.errors.length, run.outcomes?.failed ?? 0) - shown.length
@@ -391,6 +444,7 @@ function outcomeLine(o: EnrichRun['outcomes'] | undefined): string {
   return parts.filter(p => p[0] > 0).map(p => `${n(p[0])} ${p[1]}`).join(' · ')
 }
 
+// The earlier runs, in the order the server sends them, with the outcome counts for each.
 function History({ t, runs }: { t: T; runs: EnrichRun[] }) {
   return (
     <Panel t={t} label="Earlier runs">

@@ -5,6 +5,9 @@
  * The import itself is flat (feasibility-import.md §9): the preview states what it will and will not do. Also the progress of a big
  * file's background import, in case the server still runs one.
  */
+// Used by: ImportTab, after a file is read and before it is applied. Nothing is saved by this page.
+// The one idea: the numbers describe what is in the file and where its opportunities will land in the
+// pipe. Reading paths and bandwidth into solutions happens after the import, in auto-enrichment.
 import type { ImportJob, ImportPreview, PipeStage } from '../../types'
 import { useTheme } from '../../theme'
 import { iconBtn } from '../fullViewChrome'
@@ -12,9 +15,12 @@ import { CODE_FONT } from './SegmentChain'
 import { PIPE, PIPE_ORDER, pipeColor } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
+// How many of the unmapped node codes to list. The full list is on the Unmapped Node Codes page.
 const TOP_CODES = 10
+// Numbers with thousands separators.
 const n = (v: number): string => v.toLocaleString()
 
+// Small helpers for this page: a caption, a card, a label-and-number line and a grey note.
 function Title({ t, children }: { t: T; children: React.ReactNode }) {
   return <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{children}</div>
 }
@@ -41,6 +47,8 @@ function Note({ t, children }: { t: T; children: React.ReactNode }) {
   return <div style={{ fontSize: 11.5, color: t.textFaint }}>{children}</div>
 }
 
+// The three pipe stages as big numbers. PIPE_ORDER and the colours come from forecastUi (orange for a
+// lead we found, blue for a CRM opportunity, green for a CRM opportunity with feasibility).
 function Tiles({ t, stages }: { t: T; stages: Record<PipeStage, number> }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
@@ -58,6 +66,8 @@ function Tiles({ t, stages }: { t: T; stages: Record<PipeStage, number> }) {
   )
 }
 
+// Node codes are the short PoP codes used in the feasibility paths (like SYEQ). A code we cannot
+// match to one of our nodes is 'unmapped'. They are saved to a list on apply so someone can map them later.
 function Codes({ t, codes, onReview }: { t: T; codes: NonNullable<ImportPreview['codes']>; onReview: () => void }) {
   const top = [...codes.unmapped].sort((a, b) => b.uses - a.uses).slice(0, TOP_CODES)
   return (
@@ -87,6 +97,8 @@ function counts(rec: Record<string, number>): string {
   return Object.entries(rec).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${n(v)}`).join(' · ')
 }
 
+// Only some order types are new demand. Renewals, reconfigurations, commercial changes and
+// relocations are imported for history and counted as zero.
 function OrderTypes({ t, o }: { t: T; o: NonNullable<ImportPreview['order_types']> }) {
   const yes = counts(o.counted), no = counts(o.not_counted)
   return (
@@ -99,6 +111,8 @@ function OrderTypes({ t, o }: { t: T; o: NonNullable<ImportPreview['order_types'
 }
 
 /** What applying this file does and does not do — the import is flat; the reading is a separate, later step. */
+// The import is 'flat': it copies the CRM rows in and does not read them. Turning the path and
+// bandwidth text into solutions is a separate step afterwards (auto-enrichment, BR-19).
 function FlatNote({ t }: { t: T }) {
   return (
     <div role="note" style={{ padding: '9px 12px', borderRadius: 8, border: `1px solid ${t.blue}55`, background: t.blue + '10', fontSize: 12, color: t.text }}>
@@ -109,6 +123,8 @@ function FlatNote({ t }: { t: T }) {
   )
 }
 
+// Pure display. All the numbers come from the server's preview of the uploaded file (p), nothing
+// is worked out here. Each block is optional because older or smaller previews may lack some of them.
 export function FeasibilityPreview({ p, onReviewCodes }: { p: ImportPreview; onReviewCodes: () => void }) {
   const t = useTheme()
   const { stages, feasibilities: f, paths, codes, bandwidth, status, order_types: orders } = p
@@ -161,6 +177,9 @@ export function FeasibilityPreview({ p, onReviewCodes }: { p: ImportPreview; onR
 
 // ── A big file's background import (the import is flat and fast; kept in case the server still runs one) ──
 
+// Progress bar for a background import. Shown only if the server reports a running job.
+// share is a percent, capped at 100 and 0 when we do not know the total yet. The bar is scaled with
+// a transform, not a width, so it animates smoothly.
 export function JobProgress({ job }: { job: ImportJob }) {
   const t = useTheme()
   const share = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0

@@ -5,6 +5,12 @@
  * as the Deals list), never the whole list. Deals under NDA the viewer cannot
  * read do not appear.
  */
+// Where it sits: a small reusable piece. LinkedTab uses it to add deals to a linked group, and
+// OpportunityEditor uses it to pick the CRM deal to merge a pre-opportunity into.
+// It calls api.searchDeals, the same search the Deals list uses (BR-29: the browser never loads the
+// whole book, only a page).
+// Idea: the search runs on the server and we only ask for 12 rows, so it stays fast with thousands
+// of deals.
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { DealRow } from '../../types'
@@ -12,6 +18,8 @@ import { useTheme } from '../../theme'
 import { inputStyle } from '../fullViewChrome'
 import { errText, titleCase } from './forecastUi'
 
+// `extra` adds server filters (for example only CRM deals that are not linked yet). `exclude` hides
+// deals already chosen, so you can't pick the same one twice.
 export function DealPicker({ onPick, extra, placeholder, exclude }: {
   onPick: (deal: DealRow) => void
   /** Extra server filters, e.g. { source: 'crm', linked: false }. */
@@ -26,12 +34,19 @@ export function DealPicker({ onPick, extra, placeholder, exclude }: {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  // `extra` is a new object on every render. We turn it into a string so the search below only re-
+  // runs when its contents really change.
   const extraKey = JSON.stringify(extra ?? {})
+  // Redacted rows are NDA deals the viewer may not read. Picking one would be useless, so we drop
+  // them.
   const accept = (items: DealRow[]) => { setRows(items.filter(d => !d.redacted)); setError(null) }
 
   useEffect(() => {
     if (!open) return
     let alive = true
+    // Wait 220 ms after the last keystroke before asking the server, so we don't fire a request per
+    // letter. With nothing typed we show the most recently updated deals; once there is text, the
+    // biggest demand first.
     const timer = setTimeout(() => {
       const p = new URLSearchParams({ q: text.trim(), limit: '12', facets: 'false', sort: text.trim() ? 'demand' : 'updated', dir: 'desc' })
       for (const [k, v] of Object.entries(JSON.parse(extraKey) as Record<string, string | boolean>)) p.set(k, String(v))
@@ -39,11 +54,13 @@ export function DealPicker({ onPick, extra, placeholder, exclude }: {
         .then(r => { if (alive) accept(r.items) })
         .catch(e => { if (alive) setError(errText(e)) })
     }, 220)
+    // `alive` stops an old, slow answer from overwriting a newer one after the text has moved on.
     return () => { alive = false; clearTimeout(timer) }
   }, [text, open, extraKey])
 
   useEffect(() => {
     if (!open) return
+    // Click anywhere outside the box closes the list.
     const onDown = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)

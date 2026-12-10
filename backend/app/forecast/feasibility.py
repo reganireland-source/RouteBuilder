@@ -16,6 +16,17 @@
 #                                capped per import), plus the Unmapped Node Codes store
 #
 # Whatever cannot be read is kept as text on the feasibility (resolved=False) and counted, never guessed.
+#
+# Where it sits: api/forecast_crm.py calls `detect`, `read_table` and `read_profile` when someone uploads a CRM file, and
+# builds a `Catalog` and an `Importer` from today's reference data (`make_importer`). api/forecast_feasibility.py then uses
+# the same Importer to read the pending deals in a background run. The file has four layers, top to bottom: cell and number
+# parsing, the Catalog (what names mean), the PathParser (the cable path grammar), and the Importer (builds solutions).
+# The one idea to hold: we never guess. A name we cannot match is kept as text and counted, so a person can fix the cause
+# (an alias rule or a node code) and the deal is simply read again next time.
+# The rule-based text reader (wizard.py on the server, utils/solutionText.ts in the browser, both held to one shared
+# fixture file) is used here only for plain words such as bandwidth in a deal's text. The cable path grammar below exists
+# on the server only.
+# Rules: BR-80 to BR-87 (83 structured path, 84 path grammar, 85 node codes, 86 order type, 87 ASV and contract term).
 # ─────────────────────────────────────────────────────────────────────────────
 import csv
 import io
@@ -33,14 +44,30 @@ from ..models import (
 from . import auto_enrich, crm_import, wizard
 from .places import COUNTRY_NAMES
 
+# The three pipe stages, in order: a hand-entered lead (pre_opp), a CRM opportunity with nothing
+# from Engineering, and a CRM opportunity with at least one feasibility (BR-80). Used below when the
+# import preview counts incoming deals by stage.
 PIPE_STAGES = ("pre_opportunity", "opp_no_feasibility", "opp_with_feasibility")
+# An unmapped code stores at most this many opportunity ids. The use count is exact, so only the
+# list of ids is cut.
 MAX_OPPS_PER_CODE = 200          # stored opportunity ids per unmapped code (the count itself is exact)
+# The feasibility number given to a path read from a deal's description instead of from a real
+# feasibility row. It is never stored on the deal.
 DESCRIBED = "description"        # number of a feasibility read from the CRM description (never stored on the deal)
+# The route finder is only called to fill gaps in a chain, and this is the most calls one import may
+# make (the run in api/forecast_feasibility.py passes its own bigger figure). Once it is used up,
+# the remaining options are counted at their two ends only. It keeps an import from running for
+# ever.
 MAX_FALLBACKS = 600              # route-finder calls per import (gaps in a chain); the rest count at their ends only
 
 # ── The file ─────────────────────────────────────────────────────────────────
 
 # field → header names (normalised: lower case, letters and digits, single spaces)
+# The columns we know how to read, as `our field name -> header names it may go by`. Headers are
+# compared after `norm_header` (lower case, letters and digits only, single spaces), so spelling and
+# punctuation in the file do not matter. When a field has several names, the first one found in the
+# file wins, so put the preferred name first. A column not listed here is reported back as
+# "unmapped" rather than silently read.
 COLS: dict[str, list[str]] = {
     "opportunity_id": ["opportunity id"],
     "customer": ["account name account name", "account name"],
@@ -72,10 +99,14 @@ COLS: dict[str, list[str]] = {
 }
 
 
+# Same normalising as the old CRM reader, so both formats treat headers the same way.
 def _norm_h(h) -> str:
     return crm_import.norm_header(h)
 
 
+# Is this upload the feasibility file? The one sure sign is a "Feasibility Number" header in the
+# first row. Any error means "no", and the caller falls back to the older CRM reader, which will
+# report the real problem with the file.
 def detect(filename: str, content: bytes) -> bool:
     """True when the first row has a 'Feasibility Number' header (xlsx or csv)."""
     try:
@@ -84,6 +115,8 @@ def detect(filename: str, content: bytes) -> bool:
         return False
 
 
+# Just the first non-empty row, read cheaply (xlsx: only the first 3 rows, in read-only mode) so
+# detection stays fast on a big file.
 def _first_row(filename: str, content: bytes) -> list:
     name = (filename or "").lower()
     if name.endswith((".xlsx", ".xlsm")):
@@ -108,6 +141,8 @@ def _first_row(filename: str, content: bytes) -> list:
     return []
 
 
+# Excel's "CSV" is often not UTF-8. We try UTF-8 (with the BOM Excel adds), then Windows-1252, then
+# Latin-1. Latin-1 accepts any byte, so the last line is only a safety net.
 def _decode(content: bytes) -> str:
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
@@ -117,6 +152,9 @@ def _decode(content: bytes) -> str:
     return content.decode("latin-1", "replace")
 
 
+# Read the whole sheet as plain lists, header first. We do not use a dict reader because the file
+# has two columns both called "Created Date", and a dict would lose one of them. Blank rows are
+# dropped.
 def read_table(filename: str, content: bytes) -> tuple[list[str], list[list]]:
     """Header and rows as lists (a duplicated header must keep both columns)."""
     name = (filename or "").lower()
@@ -143,6 +181,9 @@ def read_table(filename: str, content: bytes) -> tuple[list[str], list[list]]:
     return header, rows[1:]
 
 
+# Find which column holds each field. The two "Created Date" columns are told apart by position,
+# because the file really does repeat the header: the first is when the feasibility was created, the
+# second when the opportunity was.
 def column_map(header: list[str]) -> dict[str, int]:
     """field → column index. 'Created Date' appears twice: the first is the feasibility's ('feas_created'), the second the
     opportunity's ('opp_created'); a single one is the opportunity's."""
@@ -163,6 +204,9 @@ def column_map(header: list[str]) -> dict[str, int]:
     return out
 
 
+# Turn any cell into clean text. Dates become yyyy-mm-dd. A float like 12.0 (Excel stores numbers as
+# floats) becomes "12", so ids do not grow a ".0". "_x000D_" is how Excel writes a carriage return
+# inside a cell, so it becomes a newline.
 def _cell(v) -> str:
     if v is None:
         return ""
@@ -173,6 +217,8 @@ def _cell(v) -> str:
     return str(v).replace("_x000D_", "\n").replace("\r", "\n").strip()
 
 
+# The file writes dates day first (so 3/04/2027 is 3 April), and the format list is tried in order.
+# None if nothing fits.
 def parse_date(v) -> Optional[str]:
     """Day-first 'd/mm/yyyy' (or a real date) → ISO 'yyyy-mm-dd'."""
     if v in (None, ""):
@@ -190,6 +236,8 @@ def parse_date(v) -> Optional[str]:
     return None
 
 
+# Probability comes as a percentage in this file ("70"), so we divide by 100 and clamp to 0 to 1.
+# The CRM owns this number and we only read it.
 def parse_percent(v) -> Optional[float]:
     """'Probability (%)': always a percentage in this file → 0-1."""
     if v in (None, ""):
@@ -201,6 +249,8 @@ def parse_percent(v) -> Optional[float]:
     return max(0.0, min(1.0, f / 100.0))
 
 
+# Pull the first number out of a cell, dropping thousands commas, so "USD 1,200,000" gives 1200000.
+# This is the ASV (BR-87).
 def parse_amount(v) -> Optional[float]:
     if v in (None, ""):
         return None
@@ -213,6 +263,9 @@ def parse_amount(v) -> Optional[float]:
         return None
 
 
+# Contract term in whole months. Only clear values are accepted: "12", "24.0", "36 months", "1
+# year". Anything else comes back as no value plus a warning, and the import goes on. The term is
+# stored and shown but no calculation uses it yet (BR-87).
 def parse_term(v) -> tuple[Optional[int], Optional[str]]:
     """'Contract Term' → whole months. '12', '24.0', '36 months', '1 year' → months; anything unclear → (None, warning)."""
     s = _cell(v).lower()
@@ -233,17 +286,25 @@ def parse_term(v) -> tuple[Optional[int], Optional[str]]:
 
 # ── Order type: which orders are new demand ──────────────────────────────────
 
+# BR-86: which CRM order types are new demand. The ones in NOT_COUNTED_ORDERS (a renewal, say) are
+# still imported and searchable, but they do not add to demand. Anything not in either list counts,
+# see `order_verdict`.
 COUNTED_ORDERS = {"new", "upgrade", "parallel change"}
 NOT_COUNTED_ORDERS = {"renewal", "reconfiguration", "commercial change", "relocation", "downgrade"}
+# "10G to 100G" style text: a size, a "to" (or arrow), and a bigger size. Used only for "Upgrade and
+# Renewal" orders.
 _INCREASE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(t|tb|tbps|g|gb|gbps|ge|gbe)\b\s*(?:to|->|→|=>|up to)\s*(\d+(?:\.\d+)?)\s*(t|tb|tbps|g|gb|gbps|ge|gbe)\b",
     re.I)
 
 
+# Gbps from a number and its unit. A unit starting with t (T, Tb, Tbps) is terabits, so x1000.
 def _gbps(value: str, unit: str) -> float:
     return float(value) * (1000 if unit.lower().startswith("t") else 1)
 
 
+# For an upgrade, how much extra capacity the text states. Several "X to Y" pairs: the biggest
+# increase wins. A pair that goes down is ignored.
 def readable_increase(text: str) -> Optional[float]:
     """'10G to 100G' → 90 (Gbps); the increase only, None when no increase is stated."""
     best = None
@@ -254,6 +315,13 @@ def readable_increase(text: str) -> Optional[float]:
     return best
 
 
+# BR-86. Decide whether a deal counts as new demand. Returns (counts, reason if not, increase in
+# Gbps). Order of checks matters:
+#   1. no order type at all counts (we do not hide demand because a cell is blank)
+#   2. "Upgrade and Renewal" counts only the readable increase, else it does not count
+#   3. any counted word wins, so "Parallel Change and Renewal" counts
+#   4. only if every word is a not-counted one is the deal left out
+# Anything we do not recognise counts. Wrongly hiding demand is worse than wrongly showing some.
 def order_verdict(order_type: Optional[str], text: str = "") -> tuple[bool, Optional[str], Optional[float]]:
     """(counts as new demand, 'Not counted: …' reason, increase in Gbps for an upgrade-and-renewal).
     New, Upgrade and Parallel Change count; Renewal, Reconfiguration, Commercial Change and Relocation are imported but not
@@ -274,6 +342,7 @@ def order_verdict(order_type: Optional[str], text: str = "") -> tuple[bool, Opti
     return True, None, None
 
 
+# For the import preview: the order type as typed, and whether it counts.
 def order_class(order_type: Optional[str], text: str = "") -> tuple[str, bool]:
     """(label for the preview, counted)."""
     counts, _, _ = order_verdict(order_type, text)
@@ -282,10 +351,16 @@ def order_class(order_type: Optional[str], text: str = "") -> tuple[str, bool]:
 
 # ── Bandwidth ────────────────────────────────────────────────────────────────
 
+# The "Bandwidth Type" cell values we know exactly, by their letters-and-digits form, as Gbps. A
+# 100G or 10G Ethernet or OTN type is lit capacity of that size. Other values go to the text reader
+# (`bandwidth_from_type`).
 BW_TYPES = {"100gigebaselan": 100.0, "otu4": 100.0, "10gigebaselan": 10.0, "10gigebasewan": 10.0, "otu2": 10.0,
             "otu2e": 10.0, "stm64": 10.0}
 
 
+# One reading of "how big is this". `service_type` is lit (Gbps), fibre (fibre pairs) or spectrum (a
+# fraction of a fibre pair). `source` says whether it came from the Bandwidth Type cell or from the
+# text, so a preview can show which.
 @dataclass
 class Bw:
     service_type: str = "lit"            # lit | fibre | spectrum
@@ -295,10 +370,14 @@ class Bw:
     source: str = "type"                 # type | text
 
 
+# The loose-matching key used everywhere in this file: accents folded, lower case, only letters and
+# digits. "C2C (S7)", "c2c s7" and "C2C-S7" all become "c2cs7".
 def _key(text) -> str:
     return re.sub(r"[^a-z0-9]", "", wizard.fold(str(text or "")))
 
 
+# Read one Bandwidth Type cell. "Other" and blanks give None so the caller falls back to the deal's
+# text (feasibility-import.md section 5).
 def bandwidth_from_type(t: Optional[str]) -> Optional[Bw]:
     k = _key(t)
     if not k:
@@ -313,6 +392,9 @@ def bandwidth_from_type(t: Optional[str]) -> Optional[Bw]:
     return _from_units(u, "type")
 
 
+# Turn the text reader's answer into a Bw. We take it only when it is firm: lit needs a number of
+# Gbps, and spectrum needs an exact size. A vague spectrum or bandwidth gives None rather than a
+# guess.
 def _from_units(u: dict, source: str) -> Optional[Bw]:
     c = u["conf"]
     if u["service_type"] == "lit" and u["bandwidth_gbps"]:
@@ -324,10 +406,14 @@ def _from_units(u: dict, source: str) -> Optional[Bw]:
     return None
 
 
+# The same reading, but from free text (the deal's name and description) when no Bandwidth Type cell
+# helps. This uses the rule-based text reader in wizard.py.
 def bandwidth_from_text(text: str) -> Optional[Bw]:
     return _from_units(wizard.read_units(text or ""), "text")
 
 
+# Feasibilities of one deal often repeat the same type, so the most common one wins. Ties go to the
+# first one counted.
 def opportunity_bandwidth(types: list[Optional[str]], text: str) -> Optional[Bw]:
     """The opportunity's bandwidth: the most common readable Bandwidth Type of its feasibilities, else the text reader."""
     found = [b for b in (bandwidth_from_type(t) for t in types) if b is not None]
@@ -342,6 +428,7 @@ def opportunity_bandwidth(types: list[Optional[str]], text: str) -> Optional[Bw]
     return bandwidth_from_text(text)
 
 
+# For messages: 100 -> "100G", 1000 -> "1T".
 def fmt_gbps(g: Optional[float]) -> str:
     if not g:
         return ""
@@ -350,6 +437,10 @@ def fmt_gbps(g: Optional[float]) -> str:
 
 # ── Reading the rows into opportunities ──────────────────────────────────────
 
+# Everything `read_profile` found. `incoming` maps CRM opportunity id to one IncomingOpp (the shape
+# the older CRM reader also produces, so the same planner can compare it with what we have stored).
+# `errors` are row problems, `warnings` softer ones, `columns` shows which header fed which field,
+# and `unmapped_columns` are headers we did not use.
 @dataclass
 class ProfileRead:
     incoming: dict[str, crm_import.IncomingOpp]
@@ -361,6 +452,11 @@ class ProfileRead:
     feasibility_rows: int
 
 
+# Step 1 of the import: rows to opportunities. One IncomingOpp per Opportunity ID. The first row of
+# a deal supplies the deal's own fields (name, stage, ASV and so on). Every row, including that
+# first one, adds its feasibility if it has a number. Nothing here touches storage and nothing
+# creates a solution. That happens later, in a run (BR-81). Row numbers in messages start at 2, so
+# they match the row you see in the spreadsheet (row 1 is the header).
 def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
     cols = column_map(header)
     if "opportunity_id" not in cols:
@@ -369,6 +465,7 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
     unmapped = [h for i, h in enumerate(header) if h and i not in used]
     recognised = {f: header[i] for f, i in cols.items()}
 
+    # `get` gives clean text for a field, `raw` the untouched cell (needed for dates and numbers).
     def get(row, fld) -> str:
         i = cols.get(fld)
         return _cell(row[i]) if i is not None and i < len(row) else ""
@@ -377,17 +474,22 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
         i = cols.get(fld)
         return row[i] if i is not None and i < len(row) else None
 
+    # Working state: the deals found so far, the problems, the count of feasibility rows, and the
+    # feasibility numbers already seen.
     opps: dict[str, crm_import.IncomingOpp] = {}
     errors: list[str] = []
     warnings: list[str] = []
     feas_rows = 0
     seen_numbers: set[str] = set()
+    # Go through the rows. A bad cell never stops the import. It is blank, noted in `errors` or
+    # `warnings`, and we move on.
     for n, row in enumerate(rows, start=2):
         crm_id = get(row, "opportunity_id")
         if not crm_id:
             errors.append(f"Row {n}: no opportunity ID — skipped.")
             continue
         inc = opps.get(crm_id)
+        # First row for this deal: read all the deal-level fields from it.
         if inc is None:
             stage = get(row, "stage") or None
             name = get(row, "name") or crm_id
@@ -403,7 +505,12 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
             if term_warn:
                 warnings.append(f"Row {n} ({crm_id}): {term_warn}")
             desc = get(row, "description") or None
+            # Order type decides `in_forecast` (does this deal count as demand) and the "Not
+            # counted" reason (BR-86).
             counts, reason, _inc = order_verdict(get(row, "order_type"), f"{name} {desc or ''}")
+            # `fields` are the stored opportunity fields. ASV and contract term are CRM-owned
+            # (BR-87), and the currency defaults to USD when there is an amount and no currency.
+            # Owner and architect are lower-cased to match the older CRM format.
             fields = {
                 "name": name, "opportunity_name": name, "customer": get(row, "customer") or None,
                 "owner": get(row, "owner").lower() or None, "solution_architect": get(row, "architect").lower() or None,
@@ -413,12 +520,16 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
                 "asv": asv, "asv_currency": (get(row, "asv_currency") or ("USD" if asv is not None else None)) or None,
                 "contract_term_months": term, "not_counted_reason": reason, "in_forecast": counts,
             }
+            # `crm_fields` keeps ONLY these named columns, not the whole row. That is on purpose:
+            # the text reader later looks at deal text for place names, and a person's or customer's
+            # name in some other column must never be read as a place.
             crm_fields = {k: v for k, v in {
                 "New ASV (converted)": get(row, "asv"), "Order Type": get(row, "order_type"), "Key Deal": get(row, "key_deal"),
                 "Product": get(row, "product"), "Products": get(row, "products"),
                 "Created Date": parse_date(raw(row, "opp_created")) or get(row, "opp_created"),
                 "Contract Term": get(row, "term"),
             }.items() if v}
+            # nda=False is on purpose: the CRM does not mark NDA deals, so imported deals never are.
             inc = crm_import.IncomingOpp(crm_id=crm_id, fields=fields, nda=False, pre_opportunity_id=None, raw=crm_fields,
                                          lines=[])
             inc.feasibilities = []
@@ -427,6 +538,7 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
         if not number:
             continue
         feas_rows += 1
+        # The same feasibility number twice (a repeated row) counts once.
         if number in seen_numbers:
             continue          # the same feasibility twice (a repeated row) is one
         seen_numbers.add(number)
@@ -434,9 +546,12 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
             number=number, created=parse_date(raw(row, "feas_created")), a_code=get(row, "a_pop") or None,
             z_code=get(row, "z_pop") or None, path_text=get(row, "path") or None, a_info=get(row, "a_info") or None,
             z_info=get(row, "z_info") or None, bandwidth_type=get(row, "bandwidth") or None))
+        # The deal keeps the EARLIEST feasibility created date. ISO dates sort correctly as plain
+        # text, so `<` works.
         fc = parse_date(raw(row, "feas_created"))
         if fc and (not inc.raw.get("Feasibility Created Date") or fc < inc.raw["Feasibility Created Date"]):
             inc.raw["Feasibility Created Date"] = fc
+    # Sort feasibilities by number so the same file always gives the same order.
     for inc in opps.values():
         inc.feasibilities.sort(key=lambda f: f.number)
     return ProfileRead(opps, errors, warnings, recognised, unmapped, len(rows), feas_rows)
@@ -444,34 +559,50 @@ def read_profile(header: list[str], rows: list[list], settings) -> ProfileRead:
 
 # ── Names: what our nodes, systems and segments are called ───────────────────
 
+# Words that may sit in front of a segment name ("Seg A", "Segment A", "Section A") and are not part
+# of it.
 _SEG_WORDS = ("segments", "segment", "seg", "section")
+# Two-letter country codes. They are used to tell a backhaul circuit id like "AU06-02" from a node
+# code. The set is the known country names plus a hand-typed list of extra codes.
 _ISO2 = set(COUNTRY_NAMES) | {"SX", "CW", "BQ", "GM", "GN", "SL", "LR", "CI", "SN", "TG", "BJ", "CM", "GA", "CG", "CD", "NA", "MZ",
                               "TZ", "MG", "SC", "KM", "SO", "ER", "SD", "SS", "LY", "TN", "MT", "SI", "HR", "RS", "BA", "ME", "MK",
                               "AD", "MC", "LU", "LI", "SK", "LT", "LV", "BY", "MD", "GL", "FO", "PR", "DO", "JM", "CU", "BS", "HT",
                               "TT", "BB", "VE", "UY", "PY", "BO", "CR", "NI", "HN", "SV", "GT", "BZ", "UZ", "KG", "TJ", "TM", "BM"}
 
 
+# A node code is 4 letters or digits, so "AU06" could be either. The country code at the front and
+# the number after it is what marks it as a backhaul circuit, which is noted but never routed.
 def _is_bh_id(t: str) -> bool:
     """A backhaul circuit id: a country code and digits ('AU06-02', 'JP24-14-12', 'SG04', 'US127', 'HK 19')."""
     m = re.fullmatch(r"([A-Za-z]{2})\s*-?\s*\d{1,3}(?:\s*-\s*\d{1,3}){0,3}", t.strip())
     return bool(m) and m.group(1).upper() in _ISO2
 
 
+# Words like "BH", "backhaul" and "cross connect" in a path mean the next thing is backhaul, not
+# cable.
 def _is_bh_word(t: str) -> bool:
     return bool(re.search(r"(?i)(?<![a-z])(?:bh|backhaul|back-haul|x-?connect|cross[\s-]?connect)(?![a-z])", t.replace("-", " ")))
 
 
+# Our node codes are 4 characters (e.g. SYEQ). The three patterns below read an "end" cell with
+# extra words around the code: "KIX56 (via JOS1)" (node, then its landing station), "KSGG via C2C
+# 3C+4" (node, then cable text) and "MRBC protected backhaul JP17" (node, then words to ignore).
 NODE_CODE_RE = re.compile(r"[A-Z0-9]{4}")
 _END_VIA_RE = re.compile(r"^(?P<node>[A-Z0-9]{4,6})\s*\(\s*[Vv]ia\s+(?P<cls>[A-Z0-9]{4})\s*\)$")
 _END_CABLE_RE = re.compile(r"^(?P<node>[A-Z0-9]{4,6})\s+[Vv]ia\s+(?P<cable>.+)$")
 _END_TEXT_RE = re.compile(r"^(?P<node>[A-Z0-9]{4})\b\s+(?P<rest>[A-Za-z].*)$")
 
 
+# A code like KIX56 is not one of our nodes but is clearly a site code, so it is kept as an unmapped
+# code instead of being thrown away as noise.
 def _coded(t: str) -> bool:
     """A 5–6 character code with a digit ('KIX56'): not one of our 4-character node ids, but plainly a site code."""
     return bool(re.fullmatch(r"[A-Z0-9]{5,6}", t)) and bool(re.search(r"\d", t)) and bool(re.search(r"[A-Z]", t)) and not _is_bh_id(t)
 
 
+# One stop on a cable path: a cable system, with the segments named for it (or `level == "system"`
+# when only the cable's name was given, so any of its segments could be meant). `role` is a (W) /
+# (P) tag written on that cable. `nodes` holds the two landing stations if the text named them.
 @dataclass
 class Hop:
     system_id: str
@@ -483,6 +614,13 @@ class Hop:
     nodes: Optional[tuple] = None                              # (a, z) when the text gave the landing stations
 
 
+# Step by step in `__init__`: (1) index nodes, systems, segments and Target Sites by id; (2) build
+# the loose name keys for systems (id, name, and name without the words "cable / system / network"),
+# plus any alias rule of kind `system`; a key that two systems share maps to None, which means
+# "ambiguous", and we never pick one; (3) the same for whole segments, keeping only keys that name
+# exactly one segment; (4) the short suffix keys per system ("3C", "S7") that let "C2C S7" find a
+# segment; (5) the code tables: alias rules of kind `endpoint`, and the earlier resolutions people
+# made on the Unmapped Node Codes page (BR-85).
 class Catalog:
     """What the names in a cable path mean. Built once per import from the reference data and the learned rules."""
 
@@ -508,6 +646,8 @@ class Catalog:
             if r.kind == "system" and r.system_id in self.systems:
                 add(_key(r.pattern), r.system_id)
         self.sys_keys: dict[str, Optional[str]] = {k: (next(iter(v)) if len(v) == 1 else None) for k, v in keys.items()}
+        # Longest key first. `split_system` takes the first key the text starts with, so a longer
+        # name ("EAC Seg") has to be tried before a shorter one ("EAC").
         self.sys_key_order = sorted(self.sys_keys, key=len, reverse=True)
         seg_full: dict[str, set] = {}
         for sg in segments:
@@ -523,6 +663,11 @@ class Catalog:
                 self.alias[_key(r.pattern)] = r.endpoint
         self.resolutions = {u.code.upper(): u for u in unmapped}
 
+    # For one system, map every way of writing a segment's short name to the segment ids it could
+    # mean. Two ways in. If the id is the system id plus a tail (EAC-D -> "d", EACD), the tail is
+    # the key, and the tail without a leading S too. Otherwise we use the first short word after the
+    # system name in the segment's name ("EAC Segment A ..." -> "a"). At the end we also add group
+    # keys: "F" for F1 and F2, "2B" for 2B1 and 2B2, unless something already has that exact key.
     @staticmethod
     def _suffix_keys(sy: Optional[CableSystem], segs: list[CableSegment]) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {}
@@ -558,6 +703,8 @@ class Catalog:
         return out
 
     # ── system names
+    # Cut a squashed key into (system, rest). Returns "ambiguous" when the longest match belongs to
+    # two systems, so the caller can report it unread.
     def split_system(self, k: str):
         """('ok', system_id, rest) for the longest system name that starts the key, ('ambiguous',) when two systems share it, else None."""
         for sk in self.sys_key_order:
@@ -569,6 +716,9 @@ class Catalog:
         return None
 
     # ── segment pieces
+    # One piece of a segment list ("D", "S7", "3C") to the segments it names on this system. "Seg" /
+    # "Section" prefixes are dropped. If it is not a single known key, `_split` tries to read it as
+    # several glued together (so "DF" can be D and F).
     def resolve_piece(self, system_id: str, piece: str) -> Optional[list[str]]:
         p = _key(piece)
         for w in _SEG_WORDS:
@@ -583,6 +733,7 @@ class Catalog:
             return list(hit)
         return self._split(p, keys, "")
 
+    # Exact key, or the same key without a leading "s" (so "S7" finds "7").
     @staticmethod
     def _lookup(keys: dict, p: str):
         if p in keys:
@@ -591,6 +742,10 @@ class Catalog:
             return keys[p[1:]]
         return None
 
+    # Read a glued string like "df" or "56" as several segment keys. We try the longest piece first
+    # and recurse on the rest, and give up (None) if some tail cannot be read. `prev_digits` is the
+    # leading number of the previous piece: a later piece with no number of its own is also tried
+    # with that number in front.
     def _split(self, s: str, keys: dict, prev_digits: str) -> Optional[list[str]]:
         if not s:
             return []
@@ -606,6 +761,10 @@ class Catalog:
         return None
 
     # ── codes
+    # BR-85. What does a node code mean? Looked up in this order: our node ids, then alias rules,
+    # then earlier resolutions. A confidential node is never resolved here ("restricted"): imported
+    # deals are never NDA, so they must not point at one. `how` says which route worked, and "open"
+    # means nobody has settled it yet, so the caller records it as an unmapped code.
     def resolve_code(self, code: str) -> tuple[Optional[ForecastEndpoint], str]:
         """(end point, how). how: node | alias | target_site | mapped | error | restricted | open."""
         c = (code or "").strip()
@@ -630,6 +789,8 @@ class Catalog:
                 return None, "error"
         return None, "open"
 
+    # An alias rule can go stale (its node was deleted, made confidential, or its Target Site
+    # removed). Check it still points at something usable.
     def _endpoint_ok(self, ep: ForecastEndpoint) -> bool:
         if ep.level == "pop":
             n = self.nodes.get((ep.node_id or "").upper())
@@ -641,6 +802,8 @@ class Catalog:
 
 # ── Text helpers for the grammar ─────────────────────────────────────────────
 
+# Used by `split_top`: it lets us split on "/" or "+" only where it is outside brackets, because
+# inside brackets they list segments.
 def _mask(text: str) -> str:
     """The text with everything inside () and [] blanked out (same length), so separators in brackets are not separators."""
     depth, out = 0, []
@@ -656,6 +819,7 @@ def _mask(text: str) -> str:
     return "".join(out)
 
 
+# We blank only the unbalanced bracket, not what is inside it, so the text after it still gets read.
 def _fix_parens(text: str) -> str:
     """Unbalanced brackets ('C2C (3C') become spaces so the rest still reads."""
     stack, bad = [], set()
@@ -671,6 +835,7 @@ def _fix_parens(text: str) -> str:
     return "".join(" " if i in bad else ch for i, ch in enumerate(text))
 
 
+# Split on a pattern, but only where it is not inside () or [].
 def split_top(text: str, pattern: str) -> list[str]:
     m = _mask(text)
     out, last = [], 0
@@ -681,6 +846,10 @@ def split_top(text: str, pattern: str) -> list[str]:
     return out
 
 
+# The regexes for the grammar. `_TAG_RE`: a role tag at the end, like "(W)" or "(Protection)".
+# `_ROLE_RE`: a role word that starts a part ("Worker", "Protect", "W:"). `_CONT_RE`: contingency
+# text, "A if A is not available please reserve B". `_LEAD_RE`: a lead-in label such as "Cable
+# path:" to drop.
 _TAG_RE = re.compile(r"\(\s*(w|worker|working|p|protect|protection|protected)\s*\)\s*$", re.I)
 _ROLE_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:(?P<w>worker|working|primary)\b|(?P<p>protection|protected\s+path|protect)\b|(?P<w2>w)(?=\s*:)|(?P<p2>p)(?=\s*:))\s*[:\-]?",
@@ -689,10 +858,14 @@ _CONT_RE = re.compile(
     r"^(?P<main>.*?)[\s,;.]*\b(?:if|in\s+case)\b.*?\b(?:not\s+available|unavailable|not\s+possible|not\s+feasible|cannot\s+be\s+used)\b"
     r"[\s,;:.\-]*(?:then\s+)?(?:please\s+)?(?:reserve|use|go\s+with|route\s+via|revert\s+to|switch\s+to)\s+(?P<alt>.+)$", re.I | re.S)
 _LEAD_RE = re.compile(r"(?i)^\s*(?:(?:existing\s+)?cable\s+path|(?:route|trail)\s*path|path|routing|route|trail|existing|via|using)\s*[:\-]?\s*(?:via\s+)?")
+# Words that tell us a bracket is a note about the path and not a list of segments, e.g. "(keep)" or
+# "(TBC)".
 COMMENT_WORDS = {"keep", "existing", "proposed", "new", "replacement", "modification", "change", "migration", "temporary", "tbc",
                  "tbd", "confirmed", "approved", "required", "optional", "customer", "preferred"}
 
 
+# This is a guess by shape: three or more words, a known note word, or a lower-case word of four
+# letters or more. Segment codes are short and mostly upper case, so they do not look like that.
 def _is_comment(inner: str) -> bool:
     """A bracket that is a note, not a segment list: several words, a lower-case word of 4+ letters, or a known note word."""
     s = inner.strip()
@@ -706,6 +879,9 @@ def _is_comment(inner: str) -> bool:
     return any(len(w) >= 4 and w.islower() for w in words)
 
 
+# One path from one end to the other: its hops, the node codes if it was written in node-level
+# notation, whatever we could not read, comments, and a `protect_hint` if the whole path was tagged
+# protect. `end_via` holds the landing station codes given as "(via X)".
 @dataclass
 class Leg:
     hops: list[Hop] = field(default_factory=list)
@@ -733,6 +909,9 @@ class Leg:
         return any(h.offnet for h in self.hops)
 
 
+# One circuit option: a worker leg and, if there is protection, a protect leg. `contingency` marks
+# an option that came from "if A is not available, use B" text. `signature` is what two options are
+# compared by to see if they are the same route.
 @dataclass
 class PathOption:
     worker: Leg
@@ -749,6 +928,9 @@ class PathOption:
         return sig(self.worker), sig(self.protect)
 
 
+# The answer for one path text. `shape` says which grammar rule fired, `flags` are notes about the
+# style (labelled, bare_slash, tagged, contingency, narrative, offnet), `unresolved` the names we
+# could not match, and `resolved` is true only if every option was fully read.
 @dataclass
 class ParsedPath:
     raw: str
@@ -769,6 +951,10 @@ class ParsedPath:
         return any(o.protect is not None for o in self.options)
 
 
+# The cable path grammar (BR-84), by rules only, no AI. The order the rules are tried in matters a
+# lot, because several of them look alike (a "/" can mean protect, or just be a separator in
+# node-level notation). See `_parse_body`. Results are cached by the exact text, since a deal's
+# feasibilities often repeat the same path.
 class PathParser:
     """The cable path grammar (feasibility-import.md §4). Pure rules over a Catalog."""
 
@@ -779,18 +965,23 @@ class PathParser:
     # ── entry point
     def parse(self, text: Optional[str]) -> ParsedPath:
         key = text or ""
+        # Same text, same answer, so we keep it. A deal's feasibilities very often repeat one path.
         hit = self._cache.get(key)
         if hit is None:
             hit = self._parse(key)
             self._cache[key] = hit
         return hit
 
+    # Step 1: tidy the text. Step 2: contingency, which is checked first because it contains whole
+    # paths. Step 3: parse the body. Step 4: gather the unresolved names and notes from every leg
+    # into the top-level result, without repeats, and flag off-net legs.
     def _parse(self, text: str) -> ParsedPath:
         t = re.sub(r"\s+", " ", (text or "").replace("_x000D_", " ")).strip()
         pp = ParsedPath(raw=text or "")
         if not t:
             return pp
         t = _fix_parens(t)
+        # "or any equivalent" is filler in the CRM text, so it is cut before reading.
         t = re.sub(r"(?i)\s*\bor\s+any\s+equivalent\b\.?", "", t)
         # 4. contingency: the first clause is option 1, the contingency an extra option
         m = _CONT_RE.match(t)
@@ -817,7 +1008,13 @@ class PathParser:
         return pp
 
     # ── structure of one clause
+    # The order of the checks is the grammar (feasibility-import.md section 4): numbered narrative,
+    # then roles, then node-level notation, then a bare "/", then a single path with tags, then a
+    # plain path or "+" sequence. Node-level has to come before the bare slash, because there "/" is
+    # only a separator.
     def _parse_body(self, t: str, pp: ParsedPath) -> list[PathOption]:
+        # Drop a lead-in label such as "Cable path:", but not a role word like "Worker:", because
+        # the roles step needs that.
         t = _LEAD_RE.sub("", t).strip() if not _ROLE_RE.match(t) else t
         # numbered narrative: "1. JPN … 2. Subsea: … 3. SNG …"
         if re.search(r"(?:^|\s)1\.\s+\S", t) and re.search(r"\s2\.\s+\S", t) and re.search(r"(?i)subsea", t):
@@ -836,6 +1033,9 @@ class PathParser:
         if self._is_node_level(t):
             pp.shape = "node_level" if pp.shape in ("empty", "plain", "sequence") else pp.shape
             return [PathOption(self.parse_node_level(t))]
+        # A bare "/" between two cable paths: the first is the primary and the second the protect
+        # path. A third is noted and not used. If the first is tagged (P) and the second is (W) or
+        # untagged, they swap.
         alts = [a.strip(" ;") for a in split_top(t, r"/+") if a.strip(" ;")]
         if len(alts) >= 2:
             pp.flags.add("bare_slash")
@@ -850,6 +1050,8 @@ class PathParser:
             if "protect" in tags or "worker" in tags:
                 pp.flags.add("tagged")
             return [PathOption(w, p)]
+        # No roles and no slash: one path. Tags on single cables can still split it into worker and
+        # protect (`_split_roles`).
         leg = self._cable_leg(t)
         worker, protect = self._split_roles(leg)
         if protect is not None:
@@ -860,6 +1062,8 @@ class PathParser:
             pp.shape = "sequence" if len(split_top(t, r"\+")) > 1 else "plain"
         return [PathOption(leg)]
 
+    # Read one side (worker or protect) after the roles were split. A "/" left inside a side cannot
+    # be read as a second path, so we keep the first and say so in the notes.
     def _leg(self, t: str, pp: ParsedPath) -> Leg:
         t = t.strip(" /;,")
         if self._is_node_level(t):
@@ -870,6 +1074,11 @@ class PathParser:
             t = alts[0]
         return self._cable_leg(t)
 
+    # Find "Worker ... Protect ..." or "W: ... P: ..." text. Returns (worker text, protect text), or
+    # None when there are no roles. Only a labelled protect makes it protected. A worker label alone
+    # just strips the label. Text before the first label is noted and not read. A second worker or
+    # second protect is ignored with a note. A bare "Protected" after a worker label counts as the
+    # protect label.
     def _labelled(self, t: str, pp: ParsedPath):
         m = _mask(t)
         marks = [(x.start(), x.end(), "worker" if (x.group("w") or x.group("w2")) else "protect") for x in _ROLE_RE.finditer(m)]
@@ -896,6 +1105,7 @@ class PathParser:
             return None
         return parts.get("worker", ""), parts["protect"]
 
+    # The (W) / (P) tag on one side of a bare slash, as "worker", "protect" or None.
     @staticmethod
     def _alt_tag(a: str) -> Optional[str]:
         m = _TAG_RE.search(a.strip())
@@ -903,6 +1113,9 @@ class PathParser:
             return None
         return "worker" if m.group(1).lower() in ("w", "worker", "working") else "protect"
 
+    # Tags on individual cables ("UNITY (Worker) / FASTER + EAC L (Protection)"): split the hops
+    # into a worker leg and a protect leg. Returns (leg, None) when the tags do not describe two
+    # sides.
     @staticmethod
     def _split_roles(leg: Leg):
         roles = {h.role for h in leg.hops if h.role}
@@ -915,6 +1128,10 @@ class PathParser:
         return (Leg(w, [], list(leg.unresolved), list(leg.notes)), Leg(p, [], [], []))
 
     # ── plain names and `+` sequences
+    # Read one side of the path as a "+" sequence of cable names. A tag at the very end of a
+    # multi-part path ("AAG+AJC (Worker)") is for the whole path, so it only sets `protect_hint` and
+    # the hops get no role of their own. A tag on one part is that part's role. Hops that continue
+    # the same system ("C2C S6 + 5 + 4") are merged into one hop.
     def _cable_leg(self, t: str) -> Leg:
         leg = Leg()
         t = t.strip(" ;,")
@@ -956,12 +1173,21 @@ class PathParser:
             leg.protect_hint = alt_tag == "protect"
         return leg
 
+    # Read one cable name with its segments. In order: (1) off-net wording, noted and removed; (2)
+    # trailing comments such as "- existing & no change"; (3) a bracket at the end, either a note
+    # (dropped into notes) or the segment list; (4) then try to match: a whole segment id or name, a
+    # new cable, a bare short code continuing the previous cable (`prev_sys`), or a bracket list
+    # continuing the previous cable. The second return value is the text we could not read, which
+    # becomes an unresolved name.
     def read_cable_part(self, raw: str, prev_sys: Optional[str]) -> tuple[list[Hop], Optional[str], list[str]]:
         """One cable name with its segments → hops, or the text that could not be read, and notes (comments)."""
         cat = self.cat
         notes: list[str] = []
         t = raw.strip()
         t = _LEAD_RE.sub("", t).strip()
+        # Step 1: off-net wording. "Offnet EPL (Juno via Shima CLS)" is a leased link, so we note it
+        # and keep only the cable name. We do not change the ownership data, the leased flag just
+        # travels with the hop.
         offnet = False
         mo = re.search(r"(?i)\boff[\s-]?net\b.*?\(\s*([^()]+?)\s+via\s+([^()]+)\)", t)
         if mo:
@@ -972,6 +1198,8 @@ class PathParser:
             offnet = True
             notes.append("off-net (leased) link")
             t = re.sub(r"(?i)\boff[\s-]?net\b|\bbearer\b|\bleased\b", " ", t).strip()
+        # Step 2: trailing comments that are not part of the name, cut off and kept as notes, so
+        # "C2C S7 - existing & no change" reads as C2C S7.
         # trailing "- existing & no change" / "proposed replacement to …"
         mc = re.search(r"\s+-\s+(?=[A-Za-z])", t)
         if mc and re.match(r"(?i)(existing|proposed|replace|no\s|keep|new|subject|tbc|will|please|this|migration|to avoid)", t[mc.end():]):
@@ -982,6 +1210,10 @@ class PathParser:
             notes.append(t[mc.start():].strip())
             t = t[:mc.start()].strip()
         t = _fix_parens(t)
+        # Step 3: a bracket at the end is either a note or the segment list. A note is dropped into
+        # `notes`, unless its contents also read as real segments (`_pieces_ok`), because "(keep)"
+        # and "(5+6)" must not be confused. We peel brackets from the end until one is a segment
+        # list.
         inner = None
         while True:
             m = re.match(r"^(?P<name>.*?)\s*\((?P<inner>[^()]*)\)\s*$", t)
@@ -997,6 +1229,14 @@ class PathParser:
             break
         if not t and not inner:
             return [], None, notes
+        # Step 4: match. `pieces` are the segment names inside the bracket, `k` is the loose key of
+        # the cable name. The checks go from most specific to least:
+        #   1. the whole text is one segment id or name
+        #   2. it starts with a cable (system) name, so it is a new cable
+        #   3. no cable name, but we have a previous cable: a short code or a bracket list continues
+        #     it
+        #   4. the name plus bracket makes one system name, like "PC-1 (S)"
+        # Anything left over is returned as unread text.
         pieces = None if inner is None else [x for x in re.split(r"[+,&]|\band\b|/", inner) if x.strip()]
         k = _key(t)
         for w in _SEG_WORDS:
@@ -1045,6 +1285,8 @@ class PathParser:
             return [], raw.strip(), notes
         return [Hop(sys_id, segs, raw.strip(), "segments", offnet)], None, notes
 
+    # Every piece must be a known segment of this system. If one is not, the whole list fails
+    # (None), so we never half-read a list.
     def _pieces(self, sys_id: str, pieces: list[str]) -> Optional[list[str]]:
         out: list[str] = []
         for p in pieces:
@@ -1054,6 +1296,8 @@ class PathParser:
             out += [x for x in r if x not in out]
         return out
 
+    # Does this bracket's content read as real segments of the cable before it (or the previous
+    # cable)? Used to tell a segment list from a note.
     def _pieces_ok(self, name: str, content: str, prev_sys: Optional[str]) -> bool:
         sp = self.cat.split_system(_key(name)) if name else None
         sys_id = sp[1] if sp and sp[0] == "ok" else prev_sys
@@ -1061,6 +1305,8 @@ class PathParser:
             return False
         return self._pieces(sys_id, [x for x in re.split(r"[+,&]|\band\b|/", content) if x.strip()]) is not None
 
+    # A bare code like "5" or "S7", at most 3 letters or digits. It lets a bare "+ 5" after a cable name carry on that cable
+    # instead of being read as an unknown name.
     @staticmethod
     def _short_code(t: str) -> bool:
         """A segment-looking code: up to 3 letters / digits, with an optional S or 'Seg' in front."""
@@ -1069,6 +1315,10 @@ class PathParser:
         return bool(re.fullmatch(r"[0-9A-Za-z]{1,3}", s))
 
     # ── node-level notation: nodes and links in order
+    # Is this node-level notation (nodes and links in order, where "/" is only a separator)? Checked
+    # in order: a "<...>" or "--...--" link between codes, a backhaul circuit id like "AU06-02", or
+    # three or more "/" parts that are mostly node codes with backhaul in between. It has to be
+    # asked before the bare-slash rule, because there "/" would otherwise mean "protect path".
     def _is_node_level(self, t: str) -> bool:
         if re.search(r"<[^<>]*>", t) or re.search(r"--+\s*[^-].*?--+", t):
             return True
@@ -1081,6 +1331,10 @@ class PathParser:
             return codes >= 2 and all(_is_bh_id(p) or _is_bh_word(p) for p in others)
         return False
 
+    # Read "SYDO/AU06-02/SXAL<SX(A+B+C+D)>MRBC/US41-05/1WMR". Split into items at the link marks and
+    # slashes, classify each (node, cable, backhaul, label), and build one leg. The first and last
+    # items are the "edges", where a bare label like a site name is allowed. Node codes go in
+    # `leg.nodes` (the first and last are the circuit's two ends), cables go in `hops`.
     def parse_node_level(self, text: str) -> Leg:
         leg = Leg()
         t = _fix_parens(_LEAD_RE.sub("", text.strip()))
@@ -1111,6 +1365,8 @@ class PathParser:
                     prev_sys = hops[-1].system_id if hops else prev_sys
         return leg
 
+    # We only trust the extra words when the code is one of our nodes or looks like a site code, so
+    # ordinary words after an unknown code are not eaten.
     def _split_end(self, item: str) -> tuple[str, Optional[str], Optional[str]]:
         """'KIX56 (via JOS1)' → the node and the landing station it is reached through; 'KSGG via C2C 3C+4' → the node and the
         cable text that follows it; 'MRBC protected backhaul JP17' → the node (the words after it are not part of the path)."""
@@ -1126,6 +1382,11 @@ class PathParser:
             return m.group("node"), None, None
         return item, None, None
 
+    # What is this item of a node-level path? Returns (kind, value, notes). The order matters: a
+    # known node first, then backhaul wording or circuit ids (noted, not routed), then a short
+    # bracket at an edge as a site label, then a cable, then an unknown 4-character code as a node,
+    # then a site-code like KIX56 at an edge (kept so it shows up as an unmapped code), then an edge
+    # label, else "bad" (unread).
     def _classify(self, item: str, prev_sys, edge: bool):
         cat = self.cat
         t = item.strip()
@@ -1155,6 +1416,8 @@ class PathParser:
             return "label", t, [f"end label {t[:40]}"]
         return "bad", t, notes
 
+    # A "+" sequence of cables inside a node-level path. Same merge rule as `_cable_leg`: a bare
+    # segment code continues the cable before it.
     def _cable_seq(self, t: str, prev_sys):
         hops, notes = [], []
         for part in split_top(t, r"\+"):
@@ -1173,6 +1436,9 @@ class PathParser:
         return hops, None, notes
 
     # ── numbered narrative: wet segments with their landing stations in (A-B) brackets
+    # The numbered story form: "1. JPN (EQHS-JAAJ via JP17+JP13) BH 2. Subsea: EAC Seg L (JAAJ-JSOM)
+    # ... 3. SNG (...) BH". Only the "Subsea:" part is routed. Each "(A-B)" bracket gives the two
+    # landing stations for the cable text before it. Backhaul ("via JP17") is noted and not routed.
     def _narrative(self, t: str) -> PathOption:
         leg = Leg()
         m = re.search(r"(?i)subsea\s*:?\s*(.*?)(?=\s\d\.\s|$)", t)
@@ -1201,6 +1467,8 @@ class PathParser:
         return PathOption(leg)
 
 
+# Used by the merge logic above. A "+" part that starts with a cable name begins a new hop. A bare
+# code like "5" does not, so it extends the previous cable.
 def part_is_new_system(part: str, cat: Catalog) -> bool:
     """A '+' part that names a cable (not a bare segment code): it starts a new hop rather than extending the previous one."""
     k = _key(part)
@@ -1209,6 +1477,8 @@ def part_is_new_system(part: str, cat: Catalog) -> bool:
 
 # ── What an A / Z info cell says ─────────────────────────────────────────────
 
+# What an "A End CLS / Backhaul / Diversity info" cell said: the landing station (cls), backhaul
+# circuit ids, and two flags.
 @dataclass
 class InfoRead:
     cls: Optional[str] = None
@@ -1217,6 +1487,9 @@ class InfoRead:
     diverse_from: Optional[str] = None
 
 
+# "N/A", "none" and "-" mean nothing. A bare 4-character code is taken as the landing station unless
+# it looks like a backhaul circuit id. Not-recognised text is just ignored, the cell text is kept on
+# the feasibility anyway.
 def read_info(text: Optional[str], pop_code: Optional[str], cat: Catalog) -> InfoRead:
     """'A End CLS / Backhaul / Diversity info': a bare code is the landing station at that end; 'PoP<BH>CLS' is the backhaul from
     the PoP to it; 'protected backhaul' and 'diverse from …' are flags."""
@@ -1240,6 +1513,8 @@ def read_info(text: Optional[str], pop_code: Optional[str], cat: Catalog) -> Inf
     return out
 
 
+# Used to list the codes a deal needs resolved. It is the same list the Unmapped Node Codes registry
+# counts (`Importer.registry`).
 def end_codes(f: Feasibility, cat: Catalog) -> list[str]:
     """Every node code a feasibility carries: its two PoPs and the landing stations its info cells name."""
     out = [c.strip().upper() for c in (f.a_code, f.z_code) if c and c.strip()]
@@ -1252,6 +1527,10 @@ def end_codes(f: Feasibility, cat: Catalog) -> list[str]:
 
 # ── Routes: chain the named segments; the finder only fills gaps ─────────────
 
+# How a route is made without a search: the segments the feasibility named must form one trail from
+# start to end, each used once, in either direction. It tries each unused segment that touches the
+# current node and backs out if it dead-ends. `None` means they do not join up (there is a gap), and
+# the caller then asks the route finder to fill it.
 def chain_nodes(segs: list[CableSegment], start: str, end: str) -> Optional[list[tuple[CableSegment, str, str]]]:
     """Order the segments into one trail from `start` to `end` that uses each exactly once (either direction); None if they do not
     form one. [(segment, from node, to node)]"""
@@ -1260,6 +1539,8 @@ def chain_nodes(segs: list[CableSegment], start: str, end: str) -> Optional[list
     n = len(segs)
     used = [False] * n
 
+    # Depth-first: `acc` is the trail so far, `cur` the node we stand on, and `used` marks segments
+    # already in it.
     def dfs(cur: str, acc: list) -> Optional[list]:
         if len(acc) == n:
             return acc if cur == end else None
@@ -1277,6 +1558,8 @@ def chain_nodes(segs: list[CableSegment], start: str, end: str) -> Optional[list
     return dfs(start, [])
 
 
+# Build a Route from a trail. Cost and length add up. Reliability multiplies, since every hop has to
+# work. A missing latency counts as 0. `diversity_group` is 1: a chained route is a single path.
 def build_route(trail: list[tuple[CableSegment, str, str]], route_id: str) -> Route:
     nodes = [trail[0][1]] + [b for _, _, b in trail]
     details, cost, km, rel, lat = [], 0.0, 0.0, 1.0, 0.0
@@ -1295,15 +1578,24 @@ def build_route(trail: list[tuple[CableSegment, str, str]], route_id: str) -> Ro
 
 # ── Cable paths typed into the CRM description (deals with no feasibility) ───
 
+# Cable paths typed into a description (for deals with no feasibility, feasibility-import.md section
+# 4a). These patterns find where a path starts in a line of prose ("_PATH_START_RE"), strip a label
+# like "Trailpath:" ("_PATH_LABEL_RE"), spot worker / protect lines, and skip mail headers, which
+# contain "<...>" too ("_NOT_A_PATH_RE").
 _BH_BIT = r"(?:[A-Za-z]{2}[ -]?\d{1,3}(?:-\d{1,3}){0,2}|[A-Za-z]{2}[ -]BH)"
 _PATH_START_RE = re.compile(r"(?<![A-Za-z0-9/])(?:[A-Z0-9]{4,6}\s*/\s*" + _BH_BIT + r"\s*/\s*)*[A-Z0-9]{3,6}\s*(?:<|-{2,})")
 _PATH_LABEL_RE = re.compile(r"(?i)^[^<>\n]{0,40}?\b(?:cable\s+path|trail\s*path|route\s*path|path|routing|route|trail)\s*:\s*")
 _ROLE_LINE_RE = re.compile(r"(?i)^\s*(?:worker|working|primary|protection|protect(?:ed)?(?:\s+path)?)\s*[:\-]")
 _PROTECT_LINE_RE = re.compile(r"(?i)^\s*protect")
 _NOT_A_PATH_RE = re.compile(r"(?i)@|\[email|^\s*(?:from|to|cc|sent|subject)\s*:")
+# At most this many paths are taken from one description.
 MAX_DESCRIBED = 4
 
 
+# Step 1: split into lines and keep the ones with a "<...>" or "--...--" link in them. Step 2: cut
+# off a label or the prose before the first "CODE<" so only the path is left. Step 3: if there is
+# both a worker and a protect line, join them into one protected path ("worker / protect").
+# Otherwise return up to MAX_DESCRIBED lines.
 def description_paths(text: Optional[str]) -> list[str]:
     """Lines of a CRM description that look like a node-level cable path ('PUCC<C2C 3C>KIX56 (via JOS1)'), each cut down to the
     path itself. A worker line and a protect line are joined so the reader sees one protected path. Pure text rules."""
@@ -1334,6 +1626,9 @@ def description_paths(text: Optional[str]) -> list[str]:
 
 # ── The importer ─────────────────────────────────────────────────────────────
 
+# The result of reading one feasibility: the feasibility with its flags filled in, the A and Z end
+# points, the landing stations (`a_cls`, `z_cls`), the parsed path, and the codes that could not be
+# resolved.
 @dataclass
 class FeasRead:
     f: Feasibility                       # with resolved / notes / flags filled in
@@ -1345,9 +1640,17 @@ class FeasRead:
     unresolved_codes: list[str]
 
 
+# A function that takes a route request (a dict) and returns a Route or None. The Importer takes one
+# so tests can swap the real finder out.
 RouteSearch = Callable[[dict], Optional[Route]]
 
 
+# The brain of the import (BR-83): turns a deal's feasibilities into solutions and circuit options.
+# It reads each feasibility (`read_feasibility`), groups them by (A, Z) pair, builds one solution
+# per pair (`enrich`, `_solution`), and chains routes from the named segments (`_route`). It is
+# cheap to make, and meant to be used for one import or run, because it keeps counters (`stats`) and
+# caches that are only valid for one set of reference data. `stats` is what the run page shows as
+# route work.
 class Importer:
     """Reads feasibilities into solutions and options. One per import / re-read: it holds the catalog, the parser's cache, the route
     cache and the per-import counters."""
@@ -1363,20 +1666,35 @@ class Importer:
         self.max_fallbacks = max_fallbacks
         self._route_cache: dict = {}
         self._comp: Optional[dict] = None
+        # Counters for the run page and the preview: how many routes were chained, how many needed
+        # the finder (and how it went), and why some deals made no solutions.
         self.stats = {"chained": 0, "fallbacks": 0, "fallback_found": 0, "fallback_failed": 0, "fallback_skipped": 0,
                       "options": 0, "solutions": 0, "structured": 0, "described": 0, "text_fallback": 0, "no_bandwidth": 0, "no_pair": 0}
 
     # ── one feasibility
+    # Read one feasibility. Step 1: resolve the A and Z PoP codes and the two info cells. Step 2:
+    # parse the cable path. Step 3: an end the cells left blank can be taken from the first and last
+    # node of a node-level path, and a landing station from "(via X)". Step 4: collect the notes and
+    # the bad codes. A feasibility is `resolved` only when both ends resolved, no code is bad, and
+    # the path (if there is one) was fully read. Whatever is not resolved is kept as notes, not
+    # guessed.
     def read_feasibility(self, f: Feasibility) -> FeasRead:
         cat = self.cat
         notes: list[str] = []
+        # Step 1: resolve the two PoP codes. `how` is how each one resolved (node, alias,
+        # target_site, mapped, restricted, error or open).
         a_ep, a_how = cat.resolve_code(f.a_code) if f.a_code else (None, "open")
         z_ep, z_how = cat.resolve_code(f.z_code) if f.z_code else (None, "open")
         ai, zi = read_info(f.a_info, f.a_code, cat), read_info(f.z_info, f.z_code, cat)
+        # A code that is still "open" (nobody has settled it) or marked "error" goes on this list.
+        # It is reported back so it lands on the Unmapped Node Codes list, and it stops the
+        # feasibility counting as resolved.
         bad_codes: list[str] = []
         for code, how in ((f.a_code, a_how), (f.z_code, z_how)):
             if code and how in ("open", "error"):
                 bad_codes.append(code.strip().upper())
+        # The landing stations named in the info cells, turned into PoP nodes. They are optional
+        # extra waypoints for a route search later.
         cls_nodes = []
         for info in (ai, zi):
             node = None
@@ -1426,6 +1744,8 @@ class Importer:
         return FeasRead(out, a_ep, z_ep, cls_nodes[0], cls_nodes[1], parsed, list(dict.fromkeys(bad_codes)))
 
     # ── a deal with no feasibility: the cable path may be typed into its description
+    # The numbers are "description-1", "description-2" and so on, and these made-up feasibilities
+    # are never saved on the deal.
     def described(self, p: Project) -> list[Feasibility]:
         """Feasibilities made up from the node-level cable paths in the description (never stored on the deal): the ends are the
         path's first and last node. Only paths that name two ends are kept."""
@@ -1440,6 +1760,8 @@ class Importer:
             out.append(Feasibility(number=f"{DESCRIBED}-{i}", a_code=nodes[0], z_code=nodes[-1], path_text=line))
         return out
 
+    # Used by the registry and by api/forecast_feasibility.py's `requeue_users_of`, to know which
+    # deals a code affects.
     def codes_of(self, p: Project) -> list[str]:
         """Every node code the deal's feasibilities (or, without any, its description's cable path) carry."""
         out: list[str] = []
@@ -1450,10 +1772,28 @@ class Importer:
         return out
 
     # ── an opportunity
+    # Read one deal (BR-83, BR-19). The flow:
+    #   1. An architect's verified work is never touched: return None.
+    #   2. Use the stored feasibilities; with none, use paths typed into the description; with none
+    #     of those, the text path.
+    #   3. Work out the bandwidth (the most common Bandwidth Type, else the text). For an Upgrade
+    #     and Renewal, the stated increase replaces it.
+    #   4. No bandwidth: a deal with real feasibilities keeps them but gets no solutions. Others go
+    #     to the text path.
+    #   5. Group the feasibilities by their (A, Z) end points, skipping any with an unresolved code
+    #     or the same end twice. No pairs: text path.
+    #   6. One solution per pair; options inside it come from its distinct paths. IRU in the
+    #     Products field makes it an IRU, else a lease.
+    # Circuits that belong to no solution are kept as they are (`orphans`), so a re-read does not
+    # delete them.
     def enrich(self, p: Project) -> Optional[Project]:
         """The project with fresh automatic solutions and circuit options, or None when an architect owns it (BR-19)."""
+        # Step 1 (BR-19): never overwrite what a Solution Architect has verified.
         if auto_enrich.has_verified(p):
             return None
+        # Step 2: where do the feasibilities come from? Stored ones from the CRM file, else paths
+        # typed into the description. A described one is made up for this read only, so it is not
+        # written back to the deal (`feas` below stays empty for them).
         stored = bool(p.feasibilities)
         feas_in = p.feasibilities if stored else self.described(p)
         if not feas_in:
@@ -1465,12 +1805,18 @@ class Importer:
         bw = opportunity_bandwidth([f.bandwidth_type for f in feas], text)
         if bw is not None and increase and bw.service_type == "lit":
             bw = Bw("lit", increase, quantity=1, source=bw.source)
+        # Circuits that belong to no solution are carried through unchanged.
         orphans = [c for c in p.circuits if c.solution_id not in {s.solution_id for s in p.solutions}]
         if bw is None and not stored:
             return self._text_enrich(p, None)
+        # Stored feasibilities but no readable size: keep the feasibilities and make no solutions
+        # (counted as `no_bandwidth`).
         if bw is None:
             self.stats["no_bandwidth"] += 1
             return p.model_copy(update={"feasibilities": feas, "solutions": [], "circuits": orphans, "updated_at": self.today})
+        # Step 5: group by (A, Z) end points. The key is the end points as JSON, so a PoP and a
+        # Target Site never get mixed up. We skip a feasibility whose end is unresolved or has a bad
+        # code, and one that starts and ends in the same place.
         pairs: dict[tuple, list[FeasRead]] = {}
         for r in reads:
             if r.a is None or r.z is None or r.unresolved_codes:
@@ -1485,6 +1831,7 @@ class Importer:
             out = self._text_enrich(p.model_copy(update={"feasibilities": feas}), bw)
             return out
         self.stats["structured" if stored else "described"] += 1
+        # Step 6: the Products column decides the construct (BR-64): IRU, or else a lease.
         commercial = "iru" if (p.crm_fields or {}).get("Products", "").strip().lower() == "iru" else "lease"
         terms = wizard.read_terms(text)
         sols: list[ForecastSolution] = []
@@ -1498,6 +1845,7 @@ class Importer:
         self.stats["options"] += len(circuits) - len(orphans)
         return p.model_copy(update={"feasibilities": feas, "solutions": sols, "circuits": circuits, "updated_at": self.today})
 
+    # A short place name for a solution's name, such as "Tokyo" for a PoP.
     def _label(self, ep: ForecastEndpoint) -> str:
         if ep.level == "pop":
             n = self.cat.nodes.get((ep.node_id or "").upper())
@@ -1507,6 +1855,13 @@ class Importer:
             return s.city if s else str(ep.target_site_id)
         return ep.city or "?"
 
+    # One solution for one (A, Z) pair. Distinct paths (by signature, in file order) become circuit
+    # options, but only fully read ones. If any option has a protect leg, or the text says
+    # protected, the solution is protected, and then options with no protect leg are skipped. Routes
+    # are only built when both ends are PoPs, since a Target Site has no node to route to. An option
+    # whose route cannot be built is left out. The solution is marked `auto_high` (read from the
+    # structured data, not yet verified by an architect). `auto_confidence` says which parts were
+    # read exactly and which were assumed.
     def _solution(self, p: Project, group: list[FeasRead], bw: Bw, commercial: str, text_protected: bool):
         a_ep, z_ep = group[0].a, group[0].z
         # distinct option signatures, in file order
@@ -1518,13 +1873,18 @@ class Importer:
             for o in r.parsed.options:
                 if not o.resolved:
                     continue
+                # Two feasibilities of one pair often give the same route. The signature (segments
+                # and systems) is how we spot a duplicate.
                 sig = o.signature()
                 if sig in seen:
                     continue
                 seen.add(sig)
                 options.append((r, o))
+        # Protected if the deal's text says so, or if any option has a protect leg.
         protected = text_protected or any(o.protect is not None for _, o in options)
         circuits: list[ProjectCircuit] = []
+        # Routes only for PoP to PoP. A Target Site end has no network node, so such a solution has
+        # no circuit options, only the ends.
         if a_ep.level == "pop" and z_ep.level == "pop":
             for r, o in options:
                 if protected and o.protect is None:
@@ -1545,6 +1905,9 @@ class Importer:
         src = " · ".join(x for x in ("Cable path in the CRM description" if first.number.startswith(DESCRIBED)
                                      else f"Feasibility {first.number}", f"{group[0].f.a_code or ''} → {group[0].f.z_code or ''}",
                                      (group[0].f.path_text or "")[:200]) if x)
+        # Everything below was read from structured data, so it starts at `auto_high`. The
+        # confidence notes say which fields were read exactly and which were assumed (quantity and
+        # protection are only "exact" when the data said so).
         sol = ForecastSolution(
             solution_id=f"auto-{uuid.uuid4().hex[:8]}", name=name, a_end=a_ep, z_end=z_ep, service_type=bw.service_type,
             bandwidth_gbps=bw.gbps if bw.service_type == "lit" else None,
@@ -1556,6 +1919,9 @@ class Importer:
                              "commercial": "exact", "rfs_quarter": "exact" if p.close_quarter else "missing"})
         return sol, circuits
 
+    # One circuit option from a path. The label lists the cable systems in order (loops left out).
+    # An off-net leg is labelled "Off-net" and explained in the description, since the demand still
+    # counts on that cable.
     def _circuit(self, o: PathOption, prim: Route, prot: Optional[Route], a: str, z: str) -> ProjectCircuit:
         names = self.cat.systems
 
@@ -1571,12 +1937,19 @@ class Importer:
             protect_route_snapshot=prot.model_dump(mode="json") if prot is not None else None, circuit_description=desc)
 
     # ── a route for one leg
+    # A route for one leg, without a search where possible. If the leg names segments only, we try
+    # to chain them from A to Z (`chain_nodes`). If that fails, or the leg names whole cables,
+    # `_fallback` asks the route finder (capped). Results are cached by the inputs, so the same leg
+    # on a repeated feasibility is only worked out once. Note the loop below also lists the
+    # landing-station codes, but only the plain A to Z pair is chained today, so those extra
+    # variants do nothing.
     def _route(self, leg: Optional[Leg], a: str, z: str, a_cls: Optional[str], z_cls: Optional[str]) -> Optional[Route]:
         if leg is None or a == z:
             return None
         seg_ids, systems = leg.segment_ids, leg.system_ids
         if not seg_ids and not systems:
             return None                     # backhaul only: nothing named to route over
+        # The cache key is everything that can change the answer.
         key = (a, z, tuple(seg_ids), tuple(systems), a_cls, z_cls)
         if key in self._route_cache:
             return self._route_cache[key]
@@ -1595,10 +1968,14 @@ class Importer:
         self._route_cache[key] = route
         return route
 
+    # A cheap union-find over all segments, plus the nodes of one city. `_connected` uses it to rule
+    # out a search that cannot work. It is built once per Importer, on first use.
     def _components(self) -> dict:
         """node → connected-component id over every segment, plus every node of one city (an assumed local loop can join them). A
         necessary condition for a route: a search between nodes in different components cannot succeed, so it is never run."""
         if self._comp is None:
+            # Union-find (a standard way to group things into connected pieces). `find` follows
+            # parents to the root and flattens as it goes.
             parent: dict[str, str] = {}
 
             def find(x: str) -> str:
@@ -1622,6 +1999,9 @@ class Importer:
             self._comp = {n: find(n) for n in list(parent)}
         return self._comp
 
+    # Could a route between A and Z that includes these segments and nodes exist at all? Everything
+    # must lie in the same connected piece of the network. A "no" saves a full route search that
+    # would only fail.
     def _connected(self, a: str, z: str, seg_ids: list[str], via: list[str]) -> bool:
         comp = self._components()
         need = [a, z, *via]
@@ -1631,6 +2011,9 @@ class Importer:
                 need += [sg.start_node_id, sg.end_node_id]
         return len({comp.get(n, f"?{n}") for n in need}) == 1
 
+    # Ask the route finder to fill a gap, with the named segments, systems and landing stations as
+    # must-includes. Three guards, in order: the pieces are not connected (skip, count it), the
+    # per-import cap is used up (skip, count it), else run the search and count found or failed.
     def _fallback(self, a: str, z: str, seg_ids: list[str], systems: list[str], via: list[str]) -> Optional[Route]:
         if not self._connected(a, z, seg_ids, via):
             self.stats["fallback_unreachable"] = self.stats.get("fallback_unreachable", 0) + 1
@@ -1645,6 +2028,10 @@ class Importer:
         return route
 
     # ── the text path (ends from the name and description; bandwidth from the class when there is one)
+    # The text path (BR-83's alternative): the deal has no readable feasibility, so the older
+    # rule-based reader (`auto_enrich`) works from the name and description. `tweak` then adjusts
+    # each proposal with what the CRM states exactly: Products says IRU or lease, and a Bandwidth
+    # Type or an upgrade increase gives an exact size, which replaces the reader's guess.
     def _text_enrich(self, p: Project, bw: Optional[Bw]) -> Optional[Project]:
         products = ((p.crm_fields or {}).get("Products") or "").strip().lower()
         counts, _r, increase = order_verdict((p.crm_fields or {}).get("Order Type"), f"{p.name or ''} {p.description or ''}")
@@ -1665,6 +2052,11 @@ class Importer:
         return auto_enrich.auto_enrich(p, self.gaz, self.finder, self.today, tweak=tweak)
 
     # ── the preview (no routes, no writes)
+    # The import preview (POST /import/validate): counts only, no routes and no writes. It reads
+    # every feasibility the same way a run would, so what the preview says is unresolved is what the
+    # run will leave unresolved. Output keys: pipe stages, feasibility rows, how many codes are
+    # mapped or not, path shapes and how many read fully, the most common unreadable names,
+    # bandwidth readable or not, deal status, and order types counted or not.
     def analyse(self, incoming: dict) -> dict:
         stages = {s: 0 for s in PIPE_STAGES}
         feas = {"rows": 0, "with_path": 0, "with_both_pops": 0, "empty": 0}
@@ -1721,8 +2113,16 @@ class Importer:
         }
 
     # ── the Unmapped Node Codes store
+    # Step 1: count, for every code, how many feasibility uses and how many deals carry it (merged
+    # deals left out). Step 2: for each code, keep or make its document. A code that is already a
+    # node, alias, mapped or restricted and has no document needs none. Step 3: an OPEN document
+    # whose code now resolves to a node or an alias is closed as "mapped" (action "auto"), so the
+    # list tidies itself when the reference data catches up. People's own resolutions (target site,
+    # mapped, error) are not changed here.
     def registry(self, projects: list[Project], existing: list[UnmappedCode]) -> list[UnmappedCode]:
         """The documents to write: one per code that is (or was) not resolvable, with exact use counts from every stored deal."""
+        # `existing` are the documents already stored, so a person's earlier decision is kept and
+        # only the counts are refreshed.
         by_code = {u.code.upper(): u for u in existing}
         uses: dict[str, list] = {}
         for p in projects:
@@ -1742,6 +2142,8 @@ class Importer:
                 doc = UnmappedCode(id=c, code=c, status="open", first_seen=self.today)
             upd = {"uses": n, "opportunity_count": len(ids), "opportunity_ids": list(ids)[:MAX_OPPS_PER_CODE],
                    "last_seen": self.today, "first_seen": doc.first_seen or self.today}
+            # Self-tidy: the code is now one of our nodes or has an alias rule, so close it as
+            # "mapped".
             if doc.status == "open" and how in ("node", "alias"):
                 upd.update(status="mapped", resolution={"action": "auto", "node_id": getattr(_ep, "node_id", None),
                                                         "by": "import", "at": self.today,
@@ -1750,6 +2152,9 @@ class Importer:
         return out
 
 
+# The real route finder (the same one the Route Builder page uses), asked for the named must-include
+# parts with assumed local loops on (BR-69) and a small candidate pool of 20. Returns the best
+# route, or None if no route is found or the request is refused.
 def _default_route_search(req: dict) -> Optional[Route]:
     """The existing route finder with the named segments / systems as must-include, a small candidate pool, assumed local loops on."""
     from fastapi import HTTPException

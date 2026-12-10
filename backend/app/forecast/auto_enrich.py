@@ -17,6 +17,13 @@
 # Never overwrite people: a deal with any verified solution is left alone.
 # Re-running replaces only the deal's earlier automatic solutions. The
 # architect's job is to verify every deal; the queue orders work by level.
+#
+# Where it sits: api/forecast_crm.py calls `auto_enrich` on import and on request. feasibility.py
+# calls it for each deal of the feasibility import (enrichment.py drives that in the background),
+# and sample_data.py builds a RouteFinder for the demo data. The reading itself is wizard.py. This
+# file turns a reading into stored solutions, decides how sure we are (`classify`), and finds route
+# options (`RouteFinder`). The one idea: only a reading we are sure about (auto_high) gets route
+# searches, because searches are the slow part. A low reading is a guess and waits for a person.
 # ─────────────────────────────────────────────────────────────────────────────
 import json
 import uuid
@@ -28,9 +35,15 @@ from ..models import DiversityType, ForecastEndpoint, ForecastSolution, Node, Pr
 from . import crm_import, wizard
 from .local_loops import is_loop
 
+# Confidence values that count as "sure" for an end point. `alias` is a word someone taught us, so
+# it is as good as exact.
 HIGH = {"exact", "alias"}
 
 
+# auto_high or auto_low for one proposal from wizard.propose (BR-19). Sure means all four: A end and
+# Z end are exact or alias, and the service type and the size were both stated in the text (not
+# defaulted). One doubt makes it auto_low. Only auto_high counts in the totals and gets route
+# options. auto_low is kept for the architect to finish.
 def classify(prop: dict) -> str:
     conf = prop["confidence"]
     ends = prop["a_end"]["confidence"] in HIGH and prop["z_end"]["confidence"] in HIGH
@@ -47,6 +60,8 @@ def wet_key(prim, prot=None) -> frozenset:
     return frozenset(wet or {s.segment_id for r in routes for s in r.segments})
 
 
+# How many assumed local loops (virtual backhaul, spec §32, see local_loops.py) a route pair uses.
+# Primary and protect both counted.
 def _loops_in(prim, prot=None) -> int:
     return sum(1 for r in (prim, prot) if r is not None for s in r.segments if is_loop(s.segment_id))
 
@@ -93,6 +108,11 @@ class RouteFinder:
         self.cache: dict[str, list[dict]] = cache if cache is not None else {}
         self.searches = 0          # route searches actually run (cache misses), for progress display
 
+    # The route options for one proposal, at most `limit`. Each is a dict with a label, the primary
+    # route and the protect route (as snapshot dicts, the form stored on a circuit). The cache key
+    # is everything that changes the answer: both ends, protected or not, the named cables, whether
+    # Prospective Cables are allowed, and the routing constraints. A cache miss runs real searches
+    # and bumps `searches`.
     def options(self, prop: dict, limit: int = 3, include_target: bool = False) -> list[dict]:
         a, z = prop["a_end"]["endpoint"], prop["z_end"]["endpoint"]
         if not a or not z:
@@ -104,23 +124,45 @@ class RouteFinder:
             self.cache[key] = self._search(a, z, prop["protected"], prop.get("systems_hint") or [], limit, include_target, routing)
         return self.cache[key]
 
+    # Where the route search happens. Steps:
+    #   1. Work out candidate nodes at each end (wizard.candidate_nodes: a city ends at a landing
+    #     station, and so on).
+    #   2. Try the named cables as a hint first (`run(hints)`). If that finds nothing, try again
+    #     with no hint.
+    #   3. Inside `run`: search the first few start/end pairings until one gives routes, rank them,
+    #     keep one route per wet core, and if that gives fewer than `limit` ask again keeping off
+    #     the wet segments already used.
     def _search(self, a: dict, z: dict, protected: bool, hints: list[str], limit: int,
                 include_target: bool = False, routing: Optional[dict] = None) -> list[dict]:
+        # search_routes is the route-search endpoint function in api/routes.py. It is imported
+        # inside this method rather than at the top of the file.
         from ..api.routes import search_routes
         names = self.system_names
+        # The constraints the person (or the reading) put on the deal. Named cables from the text
+        # are added as `hint`.
         rc = RouteConstraints(**(routing or {}))
 
+        # Candidate nodes for each end. Cables named in the constraints and in the hint both steer
+        # which landing station is picked.
         def ends_for(hint: list[str]):
             named = {*rc.must_include_systems, *hint}
             return (wizard.candidate_nodes(ForecastEndpoint(**a), self.nodes, self.sites, self.connected, named, self.node_systems),
                     wizard.candidate_nodes(ForecastEndpoint(**z), self.nodes, self.sites, self.connected, named, self.node_systems))
 
         starts, ends = ends_for(hints)
+        # No node at one end, or both ends are the same place: there is nothing to route.
         if not starts or not ends or starts[0].id == ends[0].id:
             return []
+        # Everything in the constraints except the three things set by hand below (diversity,
+        # included cables, prospective cables).
         extra = rc.model_dump(exclude={"diversity", "must_include_systems", "include_target_cables"})
+        # A protected solution needs a diverse protect path, so default to full diversity. An
+        # unprotected one needs none. A typed diversity wins over both.
         diversity = rc.diversity or (DiversityType.full if protected else DiversityType.none)
 
+        # One call to the route search. `avoid` adds segments to must_avoid_segments on top of any
+        # the person set. Assumed local loops are switched on (see local_loops.py). No route at all
+        # comes back as an HTTP error from search_routes, which we turn into None ("no answer").
         def search(hint: list[str], start: Node, end: Node, avoid: frozenset = frozenset()):
             more = {**extra, "must_avoid_segments": sorted({*extra.get("must_avoid_segments", []), *avoid})}
             req = RouteRequest(start_node_id=start.id, end_node_id=end.id,
@@ -132,6 +174,8 @@ class RouteFinder:
             except HTTPException:
                 return None
 
+        # The whole job for one hint. Returns up to `limit` options, or an empty list when no route
+        # exists.
         def run(hint: list[str]) -> list[dict]:
             starts, ends = ends_for(hint)
             # A city ends at a landing station; if the first choice has no route, the next best pairings are tried.
@@ -145,6 +189,8 @@ class RouteFinder:
             if found is None:
                 return []
             res, start, end = found
+            # Pair each primary with its protect route (zip), or with None when unprotected. Fewer
+            # assumed loops first, then one per wet core.
             pairs = _real_backhaul_first(list(zip(res.primary_routes, res.diverse_routes, strict=False)) if protected else [(r, None) for r in res.routes])
             chosen = distinct_cores(pairs, limit)
             # Few different wet cores in the answer? Ask again keeping off the wet segments already found, so a genuinely
@@ -152,6 +198,8 @@ class RouteFinder:
             for _ in range(2):
                 if len(chosen) >= limit:
                     break
+                # The wet segments of everything chosen so far. Only wet ones are avoided, backhaul
+                # can repeat.
                 avoid = frozenset().union(*(wet_key(p, q) for p, q in chosen)) & {s.segment_id for p, q in chosen for r in (p, q) if r is not None for s in r.segments if str(getattr(s.type, "value", s.type)) == "wet"}
                 again = search(hint, start, end, avoid) if avoid else None
                 more_pairs = ([] if again is None else list(zip(again.primary_routes, again.diverse_routes, strict=False)) if protected else [(r, None) for r in again.routes])
@@ -159,6 +207,8 @@ class RouteFinder:
                 if not fresh:
                     break
                 chosen = [*chosen, *fresh][:limit]
+            # Turn each chosen pair into the dict stored on the circuit. The label names the cable
+            # systems in order, with the protect path after a slash.
             out = []
             for prim, prot in chosen:
                 label = " → ".join(dict.fromkeys(names.get(s.system_id, s.system_id) for s in prim.segments))
@@ -170,9 +220,16 @@ class RouteFinder:
                             "length_km": round(prim.total_length_km)})
             return out
 
+        # Hint first, then without it. A named cable is a preference, so if nothing runs over it we
+        # still want some answer.
         return (run(hints) if hints else []) or run([])
 
 
+# Builds the stored ForecastSolution from a proposal and its level. Things worth knowing: bandwidth
+# is kept only for lit, spectrum falls back to a quarter, the price is one-off for an IRU and
+# monthly otherwise, `auto_source` is the source text cut to 500 characters, and `auto_confidence`
+# keeps every field's confidence so the queue can say why a deal is still not counted. Raises
+# ValueError when the data does not fit the model; auto_enrich skips that proposal.
 def solution_from(prop: dict, level: str) -> ForecastSolution:
     st = prop["service_type"]
     return ForecastSolution(
@@ -190,6 +247,8 @@ def solution_from(prop: dict, level: str) -> ForecastSolution:
     )
 
 
+# True when an architect has verified any solution on the deal. That deal is then off limits for
+# automatic work (BR-19).
 def has_verified(project: Project) -> bool:
     return any(s.enrichment == "verified" for s in project.solutions)
 
@@ -202,12 +261,18 @@ def auto_enrich(project: Project, gaz: wizard.Gazetteer, finder: Optional[RouteF
     Bandwidth Type class and the Products commercial construct)."""
     if has_verified(project):
         return None
+    # Step 1: read the deal into proposals. `tweak` lets the feasibility import adjust each one
+    # before it is graded.
     props = wizard.propose(project, gaz, crm_import.parse_quarter)
     if tweak is not None:
         for prop in props:
             tweak(prop)
+    # Step 2: keep circuits that belong to no current solution. The old automatic solutions are
+    # replaced and their circuits go with them.
     sols, circuits = [], [c for c in project.circuits
                           if c.solution_id not in {s.solution_id for s in project.solutions}]
+    # Step 3: one stored solution per proposal. Only a sure reading (auto_high) gets route options,
+    # and only if there is a finder.
     for prop in props:
         level = classify(prop)
         try:
@@ -217,6 +282,7 @@ def auto_enrich(project: Project, gaz: wizard.Gazetteer, finder: Optional[RouteF
         sols.append(sol)
         if level == "auto_high" and finder is not None:
             for opt in finder.options(prop):
+                # A protected solution needs a protect path, so options that have none are dropped.
                 if sol.protected and not opt["protect_route_snapshot"]:
                     continue
                 circuits.append(ProjectCircuit(
@@ -226,6 +292,8 @@ def auto_enrich(project: Project, gaz: wizard.Gazetteer, finder: Optional[RouteF
     return project.model_copy(update={"solutions": sols, "circuits": circuits, "updated_at": today})
 
 
+# How many deals sit at each level. `level_of` is passed in so the caller decides how a level is
+# worked out.
 def level_counts(projects: list[Project], level_of: Callable[[Project], str]) -> dict[str, int]:
     out = {"unenriched": 0, "auto_low": 0, "auto_high": 0, "verified": 0}
     for p in projects:

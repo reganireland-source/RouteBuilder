@@ -13,6 +13,10 @@
 # quantities, timing, city-level end points and an anonymised path
 # (forecast/redaction.py) unless the viewer is InfraDev NDA.
 # ─────────────────────────────────────────────────────────────────────────────
+# Where it sits: this is the thin HTTP layer for the Deals list. It reads the query string, builds a
+# search.Filters, and calls forecast/search.py, which does all the real work (matching, facets,
+# sorting, redaction of rows). So the rules live there, not here. Rows are slim, one page at a time,
+# so the browser never loads every deal.
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Query, Request
@@ -26,6 +30,9 @@ router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 
 @router.get("/deals")
+# Parameter names mostly match search.Filters. Two differ: `close` is the close quarter (it goes in
+# as `quarter`), and `sort` / `dir` / `offset` / `limit` are paging and ordering only. `limit` is
+# capped at 200 per page. Every list parameter means "any of these values".
 def search_deals(
     request: Request,
     q: str = Query("", max_length=300),
@@ -46,6 +53,9 @@ def search_deals(
     sort: str = "updated", dir: Literal["asc", "desc"] = "desc",
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), facets: bool = True,
 ):
+    # Steps:
+    #   1. Work out who is asking. Visibility and NDA redaction depend on it.
+    #   2. Build the filters. The stale threshold is a setting, so it is read here.
     viewer = viewer_from_request(request)
     stale_days = get_settings().stale_days
     f = search.Filters(q=q, scope=scope, owner=owner, architect=architect, stage=stage, commit=commit, status=status,
@@ -54,15 +64,21 @@ def search_deals(
                        protected=protected, lead_family=lead_family, lead_type=lead_type, evidence=evidence,
                        watchlist=watchlist, stale=stale, stale_days=stale_days, on_segment=on_segment, on_system=on_system,
                        customer=customer, place=place, city_pair=city_pair, country_pair=country_pair, subregion_pair=subregion_pair, pop=pop, pop_route=pop_route, pipe=pipe, enrich=enrich)
+    # 3. Opaque cable or landing ids (from clicking through a demand chart) are turned back into
+    # real ones here, on the server, before searching. For an InfraDev NDA viewer this does nothing.
     redaction.cloak_for(viewer).resolve_filters(f)      # an opaque NDA cable / landing id from a click-through → the real one, server-side
+    # 4. Find the matching deals, sort them, and cut out the requested page.
     res = search.run(load_projects(), viewer, f, facets=facets)
     ordered = search.sort_matched(res["matched"], sort, dir == "desc")
     page = ordered[offset:offset + limit]
+    # 5. The response. `total` and `totals` cover the WHOLE match, not just this page. Only the rows
+    # are limited to the page.
     out = {
         "total": len(ordered), "offset": offset, "limit": limit,
         "items": [search.build_row(p, viewer, stale_days) for p, _, _ in page],
         "totals": search.totals(ordered),
     }
+    # Facet counts are only worked out when asked for, since they cost more than the plain search.
     if facets:
         out["facets"] = res["facets"]
         out["facet_blank"] = res["facet_blank"]

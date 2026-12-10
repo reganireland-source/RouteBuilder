@@ -5,8 +5,19 @@
 # "Australia" or "Hong Kong". This maps codes to the names (and common short
 # forms) people type, so the deal search finds a deal by the country of any
 # end point or node on its routes. Add a line here to teach it a new country.
+#
+# The same table is used in three more places. wizard.py reads country_phrases() so "avoid Russia"
+# or "to USA" means something to the text reader. lexicon.py copies the phrases and display names
+# into the browser's copy of the vocabulary. The outage reader (outage_reader/segments.py) uses the
+# phrases to spot countries in a cable name. To teach it a country: add it to COUNTRY_NAMES. If
+# people write it several ways, also give the phrases in _ALIASES below, and if title-casing the
+# first name would look wrong, add a proper name to _DISPLAY.
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Two-letter ISO code -> the name or names people type, lower case, all in one string. The first
+# name is the main one. Anything after it is an alias used only for search ("united states usa
+# america"). Spelling is as people type it, so "Korea" and "South Korea" both lead to KR. Countries
+# not listed here still work as a bare code.
 COUNTRY_NAMES: dict[str, str] = {
     "AE": "united arab emirates uae emirates", "AF": "afghanistan", "AL": "albania", "AM": "armenia", "AO": "angola",
     "AR": "argentina", "AT": "austria", "AU": "australia", "AZ": "azerbaijan", "BD": "bangladesh", "BE": "belgium",
@@ -53,6 +64,10 @@ def country_name(code: str | None) -> str:
     return c
 
 
+# Countries that go by more than one name, split into separate phrases for the text reader. A
+# country that is not in here has just its one name from COUNTRY_NAMES. Careful: for a country with
+# aliases in COUNTRY_NAMES that is missing from this table, the whole alias string would become ONE
+# phrase ("united states usa america") and no single alias would match.
 _ALIASES = {
     "AE": ["united arab emirates", "uae", "emirates"], "CZ": ["czechia", "czech republic"],
     "GB": ["united kingdom", "uk", "britain", "great britain", "england"], "KR": ["south korea", "korea"],

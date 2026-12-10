@@ -19,6 +19,14 @@
  * Who you are decides what you see (spec §3) and the SERVER enforces it. In admin-key
  * deployments there is no per-user sign-in, so you type your name once; "View as" lets
  * someone with several personas check what a lesser one sees.
+ *
+ * Where it sits: the page entry (frontend/src/demand/DemandApp.tsx) mounts this once and hands it the
+ * network data, the shared map and the theme button. Every other file in components/forecast is a page
+ * (a "Tab") or a part of one. This file does not compute any demand. It owns the things that must
+ * survive a page change: who you are, the Target Sites, the settings, the shared "demand view" filters
+ * (dv), and which deal is open. Each page gets what it needs as props.
+ * The idea to hold: one shell, many pages, and only ONE page is mounted at a time. So anything that
+ * must outlive a page (filters you set on the Dashboard and want on the Map) has to live up here.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, setForecastIdentity } from '../../api/client'
@@ -43,6 +51,8 @@ import { NdaCablesTab } from './NdaCablesTab'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 
+// The pages are loaded on demand, so opening the app only downloads the page you land on. The ones
+// imported normally above (Deals, Sites, NDA cables) are the small or always-needed ones.
 const DashboardTab = lazy(() => import('./DashboardTab').then(m => ({ default: m.DashboardTab })))
 const MapPage = lazy(() => import('./MapPage').then(m => ({ default: m.MapPage })))
 const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })))
@@ -57,13 +67,19 @@ const EnrichmentStatusTab = lazy(() => import('./EnrichmentStatusTab').then(m =>
 const UnmappedCodesTab = lazy(() => import('./UnmappedCodesTab').then(m => ({ default: m.UnmappedCodesTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
 
+// The theme object type, for the helper components below.
 type T = ReturnType<typeof useTheme>
+// Every page in the app. The value is also what goes in the URL hash (#deals).
 export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'enrichment' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'codes' | 'settings'
+// The same list as a runtime array, so we can check a hash from the URL is a real page.
 const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'enrichment', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'codes', 'settings']
+// localStorage key for the name typed in admin-key mode (where there is no real sign-in).
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
 const SAVED_KEY = 'rb.demandState'
 
+// What we stash in sessionStorage before leaving for RouteBuilder: the page, the open deal, the deal
+// list filters and the demand view. sessionStorage (not local) so it dies with the tab.
 interface Saved { page: Page; focusDeal: string | null; dealFilters: DealFilters | null; dv: DemandViewFilters; openDealId: string | null }
 
 /** Where you were before jumping to RouteBuilder — read once on arrival, cleared after the first paint. */
@@ -72,6 +88,7 @@ function loadSaved(): Saved | null {
     const raw = sessionStorage.getItem(SAVED_KEY)
     if (!raw) return null
     // Filters saved before a filter existed lack its key; fill them in so an old note never breaks a new page.
+    // Spreading EMPTY_FILTERS first gives every missing key its default, and the saved values win after that.
     const saved = JSON.parse(raw) as Saved
     return { ...saved, dealFilters: saved.dealFilters ? { ...EMPTY_FILTERS, ...saved.dealFilters } : saved.dealFilters,
       dv: saved.dv ? { ...saved.dv, slice: { ...EMPTY_FILTERS, ...saved.dv.slice } } : saved.dv }
@@ -79,42 +96,60 @@ function loadSaved(): Saved | null {
 }
 
 /** `refdata` is not a page: it opens the standard Reference Data manager over whatever page is showing. */
+// One link in the navigation. `show` is false when this viewer's role shouldn't see the page (the
+// server still blocks it either way). `badge` is a small count, like open codes.
 interface NavItem { id: Page | 'refdata'; label: string; show: boolean; badge?: number | null }
 interface NavGroup { title: string; items: NavItem[] }
 
+// The remembered name. localStorage can throw (private mode), so a failure just means no name.
 function loadName(): string {
   try { return localStorage.getItem(NAME_KEY) ?? '' } catch { return '' }
 }
 
+// Read the current page from the URL hash. Anything unknown falls back to the Dashboard.
 function pageFromHash(): Page {
   const h = window.location.hash.replace('#', '') as Page
   return PAGES.includes(h) ? h : 'dashboard'
 }
 
+// "Sees all" = Forecasting or InfraDev NDA. Sellers only see their own deals. This decides which links
+// show in the navigation and which badge counts we bother to fetch. The server enforces the real rule.
 const canSeeAll = (v: ForecastViewer | null) => !!v && (v.roles.includes('forecasting') || v.roles.includes('infradev_nda'))
+// A string that changes whenever the signed-in person or their roles change. We use it as a React
+// `key` on pages (and in effect deps) so a change of identity throws the old page state away and
+// reloads everything. Otherwise data fetched as one persona could stay on screen after "View as".
 const identityKeyOf = (v: ForecastViewer | null) => (v ? v.user + '|' + v.roles.join() : '')
 
 /** Who is using this, the Target Sites, the settings and the architect's queue size.
  *  Identity headers go on every request; "view as" never outlives the page. */
 function useForecastData(name: string, viewAs: string, isAdmin: boolean) {
+  // Each fetch here fails on its own, and a failure falls back to an empty value. Only the "who am I"
+  // call (forecastMe) shows an error, because without it nothing else on the page can work.
   const [viewer, setViewer] = useState<ForecastViewer | null>(null)
   const [sites, setSites] = useState<TargetSite[]>([])
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [queueCount, setQueueCount] = useState<number | null>(null)
   useEffect(() => {
+    // The identity has to be set BEFORE the calls below, because it adds the X-Forecast-User and
+    // X-Forecast-View-As headers that the server reads to decide who you are.
     setForecastIdentity(name, viewAs)
     api.forecastMe().then(setViewer).catch(e => setError(errText(e)))
     api.getTargetSites().then(setSites).catch(() => setSites([]))
     api.getForecastSettings().then(setSettings).catch(() => setSettings(null))
+    // limit=1: we only want the counts for the badge, not the rows. The badge is everything still to do.
     api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
   // isAdmin: unlocking (or locking) admin mode changes who the server sees, so the roles and everything that follows from them are read again.
   }, [name, viewAs, isAdmin])
+  // When the shell goes away, reset "view as" (the saved name stays), so "view as" never outlives the page.
   useEffect(() => () => setForecastIdentity(loadName(), ''), [])
   return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
 }
 
 /** How many node codes from the feasibility import are still unmapped (the badge on the Unmapped Node Codes page); only for those who see it. */
+// `alive` stops a slow answer from setting state after the effect has already moved on (or unmounted).
+// limit 1 again: only the count is wanted. Returns the setter too, so the page can update the badge
+// itself after someone resolves a code, without waiting for a refetch.
 function useOpenCodes(seesAll: boolean, identityKey: string) {
   const [open, setOpen] = useState<number | null>(null)
   useEffect(() => {
@@ -127,6 +162,7 @@ function useOpenCodes(seesAll: boolean, identityKey: string) {
 }
 
 /** How many opportunities wait for auto-enrichment (the badge on the Auto-enrichment page); only for those who see it. */
+// Same idea as useOpenCodes, for the "waiting for auto-enrichment" count.
 function usePendingEnrichment(seesAll: boolean, identityKey: string) {
   const [pending, setPending] = useState<number | null>(null)
   useEffect(() => {
@@ -138,6 +174,8 @@ function usePendingEnrichment(seesAll: boolean, identityKey: string) {
   return [seesAll ? pending : null, setPending] as const
 }
 
+// The navigation, as data, so the side rail and the phone strip draw the same links. The groups match
+// the list in the file header. The `show` flags are about convenience only (hide what you can't use).
 function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, siteCount: number, codesOpen: number | null, pending: number | null): NavGroup[] {
   return [
     { title: 'Overview', items: [
@@ -168,6 +206,12 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
   ]
 }
 
+// The shell. It holds the shared state and picks a page. Things worth knowing about its state:
+//   saved       what we stored before jumping to RouteBuilder, read once on arrival
+//   dv          the "demand view" (unit, bands, dates, slice). Shared by Dashboard, Analytics and Map (BR-44)
+//   focusDeal   a deal id that the Deals page should open as soon as it appears
+//   dealFilters filters to start the Deals list with (null means its own defaults)
+//   openDeal    the deal being looked at, so the Map can draw it
 export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onOpenRefData, onNetworkChanged, mapsProvider }: {
   nodes: CableNode[]
   segments: CableSegment[]
@@ -201,6 +245,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const [dealFilters, setDealFilters] = useState<DealFilters | null>(saved?.dealFilters ?? null)
   const [dv, setDv] = useState<DemandViewFilters>(saved?.dv ?? DEFAULT_DEMAND_VIEW)
   const [openDeal, setOpenDeal] = useState<ForecastOpportunity | null>(null)
+  // The Deals list's filters right now. A ref, not state: the list tells us on every change and we
+  // only need the value later, when leaving for RouteBuilder. State would re-render the shell each time.
   const liveFilters = useRef<DealFilters | null>(null)       // the Deals list's filters right now
 
   // Arrived back from RouteBuilder: forget the saved note (it has been used), and bring back the deal
@@ -212,11 +258,15 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Change page. replaceState (not assigning location.hash) so the browser's Back button isn't filled
+  // with one step per page you clicked. Reloading or sharing the link still lands on the same page.
   const go = useCallback((p: Page) => {
     setPageState(p)
     try { window.history.replaceState(null, '', `#${p}`) } catch { /* sandboxed */ }
   }, [])
+  // "Ref data" is not a page, it opens the Reference Data manager over the current one.
   const onNav = (id: Page | 'refdata') => { if (id === 'refdata') onOpenRefData?.(); else go(id) }
+  // Someone edits the hash by hand, or follows a link that only changes it. Follow it.
   useEffect(() => {
     const on = () => setPageState(pageFromHash())
     window.addEventListener('hashchange', on)
@@ -224,6 +274,12 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   }, [])
 
   const onSiteCreated = useCallback((s: TargetSite) => { setSites(prev => [...prev.filter(x => x.id !== s.id), s]) }, [setSites])
+  // The lookups the deal editor and the lists share: the network, and quick id-to-thing maps.
+  // useMemo, because building these maps over every node and segment is not free and the object is
+  // passed down widely. It rebuilds only when its inputs change.
+  // `connected` is the set of node ids that at least one segment starts or ends at. The option finder
+  // (OptionFinder.tsx) takes it when it works out the stages at each end of a solution.
+  // `canNda` says whether this viewer may see InfraDev NDA cable names.
   const ctx = useMemo(() => ({
     nodes, segments, segmentNames: Object.fromEntries(segments.map(s => [s.id, s.name])), sites, onSiteCreated, currency: settings?.currency ?? 'USD',
     canNda: !!viewer?.roles.includes('infradev_nda'),
@@ -241,6 +297,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     pops: nodes.filter(n => n.type.includes('pop') || n.type === 'landing_station').map(n => ({ id: n.id, name: n.name, city: n.city ?? '', country: n.country, kind: n.type === 'landing_station' ? 'CLS' as const : 'POP' as const })),
   }), [nodes, segments, systems])
 
+  // Admin-key mode only: remember the typed name for next time and send it as the identity.
   const saveName = (v: string) => {
     setName(v)
     try { localStorage.setItem(NAME_KEY, v) } catch { /* private mode */ }
@@ -250,6 +307,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const [codesOpen, setCodesOpen] = useOpenCodes(seesAll, identityKey)
   const [pendingEnrich, setPendingEnrich] = usePendingEnrichment(seesAll, identityKey)
   const status = <StatusFooter dataLoaded={nodes.length > 0} mapsProvider={mapsProvider} />
+  // The badge on Target Sites counts only sites not yet promoted to a real node (those are done).
   const nav = navFor(seesAll, !!viewer?.roles.includes('infradev_nda'), queueCount, sites.filter(s => !s.promoted_to_node_id).length, codesOpen, pendingEnrich)
   // Leaving for RouteBuilder to look at a circuit: remember the page, the open deal and its filters so that
   // "Back to RouteForecaster" there lands exactly here.
@@ -259,16 +317,21 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   }
   const viewRoute = (route: Route, label: string) => { leaveForRouteBuilder(); onViewRoute(route, label) }
   const fullSelect = (note: Omit<AddToSolutionNote, 'back'>) => { leaveForRouteBuilder(); onAddToSolution(note) }
+  // Jump to the Deals page with one deal open. dealFilters goes back to null so old filters can't hide it.
   const goDeal = (id: string) => { setFocusDeal(id); setDealFilters(null); go('deals') }
+  // Jump to the Deals page with these filters (a click on a chart bar or a pipeline stage, say).
   const showDeals = (f: DealFilters) => { setDealFilters(f); setFocusDeal(null); go('deals') }
   // A cable picked on the map, carried across: onto the Deals list (open deals that run over it),
   // or onto the demand view's slice so the Dashboard, Analytics and the map all follow it.
+  // For the Deals list we start from the current slice, force scope 'all', and default to open deals
+  // when no status is chosen. `sliceKey` is the JSON of the slice and is how the pages notice a change.
   const carry = (kind: CarryKind, filter: Partial<DealFilters>) => {
     if (kind === 'deals') { showDeals({ ...EMPTY_FILTERS, ...dv.slice, scope: 'all', status: dv.slice.status.length ? dv.slice.status : ['open'], ...filter }); return }
     setDv(prev => { const slice = { ...prev.slice, ...filter }; return { ...prev, slice, sliceKey: JSON.stringify(slice) } })
     go('dashboard')
   }
 
+  // Nothing is drawn until we know who you are, because every page depends on the roles.
   const body = viewer && (
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
       sites={sites} setSites={setSites} settings={settings} setSettings={setSettings} dv={dv} setDv={setDv}
@@ -300,10 +363,12 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 
 // Every page has one heading. The Dashboard draws its own (beside its controls); the Map and Deals pages need
 // every pixel, so theirs is there for screen readers only.
+// The heading text per page. It's also what screen readers announce when the page changes.
 const PAGE_TITLE: Record<Page, string> = {
   dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', enrichment: 'Auto-enrichment', pipeline: 'Pipeline',
   linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', codes: 'Unmapped Node Codes', settings: 'Settings',
 }
+// The usual "visually hidden but still read aloud" style.
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
 function PageTitle({ t, page, phone }: { t: T; page: Page; phone: boolean }) {
@@ -314,6 +379,8 @@ function PageTitle({ t, page, phone }: { t: T; page: Page; phone: boolean }) {
 
 // ── Chrome ───────────────────────────────────────────────────────────────────
 
+// The top bar: logo (opens the platform guide), links to the rest of the suite, then who you are.
+// On a phone it becomes two compact rows instead of one wrapped line.
 function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton, onGuide }: {
   t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; themeButton: React.ReactNode
   /** Open the guide: no page = the overview (the logo, as in RouteBuilder); 11 = Demand Logic (How it works). */
@@ -371,6 +438,7 @@ function StatusFooter({ dataLoaded, mapsProvider }: { dataLoaded: boolean; mapsP
   )
 }
 
+// The left navigation on a wide screen. Groups with nothing to show for this viewer are left out.
 function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page | 'refdata') => void; footer: React.ReactNode }) {
   return (
     <div style={{ width: 208, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: `1px solid ${t.border}`, background: t.bgPanel }}>
@@ -399,6 +467,7 @@ function Rail({ t, nav, page, go, footer }: { t: T; nav: NavGroup[]; page: Page;
   )
 }
 
+// The phone version of the navigation: one scrolling strip, with the groups flattened out.
 function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go: (p: Page | 'refdata') => void }) {
   return (
     <nav aria-label="RouteForecaster" style={{ display: 'flex', gap: 2, overflowX: 'auto', padding: '0 8px', borderBottom: `1px solid ${t.border}`, background: t.bgDeep, flexShrink: 0 }}>
@@ -412,9 +481,14 @@ function PhoneNav({ t, nav, page, go }: { t: T; nav: NavGroup[]; page: Page; go:
   )
 }
 
+// Who you are: a name box (admin-key mode only, since there is no sign-in to tell us), your role
+// chips, and "View as" for people with more than one role. "View as" can only take roles away,
+// so someone can check what a seller sees, but nobody can use it to see more.
 function IdentityBar({ t, phone, viewer, name, onName, viewAs, onViewAs }: {
   t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void
 }) {
+  // The name is held as a draft while typing and only saved on blur or Enter, so we don't re-send
+  // the identity headers and refetch everything on every keystroke.
   const [draft, setDraft] = useState(name)
   if (!viewer) return null
   const roles = viewer.roles
@@ -452,8 +526,12 @@ function IdentityBar({ t, phone, viewer, name, onName, viewAs, onViewAs }: {
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
+// The shared lookups type, borrowed from the Deals tab so it matches what the shell builds.
 type Ctx = Parameters<typeof DealsTab>[0]['ctx']
 
+// Picks the page to draw. It is a plain switch, so the props are passed straight through.
+// `key={key}` (the identity key) on a page means it is rebuilt from scratch when the persona changes.
+// The Map, Target Sites and NDA Cables pages are not keyed like that.
 function PageBody(p: {
   page: Page; viewer: ForecastViewer; identityKey: string; ctx: Ctx
   nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]

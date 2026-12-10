@@ -6,6 +6,9 @@
  * API client, the network reference data, the theme and the map component — but none of
  * RouteBuilder's route-design screens.
  */
+// The wrapping order is: sign-in, then the shared hover and tooltip settings (RouteBuilder's map
+// and Tooltip components read those), then DemandApp. StrictMode is on, so in development React
+// runs effects twice.
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import 'leaflet/dist/leaflet.css'

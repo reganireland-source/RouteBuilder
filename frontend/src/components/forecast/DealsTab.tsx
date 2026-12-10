@@ -14,6 +14,13 @@
  *
  * Sellers see their own deals, Forecasting everything (NDA deals as
  * quantities only), InfraDev NDA everything in full — enforced by the server.
+ *
+ * Where it sits: this is one tab of the RouteForecaster shell (DemandShell). It calls the deal search
+ * endpoint through api.searchDeals, and opens a deal in OpportunityEditor. DealList draws the table rows,
+ * FilterBar draws the filter pickers.
+ * The idea to hold: all the real work (search, filter, sort, totals, who may see what) is done by the
+ * server. This file only keeps the current filters, sort and page number, asks for a page, and shows it.
+ * The shape is two panes. ListPane is the list, DetailPane is one open deal, and only one is on screen.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
@@ -34,11 +41,18 @@ import {
   EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, parsePercent, pct, quarterOf, quarterOptions,
 } from './forecastUi'
 
+// The theme object type, so the small helper components below can take `t` as a prop.
 type T = ReturnType<typeof useTheme>
+// The `ctx` prop of the editor, borrowed from its own type so the two never drift apart.
 type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
 type Facets = Record<FacetDim, FacetValue[]>
 
+// Worst to best, left to right in the little level bar. Only the last two count towards demand (BR-18).
 const LEVEL_ORDER: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high', 'verified']
+// The quick-view buttons above the filters. Each one is just a bundle of filter values. `people` means
+// the button only makes sense for someone who can see everybody's deals, so sellers don't get it.
+// "Needs an architect" is anything not yet verified. "Not counted yet" is the part that still adds no
+// demand (unenriched and auto_low). "Ready to verify" is auto_high: counted already, waiting for a person.
 interface Preset { id: string; label: string; patch: Partial<DealFilters>; people?: boolean }
 const PRESETS: Preset[] = [
   { id: 'all', label: 'All deals', patch: {} },
@@ -51,12 +65,18 @@ const PRESETS: Preset[] = [
   { id: 'mine', label: 'My deals', patch: { scope: 'mine' }, people: true },
 ]
 
+// Does the current filter state match this preset exactly? Used to light the button up. The "All deals"
+// preset has an empty patch, so it is lit when no filter is active at all.
 function samePatch(f: DealFilters, patch: Partial<DealFilters>): boolean {
   const keys = Object.keys(patch) as (keyof DealFilters)[]
   if (!keys.length) return !filtersActive(f)
   return keys.every(k => JSON.stringify(f[k]) === JSON.stringify(patch[k]))
 }
 
+// The tab itself. It owns the filters, sort order, page and which deal is open. The result of the last
+// search is kept in `result`, and the filter dropdown counts in `facets`.
+// `focus` is a deal id from outside (for example a click on the map) that should open straight away.
+// `initialFilters` lets the shell bring you back to this list with the filters you had.
 export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onShowOnMap, onViewRoute, onFiltersChange, onFullSelect }: {
   viewer: ForecastViewer
   ctx: Ctx
@@ -74,6 +94,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   onFullSelect?: (note: Omit<AddToSolutionNote, 'back'>) => void
 }) {
   const t = useTheme()
+  // Forecasting and InfraDev NDA can see every deal. A seller only sees their own, so their list starts
+  // on "mine". This is a convenience for the default. The server enforces who sees what.
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const [filters, setFilters] = useState<DealFilters>(initialFilters ?? { ...EMPTY_FILTERS, scope: seesAll ? 'all' : 'mine' })
   const [sort, setSort] = useState('updated')
@@ -89,15 +111,23 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   const [detail, setDetail] = useState<ForecastOpportunity | null>(null)
   const [creating, setCreating] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  // A counter we bump to make the search effect run again with the same filters (after an edit, say).
   const [reload, setReload] = useState(0)
   const [busyId, setBusyId] = useState<string | null>(null)
+  // The filters we last fetched facet counts for. Facets only change when the filters change, so on a
+  // page turn or re-sort we skip them. Set it to '' to force a fresh facet fetch.
   const lastFacetKey = useRef('')
+  // Where the list was scrolled to when you opened a deal, so Back puts you in the same place.
   const listScroll = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
 
+  // Any filter change goes back to the first page. Otherwise you could be on page 9 of a list that
+  // now only has two pages.
   const change = useCallback((patch: Partial<DealFilters>) => { setFilters(prev => ({ ...prev, ...patch })); setOffset(0) }, [])
 
   // One page from the server: debounced; facets only when the FILTERS changed.
+  // The 250ms wait lets someone type in the search box without firing a request on every key.
+  // `alive` stops an old, slow answer from overwriting a newer one if you changed the filters meanwhile.
   const facetKey = JSON.stringify(filters)
   useEffect(() => { onFiltersChange?.(filters) }, [filters, onFiltersChange])
   useEffect(() => {
@@ -118,7 +148,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [facetKey, sort, dir, offset, pageSize, reload])
 
-  // The open deal, in full.
+  // The open deal, in full. The list rows are slim (no circuits), so the editor needs its own fetch.
   useEffect(() => {
     if (!selected) return
     let alive = true
@@ -126,6 +156,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
     return () => { alive = false }
   }, [selected])
 
+  // Tell the shell which deal is open so the map can draw it.
   useEffect(() => { onDealChange?.(selected ? detail : null) }, [selected, detail, onDealChange])
 
   // ── Edit in place: change a key field on the list row, without opening the deal ──
@@ -137,6 +168,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
     try { await api.updateForecastOpportunity(id, patch) } catch (e) { setError(errText(e)) }
     finally { setBusyId(null); lastFacetKey.current = ''; setReload(n => n + 1) }
   }
+  // The one-click Verify on a list row. The server decides if the deal can be verified (BR-20) and
+  // sends back a reason when it can't, which we show in the error line.
   async function verifyDeal(id: string) {
     setBusyId(id); setError(null)
     try {
@@ -145,21 +178,30 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
     } catch (e) { setError(errText(e)) }
     finally { setBusyId(null); lastFacetKey.current = ''; setReload(n => n + 1) }
   }
+  // The architect names for the dropdown on each row. They come from the facet counts, so we only list
+  // people who actually appear on some deal.
   const architects = (facets?.architect ?? []).map(f => f.value)
 
+  // Open a deal. We remember the list's scroll position first, because the list goes away while a deal is open.
   function open(id: string) {
     listScroll.current = scroller.current?.scrollTop ?? 0
     setDetail(null); setCreating(false); setSelected(id)
   }
+  // Back to the list. We re-read the page (and the facets) because the deal may have changed while open,
+  // and then put the scroll position back. requestAnimationFrame waits for the list to be drawn again.
   function back() {
     setSelected(null); setDetail(null); setCreating(false); lastFacetKey.current = ''; setReload(n => n + 1)
     requestAnimationFrame(() => { if (scroller.current) scroller.current.scrollTop = listScroll.current })
   }
+  // Click on a column header. Same column twice flips the direction. A new column starts with text
+  // columns A to Z and number/date columns biggest or newest first, which is what you usually want.
   function sortBy(key: string) {
     if (key === sort) setDir(d => (d === 'asc' ? 'desc' : 'asc'))
     else { setSort(key); setDir(key === 'name' || key === 'customer' || key === 'owner' || key === 'architect' || key === 'stage' || key === 'segment' ? 'asc' : 'desc') }
     setOffset(0)
   }
+  // Ask the server to re-read the CRM text of every unverified deal (the rule-based reader, no AI).
+  // Verified deals are never touched (BR-19). It can take a while on a big book, hence the message.
   async function autoEnrichAll() {
     setMessage('Reading CRM text… (this can take a while for a large book)')
     try {
@@ -170,6 +212,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
     } catch (e) { setError(errText(e)); setMessage(null) }
   }
 
+  // `index` is where the open deal sits in the current page, for the Previous / Next buttons.
+  // It is -1 when the deal isn't on this page (for example you jumped here from the map).
   const items = result?.items ?? []
   const index = selected ? items.findIndex(d => d.id === selected) : -1
   const inDetail = !!selected || creating
@@ -179,6 +223,7 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   const chooseDeal = (id: string | null) => { selectedRef.current = id; setSelected(id) }
   const acceptDetail = useCallback((o: ForecastOpportunity | null) => { if (!o || o.id === selectedRef.current) setDetail(o) }, [])
 
+  // Both panes are built every time, and `inDetail` below picks which one is shown.
   const listView = (
     <ListPane t={t} seesAll={seesAll} filters={filters} change={change} facets={facets} blank={blank} message={message} error={inDetail ? null : error}
       result={result} busy={busy} pageSize={pageSize} onPageSize={n => { setPageSize(n); setOffset(0) }} sort={sort} dir={dir} setSort={setSort} setDir={setDir} setOffset={setOffset}
@@ -200,6 +245,8 @@ export function DealsTab({ viewer, ctx, initialFilters, focus, onDealChange, onS
   )
 }
 
+// The list screen: quick views, pipe filter, filters, a summary line, the table and the pager.
+// It is plain display. All its state lives in DealsTab and comes in through `p`.
 function ListPane(p: {
   t: T; seesAll: boolean; filters: DealFilters; change: (patch: Partial<DealFilters>) => void; facets: Facets | null; blank: Record<FacetDim, number> | null
   message: string | null; error: string | null; result: DealSearch | null; busy: boolean; pageSize: number; onPageSize: (n: number) => void
@@ -208,7 +255,8 @@ function ListPane(p: {
 }) {
   const { t, seesAll, filters, change } = p
   return (
-
+    // Clicking a quick view replaces ALL filters (it starts from EMPTY_FILTERS), it does not add to them.
+    // We keep the scope though (all vs mine) so a seller never ends up looking at everyone's deals.
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         {PRESETS.filter(p => !p.people || seesAll).map(p => (
@@ -233,6 +281,8 @@ function ListPane(p: {
   )
 }
 
+// The screen for one open deal (or a new pre-opportunity form): a sticky bar with Back and
+// Previous / Next, then the editor. Previous / Next walk through the deals on the CURRENT page only.
 function DetailPane(p: {
   t: T; viewer: ForecastViewer; ctx: Ctx; index: number; items: DealRow[]; total: number | undefined
   selected: string | null; detail: ForecastOpportunity | null; creating: boolean; error: string | null
@@ -244,7 +294,8 @@ function DetailPane(p: {
   const count = p.total == null ? '' : ' (' + p.total.toLocaleString() + ')'
   const backLabel = '← Back to deals' + count
   return (
-
+    // The `key` on OpportunityEditor makes React throw the editor's state away when you move to another
+    // deal, so half-typed edits from one deal can't leak into the next one.
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', top: 0, zIndex: 5, background: t.bgBase, padding: '2px 0 8px', borderBottom: `1px solid ${t.border}` }}>
         <button type="button" onClick={p.back} style={iconBtn(t, t.blue)}>{backLabel}</button>
@@ -269,6 +320,7 @@ function DetailPane(p: {
   )
 }
 
+// Pill style for the quick-view buttons, blue when that view is the active one.
 function presetStyle(t: T, on: boolean): React.CSSProperties {
   return {
     padding: '5px 12px', borderRadius: 16, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
@@ -278,14 +330,20 @@ function presetStyle(t: T, on: boolean): React.CSSProperties {
 
 // ── Summary, table, paging ───────────────────────────────────────────────────
 
+// The sort choices in the dropdown (server sort keys and their labels). Clicking a column header can
+// sort by something not in this list, which is why the dropdown then shows "Sorted by column".
 const SORTS: [string, string][] = [['updated', 'Recently changed'], ['asv', 'ASV (largest first)'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
+// Sort keys that are words, so the first click should go A to Z. Everything else starts biggest first.
 const SORT_FIRST_ASC = new Set(['name', 'customer', 'owner', 'architect', 'stage', 'segment'])
 
+// The line above the table: "1-50 of 2,413 deals", the counted demand, the level bar and the sort controls.
+// Every figure is for the WHOLE matching set (r.totals), not just the rows on this page.
 function Summary({ t, r, busy, pageSize, onPageSize, sort, dir, onSort, onDir, onAutoEnrich }: {
   t: T; r: DealSearch | null; busy: boolean; pageSize: number; onPageSize: (n: number) => void
   sort: string; dir: 'asc' | 'desc'; onSort: (k: string) => void; onDir: () => void; onAutoEnrich?: () => void
 }) {
   if (!r) return <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>
+  // The "from-to" range. An empty result shows 0 to 0 instead of "1 to 0".
   const from = r.total === 0 ? 0 : r.offset + 1
   const to = Math.min(r.total, r.offset + r.items.length)
   const lv = r.totals.by_level
@@ -314,6 +372,9 @@ function Summary({ t, r, busy, pageSize, onPageSize, sort, dir, onSort, onDir, o
   )
 }
 
+// A thin stacked bar showing how the matching deals split across enrichment levels. Each slice is as
+// wide as its count, and empty levels are left out. It is a picture only, so it has a text label for
+// screen readers.
 function LevelBar({ t, counts, total }: { t: T; counts: Record<EnrichmentLevel, number>; total: number }) {
   if (!total) return null
   return (
@@ -324,6 +385,8 @@ function LevelBar({ t, counts, total }: { t: T; counts: Record<EnrichmentLevel, 
   )
 }
 
+// First / Prev / Next / Last buttons. Hidden when everything fits on one page. The server works in
+// offsets, so we turn a page number back into an offset (page x limit) and clamp it into range.
 function Pager({ t, r, onOffset }: { t: T; r: DealSearch | null; onOffset: (n: number) => void }) {
   if (!r || r.total <= r.limit) return null
   const pages = Math.ceil(r.total / r.limit)
@@ -342,6 +405,7 @@ function Pager({ t, r, onOffset }: { t: T; r: DealSearch | null; onOffset: (n: n
 
 // ── New pre-opportunity ──────────────────────────────────────────────────────
 
+// A fold-away section for the rarely used fields, so the new-deal form starts short.
 function MoreFields({ t, children }: { t: T; children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
@@ -355,6 +419,9 @@ function MoreFields({ t, children }: { t: T; children: React.ReactNode }) {
   )
 }
 
+// The form for a new pre-opportunity: a lead we found ourselves, not yet in the CRM (the orange pipe
+// stage). Only the name is required. It gets a RouteBuilder id now and is merged with the CRM deal
+// later if one turns up (BR-17). The probability is never filled in for you (BR-38).
 function NewDeal({ t, viewer, onCreated, onCancel }: {
   t: T; viewer: ForecastViewer; onCreated: (o: ForecastOpportunity) => void; onCancel: () => void
 }) {
@@ -367,10 +434,14 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
   const [nda, setNda] = useState(false)
   const { cat } = useLeadCatalogue()
   const [lead, setLead] = useState<LeadDraft>(BLANK_LEAD)
+  // null means "use the default for this lead type". Weak signals and rumours start on the watchlist,
+  // out of the firm totals (BR-36). The checkbox further down lets the creator override that.
   const [include, setInclude] = useState<boolean | null>(null)   // null = the class default
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Blank text boxes are sent as null, not as empty strings, so the server sees "not set".
+  // The NDA box only exists for InfraDev NDA people, so for everyone else `nda` stays false.
   async function create() {
     setSaving(true); setError(null)
     try {

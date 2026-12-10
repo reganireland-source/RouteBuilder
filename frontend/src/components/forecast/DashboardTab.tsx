@@ -15,6 +15,14 @@
  * respects who is looking (NDA deals are quantities only). The slice at the top
  * narrows everything on the page to a segment, vertical, seller… exactly as in Analytics.
  */
+// Where this sits: the home page of RouteForecaster. DemandShell owns the demand view `dv` (unit,
+// bands, dates, slice) and passes it in, so the Dashboard, Analytics and Map always agree. This
+// file fetches a handful of server views with that same `dv` and lays them out. It does no demand
+// maths of its own beyond adding up what the server returns.
+// The idea to hold on to: everything is a small component reading the one `Data` object that
+// useDashboardData builds. Each panel is its own fetch, so a slow one only blanks its own panel.
+// Roles matter in two places: `seesAll` (forecasting or InfraDev NDA) decides whether the customer
+// list is shown, and the server hides NDA detail either way.
 import { useState } from 'react'
 import { Kpi } from './Kpi'
 import { api } from '../../api/client'
@@ -34,14 +42,22 @@ import { useFetch } from './useFetch'
 import type { DealSearch, EnrichmentLevel } from '../../types'
 
 type T = ReturnType<typeof useTheme>
+// The three confidence bands in display order (firm, likely, speculative). Won and watchlist are
+// separate and are not part of these three.
 const BANDS: DemandBand[] = ['firm', 'likely', 'speculative']
+// Enrichment levels from most to least trusted. Only verified and auto_high count as demand
+// (BR-18).
 const LEVELS: EnrichmentLevel[] = ['verified', 'auto_high', 'auto_low', 'unenriched']
 
 /** Sum a metric over all groups, per quarter, for one band (cumulative). */
+// Add one band's cumulative series over every group, quarter by quarter. `n` is the number of
+// quarters. The series from the server is already cumulative, so this only sums across groups.
 function totalSeries(groups: DemandGroup[], metric: DemandMetric, band: DemandBand, n: number): number[] {
   return Array.from({ length: n }, (_, i) => groups.reduce((s, g) => s + (g.series.cumulative[metric][band]?.[i] ?? 0), 0))
 }
 
+// Everything the page needs, in one object. The `useFetch` types are the loading/error/data
+// wrappers, so each panel can show its own state.
 interface Data {
   fp: boolean; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; seesAll: boolean
   reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>; pops: ReturnType<typeof useFetch<DemandView>>
@@ -52,11 +68,18 @@ interface Data {
 }
 
 /** Everything the page shows, fetched once for the current demand view and slice. */
+// All the fetches for the page. They all depend on the same `key` (dates, bands, won and
+// watchlist, service type, lease or IRU, slice), so any change in the shell's demand view refetches
+// them together. `limit: 8` on the top lists is what the "Top" panels show.
+// `slice` is the deal filter with scope forced to 'all', so the dashboard is the whole book even if
+// the user has "my deals" set in the Deals page.
 function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   const fp = dv.unit === 'fp'
   const metric = fp ? 'eq_fp' : 'eq_gbps'
   const slice = { ...dv.slice, scope: 'all' as const }
+  // The refetch key. The unit is not in it: the server returns both the Gbps and the fibre-pair
+  // numbers, so switching unit needs no refetch.
   const key = [dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
@@ -68,9 +91,13 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
+  // The pipeline, leads and deals views use the deal filters (`slice`), not the demand view, so
+  // they only depend on the slice.
   const pipeline = useFetch<PipelineResult>(() => api.getPipeline(dealQuery(slice, { group_by: 'segment' })), [dv.sliceKey])
   const leads = useFetch<LeadAnalytics>(() => api.getLeadAnalytics(dealQuery(slice)), [dv.sliceKey])
   const deals = useFetch<DealSearch>(() => api.searchDeals(dealQuery(slice, { limit: 1 })), [dv.sliceKey])
+  // Add up unmet demand over every reason except 'serviceable' (which is the demand we CAN serve).
+  // Done for RouteWise (`metric`) and for SegmentWise (swMetric) so the tile can show both.
   const unmetOf = (m: DemandMetric) => Object.entries(unmet.data?.by_reason ?? {}).filter(([k]) => k !== 'serviceable').reduce((s, [, v]) => s + (v.total[m] ?? 0), 0)
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
@@ -78,8 +105,12 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, routePops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
 }
 
+// The pages the dashboard can jump to when a tile or link is clicked.
 type Go = (page: 'analytics' | 'queue' | 'pipeline' | 'leads' | 'map') => void
 
+// The page. Layout, top to bottom: toolbar, slice bar, tiles, "needs attention" chips, chart plus
+// pipeline health, then the PoP lists, then top cables / city pairs / customers / unmet.
+// `onShowDeals` opens the Deals page already filtered, `onGo` just changes page.
 export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
   viewer: ForecastViewer
   dv: DemandViewFilters
@@ -91,15 +122,25 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
   const narrow = useNarrow()
   const d = useDashboardData(viewer, dv)
   const slice = { ...dv.slice, scope: 'all' as const }
+  // Open the Deals page with the current slice, open deals only, plus whatever the clicked tile
+  // adds.
   const open = (patch: Partial<DealFilters>) => onShowDeals({ ...slice, status: ['open'], ...patch })
+  // Change the slice for the whole app. `sliceKey` is the slice as a string, and every fetch's
+  // dependency list uses it, so it must be updated together with `slice`.
   const changeSlice = (p: Partial<DealFilters>) => setDv(prev => { const s = { ...prev.slice, ...p }; return { ...prev, slice: s, sliceKey: JSON.stringify(s) } })
   // Clicking a PoP narrows the whole page to deals whose circuits hand off there (`pop`) or end or pass through there (`popRoute`),
   // the same chip as picking it in the filter bar.
+  // Clicking a PoP narrows the whole page to deals whose circuits hand off there (`pop`) or end or
+  // pass through there (`popRoute`), the same chip as picking it in the filter bar. rememberPops
+  // stores the PoP's name so the chip can show a label and not just the id. The group key looks
+  // like 'pop:SYEQ', so we cut the prefix off to get the node id.
   const slicePopBy = (field: 'pop' | 'popRoute') => (g: DemandGroup) => {
     const id = g.key.slice('pop:'.length)
     rememberPops([{ value: id, label: g.label }], undefined)
     if (!dv.slice[field].includes(id)) changeSlice({ [field]: [...dv.slice[field], id] })
   }
+  // Only two errors are shown at the top (the main demand view and the pipeline). The other panels
+  // show their own empty state if they fail.
   const error = d.reasons.error ?? d.pipeline.error
   return (
     <div style={scrollerStyle(narrow)}>
@@ -128,6 +169,9 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
   )
 }
 
+// The unit switch (Capacity or Fibre pairs) and the watchlist tick. They change the shared demand
+// view, so every page follows. The watchlist is guesses and rumours: kept off the firm forecast
+// unless ticked.
 function Toolbar({ t, dv, setDv, fp }: { t: T; dv: DemandViewFilters; setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>; fp: boolean }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -144,6 +188,11 @@ function Toolbar({ t, dv, setDv, fp }: { t: T; dv: DemandViewFilters; setDv: Rea
   )
 }
 
+// The headline tiles. All figures are cumulative up to the last quarter (`last`), added over the
+// bands the user has ticked. Two bases are shown and never merged: RouteWise (the circuit once,
+// what we sell) and SegmentWise (every segment it uses, what we build). The SW metric is the
+// matching `sw_` one from swMetric. While data is loading a tile shows '…' and not a zero, so
+// nobody reads a missing number as nothing.
 function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo: Go; onOpen: (p: Partial<DealFilters>) => void }) {
   const groups = d.reasons.data?.groups ?? []
   const sw = swMetric(d.metric)
@@ -156,6 +205,8 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
   const wl = d.leads.data?.watchlist.deals ?? 0
   const split = d.reasons.data?.overall_split
   const unit = d.fp ? 'fp' : 'gbps'
+  // Demand locked to a cable that isn't available (a Prospective or InfraDev NDA cable). It would
+  // disappear if that cable is never built. Plain Available cables are not counted.
   const atRisk = (d.exposure.data?.cables ?? []).filter(c => c.type !== 'available').reduce((s, c) => s + c.at_risk[d.metric], 0)
   const segSplit = split ? splitText(split, unit) : undefined
   const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
@@ -178,6 +229,8 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
   )
 }
 
+// Chips for work waiting. Each one opens the deals behind it, or the queue. A chip with a zero
+// count is greyed out and does nothing.
 function Attention({ t, d, onGo, onOpen }: { t: T; d: Data; onGo: Go; onOpen: (p: Partial<DealFilters>) => void }) {
   const pt = d.pipeline.data?.totals
   if (!pt) return null
@@ -192,6 +245,9 @@ function Attention({ t, d, onGo, onOpen }: { t: T; d: Data; onGo: Go; onOpen: (p
   )
 }
 
+// The two cumulative charts, one per basis, with the Monte Carlo projection (P10 / expected / P90)
+// drawn over them when the switch is on. The projection is its own fetch (a Monte Carlo run on the
+// server, BR-88), so it is only asked for while the switch is on.
 function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const quarters = d.reasons.data?.quarters ?? []
   const groups = d.reasons.data?.groups ?? []
@@ -217,6 +273,9 @@ function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   )
 }
 
+// Pipeline health: how many deals sit at each enrichment level, as one bar and a clickable list.
+// Each row opens the deals at that level. The last line is demand waiting on verification against
+// demand counted now.
 function Health({ t, d, onOpen }: { t: T; d: Data; onOpen: (p: Partial<DealFilters>) => void }) {
   const pt = d.pipeline.data?.totals
   return (
@@ -244,6 +303,8 @@ function Health({ t, d, onOpen }: { t: T; d: Data; onOpen: (p: Partial<DealFilte
   )
 }
 
+// Unmet demand by reason (no presence, no route, not on our system). 'serviceable' is left out, it
+// is the opposite of unmet. The share bar is each reason's part of the unmet total.
 function Unmet({ t, d, onGo }: { t: T; d: Data; onGo: Go }) {
   const by = d.unmet.data?.by_reason
   return (
@@ -265,6 +326,7 @@ const chip = (t: T, on: boolean): React.CSSProperties => ({
 const linkBtn = (t: T): React.CSSProperties => ({ background: 'none', border: 'none', color: t.blue, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', padding: '4px 2px' })
 const rowBtn = (t: T): React.CSSProperties => ({ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, color: t.text, padding: '2px 0' })
 
+// A tile is just the shared Kpi card.
 function Tile(p: { t: T; label: string; value: string; sub?: string; tone: string; onClick?: () => void }) { return <Kpi {...p} /> }
 
 function Action({ t, n, label, onClick }: { t: T; n: number; label: string; onClick: () => void }) {
@@ -288,6 +350,9 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
   )
 }
 
+// A ranked list of the biggest groups (cables, city pairs, PoPs, customers). We add the cumulative
+// value at the end of the horizon, skip 'won' (a won deal is not forecast demand, BR-14), drop
+// zeros, sort biggest first and show the top 8. The bar length is relative to the biggest row.
 function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, grow = '1 1 300px' }: {
   t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void
   /** Which groups belong in this list (default: all). */

@@ -7,6 +7,13 @@
  * Gbps the market added over the same years. A total share of the market (in-service capacity at a point in time) is not shown yet.
  * Only Forecasting and InfraDev NDA see it: the data is licensed (© TeleGeography), loaded here by upload and never kept in the repository.
  */
+// Where it sits: the "Market" view of the Analytics tab (AnalyticsTab mounts it with the shared
+// demand filters `f`). Numbers come from GET market and market-share. The share maths is on the
+// server (BR-92), here we only show it.
+// The market file is licensed, so it is uploaded here and kept in the application database. It is
+// never committed to the repo, and tests use made-up workbooks instead.
+// Idea: we compare our NEW demand with the market's GROWTH over the same years. We do not compare
+// it with the market's total size.
 import { useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { MarketRow, MarketShare, MarketStatus } from '../../types'
@@ -18,22 +25,28 @@ import { useFetch } from './useFetch'
 
 type T = ReturnType<typeof useTheme>
 
+// A share as a percentage. No value shows a dash, and anything real but tiny shows "<0.1%" so it
+// doesn't look like zero.
 const pct = (v: number | null): string => {
   if (v === null) return '—'
   if (v === 0) return '0%'
   return v < 0.001 ? '<0.1%' : `${Math.round(v * 1000) / 10}%`
 }
 
+// Turns whatever was thrown into a message we can show.
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+// The status strip with the upload / replace / remove buttons. The file input is hidden and the
+// button clicks it. Remove asks first, because it deletes the licensed data from this application.
 function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChanged: () => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function send(file: File) {
     setBusy(true); setError(null)
+    // Clear the file box so choosing the same file again still counts as a change.
     try { await api.uploadMarket(file); onChanged() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
@@ -57,6 +70,7 @@ function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChange
   )
 }
 
+// One headline number with a caption.
 function Tile({ t, label, value, sub }: { t: T; label: string; value: string; sub: string }) {
   return (
     <div style={{ flex: '1 1 200px', padding: '10px 12px', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
@@ -67,6 +81,9 @@ function Tile({ t, label, value, sub }: { t: T; label: string; value: string; su
   )
 }
 
+// One row per sub-region pair (TeleGeography's 13 sub-regions). The little bar is our share, drawn
+// against the biggest share in the table, so it shows which pairs we do best in. It is not an
+// absolute scale.
 function ShareTable({ t, rows, from, to }: { t: T; rows: MarketRow[]; from: number; to: number }) {
   const maxShare = Math.max(...rows.map(r => r.share ?? 0), 1e-9)
   const th: React.CSSProperties = { textAlign: 'left', padding: '5px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700, whiteSpace: 'nowrap' }
@@ -105,9 +122,12 @@ function ShareTable({ t, rows, from, to }: { t: T; rows: MarketRow[]; from: numb
   )
 }
 
+// `rev` is bumped after an upload or a removal so both fetches run again. The year range only
+// offers a window around today. `from` defaults to next year, and `to` is never before `from`.
 export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters }) {
   const [rev, setRev] = useState(0)
   const [only, setOnly] = useState(true)
+  // Is a market file loaded, and what is in it.
   const status = useFetch<MarketStatus>(() => api.getMarket(), [rev])
   const thisYear = new Date().getFullYear()
   const years = (status.data?.years ?? []).filter(y => y >= thisYear - 1 && y <= thisYear + 9)
@@ -115,9 +135,14 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
   const [pickTo, setPickTo] = useState<number | null>(null)
   const from = pickFrom !== null && years.includes(pickFrom) ? pickFrom : (years.find(y => y >= thisYear + 1) ?? years[0] ?? thisYear + 1)
   const to = Math.max(from, pickTo !== null && years.includes(pickTo) ? pickTo : from)
+  // Only asks for the share once a file is loaded (`null` skips the request). It re-runs for any
+  // filter that changes our demand, and for the years.
   const share = useFetch<MarketShare>(status.data?.loaded ? () => api.getMarketShare(query(f, { from_year: from, to_year: to })) : null,
     [status.data?.loaded, rev, from, to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  // By default hide pairs where we have no demand, so the table is not mostly empty rows.
   const rows = (share.data?.rows ?? []).filter(r => !only || r.ours_new_gbps > 0)
+  // Countries whose sub-region we had to guess, because TeleGeography's country lists are not in
+  // the file. We list them under the table.
   const uncertain = Object.values(status.data?.uncertain_countries ?? {})
   const yearSelect = (label: string, value: number, set: (n: number) => void) => (
     <label>{label}{' '}

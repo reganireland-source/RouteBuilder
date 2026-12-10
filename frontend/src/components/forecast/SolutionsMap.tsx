@@ -6,6 +6,9 @@
  * Routed options are drawn along the cables they use; a solution with no routed option yet shows a thin
  * end-to-end line between its end points.
  */
+// Used by: the opportunity editor, once per deal. It builds the picture from the deal's saved route
+// snapshots, so it calls no API. The one idea: colour says which solution, line pattern says which
+// circuit option, and options on the same cables get side-by-side lanes.
 import { useMemo } from 'react'
 import { CircleMarker, MapContainer, Polyline, TileLayer } from 'react-leaflet'
 import { useTheme } from '../../theme'
@@ -16,6 +19,7 @@ import { CIRCUIT_WEIGHT, LANE_PX, LineSample, patternFor, solutionColor, Solutio
 import { routeSystems, solutionSize } from './forecastUi'
 import type { CircuitPattern } from './SolutionStyle'
 
+// Reference data the map needs to turn ids into places. Passed in, so this file fetches nothing.
 interface Ctx {
   nodes: CableNode[]
   segments?: CableSegment[]
@@ -25,7 +29,10 @@ interface Ctx {
   systemsById: Record<string, CableSystem>
 }
 
+// A circuit option ready to draw. paths is the primary route and protect is the second path of a
+// protected circuit (BR-07), both as lists of lat/lng lines. lane is its sideways slot (see shifted).
 interface DrawnCircuit { id: string; label: string; pattern: CircuitPattern; lane: number; paths: [number, number][][]; protect: [number, number][][] }
+// A solution ready to draw: its colour, its two end places (null if we can't place one) and its options.
 interface DrawnSolution {
   id: string; name: string; size: string; color: string
   a: Place | null; z: Place | null
@@ -35,6 +42,8 @@ type Place = { lat: number; lng: number; label: string; key: string }
 
 type Snapshot = { segments?: { segment_id: string }[] } | null | undefined
 
+// The lines of one saved route. Only the stored route snapshot is read, not the live network, so
+// the picture is the route as it was saved. A segment missing from the network is skipped quietly.
 function pathsOf(snap: Snapshot, segById: Record<string, CableSegment>, nodesById: Record<string, CableNode>): [number, number][][] {
   return (snap?.segments ?? []).flatMap(rs => {
     const seg = segById[rs.segment_id]
@@ -48,6 +57,11 @@ function pathsOf(snap: Snapshot, segById: Record<string, CableSegment>, nodesByI
  * A path moved sideways by `px` screen pixels (k = pixels per degree of longitude on this map), so options that
  * follow the same cables are drawn next to each other instead of on top of each other.
  */
+// Moves a path sideways by px screen pixels. Several options of one solution often run over the same
+// cables, and drawn directly they'd sit on top of each other and only the last would show. Each
+// gets its own lane, a few pixels apart. For every point we take the direction of travel (from the
+// point before to the point after), then step at right angles to it. The cos(lat) factor is because
+// a degree of longitude gets shorter further from the equator, k is pixels per degree of longitude.
 function shifted(path: [number, number][], px: number, k: number): [number, number][] {
   if (px === 0 || path.length < 2) return path
   return path.map(([lat, lng], i) => {
@@ -60,6 +74,10 @@ function shifted(path: [number, number][], px: number, k: number): [number, numb
   })
 }
 
+// Step 1 of drawing: for each solution, find its circuit options, give it a colour by position,
+// find where its two ends are, and turn each option's saved route into lines. The option's name
+// is the first one that exists: its own label, then the cable systems it uses, then its search
+// label, and last 'Option N'.
 function build(opp: ForecastOpportunity, ctx: Ctx, t: ReturnType<typeof useTheme>): DrawnSolution[] {
   const segById = Object.fromEntries((ctx.segments ?? []).map(s => [s.id, s]))
   return opp.solutions.map((s: ForecastSolution, i) => {
@@ -79,6 +97,7 @@ function build(opp: ForecastOpportunity, ctx: Ctx, t: ReturnType<typeof useTheme
   })
 }
 
+// The box that holds every end point and every line, so the map can be zoomed to fit. null if there is nothing.
 function boundsOf(sols: DrawnSolution[]): [[number, number], [number, number]] | null {
   const pts: [number, number][] = sols.flatMap(s => [
     ...[s.a, s.z].flatMap(p => (p ? [[p.lat, normalizeLng(p.lng)] as [number, number]] : [])),
@@ -89,18 +108,27 @@ function boundsOf(sols: DrawnSolution[]): [[number, number], [number, number]] |
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
+// Draws nothing for an NDA-redacted deal, or when there is nothing to draw. The map is a picture
+// only (no drag, zoom or click) because the circuit explorer is in RouteBuilder.
+// The map is keyed on the deal id, so opening another deal builds a fresh map and fits it to that
+// deal's lines. (The map only reads its bounds when it is first made.)
 export function SolutionsMap({ opp, ctx }: { opp: ForecastOpportunity; ctx: Ctx }) {
   const t = useTheme()
+  // Rebuilt only when the deal, the reference data or the theme changes.
   const sols = useMemo(() => build(opp, ctx, t), [opp, ctx, t])
   const bounds = boundsOf(sols)
   if (opp.redacted || sols.length === 0 || !bounds) return null
 
   // Pixels per degree of longitude on this map (it is about 800 px wide), for placing the lanes.
+  // A fixed guess of the map's width (about 800 px) is enough to work out lane spacing. Lanes need
+  // only look right, not be exact.
   const k = 800 / Math.max(0.5, bounds[1][1] - bounds[0][1])
+  // One entry per drawn line. Protect paths and primary paths are separate lines of the same option.
   const lines = sols.flatMap(s => s.circuits.flatMap(c => [
     ...c.protect.map((p, n) => ({ key: `${c.id}:p${n}`, path: shifted(p, c.lane * LANE_PX, k), color: s.color, c, protect: true })),
     ...c.paths.map((p, n) => ({ key: `${c.id}:${n}`, path: shifted(p, c.lane * LANE_PX, k), color: s.color, c, protect: false })),
   ]))
+  // A solution with no routed option yet still shows something: a thin dotted line between its two ends.
   const unrouted = sols.filter(s => s.circuits.every(c => c.paths.length === 0) && s.a && s.z)
 
   return (
@@ -134,6 +162,8 @@ export function SolutionsMap({ opp, ctx }: { opp: ForecastOpportunity; ctx: Ctx 
   )
 }
 
+// Explains the picture at two levels: the colour is the solution and the line pattern is the circuit
+// option. The pattern comes from SolutionStyle, so the line and its legend sample always match.
 function Legend({ sols }: { sols: DrawnSolution[] }) {
   const t = useTheme()
   const anyProtect = sols.some(s => s.circuits.some(c => c.protect.length))

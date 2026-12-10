@@ -7,9 +7,17 @@
  * `compact` is a one-line legend; the full form is a two-column explanation
  * shown where the distinction matters most (CRM import).
  */
+// Where it sits: shown in the CRM import tab (the full form) and in the Deals tab (the one-line
+// form), next to the places where the difference matters.
+// Idea: a CRM deal has two kinds of fields. The CRM owns some, and every weekly import overwrites
+// them, so the server refuses edits to them (BR-26). RouteBuilder owns the rest, and an import
+// never touches those (BR-02). The note exists so nobody types into a field that will be wiped next
+// week (BR-27).
 import { useTheme } from '../../theme'
 
+// What the CRM owns. These are replaced by every weekly import.
 const CRM_FIELDS = ['Opportunity name, customer, seller', 'Segment and vertical', 'Stage, commit status, probability', 'Close date and open / won / lost', 'Description and line items (the text the wizard reads)']
+// What we own. An import never changes these.
 const RB_FIELDS = ['Solutions and circuit options', 'Enrichment level and verification', 'Probability override and its reason', 'Notes and intel, NDA flag, in-forecast', 'Prices, Target Sites, linked deals, merged pre-opportunities']
 
 export function OwnershipNote({ compact }: { compact?: boolean }) {
@@ -22,6 +30,7 @@ export function OwnershipNote({ compact }: { compact?: boolean }) {
       </div>
     )
   }
+  // One column of the full explanation.
   const col = (title: string, color: string, items: string[]) => (
     <div style={{ flex: '1 1 260px', minWidth: 0 }}>
       <div style={{ fontSize: 12, fontWeight: 800, color, marginBottom: 4 }}>{title}</div>

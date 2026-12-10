@@ -10,6 +10,17 @@
  * the solution (verified by you) and the standard circuit generation opens on it with the routing constraints applied;
  * "Edit details first" takes a snapshot into the full form for anything the words cannot say.
  */
+// Where it sits: opened from a deal's Solutions area in RouteForecaster (OpportunityEditor.tsx),
+// open by default. It owns only the text box and a few bits of screen state. The reading itself is
+// utils/solutionText.ts (the browser copy of the rule-based engine in
+// backend/app/forecast/wizard.py), the chips are RoutingChips.tsx, and the "edit first" form is
+// SolutionForm from SolutionCard.tsx. Creating a solution is done by the parent through `onCreate`,
+// which then opens circuit generation on it.
+//
+// The one idea: nothing is sent to the server while you type. Every keystroke re-reads the whole
+// text in the browser, and the card below the box is just a picture of that reading. Only "Create"
+// talks to the server, and a solution made this way is stored as verified by you (BR-20), because a
+// person looked at it.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { AliasRule, ForecastSolutionInput, ParsedSolution, WizardConfidence } from '../../types'
@@ -23,8 +34,10 @@ import { blankSolution, SolutionForm } from './SolutionCard'
 import type { SolutionFormCtx } from './SolutionCard'
 import { useFetch } from './useFetch'
 
+// The theme object's type, so the helper components below can be given the colours.
 type T = ReturnType<typeof useTheme>
 
+// Shown as clickable examples while the box is empty, so a new person sees what to type.
 const EXAMPLES = [
   'Singapore to Tokyo 2 x 100G protected IRU Q3 2027',
   'Perth to Los Angeles 400G via Hawaii avoid China and Russia',
@@ -32,6 +45,8 @@ const EXAMPLES = [
   'Hong Kong to Los Angeles dark fibre 2 FP avoid APG',
 ]
 
+// Turns a reading into the body the create call wants. It starts from a blank solution and fills in
+// what was read. Routing is merged over NO_ROUTING so every constraint list exists even when empty.
 function toInput(p: ParsedSolution): ForecastSolutionInput {
   return {
     ...blankSolution(), name: p.name, a_end: p.a_end.endpoint, z_end: p.z_end.endpoint, service_type: p.service_type,
@@ -41,6 +56,8 @@ function toInput(p: ParsedSolution): ForecastSolutionInput {
   }
 }
 
+// The size as shown in the card: lit as "100G × 2", dark fibre as a pair count, spectrum as a share
+// of a fibre pair.
 function sizeText(p: ParsedSolution): string {
   if (p.service_type === 'fibre') return `dark fibre · ${p.quantity} FP`
   if (p.service_type === 'spectrum') return `spectrum · ${Math.round((p.spectrum_fraction ?? 0) * 100)}% of a fibre pair`
@@ -56,6 +73,8 @@ function missing(p: ParsedSolution): string[] {
   return out
 }
 
+// An identity for one reading: the line it came from, its name and both ends. Used as a React key
+// and to remember which readings have already been created, so the others stay on screen.
 const keyOf = (p: ParsedSolution) => `${p.source_line}|${p.name}|${JSON.stringify(p.a_end.endpoint)}|${JSON.stringify(p.z_end.endpoint)}`
 
 /** How sure a reading was, in words and colour. `optional` fields that were not stated are not alarming. */
@@ -75,6 +94,11 @@ export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose, focus =
   onCreate: (body: ForecastSolutionInput) => Promise<void>
   onClose: () => void
 }) {
+  // State. `text` is the box. `idx` is which reading is selected when the text has several lines
+  // (it goes back to 0 when the text changes). `created` holds keys of readings already made, so
+  // they drop out of the list. `editing` is a snapshot handed to the full form (`run` is only a
+  // key, so the form starts fresh each time Edit is pressed). `busy` and `error` belong to the
+  // create call.
   const t = useTheme()
   const [text, setText] = useState('')
   const [idx, setIdx] = useState(0)
@@ -83,18 +107,28 @@ export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose, focus =
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Put the cursor in the box only when the person opened the parser themselves (the `focus` prop).
   useEffect(() => { if (focus) box.current?.focus() }, [focus])
 
   // Words people have taught the CRM wizard ("SG3" = this PoP) work here too, if this user may read them.
   const { data: rules } = useFetch<AliasRule[]>(() => api.getAliasRules().catch(() => [] as AliasRule[]), [])
+  // Building the gazetteer goes through every node, so it is kept and rebuilt only when the network
+  // data or the taught rules change. Typing does not rebuild it.
   const gaz = useMemo(() => new Gazetteer({
     nodes: ctx.nodes, sites: ctx.sites, systems: Object.values(ctx.systemsById), segments: ctx.segments, rules: rules ?? [],
   }), [ctx.nodes, ctx.sites, ctx.systemsById, ctx.segments, rules])
   // Read on every keystroke: a few hundred microseconds of string matching, no request.
   const parsed = useMemo(() => parseSolutionLines(text, gaz, defaultQuarter), [text, gaz, defaultQuarter])
+  // Readings that have not been created yet. After creating one of several lines, the rest stay.
   const proposals = parsed.proposals.filter(p => !created.includes(keyOf(p)))
+  // The reading shown in the card. The index is clamped because the list gets shorter as readings
+  // are created or the text changes.
   const p = proposals[Math.min(idx, proposals.length - 1)]
 
+  // Create one solution. Both the card's Create button and the edit form's Save come here, `source`
+  // is the reading it came from. On success: if that was the last reading the box is cleared so the
+  // parser is ready for the next solution, otherwise only that reading is marked created. The
+  // parser stays open either way. A failure shows the server's message under the box.
   async function create(body: ForecastSolutionInput, source: ParsedSolution) {
     setBusy(true); setError(null)
     try {
@@ -160,6 +194,8 @@ export function SolutionParser({ ctx, defaultQuarter, onCreate, onClose, focus =
 function LiveSolution({ t, p, ctx, busy, onCreate, onEdit }: {
   t: T; p: ParsedSolution; ctx: SolutionFormCtx; busy: boolean; onCreate: () => void; onEdit: () => void
 }) {
+  // Create is only enabled when nothing is missing. Everything else (assumed values, warnings) does
+  // not block it, but is shown so the person can see it.
   const gaps = missing(p)
   const ready = gaps.length === 0
   return (
@@ -192,7 +228,11 @@ function LiveSolution({ t, p, ctx, busy, onCreate, onEdit }: {
 
 /** What was read, one line each, with how sure the reading was. */
 function ReadSummary({ t, p }: { t: T; p: ParsedSolution }) {
+  // For a place that was only matched approximately (a misspelling), say what text it was matched
+  // from so the person can check it.
   const fuzzyNote = (e: ParsedSolution['a_end']) => (e.confidence === 'fuzzy' && e.matched ? `from “${e.matched}”` : undefined)
+  // One line per thing read. `optional` rows (quantity, protection, commercial, RFS) show "not
+  // stated" when nothing was said, instead of a red "needed" (see `badge`).
   const rows: { label: string; value: string; conf?: WizardConfidence; optional?: boolean; note?: string }[] = [
     { label: 'A end', value: p.a_end.label ?? 'not found', conf: p.a_end.confidence, note: fuzzyNote(p.a_end) },
     { label: 'Z end', value: p.z_end.label ?? 'not found', conf: p.z_end.confidence, note: fuzzyNote(p.z_end) },
@@ -202,6 +242,7 @@ function ReadSummary({ t, p }: { t: T; p: ParsedSolution }) {
     { label: 'Commercial', value: p.commercial === 'unknown' ? 'Lease (the default — not stated)' : COMMERCIAL_LABEL[p.commercial], conf: p.confidence.commercial, optional: true },
     { label: 'RFS', value: p.rfs_quarter ?? 'not stated', conf: p.confidence.rfs_quarter, optional: true, note: p.confidence.rfs_quarter === 'guessed' ? 'the deal’s close quarter' : undefined },
   ]
+  // These two only appear when the text had them.
   if (p.target_price != null) rows.push({ label: 'Target price', value: String(p.target_price), conf: 'exact' })
   if (p.systems_hint.length) rows.push({ label: 'Prefers', value: p.systems_hint.join(', '), conf: 'exact', note: 'a preference, not a rule' })
   return (
@@ -220,6 +261,7 @@ function ReadSummary({ t, p }: { t: T; p: ParsedSolution }) {
   )
 }
 
+// "unprotected", "protected", or "protected · wet diversity" when a diversity type was asked for.
 function protectionText(p: ParsedSolution): string {
   if (!p.protected) return 'unprotected'
   const d = p.routing?.diversity

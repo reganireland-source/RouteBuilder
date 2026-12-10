@@ -1,3 +1,12 @@
+// The Settings tab of the forecast workspace. It is four separate blocks stacked on one page:
+//   SettingsForm  the forecast-wide numbers (bands, horizon, projection, CRM stage and column names);
+//   AliasRules    words the Enrichment Wizard should understand ("SG3" means this PoP);
+//   Roles         the in-app list of who is Sales, Forecasting or InfraDev NDA;
+//   SampleData    fictional demand for trying the app out.
+// The settings object lives in the parent (it is needed by other tabs too), so SettingsForm gets it as a
+// prop and hands the saved copy back through `onSettings`. Everyone can read the form. Only people with the
+// Forecasting role (or an app admin) can change it, and the server checks that again.
+// The units to watch: percentages are held as 0 to 1 on the server and as whole numbers in the boxes here.
 /**
  * SettingsTab — forecast-wide settings (Forecasting Management edits; others
  * read), the Enrichment Wizard's alias rules, and in-app persona roles.
@@ -25,6 +34,8 @@ import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
+// The fields of a CRM import file, as [key, label]. Each one gets a box in "CRM columns" where Forecasting can add
+// extra header names for it. The importer tries those names first, then the built-in Salesforce ones.
 const IMPORT_FIELDS: [string, string][] = [
   ['opportunity_id', 'Opportunity ID'], ['opportunity_name', 'Opportunity name'], ['customer', 'Customer'],
   ['owner', 'Owner'], ['solution_architect', 'Solution architect'], ['stage', 'Stage'],
@@ -34,8 +45,11 @@ const IMPORT_FIELDS: [string, string][] = [
   ['path', 'Path / route'], ['term', 'Term'], ['rfs', 'RFS date'], ['target_price', 'Target price'],
 ]
 
+// "a, b ,, c" becomes ['a','b','c']. Used for every comma-separated box on this page.
 const list = (v: string) => v.split(',').map(x => x.trim()).filter(Boolean)
 
+// `nodes`, `sites` and `systems` are only here for the alias rules (picking an end point or a cable system).
+// `canEdit` follows the same rule as the server: the Forecasting role, or an app admin (an SSO admin, or the holder of the admin key).
 export function SettingsTab({ viewer, settings, onSettings, nodes, sites, systems }: {
   viewer: ForecastViewer
   settings: ForecastSettings | null
@@ -59,6 +73,7 @@ export function SettingsTab({ viewer, settings, onSettings, nodes, sites, system
   )
 }
 
+// A titled block with an optional grey hint line under the title. All four blocks on the page use it.
 function Section({ t, title, hint, children }: { t: T; title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -79,23 +94,37 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
   )
 }
 
+// The settings form. Every box is its own piece of state, started from the saved settings. The parent
+// gives this component `key={JSON.stringify(settings)}`, so after a save (or any change to the settings)
+// the form is thrown away and rebuilt from the new values. That is how the boxes stay in step with the server.
+// The `??` defaults below match the server's own defaults, for settings saved before those fields existed.
+// Band thresholds are shown as percents here and sent as fractions (75 becomes 0.75).
 function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; canEdit: boolean; onSaved: (s: ForecastSettings) => void }) {
+  // "Firm" and "likely" are the probability bands. A solution at or above `firm` is firm, at or above
+  // `likely` is likely, anything below is speculative. They apply to P(opportunity) x P(solution).
+  // The server's defaults are 75% and 40%.
   const [firm, setFirm] = useState(Math.round(s.band_firm * 100))
   const [likely, setLikely] = useState(Math.round(s.band_likely * 100))
   const [horizon, setHorizon] = useState(s.horizon_quarters)
   const [currency, setCurrency] = useState(s.currency)
   const [stale, setStale] = useState(s.stale_days ?? 45)
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
+  // The Projection settings: how many Monte Carlo runs, the chance a winning deal slips a quarter or two,
+  // and which percentiles make the band (10 and 90 by default, so P10 and P90).
   const [pRuns, setPRuns] = useState(s.projection_runs ?? 2000)
   const [pSlip, setPSlip] = useState(Math.round((s.projection_slip ?? 0.25) * 100))
   const [pLow, setPLow] = useState(Math.round((s.projection_low ?? 0.1) * 100))
   const [pHigh, setPHigh] = useState(Math.round((s.projection_high ?? 0.9) * 100))
+  // Stage names are held as one comma-separated string while you type, and split on save.
   const [won, setWon] = useState(s.won_stages.join(', '))
   const [lost, setLost] = useState(s.lost_stages.join(', '))
   const [cols, setCols] = useState<Record<string, string>>(Object.fromEntries(Object.entries(s.crm_columns).map(([k, v]) => [k, v.join(', ')])))
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // Save checks two ordering rules first, so the person gets a plain message instead of a server error.
+  // (The server checks them as well.) We send the old settings with our changes on top, so any setting this form
+  // does not show is kept as it was. Empty CRM column boxes are dropped, so they fall back to the built-in names.
   async function save() {
     setError(null); setMsg(null)
     if (likely >= firm) { setError('“Likely at or above” must be below “Firm at or above”.'); return }
@@ -111,6 +140,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     } catch (e) { setError(errText(e)) }
   }
 
+  // `ro` is read-only: viewers without edit rights still see the values, but every box is disabled and there is no Save button.
   const ro = !canEdit
   return (
     <>
@@ -163,15 +193,23 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   )
 }
 
+// How a rule's result is written in the list: the end point's label, "system SYSTEM-ID", or "ignore".
 function aliasTarget(r: AliasRule, nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>): string {
   if (r.kind === 'endpoint') return endpointLabel(r.endpoint, nodesById, sitesById)
   return r.kind === 'system' ? 'system ' + r.system_id : 'ignore'
 }
 
+// Adds or removes one role from a list, without changing the original.
 function withRole(roles: ForecastRole[], role: ForecastRole, on: boolean): ForecastRole[] {
   return on ? [...roles, role] : roles.filter(x => x !== role)
 }
 
+// Alias rules teach the Enrichment Wizard (and auto-enrichment) the words your CRM uses. A rule says
+// "when the text says X, it means this end point / this cable system / nothing at all". "Nothing" is for noise
+// words that look like a place but are not. The hint under the title says taught matches count as high confidence,
+// which matters because only high-confidence readings are counted in the forecast (BR-18).
+// Anyone with a role can add a rule. A rule can be deleted by its creator, or by Forecasting and InfraDev NDA.
+// This is still the rule-based reader. Nothing here calls an AI service.
 function AliasRules({ t, viewer, nodes, sites, systems }: {
   t: T; viewer: ForecastViewer; nodes: CableNode[]; sites: TargetSite[]; systems: CableSystem[]
 }) {
@@ -181,12 +219,15 @@ function AliasRules({ t, viewer, nodes, sites, systems }: {
   const [endpoint, setEndpoint] = useState<ForecastEndpoint | null>(null)
   const [systemId, setSystemId] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // Lookups so a saved rule can show an end point as "SYEQ . Name" instead of a bare id.
   const nodesById = Object.fromEntries(nodes.map(n => [n.id, n]))
   const sitesById = Object.fromEntries(sites.map(s => [s.id, s]))
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
 
   useEffect(() => { api.getAliasRules().then(setRules).catch(() => setRules([])) }, [])
 
+  // The server replaces an older rule with the same words ("newest teaching wins"), and we copy that in the
+  // list by dropping the old one with the same text. Only the field for the chosen kind is sent, the other is null.
   async function add() {
     setError(null)
     try {
@@ -200,6 +241,8 @@ function AliasRules({ t, viewer, nodes, sites, systems }: {
     try { await api.deleteAliasRule(id); setRules(prev => prev.filter(r => r.id !== id)) } catch (e) { setError(errText(e)) }
   }
 
+  // The Add button is on once there is some text and whatever the chosen kind needs (an end point for
+  // "end point", a system for "cable system", nothing extra for "ignore").
   const ready = pattern.trim() && (kind === 'ignore' || (kind === 'endpoint' && endpoint) || (kind === 'system' && systemId))
   return (
     <Section t={t} title="Alias rules" hint="Teach the Enrichment Wizard what your CRM's wording means. Taught matches count as high confidence.">
@@ -240,6 +283,10 @@ function AliasRules({ t, viewer, nodes, sites, systems }: {
   )
 }
 
+// The in-app list of people and their roles. The server adds these to the roles that come from the
+// identity provider's groups (SSO). It is a stop-gap until IT creates the groups, so it is only shown to
+// people who can edit settings. Keys are lower-case e-mail or username. Ticking a box saves at once.
+// Roles: sales (Sales / Solutions), forecasting (Forecasting Management), infradev_nda (InfraDev NDA, the only one who sees NDA deals in full).
 function Roles({ t }: { t: T }) {
   const [roles, setRoles] = useState<ForecastRoleRecord[]>([])
   const [user, setUser] = useState('')
@@ -248,6 +295,7 @@ function Roles({ t }: { t: T }) {
   const all: ForecastRole[] = ['sales', 'forecasting', 'infradev_nda']
   useEffect(() => { api.getForecastRoles().then(setRoles).catch(() => setRoles([])) }, [])
 
+  // The server sends back the stored record, and we swap it in, keeping the list sorted by user.
   async function save(u: string, r: ForecastRole[]) {
     setError(null)
     try {
@@ -291,11 +339,17 @@ function Roles({ t }: { t: T }) {
   )
 }
 
+// Fictional demo data, so every screen can be tried without real customers. Loading runs as a background
+// job on the server (it does a route search for each corridor, so it takes a minute or more) and we ask for its
+// status every 2.5 seconds while it runs. Everything the job creates is tagged, so "Remove it all" is one
+// click. This block is shown only to InfraDev NDA users.
+// The "week 1" and "week 2" downloads are fake CRM files for trying out the CRM import: week 2 has changed probabilities, dropped and new deals.
 /** Simulated demand to try the features with. Loads in the background
  *  (it runs a route search per corridor), removes in one click. */
 function SampleData({ t }: { t: T }) {
   const [st, setSt] = useState<SampleDataStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // While a job runs, the loaded counts are hidden and the buttons are disabled.
   const running = st?.job.state === 'running'
 
   useEffect(() => { api.getSampleData().then(setSt).catch(e => setError(errText(e))) }, [])
@@ -305,6 +359,8 @@ function SampleData({ t }: { t: T }) {
     return () => clearInterval(timer)
   }, [running])
 
+  // `reset` clears the earlier sample data first (the "Reload" buttons), and `scale` picks the big set. We keep the
+  // old `loaded` flag when the job starts so the buttons do not flicker, and the polling effect takes over from there.
   async function load(reset: boolean, scale = false) {
     setError(null)
     try { const job = await api.loadSampleData(reset, scale); setSt(prev => ({ loaded: prev?.loaded ?? false, job })) }

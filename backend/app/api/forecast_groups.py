@@ -14,6 +14,15 @@
 #   PUT    /forecast/linked-groups/{gid}           rename / change members
 #   PUT    /forecast/linked-groups/{gid}/shares    channel shares and mapping
 #   DELETE /forecast/linked-groups/{gid}           dissolve (members reset)
+# The idea to hold on to: a "need" is one direct solution plus every indirect solution that
+# points at it with duplicates_solution ("<deal id>/<solution id>"). The channel shares of one
+# need must add up to at most 100%, and each solution's weighted demand is multiplied by its own
+# share, so a need bid four ways still counts once. The check itself is logic.channel_errors, and
+# logic.match_direct_solution picks the default direct solution for an indirect one (ALG-04).
+# Groups are stored as generic documents ("forecast_linked_groups"). The links also live on the
+# deals themselves (linked_group_id on the project, channel fields on each solution).
+# The demand maths only reads channel_share from the solutions. It never reads the group record.
+#
 # Forecasting Management and InfraDev NDA only; NDA members need InfraDev NDA.
 # ─────────────────────────────────────────────────────────────────────────────
 import uuid
@@ -31,12 +40,14 @@ from .forecast import _audit, _lookups, _now, _today
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 
+# Every write needs a name and a Forecasting or InfraDev role. Sales cannot link deals.
 def _require(viewer: Viewer) -> None:
     require_identity(viewer)
     if not viewer.sees_all:
         raise HTTPException(status_code=403, detail="Linked deals are managed by Forecasting Management and InfraDev NDA.")
 
 
+# All groups, from the generic document table.
 def _groups() -> list[LinkedGroup]:
     return load_forecast_docs("forecast_linked_groups", LinkedGroup)
 
@@ -48,6 +59,10 @@ def _group(gid: str) -> LinkedGroup:
     return g
 
 
+# Checks the member list of a create or update and returns it. It must have exactly one direct
+# deal, no deal twice, every deal must exist, and no deal may already belong to a different
+# group. `gid` is the group being edited (None on create), so a deal that is already in this
+# very group is fine. An NDA deal can only be linked by someone with NDA access.
 def _resolve(members: list[LinkedMember], viewer: Viewer, projects: dict, gid: Optional[str]) -> list[LinkedMember]:
     if sum(1 for m in members if m.role == "direct") != 1:
         raise HTTPException(status_code=422, detail="Mark exactly one deal as the direct deal.")
@@ -66,12 +81,20 @@ def _resolve(members: list[LinkedMember], viewer: Viewer, projects: dict, gid: O
     return out
 
 
+# Takes a deal out of any group: every solution goes back to a plain direct solution with 100%
+# share, no partner and no duplicate link. Used when a deal leaves a group or the group is
+# dissolved.
 def _reset(p: Project) -> Project:
     sols = [s.model_copy(update={"channel": "direct", "channel_partner": None, "channel_share": 1.0,
                                  "duplicates_solution": None}) for s in p.solutions]
     return p.model_copy(update={"solutions": sols, "linked_group_id": None, "updated_at": _today()})
 
 
+# Writes the group onto its member deals and returns the changed copies (it saves nothing).
+# `previous` is the set of deals that were already members in the same role. They keep their
+# shares, because someone may have set 60/40 by hand and a later edit to the group must not undo
+# it. A deal that is new to the group (or has just changed from direct to indirect) gets the
+# defaults: direct = 100%, indirect = 0% and a guess at which direct solution it duplicates.
 def _apply_defaults(group: LinkedGroup, projects: dict, previous: set[str]) -> list[Project]:
     """New members get the 100/0/0 default; existing members keep their shares."""
     nodes, sites = _lookups()
@@ -96,6 +119,10 @@ def _apply_defaults(group: LinkedGroup, projects: dict, previous: set[str]) -> l
     return changed
 
 
+# The group as one viewer may see it. A member NDA deal without NDA access shows opaque ids,
+# no customer, partner, code or real solution name (the name is rebuilt from the end points as
+# cities only, like a redacted deal, BR-09). The weighted Gbps are still sent, so the group total
+# is right. `errors` lists needs whose shares add up to more than 100%.
 def _present(g: LinkedGroup, viewer: Viewer, projects: dict) -> dict:
     nodes, sites = _lookups()
     members = []
@@ -122,17 +149,21 @@ def _present(g: LinkedGroup, viewer: Viewer, projects: dict) -> dict:
                 "weighted_fp": summ["solutions"][s.solution_id]["weighted_fp"],
             } for s in p.solutions],
         })
+    # The check runs on the changed copies, before anything is saved.
     errors = logic.channel_errors([projects[m.opportunity_id] for m in g.members if m.opportunity_id in projects])
     total = sum(s["weighted_gbps"] for m in members for s in m["solutions"])
     return {**g.model_dump(exclude={"members"}), "members": members, "errors": errors, "weighted_gbps": total}
 
 
+# Body for create and update. A group needs at least two deals, one of them marked direct.
 class GroupIn(BaseModel):
     name: str = Field(min_length=1)
     notes: Optional[str] = None
     members: list[LinkedMember] = Field(min_length=2)
 
 
+# A group whose direct deal is NDA is shown to a viewer without NDA access as "Linked NDA
+# deals", with no notes, because the group name and notes could give the deal away.
 @router.get("/linked-groups")
 def list_groups(request: Request):
     viewer = viewer_from_request(request)
@@ -164,6 +195,9 @@ def create_group(body: GroupIn, request: Request):
     return _present(group, viewer, projects)
 
 
+# Rename or change the members. The steps: refuse if an NDA deal is in it and the viewer has no
+# NDA access, check the new member list, reset the deals that have left, then apply the defaults
+# to the rest (existing members keep their shares), and save.
 @router.put("/linked-groups/{gid}")
 def update_group(gid: str, body: GroupIn, request: Request):
     viewer = viewer_from_request(request)
@@ -179,6 +213,8 @@ def update_group(gid: str, body: GroupIn, request: Request):
         if m.opportunity_id not in kept and m.opportunity_id in projects:
             projects[m.opportunity_id] = _reset(projects[m.opportunity_id])
             upsert_project(projects[m.opportunity_id])
+    # A deal counts as "already there" only if it kept the same role. If a direct deal becomes
+    # indirect (or the other way round) it is treated as new, so it gets the defaults for its new role.
     previous_roles = {m.opportunity_id: m.role for m in old.members}
     previous = {k for k, role in previous_roles.items() if any(m.opportunity_id == k and m.role == role for m in members)}
     for p in _apply_defaults(group, projects, previous):
@@ -189,6 +225,7 @@ def update_group(gid: str, body: GroupIn, request: Request):
     return _present(group, viewer, projects)
 
 
+# One solution's new channel share, and which direct solution it duplicates (if any).
 class ShareItem(BaseModel):
     opportunity_id: str
     solution_id: str
@@ -200,6 +237,11 @@ class SharesIn(BaseModel):
     items: list[ShareItem] = Field(min_length=1)
 
 
+# Sets channel shares by hand, for example 60/40 when it is not clear which channel will win.
+# Every item is checked first. The deal must be in the group, the duplicate target must be a
+# solution of a deal in the same group, and a solution cannot duplicate itself. Then all shares are
+# changed in memory, and only if every need still adds up to 100% or less (BR-08) do we save
+# anything. That way a bad request changes nothing.
 @router.put("/linked-groups/{gid}/shares")
 def set_shares(gid: str, body: SharesIn, request: Request):
     viewer = viewer_from_request(request)
@@ -241,6 +283,8 @@ def set_shares(gid: str, body: SharesIn, request: Request):
     return _present(group, viewer, projects)
 
 
+# Dissolves the group. Members go back to standalone with 100% (see _reset), then the group
+# record is deleted.
 @router.delete("/linked-groups/{gid}", status_code=204)
 def delete_group(gid: str, request: Request):
     viewer = viewer_from_request(request)

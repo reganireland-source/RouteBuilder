@@ -3,6 +3,8 @@
  * Same look as the other searches (ranked floating list, a SEGMENT chip on each row, ↑ ↓ Enter Esc) — but you can find a segment by anything
  * that touches it: its system, the cities, markets, countries or node codes at its two ends (utils/segmentSearch.ts).
  */
+// Used by: DemandMapControls and the Segment use panel in Analytics. The matching and ranking is in
+// utils/segmentSearch.ts. This file is only the box and the list, with keyboard handling.
 import { useId, useMemo, useRef, useState } from 'react'
 import type { CableNode, CableSegment, CableSystem } from '../../types'
 import type { useTheme } from '../../theme'
@@ -13,8 +15,11 @@ import { inputStyle } from '../fullViewChrome'
 
 type T = ReturnType<typeof useTheme>
 
+// Long names get cut with ... instead of wrapping.
 const ellipsis: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 
+// One result. The right-hand number is the demand on that segment in the unit the caller
+// chose (fmt), or 'no demand'. The row reacts to mousedown, not click, for the reason below.
 function Row({ t, o, active, selected, fmt, id, onPick, onHover }: {
   t: T; o: SegmentOption; active: boolean; selected: boolean; fmt: (v: number) => string; id: string; onPick: () => void; onHover: () => void
 }) {
@@ -32,6 +37,9 @@ function Row({ t, o, active, selected, fmt, id, onPick, onHover }: {
   )
 }
 
+// A search box with a floating list, written by hand (not a library) so it looks like the other
+// searches in the app. query / open / rawActive are all of its own state. The list of options is
+// rebuilt only when the network or the demand rows change, and the search runs on that.
 export function SegmentPicker({ t, nodes, segments, systems, rows, selected, fmt, onPick }: {
   t: T; nodes: CableNode[]; segments: CableSegment[]; systems: CableSystem[]; rows: DemandRow[]
   selected: string | null; fmt: (v: number) => string; onPick: (id: string) => void
@@ -44,10 +52,13 @@ export function SegmentPicker({ t, nodes, segments, systems, rows, selected, fmt
   const options = useMemo(() => buildSegmentOptions(segments, nodes, systems, rows, COUNTRY_NAMES), [segments, nodes, systems, rows])
   const hits = useMemo(() => searchSegments(options, query), [options, query])
   const current = options.find(o => o.id === selected)
+  // The keyboard highlight. If the list got shorter than the stored position (you kept typing), go back to the top.
   const active = rawActive < hits.length ? rawActive : 0
   const typed = query.trim().length > 0
 
+  // Choosing hands the id up, then resets the box so it shows the chosen segment as its placeholder.
   const pick = (o: SegmentOption) => { onPick(o.id); setQuery(''); setOpen(false); setActive(0); inputRef.current?.blur() }
+  // Keyboard: up and down move the highlight, Enter picks, Escape closes.
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { setOpen(false); inputRef.current?.blur(); return }
     if (!open || hits.length === 0) return

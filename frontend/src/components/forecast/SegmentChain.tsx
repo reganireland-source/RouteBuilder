@@ -3,6 +3,8 @@
  * Demand is mapped to segments, so that is how a circuit is named wherever it is listed. Hover a code for the
  * segment's full name. Long routes wrap.
  */
+// Used by many screens: it is the standard way to write out a route in this app. It also owns CODE_FONT,
+// which other files borrow for ids.
 import type { useTheme } from '../../theme'
 
 type T = ReturnType<typeof useTheme>
@@ -16,11 +18,13 @@ export const shortSegmentId = (id: string): string => {
   return id.replace(/^TERRESTRIAL[_-]/i, '')
 }
 
+// The hover text for a segment code: the loop explanation, or the segment's full name if we have one.
 const titleOf = (id: string, names?: Record<string, string>): string => {
   if (id.startsWith('LOOP:')) return `Assumed local loop ${id.slice(5).replace('>', ' → ')} — a leased cable's landing to our site in the same city; not owned`
   return names?.[id] ?? id
 }
 
+// ids are in order along the route. protect marks the second path of a protected circuit (BR-07).
 export function SegmentChain({ t, ids, names, protect = false }: { t: T; ids: string[]; names?: Record<string, string>; protect?: boolean }) {
   if (ids.length === 0) return <div style={{ color: t.textFaint, fontSize: 11 }}>no segments</div>
   return (
