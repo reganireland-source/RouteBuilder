@@ -231,7 +231,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   const [basis, setBasis] = useState<Basis>('route')
   const [picked, setPicked] = useState<string | null>(null)
   const [qIndex, setQIndex] = useState<number | null>(null)
-  const [projecting, setProjecting] = useState(false)
+  const [projecting, setProjecting] = useState(true)   // the P10 · expected · P90 band is shown by default; the Projection switch turns it off
   const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
