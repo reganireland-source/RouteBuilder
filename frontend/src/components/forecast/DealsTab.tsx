@@ -29,6 +29,7 @@ import { BLANK_LEAD, OptionalLead, leadInput, startsOnWatchlist, type LeadDraft 
 import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
+import { PipeChoice } from './PipeBadge'
 import {
   EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, parsePercent, pct, quarterOf, quarterOptions,
 } from './forecastUi'
@@ -218,6 +219,7 @@ function ListPane(p: {
         <span style={{ flex: 1 }} />
         <button type="button" onClick={p.onNew} style={iconBtn(t, t.green)}>+ New pre-opportunity</button>
       </div>
+      <PipeChoice selected={filters.pipe} counts={p.facets ? Object.fromEntries((p.facets.pipe ?? []).map(f => [f.value, f.count])) : null} onChange={pipe => change({ pipe })} />
       <FilterBar filters={filters} onChange={change} facets={p.facets} blank={p.blank} people={seesAll} compact />
       <OwnershipNote compact />
       {p.message && <div style={{ fontSize: 12, color: t.textMuted }}>{p.message}</div>}
