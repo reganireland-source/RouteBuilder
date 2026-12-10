@@ -204,29 +204,29 @@ html {
 .rb-skip:focus { top: 8px; }
 
 /* ── Pixel loader ───────────────────────────────────────────────────
-   The "it is thinking, it has not frozen" signal: the classic terminal
-   spinner, a grid of 2 dots across and 3 down. One bright dot chases
-   round the edge (top-left, top-right, down the right side, back up
-   the left) leaving a short fading tail. Used by
+   The "it is thinking, it has not frozen" signal, copied from the
+   little spinner in a terminal UI: a grid of 2 dots across and 3 down,
+   tiny and square. Two neighbouring dots are lit and they race round
+   the edge (top-left, top-right, down the right side, back up the
+   left); the other four are nearly invisible. Used by
    components/forecast/PixelLoader.tsx.
-   `steps(1, end)` makes every change a hard jump instead of a fade,
-   which is what gives it the chunky pixel look. All six dots run the
-   same cycle, each started a sixth of a cycle after the one before it
-   (the --i variable, the dot's place on the loop), so the bright dot
-   appears to travel. Negative delays mean it is already running when
-   it appears. Colour comes from --rb-px, size from --rb-px-size. */
-.rb-px { display: inline-grid; grid-template-columns: repeat(2, var(--rb-px-size, 10px)); gap: calc(var(--rb-px-size, 10px) * 0.4); vertical-align: middle; }
+   `steps(1, end)` makes every change a hard jump, no fading, which is
+   the utilitarian pixel look. All six dots run the same short cycle,
+   each started a sixth of a cycle after the one before it (--i is the
+   dot's place on the loop), so the lit pair travels. A dot stays lit
+   for two steps, which is what makes it a pair. Negative delays mean
+   it is already running when it appears. Colour comes from --rb-px
+   and size from --rb-px-size. */
+.rb-px { display: inline-grid; grid-template-columns: repeat(2, var(--rb-px-size, 4px)); gap: var(--rb-px-gap, 3px); vertical-align: middle; }
 .rb-px i {
-  display: block; width: var(--rb-px-size, 10px); height: var(--rb-px-size, 10px);
-  background: var(--rb-px, currentColor); opacity: 0.18;
-  animation: rb-px-chase 0.66s steps(1, end) infinite;
-  animation-delay: calc(var(--i) * 0.11s - 0.66s);
+  display: block; width: var(--rb-px-size, 4px); height: var(--rb-px-size, 4px);
+  background: var(--rb-px, currentColor); opacity: 0.12;
+  animation: rb-px-chase 0.42s steps(1, end) infinite;
+  animation-delay: calc(var(--i) * 0.07s - 0.42s);
 }
 @keyframes rb-px-chase {
-  0%     { opacity: 1; }
-  16.6%  { opacity: 0.6; }
-  33.3%  { opacity: 0.35; }
-  50%, 100% { opacity: 0.18; }
+  0%      { opacity: 1; }
+  33.3%, 100% { opacity: 0.12; }
 }
 /* The veil: the page fades and blurs a little behind the icon while
    something loads. It never catches clicks (pointer-events: none), so
@@ -240,6 +240,6 @@ html {
 /* Under "reduce motion" the dots sit still and the blur stays, which
    is calm enough. */
 @media (prefers-reduced-motion: reduce) {
-  .rb-px i { animation: none; opacity: 0.55; }
+  .rb-px i { animation: none; opacity: 0.5; }
   .rb-veil { animation: none; }
 }

@@ -1,9 +1,9 @@
 /**
  * PixelLoader — the "it is working, it has not frozen" signal for RouteForecaster.
  *
- * One icon, in the middle of the screen: the classic terminal spinner of six dots (two across,
- * three down) with a bright dot chasing round the edge. While it shows, the rest of the page is
- * faded and blurred a little. The animation itself is CSS, in public/rb-global.css under
+ * One small icon, in the middle of the screen: the classic terminal spinner of six dots (two
+ * across, three down) where a lit pair of dots races round the edge. While it shows, the rest of
+ * the page is faded and blurred a little. The animation itself is CSS, in public/rb-global.css under
  * "Pixel loader".
  *
  *   <BusyVeil />      what the shell mounts once. It appears while the server is slow to answer
@@ -20,10 +20,10 @@ import { useBusy } from '../../utils/activity'
 // top-left, 1 top-right, 2 middle-right, 3 bottom-right, 4 bottom-left, 5 middle-left.
 const LOOP_ORDER = [0, 1, 5, 2, 4, 3]
 
-export function PixelIcon({ size = 10 }: { size?: number }) {
+export function PixelIcon({ size = 4 }: { size?: number }) {
   const t = useTheme()
   return (
-    <span className="rb-px" aria-hidden="true" style={{ ['--rb-px' as string]: t.blue, ['--rb-px-size' as string]: `${size}px` }}>
+    <span className="rb-px" aria-hidden="true" style={{ ['--rb-px' as string]: t.text, ['--rb-px-size' as string]: `${size}px`, ['--rb-px-gap' as string]: `${Math.max(2, Math.round(size * 0.75))}px` }}>
       {LOOP_ORDER.map(i => <i key={i} style={{ ['--i' as string]: i }} />)}
     </span>
   )
@@ -36,7 +36,7 @@ export function PixelVeil() {
   return (
     <div className="rb-veil" role="status" aria-label="Working"
       style={{ background: `color-mix(in srgb, ${t.bgBase} 45%, transparent)` }}>
-      <PixelIcon size={12} />
+      <PixelIcon size={5} />
     </div>
   )
 }
