@@ -16,9 +16,12 @@
 #   POST   /api/nodes            — create a node.
 #   PUT    /api/nodes/{node_id}  — patch a node.
 #   DELETE /api/nodes/{node_id}  — delete a node.
+#   POST   /api/nodes/{node_id}/rename — change a node's code (id) and keep every link (preview first).
 # ─────────────────────────────────────────────────────────────────────────────
 from fastapi import APIRouter, HTTPException, Request
-from .. import nda
+from pydantic import BaseModel
+from .. import nda, node_rename
+from ..forecast.access import viewer_from_request
 from ..models import Node, NodeUpdate
 from ..data_loader import load_nodes, save_nodes
 from ..id_utils import merge_validated, normalize_id
@@ -121,3 +124,39 @@ def delete_node(node_id: str, request: Request):
     if len(new_nodes) == len(nodes):
         raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found")
     save_nodes(new_nodes)
+
+
+class NodeCodeChange(BaseModel):
+    new_id: str
+    #: True (the default) only reports what would change; send false to make the change.
+    dry_run: bool = True
+    #: Keep the old code as an alias that resolves to the node, so CRM text that still says it keeps matching.
+    keep_old_as_alias: bool = True
+
+
+@router.post("/{node_id}/rename")
+def change_node_code(node_id: str, body: NodeCodeChange, request: Request):
+    """POST /api/nodes/{node_id}/rename — change a node's code (its id) without breaking any link.
+
+    Moves the node and every reference to it (cable segments, saved projects and forecast circuits, alias rules, Target Sites,
+    interconnect rules, notes …) together, in one transaction; see app/node_rename.py for exactly what is and is not touched.
+
+    Params: node_id (path) the current code; body {new_id, dry_run (default true), keep_old_as_alias (default true)}.
+    Response: {old_id, new_id, node_name, applied, alias_added, changes: [{label, documents, references}], documents, references}.
+    404 for an unknown node — and for a confidential one the caller cannot see; 409 if the new code is the same or already in use;
+    422 if it is not a valid id.
+
+    Auth: admin only (the guard in main.py gates writes; checked again here), and a confidential landing needs InfraDev NDA.
+    """
+    nda.require_admin(request)
+    old = normalize_id(node_id, "node")
+    target = next((n for n in load_nodes() if n.id == old), None)
+    nda.require_visible(request, target is not None and target.confidential, f"Node '{old}' not found")
+    nda.require_nda_to_set(request, target is not None and target.confidential)
+    viewer = viewer_from_request(request)
+    try:
+        result = node_rename.change_code(old, body.new_id, apply=not body.dry_run, keep_old_as_alias=body.keep_old_as_alias,
+                                         user=viewer.display or viewer.user or "admin")
+    except node_rename.NodeCodeError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from e
+    return result.as_dict()

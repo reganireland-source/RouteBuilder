@@ -265,9 +265,19 @@ Per-endpoint NDA behaviour: [`security-and-nda.md`](security-and-nda.md#endpoint
 - The bulk-import help text (`BulkImportPanel.tsx`) lists `target` but not `leasable` among the ownership values although the server accepts both.
 - Two cable-type implementations exist (backend per system, frontend per segment for filters); they agree except that the frontend filter has no "mixed" notion and a system with no segments is Prospective only on the backend.
 
-## Node id renames
+## Node code change
 
-A node's id is its identity (segments, saved routes, forecast circuits, alias rules and target sites all name it), so a rename is a one-off migration, not an edit. The seed files (`backend/data/nodes.json`, `segments.json`) are changed in place; the live database follows on the next start, when `init_db` runs the migration once (`_migrations`).
+A node's id (its 4-alpha PoP / CLS code) is its identity: segments store it as their two ends; saved projects and forecast deals store it inside route snapshots and end points; alias rules, Target Sites, cable drafts, interconnect rules and notes name it too. So a code is changed with **one operation that moves the node and every reference together**, never by editing the id in one place.
+
+* **In the app:** Reference Data → Nodes → **Edit** a node → **Change code…** (admin only). Type the new code → **Preview** (says how many cable segments, saved routes, forecast circuits, rules, Target Sites and notes will move) → **Change code to …**. Keep the **old code as an alias** (on by default) so a CRM file or feasibility path that still says it resolves to the node instead of landing in Unmapped Node Codes. Anyone with the app already open refreshes to see it.
+* **API:** `POST /api/nodes/{id}/rename` with `{new_id, dry_run (default true), keep_old_as_alias (default true)}` → `{old_id, new_id, node_name, applied, alias_added, changes: [{label, documents, references}]}`. Admin only; a confidential landing needs InfraDev NDA (404 otherwise); 409 if the new code is the same or already in use; 422 if it is not a valid id (letters, digits, `-`, `_`, `&`, up to 15).
+* **What moves:** the node and its rule row (their key changes), and every place the **exact** id appears as a whole value or key in: cable segments, segment capacity, outages, interface types, saved projects and forecast deals (route snapshots, end points), Target Sites, cable drafts, forecast alias rules / intel / unmapped codes / linked groups / settings, config, and solution notes. **What does not:** words that merely mention the code (a name, a description, a note's wording; `EQ-SY10` is not `EQ-SY1`), segment ids, and the audit history (`forecast_audit`, `forecast_imports`), which stays as written; the change itself is audited (`entity = node`, `field = id`).
+* **How:** `backend/app/node_rename.py` (`change_code`, `replace_ids`). In Postgres it is one transaction (a dry run rolls back); in JSON-file mode every file is worked out first and then written atomically. Both use the same replacement function, so the preview is what the change does. Tests: `tests/test_node_code_change.py`.
+* **Redacted views:** a confidential node's opaque id for viewers without InfraDev NDA is derived from its code, so it changes with it.
+
+## Node id renames (history)
+
+Renames made before the function existed were one-off migrations. The seed files (`backend/data/nodes.json`, `segments.json`) are changed in place and the live database follows on the next start, when `init_db` runs the migration once (`_migrations`).
 
 | Date | Rename | Migration | What moved |
 |---|---|---|---|

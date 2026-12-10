@@ -141,6 +141,14 @@ export interface NodeCapabilities {
  * view. `verification_status` tracks data quality; `capabilities` powers
  * NodeFinder filtering.
  */
+/** POST /api/nodes/{id}/rename — change a node's code and keep every link (dry_run first, then false to make the change). */
+export interface NodeCodeChangeRequest { new_id: string; dry_run: boolean; keep_old_as_alias: boolean }
+export interface NodeCodeChangeResult {
+  old_id: string; new_id: string; node_name: string; applied: boolean; alias_added: boolean
+  changes: { label: string; documents: number; references: number }[]
+  documents: number; references: number
+}
+
 export interface CableNode {
   id: string
   name: string

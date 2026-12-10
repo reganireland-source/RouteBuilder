@@ -79,6 +79,7 @@ import {
   systemEditDefaults, systemUpdateBody, systemCreateBody, systemFormError,
   segmentBody, segmentFormError, nodeUpdateBody,
 } from '../utils/refData'
+import { NodeCodeChangeDialog } from './NodeCodeChangeDialog'
 
 // The Cable Wizard (build or review a whole cable; lazy: only opened from the Systems tab).
 const CableWizard = lazy(() => import('./cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
@@ -1099,6 +1100,8 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
    * shared editId/editValues/adding/addValues/filter state declared at the top
    * of RefDataModal (see file header's GENERIC CRUD PATTERN).
    */
+  const [codeChangeNode, setCodeChangeNode] = useState<CableNode | null>(null)
+
   function NodeTab() {
     const q = filter.toLowerCase()
     const filtered = nodes.filter(n =>
@@ -1119,6 +1122,12 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         <Field label="Street Address" k="street_address" src={editValues} setSrc={setEditValues} />
         <Field label="Description"    k="description"    src={editValues} setSrc={setEditValues} />
         <NdaFields src={editValues} setSrc={setEditValues} label="InfraDev NDA (confidential)" />
+        {isAdmin && (
+          <button type="button" onClick={() => setCodeChangeNode(n)} title="Give this node a new code and move every link with it"
+            style={{ alignSelf: 'flex-start', padding: '4px 10px', borderRadius: 5, border: `1px solid ${t.border}`, background: 'transparent', color: t.textMuted, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+            Change code…
+          </button>
+        )}
         <SaveCancel
           onSave={async () => { await saveEdit(() => api.updateNode(n.id, nodeUpdateBody(editValues, n))) }}
           onCancel={() => setEditId(null)}
@@ -1209,6 +1218,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             ))}
           </>
         )}
+        {codeChangeNode && <NodeCodeChangeDialog node={codeChangeNode} nodes={nodes} onClose={() => { setCodeChangeNode(null); setEditId(null) }} onDone={onDataChange} />}
         {nodeVerifPending && <VerifPrompt onChoice={status => applyNodeVerif(nodeVerifPending, status)} onDismiss={() => setNodeVerifPending(null)} theme={t} />}
       </>
     )
