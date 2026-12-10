@@ -22,7 +22,7 @@
  *  18  markets, sub-regions and the market yardstick (TeleGeography)
  *  19  where to look: filter first, then choose a view (Analytics and the map's modes)
  *
- * The page opens with the elevator pitch (DemandLogicPitch.tsx, which also draws the diagrams of sections 16–19).
+ * The page opens with what RouteForecaster does (DemandLogicOverview.tsx, which also draws the diagrams of sections 16–19).
  *
  * Section 6 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
  *
@@ -35,7 +35,7 @@ import { useTheme } from '../theme'
 import { CODE_FONT } from './forecast/SegmentChain'
 import { Arrow, Box, Callout, DataTable, Diagram, P, Pill, Section, Txt, tone } from './guideKit'
 import type { Tone } from './guideKit'
-import { AnalyticsLayoutDiagram, ElevatorPitch, MarketsDiagram, ProjectionDiagram, PyramidDiagram, SignalToDecisionDiagram } from './DemandLogicPitch'
+import { AnalyticsLayoutDiagram, WhatItDoes, MarketsDiagram, ProjectionDiagram, PyramidDiagram, SignalToDecisionDiagram } from './DemandLogicOverview'
 
 // ── 1. The whole pipeline ────────────────────────────────────────────────────
 
@@ -1141,7 +1141,7 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         </P>
       </header>
 
-      <ElevatorPitch />
+      <WhatItDoes />
       <SignalToDecisionDiagram />
 
       <section style={{ marginTop: 26 }}>

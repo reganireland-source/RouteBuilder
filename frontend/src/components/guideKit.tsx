@@ -1,6 +1,6 @@
 /**
- * guideKit — the drawing and page primitives shared by the Demand Logic guide (DemandLogicGuide.tsx) and its pitch and
- * newer sections (DemandLogicPitch.tsx): the SVG diagram frame, text, box, arrow and pill; the numbered section, paragraph,
+ * guideKit — the drawing and page primitives shared by the Demand Logic guide (DemandLogicGuide.tsx) and its overview and
+ * newer sections (DemandLogicOverview.tsx): the SVG diagram frame, text, box, arrow and pill; the numbered section, paragraph,
  * callout and table. Everything is static SVG / HTML (the print path renders every page at once, off-screen), and every
  * colour comes from the theme.
  */

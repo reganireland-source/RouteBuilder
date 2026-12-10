@@ -1,6 +1,6 @@
 /**
- * DemandLogicPitch — the elevator pitch that opens the Demand Logic guide, and the diagrams of its newer sections:
- *   the pitch          what RouteForecaster is, in fifteen seconds and in a minute; business value and technical depth
+ * DemandLogicOverview — the plain explanation of what RouteForecaster does that opens the Demand Logic guide, and the diagrams of its newer sections:
+ *   what it does       what RouteForecaster is and what it gives the business; what makes the numbers trustworthy
  *   16  the Demand Pyramid       one demand broken down to scale, five levels, RouteWise above and SegmentWise below
  *   17  the Projection           a seeded Monte Carlo over the whole pipeline: P10 · expected · P90, with slippage
  *   18  markets and the market   metros not towns; sub-region pairs; our share of the market's NEW growth (TeleGeography)
@@ -12,7 +12,7 @@ import { Arrow, Diagram, Pill, Txt, tone } from './guideKit'
 import type { Tone } from './guideKit'
 import { NavIcon } from './forecast/NavIcon'
 
-// ── The pitch ────────────────────────────────────────────────────────────────
+// ── What it does ────────────────────────────────────────────────────────────────
 
 const VALUE: { color: Tone; title: string; line: string }[] = [
   { color: 'green', title: 'Invest where the demand is', line: 'Build, augment, lease or chase a route from the demand on each segment, what is unmet, and which segments are already full — not from anecdote.' },
@@ -30,7 +30,7 @@ const DEPTH: { color: Tone; title: string; line: string }[] = [
   { color: 'red', title: 'Safe by design', line: 'Confidential cables and landings are hidden from anyone without InfraDev NDA, and the licensed market data is shown only to those who may see it.' },
 ]
 
-function PitchCard({ color, title, line }: { color: Tone; title: string; line: string }) {
+function OverviewCard({ color, title, line }: { color: Tone; title: string; line: string }) {
   const t = useTheme()
   const c = tone(t, color)
   return (
@@ -47,30 +47,28 @@ function CardRow({ label, cards, min }: { label: string; cards: typeof VALUE; mi
     <div style={{ marginTop: 14, breakInside: 'avoid' }}>
       <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.textFaint, marginBottom: 6 }}>{label}</div>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 10 }}>
-        {cards.map(c => <PitchCard key={c.title} {...c} />)}
+        {cards.map(c => <OverviewCard key={c.title} {...c} />)}
       </div>
     </div>
   )
 }
 
-export function ElevatorPitch() {
+export function WhatItDoes() {
   const t = useTheme()
   const para: React.CSSProperties = { margin: '8px 0', fontSize: 15, lineHeight: 1.65, color: t.text, maxWidth: 860 }
   return (
     <>
-    <section aria-label="Elevator pitch" style={{ marginTop: 22, padding: '18px 20px', borderRadius: 12, border: `1px solid ${t.blue}66`, background: t.blue + '0f' }}>
-      <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: t.blue }}>Elevator pitch</div>
+    <section aria-label="What RouteForecaster does" style={{ marginTop: 22, padding: '18px 20px', borderRadius: 12, border: `1px solid ${t.blue}66`, background: t.blue + '0f' }}>
+      <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: t.blue }}>What RouteForecaster does</div>
       <h2 style={{ margin: '4px 0 0', fontSize: 22, fontWeight: 800, color: t.text, lineHeight: 1.3 }}>
         One forecast of demand, landed on the real network — so we build, lease and sell with evidence.
       </h2>
-      <div style={{ marginTop: 14, fontSize: 11.5, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.textFaint }}>In fifteen seconds</div>
       <p style={para}>
         RouteForecaster turns every deal and early signal into one probability-weighted forecast of demand on our real network, down to the individual segment — so we invest in capacity,
         lease and sell with evidence, in real time.
       </p>
-      <div style={{ marginTop: 10, fontSize: 11.5, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.textFaint }}>In a minute</div>
       <p style={para}>
-        Every cable we build, lease or retire is a bet on demand — and no single tool today holds all of that demand in one picture. RouteForecaster is that picture. It takes every opportunity,
+        Every cable we build, lease or retire is a bet on demand, and no single tool today holds all of that demand in one picture. RouteForecaster takes every opportunity,
         early signal and won order, as fuzzy as “Japan to the US, 2 terabits, 2029” or as exact as a verified circuit, and lands it, weighted by how likely it is, on our real network:
         by market, country, sub-region, cable and segment. Solution architects add about two minutes per deal; the CRM stays the source of truth for who and when.
       </p>
@@ -83,11 +81,6 @@ export function ElevatorPitch() {
     </section>
     <div style={{ padding: '0 4px' }}>
       <CardRow label="What makes it trustworthy" cards={DEPTH} min={240} />
-      <div style={{ marginTop: 14, fontSize: 12.5, lineHeight: 1.55, color: t.textMuted, maxWidth: 860 }}>
-        <b style={{ color: t.text }}>What it asks of the business:</b> a weekly CRM import, about two minutes from a solution architect per deal (part of their objectives), and a regular
-        Sales and Solutions rhythm to keep the pipeline verified. <b style={{ color: t.text }}>What it does not ask:</b> to replace Salesforce, to build on CloudSense, or to draw on engineering feasibility
-        time just to record an early signal.
-      </div>
     </div>
     </>
   )
