@@ -29,9 +29,45 @@ export function trackedFetch(input: RequestInfo | URL, init?: RequestInit): Prom
 const SHOW_AFTER = 350
 const STAY_FOR = 500
 
-/** True while requests have been out for a noticeable time. Safe to call from several components. */
+// Is the user typing into a text box right now? That is "live filtering": every keystroke may start
+// a lookup, and blurring the page while they type would hide the very box they are typing in. So
+// while a text field has focus we stay quiet. The moment they pick a result, press a button or
+// choose from a dropdown, focus leaves the text field and the veil is allowed again.
+// (Dropdowns, checkboxes and sliders do not count as typing, only fields you type words into.)
+const TEXT_TYPES = new Set(['', 'text', 'search', 'number', 'email', 'url', 'tel', 'password'])
+function isTextEntry(el: Element | null): boolean {
+  if (el instanceof HTMLTextAreaElement) return true
+  if (el instanceof HTMLInputElement) return TEXT_TYPES.has(el.type)
+  return el instanceof HTMLElement && el.isContentEditable
+}
+let typing = false
+const typingListeners = new Set<() => void>()
+function readFocus() {
+  // On focusout the next element has not taken focus yet, so look one tick later.
+  setTimeout(() => {
+    const now = isTextEntry(document.activeElement)
+    if (now !== typing) { typing = now; typingListeners.forEach(cb => cb()) }
+  }, 0)
+}
+const subscribeTyping = (cb: () => void) => {
+  if (typingListeners.size === 0) {
+    document.addEventListener('focusin', readFocus)
+    document.addEventListener('focusout', readFocus)
+  }
+  typingListeners.add(cb)
+  return () => {
+    typingListeners.delete(cb)
+    if (typingListeners.size === 0) {
+      document.removeEventListener('focusin', readFocus)
+      document.removeEventListener('focusout', readFocus)
+    }
+  }
+}
+
+/** True while requests have been out for a noticeable time, and the user is not typing. */
 export function useBusy(): boolean {
   const count = useSyncExternalStore(subscribe, snapshot, snapshot)
+  const isTyping = useSyncExternalStore(subscribeTyping, () => typing, () => false)
   const [shown, setShown] = useState(false)
   const since = useRef(0)                      // when the indicator came up
   useEffect(() => {
@@ -44,5 +80,5 @@ export function useBusy(): boolean {
     const id = setTimeout(() => setShown(false), wait)
     return () => clearTimeout(id)
   }, [count > 0])                              // eslint-disable-line react-hooks/exhaustive-deps
-  return shown
+  return shown && !isTyping
 }
