@@ -14,7 +14,6 @@ export function MapSliceSearch({ slice, onChange, people }: { slice: DealFilters
   const t = useTheme()
   const key = JSON.stringify(slice)
   const { data } = useFetch(() => api.searchDeals(dealQuery({ ...slice, scope: 'all' }, { limit: 1, facets: true })), [key])
-  if (!people) return null
   const active = filtersActive(slice)
   return (
     <div style={{ pointerEvents: 'auto', display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)' }}>

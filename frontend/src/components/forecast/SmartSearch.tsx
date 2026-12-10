@@ -134,7 +134,8 @@ function isQueryTerm(q: string): boolean {
   return colon > 0 && /^-?[a-z]+$/.test(q.slice(0, colon))
 }
 
-export function suggestionsFor(text: string, f: DealFilters, facets: Facets, refs: SearchRefs): Suggestion[] {
+/** `people` is false for a viewer who sees only their own deals: customer, seller, architect and stage are other people's values and have no picker for them, so they are not offered. */
+export function suggestionsFor(text: string, f: DealFilters, facets: Facets, refs: SearchRefs, people = true): Suggestion[] {
   const q = text.trim().toLowerCase()
   if (q.length < 1 || isQueryTerm(q)) return []                // empty, or a query-language term (owner:priya) typed on purpose
   const pairs = [
@@ -145,30 +146,32 @@ export function suggestionsFor(text: string, f: DealFilters, facets: Facets, ref
   const several = termsOf(q).length > 1                        // two places typed: a pair is what is meant, so it goes first
   return [
     ...(several ? pairs : []),
-    ...fromFacet('CUSTOMER', 'customer', facets?.customer, q, f.customer),
+    ...(people ? fromFacet('CUSTOMER', 'customer', facets?.customer, q, f.customer) : []),
     ...fromCables(refs, q, f),
     ...fromPlaces(refs, q, f.place),
     ...fromPops(refs, q, f.pop, facets?.pop),
     ...(several ? [] : pairs),
-    ...fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase),
-    ...fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase),
+    ...(people ? fromFacet('SELLER', 'owner', facets?.owner, q, f.owner, titleCase) : []),
+    ...(people ? fromFacet('ARCHITECT', 'architect', facets?.architect, q, f.architect, titleCase) : []),
     ...fromFacet('MARKET', 'segment', facets?.segment, q, f.segment),
     ...fromFacet('VERTICAL', 'vertical', facets?.vertical, q, f.vertical),
-    ...fromFacet('STAGE', 'stage', facets?.stage, q, f.stage),
+    ...(people ? fromFacet('STAGE', 'stage', facets?.stage, q, f.stage) : []),
   ]
 }
 
-export function SmartSearch({ filters, onChange, facets }: {
+export function SmartSearch({ filters, onChange, facets, people = true }: {
   filters: DealFilters
   onChange: (patch: Partial<DealFilters>) => void
   facets: Facets
+  /** False: the viewer sees only their own deals, so other people's values are not offered as picks. */
+  people?: boolean
 }) {
   const t = useTheme()
   const refs = useContext(SearchRefsContext)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
-  const items = useMemo(() => suggestionsFor(filters.q, filters, facets, refs), [filters, facets, refs])
+  const items = useMemo(() => suggestionsFor(filters.q, filters, facets, refs, people), [filters, facets, refs, people])
   const show = open && filters.q.trim() !== '' && items.length > 0
 
   // The typed text becomes the picked filter, so the box is ready for the next thing.
@@ -184,7 +187,7 @@ export function SmartSearch({ filters, onChange, facets }: {
     <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
       <input ref={inputRef} type="search" value={filters.q} aria-label="Search deals" aria-autocomplete="list" aria-expanded={show}
         onChange={e => { onChange({ q: e.target.value }); setOpen(true); setActive(-1) }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={onKey}
-        placeholder="Search deals, customers, cities, cables, routes…   type, then pick what it is"
+        placeholder={people ? 'Search deals, customers, cities, cables, routes…   type, then pick what it is' : 'Search deals, cities, cables, routes…   type, then pick what it is'}
         style={{ ...inputStyle(t), width: '100%' }} />
       {show && (
         <div role="listbox" aria-label="What did you mean?" style={{ position: 'absolute', top: 'calc(100% + 3px)', left: 0, right: 0, zIndex: 40, maxHeight: 340, overflowY: 'auto', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 10px 28px rgba(0,0,0,0.4)', padding: '4px 0' }}>

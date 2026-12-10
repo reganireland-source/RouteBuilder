@@ -107,28 +107,27 @@ export function FilterBar({ filters, onChange, facets, blank, people, compact = 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {people && (
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
-          <SmartSearch filters={filters} onChange={onChange} facets={facets} />
-          <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
-          {compact && !searchOnly && (
-            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...iconBtn(t, n ? t.blue : undefined), padding: '4px 10px', whiteSpace: 'nowrap' }}>
-              Filters{n ? ` (${n})` : ''} {open ? '▴' : '▾'}
-            </button>
-          )}
-          {help && (
-            <div role="dialog" aria-label="Search help" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, width: 'min(460px, 92vw)', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 12, color: t.textMuted }}>Every word must match. Click an example to try it.</div>
-              {EXAMPLES.map(([ex, what]) => (
-                <button key={ex} type="button" onClick={() => { onChange({ q: (filters.q ? filters.q + ' ' : '') + ex }); setHelp(false) }}
-                  style={{ display: 'flex', gap: 10, alignItems: 'baseline', textAlign: 'left', background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', fontFamily: 'inherit' }}>
-                  <code style={{ fontSize: 12, color: t.blue, minWidth: 150 }}>{ex}</code><span style={{ fontSize: 11.5, color: t.textMuted }}>{what}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* The search is for everyone; a viewer who sees only their own deals is simply not offered other people's values. */}
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative' }}>
+        <SmartSearch filters={filters} onChange={onChange} facets={facets} people={people} />
+        <button type="button" onClick={() => setHelp(!help)} aria-expanded={help} title="Search help" style={{ ...iconBtn(t), padding: '4px 10px' }}>?</button>
+        {compact && !searchOnly && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...iconBtn(t, n ? t.blue : undefined), padding: '4px 10px', whiteSpace: 'nowrap' }}>
+            Filters{n ? ` (${n})` : ''} {open ? '▴' : '▾'}
+          </button>
+        )}
+        {help && (
+          <div role="dialog" aria-label="Search help" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, width: 'min(460px, 92vw)', background: t.bgPanel, border: `1px solid ${t.border}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 12, color: t.textMuted }}>Every word must match. Click an example to try it.</div>
+            {EXAMPLES.map(([ex, what]) => (
+              <button key={ex} type="button" onClick={() => { onChange({ q: (filters.q ? filters.q + ' ' : '') + ex }); setHelp(false) }}
+                style={{ display: 'flex', gap: 10, alignItems: 'baseline', textAlign: 'left', background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', fontFamily: 'inherit' }}>
+                <code style={{ fontSize: 12, color: t.blue, minWidth: 150 }}>{ex}</code><span style={{ fontSize: 11.5, color: t.textMuted }}>{what}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {showPickers && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         {shownPickers.map(p => (
           <FacetPicker key={p.dim} label={p.label} options={facets?.[p.dim] ?? []} selected={filters[p.key] as string[]}
