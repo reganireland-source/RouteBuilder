@@ -179,7 +179,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   /** Hand a solution to RouteBuilder to pick its circuit options ("Full select"); it comes back here after. */
   onAddToSolution: (note: Omit<AddToSolutionNote, 'back'>) => void
   /** Open the guide's "How demand works" page. */
-  onOpenGuide?: () => void
+  onOpenGuide?: (page?: number) => void
   /** The network was changed here (the Cable Wizard published a cable): re-read nodes, segments and systems. */
   onNetworkChanged?: () => void
 }) {
@@ -308,22 +308,27 @@ function PageTitle({ t, page, phone }: { t: T; page: Page; phone: boolean }) {
 
 function Header({ t, phone, viewer, name, onName, viewAs, onViewAs, themeButton, onGuide }: {
   t: T; phone: boolean; viewer: ForecastViewer | null; name: string; onName: (v: string) => void; viewAs: string; onViewAs: (v: string) => void; themeButton: React.ReactNode
-  onGuide?: () => void
+  /** Open the guide: no page = the overview (the logo, as in RouteBuilder); 11 = Demand Logic (How it works). */
+  onGuide?: (page?: number) => void
 }) {
   const link: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textDecoration: 'none', padding: '5px 9px', borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${t.border}`, color: t.textMuted }
-  const logo = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+  // As in RouteBuilder, the logo and name open the platform guide (its overview).
+  const logoBody = (
+    <>
       <img src="/favicon.svg" alt="" style={{ width: 26, height: 26 }} />
-      <div style={{ lineHeight: 1.15 }}>
+      <div style={{ lineHeight: 1.15, textAlign: 'left' }}>
         <div style={{ fontSize: 17, fontWeight: 800, color: t.text }}>RouteForecaster</div>
         {!phone && <div style={{ fontSize: 11, color: t.textFaint }}>Demand forecasting · RouteSuite</div>}
       </div>
-    </div>
+    </>
   )
+  const logo = onGuide
+    ? <button type="button" onClick={() => onGuide()} title="Open platform guide" aria-label="Open platform guide" style={{ display: 'flex', alignItems: 'center', gap: 9, background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit' }}>{logoBody}</button>
+    : <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>{logoBody}</div>
   const builder = (
     <>
       <a href="/" style={link} title="Open RouteBuilder to design or look at routes">RouteBuilder ↗</a>
-      {onGuide && <button type="button" onClick={onGuide} style={{ ...link, background: 'none', cursor: 'pointer', fontFamily: 'inherit' }} title="Pictures of how demand is built, added up and drilled into">How it works</button>}
+      {onGuide && <button type="button" onClick={() => onGuide(11)} style={{ ...link, background: 'none', cursor: 'pointer', fontFamily: 'inherit' }} title="Pictures of how demand is built, added up and drilled into">How it works</button>}
     </>
   )
   const identity = <IdentityBar t={t} phone={phone} viewer={viewer} name={name} onName={onName} viewAs={viewAs} onViewAs={onViewAs} />

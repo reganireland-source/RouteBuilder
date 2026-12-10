@@ -49,6 +49,8 @@ export function DemandApp() {
   const [mapStyle, setMapStyle] = useState<MapStyle>('standard')
   const [error, setError] = useState<string | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
+  // Which guide page it opens on: the logo opens the overview (as in RouteBuilder), How it works opens Demand Logic (11).
+  const [guidePage, setGuidePage] = useState<number | undefined>(undefined)
 
   const load = useCallback(() => {
     Promise.all([api.getNodes(), api.getSegments(), api.getSystems(), api.getCapacity(), api.getConfig()])
@@ -103,14 +105,14 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={() => setGuideOpen(true)} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={page => { setGuidePage(page); setGuideOpen(true) }} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
       {guideOpen && createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: theme.bgBase, overflowY: 'auto' }}>
           <button type="button" onClick={() => setGuideOpen(false)} title="Close guide" aria-label="Close guide"
             style={{ position: 'fixed', top: 16, right: 20, zIndex: 2001, background: theme.bgCard, border: `1px solid ${theme.border}`, borderRadius: '50%', width: 36, height: 36, fontSize: 18, lineHeight: 1, cursor: 'pointer', color: theme.textMuted, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.3)' }}>×</button>
           <ThemeContext.Provider value={theme}>
-            <Suspense fallback={null}><UserGuide nodes={nodes} segments={segments} systems={systems} initialPage={11} /></Suspense>
+            <Suspense fallback={null}><UserGuide nodes={nodes} segments={segments} systems={systems} initialPage={guidePage} /></Suspense>
           </ThemeContext.Provider>
         </div>,
         document.body,
