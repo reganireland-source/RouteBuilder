@@ -17,6 +17,12 @@
  *  13  real, target and future sites and cables (and where an InfraDev NDA cable fits)
  *  14  finding circuit options: the staged Option Finder
  *  15  describing a solution in words: the Solution Parser
+ *  16  the Demand Pyramid (five levels, to scale)
+ *  17  the Projection (Monte Carlo, P10 · expected · P90)
+ *  18  markets, sub-regions and the market yardstick (TeleGeography)
+ *  19  where to look: filter first, then choose a view (Analytics and the map's modes)
+ *
+ * The page opens with the elevator pitch (DemandLogicPitch.tsx, which also draws the diagrams of sections 16–19).
  *
  * Section 6 also covers what the customer buys (Lease or IRU; Dark, Spectrum or Lit).
  *
@@ -25,111 +31,11 @@
  * The facts are the RouteForecaster documentation's (docs/routeforecaster/*.md), checked against the
  * screens; the original spec is archived in docs/routeforecaster/archive/.
  */
-import { createContext, useContext } from 'react'
 import { useTheme } from '../theme'
 import { CODE_FONT } from './forecast/SegmentChain'
-
-type T = ReturnType<typeof useTheme>
-type Tone = 'text' | 'blue' | 'green' | 'orange' | 'pink' | 'red' | 'yellow'
-
-const Uid = createContext('d')
-
-const tone = (t: T, k: Tone): string => ({ text: t.textMuted, blue: t.blue, green: t.green, orange: t.orange, pink: t.pink, red: t.red, yellow: t.yellow })[k]
-
-// ── Diagram primitives ───────────────────────────────────────────────────────
-
-function Diagram({ uid, w, h, title, children }: { uid: string; w: number; h: number; title: string; children: React.ReactNode }) {
-  const t = useTheme()
-  const tones: Tone[] = ['text', 'blue', 'green', 'orange', 'pink', 'red', 'yellow']
-  return (
-    <figure style={{ margin: '14px 0 6px' }}>
-      <svg viewBox={`0 0 ${w} ${h}`} width="100%" role="img" aria-label={title}
-        style={{ display: 'block', background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 10, fontFamily: 'system-ui, sans-serif' }}>
-        <defs>
-          {tones.map(k => (
-            <marker key={k} id={`${uid}-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-              <path d="M0,0 L10,5 L0,10 z" fill={tone(t, k)} />
-            </marker>
-          ))}
-        </defs>
-        <Uid.Provider value={uid}>{children}</Uid.Provider>
-      </svg>
-    </figure>
-  )
-}
-
-function Txt({ x, y, children, size = 12, bold = false, fill, anchor = 'start', halo = false }: {
-  x: number; y: number; children: React.ReactNode; size?: number; bold?: boolean; fill?: string; anchor?: 'start' | 'middle' | 'end'; halo?: boolean
-}) {
-  const t = useTheme()
-  return (
-    <text x={x} y={y} fontSize={size} fontWeight={bold ? 700 : 400} fill={fill ?? t.textMuted} textAnchor={anchor}
-      stroke={halo ? t.bgCard : undefined} strokeWidth={halo ? 5 : undefined} paintOrder={halo ? 'stroke' : undefined}>{children}</text>
-  )
-}
-
-/** A rounded box: a bold title and up to a handful of quiet lines. */
-function Box({ x, y, w, h, title, lines = [], color = 'blue', dashed = false, align = 'middle', size = 11.5 }: {
-  x: number; y: number; w: number; h: number; title: string; lines?: string[]; color?: Tone; dashed?: boolean; align?: 'middle' | 'start'; size?: number
-}) {
-  const t = useTheme()
-  const c = tone(t, color)
-  const tx = align === 'middle' ? x + w / 2 : x + 12
-  return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx={9} fill={c + '1c'} stroke={c} strokeWidth={1.5} strokeDasharray={dashed ? '6 4' : undefined} />
-      <Txt x={tx} y={y + 21} bold size={13} fill={t.text} anchor={align}>{title}</Txt>
-      {lines.map((l, i) => <Txt key={l} x={tx} y={y + 40 + i * (size + 4)} size={size} anchor={align}>{l}</Txt>)}
-    </g>
-  )
-}
-
-function Arrow({ d, color = 'text', dashed = false, head = true }: { d: string; color?: Tone; dashed?: boolean; head?: boolean }) {
-  const t = useTheme()
-  const uid = useContext(Uid)
-  return <path d={d} fill="none" stroke={tone(t, color)} strokeWidth={1.8} strokeDasharray={dashed ? '6 4' : undefined} markerEnd={head ? `url(#${uid}-${color})` : undefined} />
-}
-
-function Pill({ x, y, w, label, color = 'blue', h = 28 }: { x: number; y: number; w: number; label: string; color?: Tone; h?: number }) {
-  const t = useTheme()
-  const c = tone(t, color)
-  return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx={h / 2} fill={c + '26'} stroke={c} strokeWidth={1.3} />
-      <Txt x={x + w / 2} y={y + h / 2 + 4.5} bold size={12} fill={t.text} anchor="middle">{label}</Txt>
-    </g>
-  )
-}
-
-// ── Page furniture ───────────────────────────────────────────────────────────
-
-function Section({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
-  const t = useTheme()
-  return (
-    <section style={{ marginTop: 40 }}>
-      <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: t.text, display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ width: 28, height: 28, borderRadius: 14, background: t.blue, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>{n}</span>
-        {title}
-      </h2>
-      {children}
-    </section>
-  )
-}
-
-function P({ children }: { children: React.ReactNode }) {
-  const t = useTheme()
-  return <p style={{ margin: '6px 0', fontSize: 14, lineHeight: 1.6, color: t.textMuted, maxWidth: 820 }}>{children}</p>
-}
-
-function Callout({ kind = 'blue', title, children }: { kind?: Tone; title: string; children: React.ReactNode }) {
-  const t = useTheme()
-  const c = tone(t, kind)
-  return (
-    <div style={{ margin: '10px 0', padding: '10px 14px', borderRadius: 8, background: c + '14', border: `1px solid ${c}55`, fontSize: 13, lineHeight: 1.55, color: t.textMuted, maxWidth: 860 }}>
-      <b style={{ color: t.text }}>{title}</b> {children}
-    </div>
-  )
-}
+import { Arrow, Box, Callout, DataTable, Diagram, P, Pill, Section, Txt, tone } from './guideKit'
+import type { Tone } from './guideKit'
+import { AnalyticsLayoutDiagram, ElevatorPitch, MarketsDiagram, ProjectionDiagram, PyramidDiagram, SignalToDecisionDiagram } from './DemandLogicPitch'
 
 // ── 1. The whole pipeline ────────────────────────────────────────────────────
 
@@ -753,26 +659,6 @@ function LoopsDiagram() {
 }
 
 /** A plain table in the guide's style: a header row, then rows of text cells (first column bold). */
-function DataTable({ head, rows, minWidth }: { head: string[]; rows: string[][]; minWidth: number }) {
-  const t = useTheme()
-  const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: `1px solid ${t.border}` }
-  const td: React.CSSProperties = { padding: '8px 10px', fontSize: 12.5, color: t.textMuted, borderBottom: `1px solid ${t.border}`, verticalAlign: 'top' }
-  return (
-    <div style={{ overflowX: 'auto', margin: '12px 0' }}>
-      <table style={{ borderCollapse: 'collapse', width: '100%', minWidth, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 8 }}>
-        <thead><tr>{head.map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
-        <tbody>
-          {rows.map(r => (
-            <tr key={r[0]}>
-              {r.map((cell, i) => <td key={cell} style={i === 0 ? { ...td, fontWeight: 700, color: t.text } : td}>{cell}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
 function StatusTable() {
   return <DataTable head={['Kind', 'In the network model?', 'Route search', 'Demand is classed as', 'Becomes real by']} rows={TABLE} minWidth={760} />
 }
@@ -1255,6 +1141,9 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         </P>
       </header>
 
+      <ElevatorPitch />
+      <SignalToDecisionDiagram />
+
       <section style={{ marginTop: 26 }}>
         <h2 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 800, color: t.text }}>The big idea: one language, at every level of detail and every horizon</h2>
         <P>
@@ -1392,6 +1281,39 @@ export function DemandLogicGuide({ printMode = false }: { printMode?: boolean })
         <P>What you name decides what it becomes. A cue word — <b>via, through, over, using, including</b> to require; <b>avoid, avoiding, without, excluding, except</b> to forbid — turns a thing into a constraint. Technical phrases are read too: wet or terrestrial diversity, “at most 2 wet hops”, “lowest latency”, “include Prospective cables”.</P>
         <DataTable head={['You name', 'With no cue word', 'After via / avoid']} rows={CUE_ROWS} minWidth={760} />
         <CityEndDiagram />
+      </Section>
+
+      <Section n={16} title="The Demand Pyramid: one demand, five levels, to scale">
+        <P>The Pyramid answers “how does the total break down?” without losing proportion. It stacks <b>total demand → sub-region pair → country pair → city (market) pair → wet segments plus country backhaul</b>,
+          and every block is as wide as its share, with each tier directly under the block it breaks down. A cable system is deliberately not a tier: one system crosses several country pairs and would not nest.</P>
+        <PyramidDiagram />
+        <Callout kind="orange" title="Where the basis changes:">in RouteWise the first four tiers add up to the total — a circuit counted once. The bottom tier is always SegmentWise, because every segment a circuit uses carries it and a RouteWise share of a segment means nothing; it is marked as the change of basis and uses the full width. Backhaul is counted only for the pair it serves — the backhaul under Hong Kong ↔ Singapore never includes Singapore ↔ Australia — and can be shown or hidden.</Callout>
+        <Callout kind="blue" title="Click to explore:">a first click highlights a block and fades everything not under it; a second click zooms in to that block; Back or Esc returns. Deselect a pair and the bottom row follows.</Callout>
+      </Section>
+
+      <Section n={17} title="The Projection: what could actually land, not just the sum">
+        <P>The bars on the Demand view add up probability-weighted demand. That is the right sum, but it hides two things: a very large deal is <i>in or out</i>, not 40% of itself, and deals <i>slip</i> a quarter or two. The Projection overlay answers with a <b>seeded Monte Carlo</b> over the whole pipeline, not a formula.</P>
+        <ProjectionDiagram />
+        <Callout kind="green" title="Reading it:">the line is the expected outcome and the band is the P10 to P90 range. Plan against the middle, protect against the low end, and know what the high end would ask of the network. With no slip, the expected line equals the weighted figure the bars stack — so the two always reconcile.</Callout>
+        <Callout kind="yellow" title="Tunable, and repeatable:">the slip chance (25%), the low and high percentiles (10 and 90) and the number of runs (2,000) are settings. The same inputs always give the same picture, and a won deal is certain and never slips.</Callout>
+      </Section>
+
+      <Section n={18} title="Markets, sub-regions and the market yardstick">
+        <P>Demand is grouped by <b>market</b>, not by the physical town: Chikura and Minamiboso are both Greater Tokyo; the US West Coast is split at the California–Oregon line so that Seattle and Portland read as one market and San Francisco and Los Angeles as another. Every city pair is therefore a market pair, and a node in a confidential landing shows its market, which lets the business progress without exposing the exact station.</P>
+        <MarketsDiagram />
+        <Callout kind="pink" title="A yardstick, not a target:">TeleGeography’s sub-region-to-sub-region capacity data, loaded by Forecasting or InfraDev NDA, shows how much the market is growing; our <b>share of that new growth</b> shows how much of it our pipeline would take. It is shown on the Market tab and, as the market against ours, on the map’s sub-region pair lines. Total market share at a point in time needs a full view of the circuits and is not built yet.</Callout>
+      </Section>
+
+      <Section n={19} title="Where to look: filter first, then choose a view">
+        <P>Analytics has two areas. <b>Filter and configure</b> says what is counted — the slice of deals, the measure, the mode, the quarters, the service and commercial construct and the probability bands — and applies to everything below it. <b>View and interpret</b> is a row of tabs; each reads the same filtered demand to answer a different question.</P>
+        <AnalyticsLayoutDiagram />
+        <P>The map has three modes, kept apart because they measure different things, and four levels of line:</P>
+        <DataTable head={['Map mode', 'The question', 'What you see']} minWidth={560} rows={[
+          ['Demand', 'How much is wanted?', 'Line thickness is the SegmentWise demand on each segment; one colour, no judgement about the network.'],
+          ['Serviceability', 'Can the network carry it?', 'Free capacity less demand: colour is the verdict (spare, tight, short); thickness is the headroom or shortfall, or how full the segment is.'],
+          ['Segment use', 'Who consumes this segment, and what goes with it?', 'Search for a segment or click one: draw the circuits that consume it (end to end, one end, through) or the other segments used with it.'],
+        ]} />
+        <P>Lines can be drawn per segment (the default), or aggregated to city pair, country pair or sub-region pair as thick lines of fictitious total capacity — and a sub-region pair line can be set against TeleGeography’s market.</P>
       </Section>
     </div>
   )
