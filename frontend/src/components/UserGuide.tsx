@@ -34,6 +34,7 @@ import { api } from '../api/client'
 import { ProductHistory } from './ProductHistory'
 import { DemandLogicGuide } from './DemandLogicGuide'
 import { CablesGuide } from './CablesGuide'
+import { DemoWalkthrough } from './DemoWalkthrough'
 
 import type { CableNode, CableSegment, CableSystem, FeatureRequest } from '../types'
 
@@ -66,7 +67,7 @@ const ROADMAP = [
 
 /** The guide's pages, in tab order. Kept as a named type so adding a page is
  *  one edit here plus one row in `pageTabs` — not a hunt through unions. */
-type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
+type Page = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13
 
 /**
  * Props for {@link UserGuide}.
@@ -84,7 +85,7 @@ interface Props {
   segments: CableSegment[]
   /** All cable systems currently loaded (includes the synthetic 'TERRESTRIAL' system — see `systemCount` below, which filters it out for display). */
   systems: CableSystem[]
-  /** Open on this page (the Demand Logic page is 11, Cables & Forecaster 12); defaults to the overview. */
+  /** Open on this page (the Demand Logic page is 11, Cables & Forecaster 12, the Demo walkthrough 13); defaults to the overview. */
   initialPage?: number
   /** Internal: render only this page (or the whole guide) as a document to print, with no navigation — see `UserGuide` below. */
   printOnly?: 'all' | Page
@@ -124,7 +125,7 @@ interface Props {
  */
 function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPrint }: Props) {
   const t = useTheme()
-  const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 12 ? (initialPage as Page) : 1))
+  const [page, setPage] = useState<Page>(() => (initialPage && initialPage >= 1 && initialPage <= 13 ? (initialPage as Page) : 1))
   // True in the print copy of the guide (see `UserGuide` below): every page's content is built and the navigation is left out.
   const printAll = printOnly !== undefined
   // Feature-request board state (Feature Backlog page, page 6): the list of
@@ -467,6 +468,7 @@ function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPri
         [10, '🧭 Rebuild Guide'],
         [11, '🧬 Demand Logic'],
         [12, '🌊 Cables & Forecaster'],
+        [13, '🎬 Demo walkthrough'],
       ] as [Page, string][]).map(([p, label]) => (
         <button
           key={p}
@@ -2849,6 +2851,18 @@ function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPri
 
   if (page === 12 && !printAll) return cablesPage
 
+  // ── Page 13: Demo walkthrough ──────────────────────────────────────────────
+  // A storyboard for a live demonstration of RouteForecaster (DemoWalkthrough.tsx): a user story, a screenshot of simulated demand, what to point at and
+  // a line to say for each step. Screenshots live in public/guide/demo/.
+  const demoPage = (
+    <div style={{ fontFamily: 'system-ui, sans-serif', color: t.text, paddingBottom: 20 }}>
+      {!printAll && pageTabs}
+      <DemoWalkthrough />
+    </div>
+  )
+
+  if (page === 13 && !printAll) return demoPage
+
   // ── Page 1: Product Overview ───────────────────────────────────────────────
   // The default/landing page (see the unconditional `return overview` at the
   // very end of this component, which serves as the implicit "page === 1"
@@ -3709,10 +3723,10 @@ function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPri
   // per-user form, is left out of the whole-guide document) with a sheet break between pages.
   if (printAll) {
     const byPage: Record<Page, React.ReactNode> = {
-      1: overview, 2: arch, 3: algo, 4: dataModel, 5: projectsGuide, 6: backlogPage, 7: itPage, 8: algoEvalPage, 9: historyPage, 10: rebuildGuidePage, 11: demandLogicPage, 12: cablesPage,
+      1: overview, 2: arch, 3: algo, 4: dataModel, 5: projectsGuide, 6: backlogPage, 7: itPage, 8: algoEvalPage, 9: historyPage, 10: rebuildGuidePage, 11: demandLogicPage, 12: cablesPage, 13: demoPage,
     }
     if (printOnly !== 'all') return <div>{byPage[printOnly]}</div>
-    const order: Page[] = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12]
+    const order: Page[] = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13]
     return (
       <div>
         {order.map((p, i) => <div key={p} style={i < order.length - 1 ? { pageBreakAfter: 'always', breakAfter: 'page' } : undefined}>{byPage[p]}</div>)}
@@ -3730,7 +3744,7 @@ function UserGuideBody({ nodes, segments, systems, initialPage, printOnly, onPri
 
 const PAGE_TITLE: Record<Page, string> = {
   1: 'Product Overview', 2: 'Architecture', 3: 'Search Algorithm', 4: 'Data Model', 5: 'Solution Projects', 6: 'Feature Backlog', 7: 'IT & Enterprise',
-  8: 'Algo Evaluation', 9: 'Product History', 10: 'Rebuild Guide', 11: 'Demand Logic', 12: 'Cables & Forecaster',
+  8: 'Algo Evaluation', 9: 'Product History', 10: 'Rebuild Guide', 11: 'Demand Logic', 12: 'Cables & Forecaster', 13: 'Demo walkthrough',
 }
 
 /** What the print dialog should lay out: A4, margins, light paper, and nothing cut through a diagram or a table. */
