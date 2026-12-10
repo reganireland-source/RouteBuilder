@@ -38,7 +38,6 @@ import { fmtFp, fmtGbps } from './forecastUi'
 import { tiersOf } from './pyramidLayout'
 import type { Laid, Pick, Scope, Zoom } from './pyramidLayout'
 import { useFetch } from './useFetch'
-import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 type Kind = 'gbps' | 'fp'
@@ -312,7 +311,7 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
         <span style={{ fontSize: 12, color: t.textMuted, flex: '1 1 260px' }}>{BASIS_HINT[basis]}</span>
       </div>
       {v.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {v.error}</div>}
-      {v.loading && <PixelLoader label="Loading…" />}
+      {v.loading && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
       {v.data && v.data.countries.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No counted demand in this window.</div>}
       {v.data && v.data.countries.length > 0 && (
         <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>

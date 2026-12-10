@@ -10,7 +10,6 @@ import { useTheme } from '../../theme'
 import { projectionColor } from './charts'
 import type { ProjectionOverlay } from './charts'
 import type { Mode } from './demandView'
-import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 
@@ -26,7 +25,7 @@ export function overlayOf(p: DemandProjection | null, metric: DemandMetric, mode
 // is on.
 export function ProjectionToggle({ t, on, onChange, p, loading }: { t: T; on: boolean; onChange: (v: boolean) => void; p: DemandProjection | null; loading: boolean }) {
   const color = projectionColor(t)
-  let note: React.ReactNode = loading ? <PixelLoader size="sm" label="Simulating…" /> : ''
+  let note = loading ? 'Simulating…' : ''
   if (p) note = `${p.runs.toLocaleString()} simulated outcomes: every deal is won or lost as a whole, ${Math.round(p.slip * 100)}% of wins land 1–2 quarters late. Line = expected; band = P${Math.round(p.low * 100)}–P${Math.round(p.high * 100)}. Tune in Settings.`
   return (
     <div style={{ marginTop: 6 }}>

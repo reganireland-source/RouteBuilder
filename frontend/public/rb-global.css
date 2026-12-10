@@ -204,29 +204,42 @@ html {
 .rb-skip:focus { top: 8px; }
 
 /* ── Pixel loader ───────────────────────────────────────────────────
-   The "it is thinking, it has not frozen" signal: a row of square
-   pixels with a bright head that sweeps along and a fading tail, like
-   a terminal spinner. Used by components/forecast/PixelLoader.tsx.
+   The "it is thinking, it has not frozen" signal: the classic terminal
+   spinner, a grid of 2 dots across and 3 down. One bright dot chases
+   round the edge (top-left, top-right, down the right side, back up
+   the left) leaving a short fading tail. Used by
+   components/forecast/PixelLoader.tsx.
    `steps(1, end)` makes every change a hard jump instead of a fade,
-   which is what gives it the chunky pixel look. Each pixel runs the
-   same cycle, started a little later than its left neighbour (the
-   --i variable), so the head travels. Colour comes from --rb-px. */
-.rb-px { display: inline-flex; gap: 2px; vertical-align: middle; }
+   which is what gives it the chunky pixel look. All six dots run the
+   same cycle, each started a sixth of a cycle after the one before it
+   (the --i variable, the dot's place on the loop), so the bright dot
+   appears to travel. Negative delays mean it is already running when
+   it appears. Colour comes from --rb-px, size from --rb-px-size. */
+.rb-px { display: inline-grid; grid-template-columns: repeat(2, var(--rb-px-size, 10px)); gap: calc(var(--rb-px-size, 10px) * 0.4); vertical-align: middle; }
 .rb-px i {
-  display: block; width: var(--rb-px-size, 6px); height: var(--rb-px-size, 6px);
-  background: var(--rb-px, currentColor); opacity: 0.22;
-  animation: rb-px-run 1.2s steps(1, end) infinite;
-  animation-delay: calc(var(--i) * 0.15s);
+  display: block; width: var(--rb-px-size, 10px); height: var(--rb-px-size, 10px);
+  background: var(--rb-px, currentColor); opacity: 0.18;
+  animation: rb-px-chase 0.66s steps(1, end) infinite;
+  animation-delay: calc(var(--i) * 0.11s - 0.66s);
 }
-@keyframes rb-px-run {
-  0%   { opacity: 1; }
-  12%  { opacity: 0.65; }
-  25%  { opacity: 0.4; }
-  37%  { opacity: 0.28; }
-  50%, 100% { opacity: 0.22; }
+@keyframes rb-px-chase {
+  0%     { opacity: 1; }
+  16.6%  { opacity: 0.6; }
+  33.3%  { opacity: 0.35; }
+  50%, 100% { opacity: 0.18; }
 }
-/* Under "reduce motion" nothing moves: the pixels sit still at half strength, and the words
-   beside them carry the message. */
+/* The veil: the page fades and blurs a little behind the icon while
+   something loads. It never catches clicks (pointer-events: none), so
+   dragging a slider or typing carries on as normal underneath. */
+.rb-veil {
+  position: fixed; inset: 0; z-index: 9999; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  animation: rb-fade-in 0.18s ease-out;
+}
+/* Under "reduce motion" the dots sit still and the blur stays, which
+   is calm enough. */
 @media (prefers-reduced-motion: reduce) {
-  .rb-px i { animation: none; opacity: 0.5; }
+  .rb-px i { animation: none; opacity: 0.55; }
+  .rb-veil { animation: none; }
 }

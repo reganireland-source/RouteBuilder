@@ -23,7 +23,6 @@ import { fmtFp, fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
 import { SegmentPicker } from './SegmentPicker'
 import { segmentRows } from '../../utils/segmentSearch'
-import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 type Level = 'city_pair' | 'country_pair' | 'subregion_pair'
@@ -122,7 +121,7 @@ function Consumption({ t, f, segment, fmt }: { t: T; f: Filters; segment: string
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
-      {loading && !data && <PixelLoader label="Loading…" />}
+      {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
       {data && (
         <>
           <div style={{ fontSize: 12.5, color: t.textMuted }}>
@@ -210,7 +209,7 @@ function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: 
         </label>
       </div>
       {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
-      {loading && !data && <PixelLoader label="Loading…" />}
+      {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
       {data && data.pairs.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No segment shares at least 10% of its demand with another{scope === 'this' ? ' (try Every pair)' : ''}.</div>}
       {data && data.pairs.length > 0 && <AffinityTable t={t} rows={data.pairs} fmt={fmt} focus={segment} onFocus={onFocus} />}
       {data && data.count > data.pairs.length && <div style={{ fontSize: 11.5, color: t.textFaint }}>The {data.pairs.length} largest of {data.count} pairs.</div>}

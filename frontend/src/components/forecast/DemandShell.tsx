@@ -50,7 +50,7 @@ import { HealthBar } from '../HealthBar'
 import { NdaCablesTab } from './NdaCablesTab'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
-import { BusyChip, PixelLoader } from './PixelLoader'
+import { BusyVeil, PixelVeil } from './PixelLoader'
 
 // The pages are loaded on demand, so opening the app only downloads the page you land on. The ones
 // imported normally above (Deals, Sites, NDA cables) are the small or always-needed ones.
@@ -350,10 +350,10 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {!phone && <Rail t={t} nav={nav} page={page} go={onNav} footer={status} />}
           <main id="main" tabIndex={-1} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
-            <BusyChip />
+            <BusyVeil />
             {error && <div role="alert" style={{ padding: '8px 16px', fontSize: 12, color: t.red }}>⚠ {error}</div>}
             <PageTitle t={t} page={page} phone={phone} />
-            <Suspense fallback={<div style={{ padding: 20 }}><PixelLoader label="Loading…" /></div>}>{body}</Suspense>
+            <Suspense fallback={<PixelVeil />}>{body}</Suspense>
           </main>
         </div>
         {phone && page === 'settings' && status}

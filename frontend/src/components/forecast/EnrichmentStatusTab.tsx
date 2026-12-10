@@ -28,7 +28,6 @@ import { Kpi } from './Kpi'
 import { CODE_FONT } from './SegmentChain'
 import { ENRICHMENT, PIPE, PIPE_ORDER, enrichmentColor, errText, pipeColor } from './forecastUi'
 import { useEnrichmentStatus } from './useEnrichmentStatus'
-import { PixelLoader } from './PixelLoader'
 
 type T = ReturnType<typeof useTheme>
 
@@ -138,7 +137,7 @@ export function EnrichmentStatusTab({ viewer, onOpenDeal, onPending }: {
             <button type="button" onClick={refresh} style={iconBtn(t)}>Try again</button>
           </div>
         )}
-        {loading && <PixelLoader label="Loading…" />}
+        {loading && <div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}
         {data && <StatusBody t={t} data={data} at={at} onChanged={refresh} onOpenDeal={onOpenDeal} />}
       </div>
     </div>
