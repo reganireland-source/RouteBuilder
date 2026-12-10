@@ -751,7 +751,8 @@ def init_db() -> None:
             _once(cur, 'm062', _run_migration_062)   # add segment_kml.source (upload vs submarinecablemap)
             _once(cur, 'm063', _run_migration_063)   # add CableSystem.fiber_pair_count / consortium_owners
             _once(cur, 'm064', _run_migration_064)   # seed Node.market (Greater Tokyo, US West Coast North …) for demand grouping
-            # ↑ ADD NEW MIGRATIONS HERE (m064, m065, ...) — see the
+            _once(cur, 'm065', _run_migration_065)   # rename node EQ-SY1 → SYEQ everywhere it is referenced
+            # ↑ ADD NEW MIGRATIONS HERE (m066, m067, ...) — see the
             #   "HOW TO ADD A NEW MIGRATION" comment at the top of this list.
         conn.commit()
         _seed_if_empty(conn)
@@ -3500,3 +3501,32 @@ def _run_migration_064(cur) -> None:
             "WHERE data->>'country' = %s AND data->>'city' = %s AND COALESCE(data->>'market', '') = ''",
             (market, country, city),
         )
+
+
+# Tables whose JSONB column may carry a node id as a value (a segment's ends, a route snapshot, an endpoint, an alias rule, a target
+# site's promoted node …). forecast_audit (a history of who did what) and forecast_imports (what a CRM file said) are left as they were.
+_NODE_REF_TABLES_065 = (
+    ("segments", "data"), ("capacity", "data"), ("outages", "data"), ("interfaces", "data"), ("projects", "data"),
+    ("target_sites", "data"), ("cable_drafts", "data"), ("forecast_alias_rules", "data"), ("forecast_intel", "data"),
+    ("forecast_unmapped_codes", "data"), ("forecast_linked_groups", "data"), ("forecast_settings", "data"), ("config", "value"),
+)
+
+
+def _run_migration_065(cur) -> None:
+    """Rename the node EQ-SY1 (Equinix SY1 Sydney) to SYEQ and keep everything attached to it.
+
+    Everything else about the node stays as it was. The node row and its rule row move to the new id; every other place that
+    names the node by its id — the cable segments that end at it, saved projects and routes, forecast deals' circuit snapshots and
+    endpoints, alias rules, target sites, drafts, notes — has the exact id (as a whole quoted string) replaced. Idempotent: with
+    no EQ-SY1 left it changes nothing."""
+    old, new = "EQ-SY1", "SYEQ"
+    cur.execute("INSERT INTO nodes (id, data) SELECT %s, data || jsonb_build_object('id', %s::text) FROM nodes WHERE id = %s ON CONFLICT (id) DO NOTHING",
+                (new, new, old))
+    cur.execute("DELETE FROM nodes WHERE id = %s", (old,))
+    cur.execute("INSERT INTO rules (node_id, data) SELECT %s, replace(data::text, %s, %s)::jsonb FROM rules WHERE node_id = %s ON CONFLICT (node_id) DO NOTHING",
+                (new, f'"{old}"', f'"{new}"', old))
+    cur.execute("DELETE FROM rules WHERE node_id = %s", (old,))
+    for table, col in _NODE_REF_TABLES_065:
+        cur.execute(f"UPDATE {table} SET {col} = replace({col}::text, %s, %s)::jsonb WHERE {col}::text LIKE %s",   # nosec B608 — fixed table names above
+                    (f'"{old}"', f'"{new}"', f'%"{old}"%'))
+    cur.execute("UPDATE solution_notes SET node_id = %s WHERE node_id = %s", (new, old))

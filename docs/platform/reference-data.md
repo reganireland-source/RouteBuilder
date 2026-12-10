@@ -264,3 +264,11 @@ Per-endpoint NDA behaviour: [`security-and-nda.md`](security-and-nda.md#endpoint
 - The Cable Import Wizard creates every segment as `offnet_resell` (Available · contracted), not `target`: a cable imported there is **routable by default**. Prospective or NDA cables should be built in the Cable Wizard.
 - The bulk-import help text (`BulkImportPanel.tsx`) lists `target` but not `leasable` among the ownership values although the server accepts both.
 - Two cable-type implementations exist (backend per system, frontend per segment for filters); they agree except that the frontend filter has no "mixed" notion and a system with no segments is Prospective only on the backend.
+
+## Node id renames
+
+A node's id is its identity (segments, saved routes, forecast circuits, alias rules and target sites all name it), so a rename is a one-off migration, not an edit. The seed files (`backend/data/nodes.json`, `segments.json`) are changed in place; the live database follows on the next start, when `init_db` runs the migration once (`_migrations`).
+
+| Date | Rename | Migration | What moved |
+|---|---|---|---|
+| 2026-12-10 | `EQ-SY1` → `SYEQ` (Equinix SY1 Sydney) | `m065` | the node and its rule row; both segments that end at it (`EQ_AU_SY01` Equinix SY1 – Sydney Metro, `EQ_AU_SY04` Equinix SY4 – Equinix SY1); every saved project, forecast deal circuit and endpoint, alias rule, target site, draft and note that names it. Names, segment ids and every other field stay as they were; the audit history is left as it was written. |
