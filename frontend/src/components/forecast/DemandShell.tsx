@@ -24,6 +24,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, setForecastIdentity } from '../../api/client'
 import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, Route, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
+import { useAuth } from '../../context/AuthContext'
 import { PHONE_PX, inputStyle, useMaxWidth } from '../fullViewChrome'
 import type { DemandLayerData } from '../DemandMapLayer'
 import { DealsTab } from './DealsTab'
@@ -94,7 +95,7 @@ const identityKeyOf = (v: ForecastViewer | null) => (v ? v.user + '|' + v.roles.
 
 /** Who is using this, the Target Sites, the settings and the architect's queue size.
  *  Identity headers go on every request; "view as" never outlives the page. */
-function useForecastData(name: string, viewAs: string) {
+function useForecastData(name: string, viewAs: string, isAdmin: boolean) {
   const [viewer, setViewer] = useState<ForecastViewer | null>(null)
   const [sites, setSites] = useState<TargetSite[]>([])
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
@@ -106,7 +107,8 @@ function useForecastData(name: string, viewAs: string) {
     api.getTargetSites().then(setSites).catch(() => setSites([]))
     api.getForecastSettings().then(setSettings).catch(() => setSettings(null))
     api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
-  }, [name, viewAs])
+  // isAdmin: unlocking (or locking) admin mode changes who the server sees, so the roles and everything that follows from them are read again.
+  }, [name, viewAs, isAdmin])
   useEffect(() => () => setForecastIdentity(loadName(), ''), [])
   return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
 }
@@ -185,11 +187,12 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 }) {
   const t = useTheme()
   const phone = useMaxWidth(PHONE_PX)
+  const { isAdmin } = useAuth()
   const [name, setName] = useState(loadName)
   const [viewAs, setViewAs] = useState('')
   const [saved] = useState(loadSaved)
   const [page, setPageState] = useState<Page>(pageFromHash)
-  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs)
+  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs, isAdmin)
   const [focusDeal, setFocusDeal] = useState<string | null>(saved?.focusDeal ?? null)
   const [dealFilters, setDealFilters] = useState<DealFilters | null>(saved?.dealFilters ?? null)
   const [dv, setDv] = useState<DemandViewFilters>(saved?.dv ?? DEFAULT_DEMAND_VIEW)
