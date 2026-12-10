@@ -145,7 +145,7 @@ class RouteFinder:
             if found is None:
                 return []
             res, start, end = found
-            pairs = _real_backhaul_first(list(zip(res.primary_routes, res.diverse_routes)) if protected else [(r, None) for r in res.routes])
+            pairs = _real_backhaul_first(list(zip(res.primary_routes, res.diverse_routes, strict=False)) if protected else [(r, None) for r in res.routes])
             chosen = distinct_cores(pairs, limit)
             # Few different wet cores in the answer? Ask again keeping off the wet segments already found, so a genuinely
             # different wet route (not another backhaul round the same one) can surface.
@@ -154,7 +154,7 @@ class RouteFinder:
                     break
                 avoid = frozenset().union(*(wet_key(p, q) for p, q in chosen)) & {s.segment_id for p, q in chosen for r in (p, q) if r is not None for s in r.segments if str(getattr(s.type, "value", s.type)) == "wet"}
                 again = search(hint, start, end, avoid) if avoid else None
-                more_pairs = ([] if again is None else list(zip(again.primary_routes, again.diverse_routes)) if protected else [(r, None) for r in again.routes])
+                more_pairs = ([] if again is None else list(zip(again.primary_routes, again.diverse_routes, strict=False)) if protected else [(r, None) for r in again.routes])
                 fresh = [(p, q) for p, q in distinct_cores([*chosen, *more_pairs], limit) if (p, q) not in chosen]
                 if not fresh:
                     break

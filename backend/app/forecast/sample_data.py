@@ -234,7 +234,6 @@ def _price(rng: random.Random, base_100g: float, bw: int, protected: bool) -> fl
 
 def _hand_deals(today: date, rng: random.Random) -> list[dict]:
     """The deals that each show off one feature."""
-    q = lambda k: _quarter_label(k, today)  # noqa: E731
     deals: list[dict] = []
 
     def add(name, account, owner, sa, stage, prob, offset, desc, lines=(), nda=False, typ="New Business", amount=0, step=""):
@@ -341,7 +340,7 @@ def _bulk_deals(today: date, rng: random.Random, count: int) -> list[dict]:
     """Generated pipeline on the busy corridors, with a spread of prices."""
     out = []
     accounts = [(sector, name) for sector, names in SECTORS.items() for name in names if sector != "Hyperscaler"]
-    for i in range(count):
+    for _ in range(count):
         sector, account = rng.choice(accounts)
         a, ac, z, zc, base = rng.choice(CORRIDORS)
         bw = rng.choices([10, 100, 400], weights=[45, 45, 10])[0]
@@ -531,7 +530,6 @@ def snapshot(week: int, today: Optional[date] = None, pre_codes: Optional[dict[s
             pool = [d for d in deals if int(d["id"][5:12]) > hand and d["stage"] not in ("Closed Won", "Closed Lost")]
             gone = {d["id"] for d in w2_rng.sample(pool, 45)}
             deals = [d for d in deals if d["id"] not in gone]
-        rng = random.Random(31)
         extra = [
             {"name": "Oriental Link Carrier - Seoul-Tokyo 100G", "account": "Oriental Link Carrier", "owner": "daniel kwok",
              "sa": "olivia grant", "stage": "Proposal/Price Quote", "prob": 50, "offset": 1, "desc": "2 x 100G Seoul to Tokyo for peering.",
@@ -1019,7 +1017,7 @@ def _verify_some(scale: bool = False) -> None:
             continue
         pick = p.name in named
         if scale and not pick and logic.enrichment_status(p) == "auto_high":
-            pick = int(hashlib.md5(p.id.encode()).hexdigest(), 16) % 100 < 40
+            pick = int(hashlib.md5(p.id.encode(), usedforsecurity=False).hexdigest(), 16) % 100 < 40
         if not pick:
             continue
         sols = [s.model_copy(update={"enrichment": "verified", "verified_by": p.solution_architect or "olivia grant", "verified_at": now})

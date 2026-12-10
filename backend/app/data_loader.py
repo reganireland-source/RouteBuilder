@@ -721,10 +721,14 @@ def _load_simple(key: str, table: str, pk: str, model, filename: str) -> list:
         result = _db_load_all(table, pk, model)
     else:
         path = DATA_DIR / filename
-        if not path.exists():
-            return []
-        with open(path) as f:
-            result = [model(**item) for item in json.load(f)]
+        if path.exists():
+            with open(path) as f:
+                result = [model(**item) for item in json.load(f)]
+        else:
+            # Cache the empty answer too: callers key their own derived caches on the IDENTITY of this list (search's reference tables,
+            # the demand services), and a fresh [] on every call made every one of them rebuild on every call — a 3,000-deal search
+            # spent most of its time rebuilding the same lookups. A write busts the key, so a file created later is read.
+            result = []
     _set(key, result)
     return result
 

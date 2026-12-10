@@ -10,6 +10,7 @@
 #
 # See app/forecast/sample_data.py for what is created. Everything is fictional.
 # ─────────────────────────────────────────────────────────────────────────────
+import logging
 import threading
 import time
 
@@ -21,6 +22,8 @@ from ..forecast import sample_data
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from .forecast import _audit
 from .forecast_crm import run_import
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/forecast/sample-data", tags=["forecast"])
 
@@ -47,7 +50,7 @@ def _run(viewer: Viewer, reset: bool, scale: bool) -> None:
         try:
             sample_data.clear()           # no half-loaded simulation left behind
         except Exception:  # noqa: BLE001
-            pass
+            log.exception("sample data: clearing a half-loaded simulation failed")
 
 
 def _job_view() -> dict:

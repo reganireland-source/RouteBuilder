@@ -110,7 +110,7 @@ def _parse_csv(content: bytes) -> tuple[list[str], list[dict]]:
     if not rows:
         raise CrmFileError("The file is empty.")
     header = [h.strip() for h in rows[0]]
-    return header, [dict(zip(header, (c.strip() for c in r))) for r in rows[1:]]
+    return header, [dict(zip(header, (c.strip() for c in r), strict=False)) for r in rows[1:]]
 
 
 def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict]]:
@@ -127,7 +127,7 @@ def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict]]:
     out = []
     for r in rows[1:]:
         out.append({h: ("" if v is None else v if isinstance(v, (datetime, date)) else str(v).strip())
-                    for h, v in zip(header, r) if h})
+                    for h, v in zip(header, r, strict=False) if h})
     return header, out
 
 

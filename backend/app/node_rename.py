@@ -20,7 +20,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from . import data_loader
 from .data_loader import _use_db
@@ -128,7 +128,7 @@ def _rewrite_files(old: str, new: str, apply: bool, res: Result) -> None:
         changed, refs = replace_ids(content, old, new)
         if not refs:
             continue
-        docs = sum(1 for before, after in zip(content, changed) if before != after) if isinstance(content, list) else 1
+        docs = sum(1 for before, after in zip(content, changed, strict=True) if before != after) if isinstance(content, list) else 1
         res.changes.append(Change(label, docs, refs))
         pending.append((path, changed))
     if apply:
@@ -138,30 +138,39 @@ def _rewrite_files(old: str, new: str, apply: bool, res: Result) -> None:
 
 # ── Postgres mode ────────────────────────────────────────────────────────
 
+def _rewrite_collection(cur, table: str, pk: str, col: str, old: str, new: str, apply: bool) -> Change | None:
+    """One JSONB table: the rows that name the code (or are keyed by it), with the code replaced. Identifiers go through psycopg2.sql
+    (quoted as identifiers), never string formatting; the values are parameters."""
+    from psycopg2 import sql
+    t, k, c = sql.Identifier(table), sql.Identifier(pk), sql.Identifier(col)
+    cur.execute(sql.SQL("SELECT {k} AS k, {c} AS v FROM {t} WHERE {k} = %s OR {c}::text LIKE %s").format(k=k, c=c, t=t), (old, f'%"{old}"%'))
+    docs = refs = 0
+    for row in cur.fetchall():
+        value, n = replace_ids(row["v"], old, new)
+        moved = row["k"] == old
+        if not n and not moved:
+            continue
+        docs += 1
+        refs += n
+        if not apply:
+            continue
+        if moved:
+            cur.execute(sql.SQL("INSERT INTO {t} ({k}, {c}) VALUES (%s, %s::jsonb) ON CONFLICT ({k}) DO NOTHING").format(t=t, k=k, c=c), (new, json.dumps(value)))
+            cur.execute(sql.SQL("DELETE FROM {t} WHERE {k} = %s").format(t=t, k=k), (old,))
+        else:
+            cur.execute(sql.SQL("UPDATE {t} SET {c} = %s::jsonb WHERE {k} = %s").format(t=t, c=c, k=k), (json.dumps(value), row["k"]))
+    return Change("", docs, refs) if docs else None
+
+
 def _rewrite_database(old: str, new: str, apply: bool, res: Result) -> None:
     conn = data_loader._get_conn()
     try:
         with conn.cursor() as cur:
             for label, table, pk, col, _file in COLLECTIONS:
-                # nosec B608 — table / column names come from the COLLECTIONS constant above, never from a request
-                cur.execute(f"SELECT {pk} AS k, {col} AS v FROM {table} WHERE {pk} = %s OR {col}::text LIKE %s", (old, f'%"{old}"%'))
-                docs = refs = 0
-                for row in cur.fetchall():
-                    value, n = replace_ids(row["v"], old, new)
-                    moved = row["k"] == old
-                    if not n and not moved:
-                        continue
-                    docs += 1
-                    refs += n
-                    if not apply:
-                        continue
-                    if moved:
-                        cur.execute(f"INSERT INTO {table} ({pk}, {col}) VALUES (%s, %s::jsonb) ON CONFLICT ({pk}) DO NOTHING", (new, json.dumps(value)))
-                        cur.execute(f"DELETE FROM {table} WHERE {pk} = %s", (old,))
-                    else:
-                        cur.execute(f"UPDATE {table} SET {col} = %s::jsonb WHERE {pk} = %s", (json.dumps(value), row["k"]))
-                if docs:
-                    res.changes.append(Change(label, docs, refs))
+                change = _rewrite_collection(cur, table, pk, col, old, new, apply)
+                if change:
+                    change.label = label
+                    res.changes.append(change)
             cur.execute("SELECT count(*) AS n FROM solution_notes WHERE node_id = %s", (old,))
             notes = cur.fetchone()["n"]
             if notes:

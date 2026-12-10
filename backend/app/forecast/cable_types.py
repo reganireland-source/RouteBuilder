@@ -40,7 +40,7 @@ def system_type(system, segments: Iterable) -> dict:
     """A cable system's type, derived from its segments (see the header). {type, state, mixed, prospective_segments}."""
     segs = [s for s in segments if s.system_id == system.id]
     rights = [segment_rights(s) for s in segs]
-    prospective = sorted(s.id for s, r in zip(segs, rights) if r == "prospective")
+    prospective = sorted(s.id for s, r in zip(segs, rights, strict=True) if r == "prospective")
     if getattr(system, "confidential", False):
         return {"type": "nda", "state": None, "mixed": False, "prospective_segments": []}
     if "contracted" in rights:

@@ -25,7 +25,7 @@ from ..data_loader import (
     delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_target_sites, upsert_forecast_doc,
     upsert_projects, upsert_target_site,
 )
-from ..forecast import auto_enrich, demand, enrichment, feasibility, logic
+from ..forecast import auto_enrich, demand, enrichment, logic
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from ..models import AliasRule, EnrichRun, ForecastEndpoint, Project, TargetSite, UnmappedCode
 from .forecast import _audit, _now, _today

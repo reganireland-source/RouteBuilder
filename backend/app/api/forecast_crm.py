@@ -314,7 +314,7 @@ def _apply_plan(viewer: Viewer, filename: str, row_count: int, incoming: dict, e
         batch.changed.append(inc.crm_id)
         note(p.id, [(d["field"], d["before"], d["after"]) for d in diffs
                     if d["field"] in ("status", "crm_probability", "nda", "close_quarter")])
-    for p, inc in plan.unchanged:
+    for p, _inc in plan.unchanged:
         save(p.model_copy(update={"crm_last_seen": today}))
     for p, inc in plan.reappeared:
         new = enrich(logic.normalise(crm_import.apply_incoming(p, inc, today)))

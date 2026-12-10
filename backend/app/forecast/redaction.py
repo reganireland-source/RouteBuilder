@@ -235,7 +235,7 @@ class Cloak:
             circuits.append(c.model_copy(update={"route_snapshot": rs, "protect_route_snapshot": ps})
                             if rs is not c.route_snapshot or ps is not c.protect_route_snapshot else c)
         solutions = [self.solution(s) for s in p.solutions]
-        if all(a is b for a, b in zip(circuits, p.circuits)) and all(a is b for a, b in zip(solutions, p.solutions)):
+        if all(a is b for a, b in zip(circuits, p.circuits, strict=True)) and all(a is b for a, b in zip(solutions, p.solutions, strict=True)):
             return p
         return p.model_copy(update={"circuits": circuits, "solutions": solutions})
 

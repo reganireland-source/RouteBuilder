@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..data_loader import append_forecast_audit, load_projects, upsert_projects
-from ..forecast import demand, logic, queue, search
+from ..forecast import demand, queue, search
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from ..models import ForecastAudit
 

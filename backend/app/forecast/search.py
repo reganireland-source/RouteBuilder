@@ -334,7 +334,7 @@ def _derive(p: Project) -> dict:
     d["nda_system_ids"] = frozenset(d["system_ids"] & conf_systems)
     d["nda_segment_ids"] = frozenset(sid for sid in d["segment_ids"] if getattr(ref["segments"].get(sid), "system_id", None) in conf_systems)
     # Each solution's end points as city and country, which is all a redacted deal shows of them.
-    d["end_places"] = [{"a": dict(zip(("city", "country"), _end_place(ref, s.a_end))), "z": dict(zip(("city", "country"), _end_place(ref, s.z_end)))}
+    d["end_places"] = [{"a": dict(zip(("city", "country"), _end_place(ref, s.a_end), strict=True)), "z": dict(zip(("city", "country"), _end_place(ref, s.z_end), strict=True))}
                        for s in n.solutions]
     d["city_pairs"], d["country_pairs"], d["subregion_pairs"] = _pairs(n)
     d["pops"] = _pop_ids(n)
@@ -612,28 +612,37 @@ def run(projects: list[Project], viewer: Viewer, f: Filters, *, facets: bool = T
     def other_ok(p, d, h):
         return _pred_other(f, q, p, d, h)
 
-    matched = [(p, d, h) for p, d, h in rows
-               if other_ok(p, d, h) and all(_pred_dim(f, dim, p, d, h) for dim in FACET_DIMS)]
+    if not facets:
+        matched = [(p, d, h) for p, d, h in rows
+                   if other_ok(p, d, h) and all(_pred_dim(f, dim, p, d, h) for dim in FACET_DIMS)]
+        return {"matched": matched}
+
+    # Each row is judged ONCE: whether it passes the non-dimension filters, and which dimension filters it fails. A row that fails none is a match
+    # and counts in every dimension; one that fails exactly one counts only in that dimension (picking another value there would admit it — "what
+    # choosing a value would give"); one that fails two or more counts nowhere. (This replaces re-running every filter for every dimension.)
+    matched: list[tuple[Project, dict, bool]] = []
+    counts: dict[str, dict[str, int]] = {dim: {} for dim in FACET_DIMS}
+    for p, d, h in rows:
+        if not other_ok(p, d, h):
+            continue
+        fails = [dim for dim in FACET_DIMS if not _pred_dim(f, dim, p, d, h)]
+        if len(fails) > 1:
+            continue
+        if not fails:
+            matched.append((p, d, h))
+        values = _dim_values(p, d)
+        for dim in fails or FACET_DIMS:
+            if h and dim in _DIM_RESTRICTED:
+                continue
+            c = counts[dim]
+            for v in values[dim]:
+                c[v] = c.get(v, 0) + 1
     out: dict = {"matched": matched}
-    if facets:
-        counts: dict[str, dict[str, int]] = {}
-        for dim in FACET_DIMS:
-            c: dict[str, int] = {}
-            for p, d, h in rows:
-                if not other_ok(p, d, h):
-                    continue
-                if not all(_pred_dim(f, x, p, d, h) for x in FACET_DIMS if x != dim):
-                    continue
-                if h and dim in _DIM_RESTRICTED:
-                    continue
-                for v in _dim_values(p, d)[dim]:
-                    c[v] = c.get(v, 0) + 1
-            counts[dim] = c
-        out["facets"] = {dim: sorted(({"value": v, "count": n, **({"label": pop_label(v)} if dim in ("pop", "pop_route") else {})}
-                                      for v, n in c.items() if v != ""),
-                                     key=lambda x: (-x["count"], x["value"]))
-                         for dim, c in counts.items()}
-        out["facet_blank"] = {dim: counts[dim].get("", 0) for dim in FACET_DIMS}
+    out["facets"] = {dim: sorted(({"value": v, "count": n, **({"label": pop_label(v)} if dim in ("pop", "pop_route") else {})}
+                                  for v, n in c.items() if v != ""),
+                                 key=lambda x: (-x["count"], x["value"]))
+                     for dim, c in counts.items()}
+    out["facet_blank"] = {dim: counts[dim].get("", 0) for dim in FACET_DIMS}
     return out
 
 
@@ -671,7 +680,7 @@ def sort_matched(matched: list, key: str, descending: bool) -> list:
 def totals(matched: list) -> dict:
     by_level = {lvl: 0 for lvl in logic.ENRICHMENT_LEVELS}
     gbps = fp = counted_gbps = counted_fp = 0.0
-    for p, d, _ in matched:
+    for _p, d, _ in matched:
         by_level[d["level"]] += 1
         gbps += d["gbps"]
         fp += d["fp"]

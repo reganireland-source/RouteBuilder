@@ -13,7 +13,6 @@
 #   DELETE /forecast/intel/{id}
 #   POST   /forecast/intel/{id}/spawn        raise a demand signal from intel
 # ─────────────────────────────────────────────────────────────────────────────
-import uuid
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
