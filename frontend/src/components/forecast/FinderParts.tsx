@@ -2,6 +2,7 @@
  * FinderParts — the pieces of the Option Finder: the tabs (Available / Prospective / InfraDev NDA), a result row, and the tray that holds
  * everything ticked across the tabs and lets the architect give each option its percentage before adding them all.
  */
+import { onFill } from '../../utils/contrast'
 import { NumberInput } from '../NumberInput'
 import { useTheme } from '../../theme'
 import type { CableSystem, ForecastOptionInput, Route } from '../../types'
@@ -42,7 +43,7 @@ export function FinderTabs({ t, tabs, active, counts, searching, ticked, onPick 
               fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
             {TAB_LABEL[tab]}
             {counts[tab] != null ? <span style={{ fontWeight: 500, color: t.textFaint }}>{counts[tab]}</span> : searching && <span aria-label="searching" style={{ fontWeight: 500, color: t.textFaint }}>…</span>}
-            {ticked[tab] > 0 && <span style={{ fontSize: 11, fontWeight: 800, padding: '0 5px', borderRadius: 8, background: t.green, color: '#04121f' }}>{ticked[tab]} ✓</span>}
+            {ticked[tab] > 0 && <span style={{ fontSize: 11, fontWeight: 800, padding: '0 5px', borderRadius: 8, background: t.green, color: onFill(t.green) }}>{ticked[tab]} ✓</span>}
           </button>
         )
       })}

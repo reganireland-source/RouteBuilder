@@ -20,26 +20,16 @@ import type { MapView } from '../components/forecast/MapPage'
 import { ADD_TO_SOLUTION_KEY } from '../utils/demandHandoff'
 import type { AddToSolutionNote } from '../utils/demandHandoff'
 import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeMode } from '../theme'
+import { useThemeMode } from '../utils/themeStore'
 
-/** localStorage key shared by the suite's applications for the chosen theme. */
-const THEME_KEY = 'rb.theme'
 /** sessionStorage key RouteBuilder reads to show a circuit handed over from RouteForecaster. */
 export const SHOW_ROUTE_KEY = 'rb.showRoute'
 
 const THEMES: Record<ThemeMode, Theme> = { dark: darkTheme, dusk: duskTheme, light: lightTheme }
-const NEXT: Record<ThemeMode, ThemeMode> = { dark: 'dusk', dusk: 'light', light: 'dark' }
 const ICON: Record<ThemeMode, string> = { dark: '🌅', dusk: '☀️', light: '🌙' }
 
-function loadTheme(): ThemeMode {
-  try {
-    const v = localStorage.getItem(THEME_KEY)
-    if (v === 'dark' || v === 'dusk' || v === 'light') return v
-  } catch { /* private mode */ }
-  return 'dusk'
-}
-
 export function DemandApp() {
-  const [mode, setMode] = useState<ThemeMode>(loadTheme)
+  const [mode, toggleTheme] = useThemeMode()      // shared with RouteBuilder (utils/themeStore.ts)
   const theme = THEMES[mode]
   const [nodes, setNodes] = useState<CableNode[]>([])
   const [segments, setSegments] = useState<CableSegment[]>([])
@@ -70,13 +60,8 @@ export function DemandApp() {
     document.body.style.background = theme.bgBase
   }, [theme, mode])
 
-  const toggleTheme = () => {
-    const next = NEXT[mode]
-    setMode(next)
-    try { localStorage.setItem(THEME_KEY, next) } catch { /* private mode */ }
-  }
   const themeButton = (
-    <button type="button" onClick={toggleTheme} title={`Switch to ${NEXT[mode]}`} aria-label={`Switch to ${NEXT[mode]} theme`}
+    <button type="button" onClick={toggleTheme} title="Switch theme" aria-label="Switch theme"
       style={{ background: 'transparent', border: `1px solid ${theme.border}`, borderRadius: 6, color: theme.textMuted, cursor: 'pointer', padding: '4px 9px', fontSize: 14 }}>
       {ICON[mode]}
     </button>

@@ -8,6 +8,7 @@
  */
 import type { PipeStage } from '../../types'
 import { useTheme } from '../../theme'
+import { onFill } from '../../utils/contrast'
 import { PIPE, PIPE_ORDER, pipeColor } from './forecastUi'
 
 const SYMBOL: Record<PipeStage, string> = { pre_opportunity: '✎', opp_no_feasibility: '◇', opp_with_feasibility: '◆' }
@@ -21,7 +22,7 @@ export function PipeBadge({ stage, large = false }: { stage?: PipeStage; large?:
   return (
     <span title={`${info.label}. ${info.how}`} aria-label={`Pipe stage: ${info.label}`}
       style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: large ? 12 : 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase',
-        padding: large ? '3px 10px' : '1px 7px', borderRadius: 4, whiteSpace: large ? 'normal' : 'nowrap', lineHeight: 1.25, color: filled ? '#04121f' : color, border: `1.5px solid ${color}`, background: filled ? color : color + '1f' }}>
+        padding: large ? '3px 10px' : '1px 7px', borderRadius: 4, whiteSpace: large ? 'normal' : 'nowrap', lineHeight: 1.25, color: filled ? onFill(color) : color, border: `1.5px solid ${color}`, background: filled ? color : color + '1f' }}>
       <span aria-hidden>{SYMBOL[stage]}</span>{large ? info.label : info.short}
     </span>
   )
@@ -45,7 +46,7 @@ export function PipeChoice({ selected, counts, onChange }: { selected: string[];
           <button key={stage} type="button" aria-pressed={on} onClick={() => toggle(stage)} title={`${PIPE[stage].label}. ${PIPE[stage].how}`}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 16, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-              border: `1.5px solid ${color}`, background: on ? color : color + '14', color: on ? '#04121f' : color,
+              border: `1.5px solid ${color}`, background: on ? color : color + '14', color: on ? onFill(color) : color,
             }}>
             <span aria-hidden>{SYMBOL[stage]}</span>{PIPE[stage].short}
             {n !== undefined && <span style={{ fontWeight: 600, opacity: 0.85 }}>{n.toLocaleString()}</span>}

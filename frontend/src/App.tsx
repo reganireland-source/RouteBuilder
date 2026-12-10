@@ -39,6 +39,7 @@ import type { AddToSolutionNote } from './utils/demandHandoff'
 import { AssetSearch } from './components/AssetSearch'
 import { AssetFilterBar } from './components/AssetFilterBar'
 import { Tooltip } from './components/Tooltip'
+import { useThemeMode } from './utils/themeStore'
 import { parseCityId, type AssetHit } from './utils/assetSearch'
 import { ServiceDateSelector } from './components/ServiceDateSelector'
 import { FutureNetworkBanner } from './components/FutureNetworkBanner'
@@ -297,13 +298,6 @@ function themeFor(mode: ThemeMode): Theme {
   if (mode === 'dark') return darkTheme
   if (mode === 'dusk') return duskTheme
   return lightTheme
-}
-
-/** The next mode in the dark → dusk → light → dark cycle. */
-function nextThemeMode(mode: ThemeMode): ThemeMode {
-  if (mode === 'dark') return 'dusk'
-  if (mode === 'dusk') return 'light'
-  return 'dark'
 }
 
 /** Icon on the theme button — it previews the mode being switched TO. */
@@ -627,9 +621,8 @@ export default function App() {
   const isMobile = useIsMobile()
 
   // ── Theme ── Three-way theme cycle: dark → dusk → light → dark.
-  const [themeMode, setThemeMode] = useState<ThemeMode>('dusk')
+  const [themeMode, cycleTheme] = useThemeMode()      // shared with RouteForecaster (utils/themeStore.ts)
   const theme = themeFor(themeMode)
-  function cycleTheme() { setThemeMode(m => nextThemeMode(m)) }
   const { tooltipsEnabled, setTooltipsEnabled } = useTooltipSettings()
 
   // Map base rendering (Standard / Satellite / Contrast) — persisted the same

@@ -32,3 +32,9 @@ export function readable(color: string, bg: string, min = 4.5): string {
   }
   return '#' + out.map(v => v.toString(16).padStart(2, '0')).join('')
 }
+
+/** The text colour for writing ON a solid `fill`: white or near-black, whichever reads better (a dark green fill wants white). */
+export function onFill(fill: string): string {
+  const dark = '#04121f', light = '#ffffff'
+  return (contrastRatio(light, fill) ?? 0) >= (contrastRatio(dark, fill) ?? 0) ? light : dark
+}
