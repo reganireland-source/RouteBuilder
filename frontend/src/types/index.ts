@@ -1700,6 +1700,8 @@ export interface ResolveCodeInput {
 
 /** `requeued` = opportunities marked pending again for auto-enrichment (the resolve no longer re-reads at once). */
 export interface ResolveCodeResult { code: string; status: UnmappedCodeStatus; requeued: number }
+/** What a reload of the Unmapped Node Codes did: how many open codes it checked, which now resolve (and were closed), how many opportunities were re-queued, and the run started for just them. */
+export interface ReloadCodesResult { checked: number; closed: string[]; requeued: number; run: EnrichRun | null; blocked: boolean }
 
 // ── Auto-enrichment (docs/routeforecaster/feasibility-import.md §9) ──
 

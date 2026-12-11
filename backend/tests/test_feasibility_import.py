@@ -439,6 +439,37 @@ def test_unmapped_codes_are_stored_and_listed(client):
     assert ok(client.get("/api/forecast/unmapped-codes?q=nothing", headers=INFRADEV))["items"] == []
 
 
+def test_reload_closes_codes_that_now_resolve_and_re_reads_only_their_deals(client):
+    from app import data_loader
+    ok(post(client, ROWS))
+    wait(client, start(client)["id"])                                   # everything read once: 006E (code ZZZ1) is done
+    assert deal(client, "006E")["enrich_status"] == "done"
+    # nothing has changed yet: a reload finds nothing to close and touches nothing
+    r = ok(client.post("/api/forecast/unmapped-codes/reload", headers=INFRADEV, json={}))
+    assert r["checked"] == 1 and r["closed"] == [] and r["requeued"] == 0 and r["run"] is None
+    # now ZZZ1 becomes one of our nodes (a new node, as after adding or renaming one in the reference data)
+    node = data_loader.load_nodes()[0].model_copy(update={"id": "ZZZ1", "confidential": False})
+    data_loader.upsert_node(node)
+    assert ok(client.get("/api/forecast/unmapped-codes", headers=INFRADEV))["counts"]["open"] == 1     # the list is stale until a reload
+    r = ok(client.post("/api/forecast/unmapped-codes/reload", headers=INFRADEV, json={}))
+    assert r["closed"] == ["ZZZ1"] and r["requeued"] == 1 and r["run"]["scope"] == "ids" and r["run"]["total"] == 1 and not r["blocked"]
+    counts = ok(client.get("/api/forecast/unmapped-codes?status=all", headers=INFRADEV))
+    assert counts["counts"]["open"] == 0 and counts["counts"]["mapped"] == 1 and counts["items"][0]["resolution"]["action"] == "auto"
+    done = wait(client, r["run"]["id"])
+    assert done["total"] == 1 and done["done"] == 1                                                    # just that one deal was read
+
+
+def test_reload_can_skip_the_run_and_is_for_forecasting_and_infradev_only(client):
+    from app import data_loader
+    ok(post(client, ROWS))
+    wait(client, start(client)["id"])
+    data_loader.upsert_node(data_loader.load_nodes()[0].model_copy(update={"id": "ZZZ1", "confidential": False}))
+    assert client.post("/api/forecast/unmapped-codes/reload", headers={"x-forecast-user": "Sam Sales"}, json={}).status_code == 403
+    r = ok(client.post("/api/forecast/unmapped-codes/reload", headers=INFRADEV, json={"run": False}))
+    assert r["closed"] == ["ZZZ1"] and r["requeued"] == 1 and r["run"] is None
+    assert deal(client, "006E")["enrich_status"] == "pending"                                          # queued, waiting for the next run
+
+
 # ── The enrichment run ───────────────────────────────────────────────────────
 
 def test_a_run_reads_the_pending_deals_in_asv_order_and_commits(client, monkeypatch):

@@ -22,7 +22,7 @@
  */
 import { useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { CableNode, ForecastViewer, ResolveCodeInput, TargetSite, UnmappedCode, UnmappedCodeStatus } from '../../types'
+import type { ReloadCodesResult, CableNode, ForecastViewer, ResolveCodeInput, TargetSite, UnmappedCode, UnmappedCodeStatus } from '../../types'
 import { useTheme } from '../../theme'
 import { useNarrow } from './narrow'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
@@ -45,6 +45,15 @@ const FILTERS: { id: Filter; label: string }[] = [{ id: 'open', label: 'Open' },
 // The wording for the green notice after a resolution, one line per action.
 const DONE: Record<ResolveCodeInput['action'], string> = {
   target_site: 'linked to a Target Site', map: 'mapped to a node', error: 'marked as an error', reopen: 'reopened',
+}
+// The line shown after a reload: how many open codes were checked and which of them now resolve.
+function reloadText(r: ReloadCodesResult): string {
+  const checked = `Re-checked ${r.checked.toLocaleString()} open codes`
+  if (r.closed.length === 0) return `${checked}: none of them is one of our nodes yet`
+  const names = r.closed.slice(0, 6).join(', ')
+  const more = r.closed.length > 6 ? ` and ${r.closed.length - 6} more` : ''
+  const verb = r.closed.length === 1 ? 'resolves' : 'resolve'
+  return `${checked}: ${names}${more} now ${verb}`
 }
 const STATUS_TEXT: Record<UnmappedCodeStatus, string> = { open: 'Open', target_site: 'Target Site', mapped: 'Mapped to a node', error: 'Error' }
 // How many node matches we list in the "Map to a node" search. Enough to pick from, short enough to scan.
@@ -95,7 +104,9 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
   const [q, setQ] = useState('')
   // Bumped after any change (or on "Try again") to make useFetch ask the server again.
   const [version, setVersion] = useState(0)
-  const [notice, setNotice] = useState<{ text: string; requeued: number } | null>(null)
+  // `started` is true when a run is already reading the re-queued opportunities (after a reload), so the "run now" button is not offered.
+  const [notice, setNotice] = useState<{ text: string; requeued: number; started?: boolean; bare?: boolean } | null>(null)
+  const [reloading, setReloading] = useState(false)
   // Holds the pending search timeout, so a new keystroke can cancel the old one.
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // Passing null instead of a loader means "don't fetch", so people without access make no request.
@@ -121,6 +132,21 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
     api.getUnmappedCodes('open', '', 1).then(c => onCount(c.counts.open)).catch(() => undefined)
   }
 
+  // Reload: after a node was added, renamed or given an alias, re-check the open codes against our nodes now. The ones that resolve are closed,
+  // and only the opportunities that used them are re-read (a run is started for just those). Nothing else changes.
+  async function reload() {
+    setReloading(true); setNotice(null)
+    try {
+      const r = await api.reloadUnmappedCodes(true)
+      const text = reloadText(r)
+      setNotice({ text, requeued: r.requeued, started: !!r.run && r.run.total > 0, bare: r.closed.length === 0 })
+      setVersion(v => v + 1)
+      api.getUnmappedCodes('open', '', 1).then(c => onCount(c.counts.open)).catch(() => undefined)
+    } catch (e) {
+      setNotice({ text: `Reload failed: ${errText(e)}`, requeued: 0 })
+    } finally { setReloading(false) }
+  }
+
   if (!allowed) {
     return <div style={scrollerStyle(phone)}><div style={{ fontSize: 12.5, color: t.textMuted }}>Unmapped Node Codes are for Forecasting Management and InfraDev NDA.</div></div>
   }
@@ -132,8 +158,8 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
           Link a code to a <b>Target Site</b> (a place we are not present — the demand counts as unmet), <b>map it to a node</b> we have (a bad or alternate code,
           remembered for the next import), or mark it an <b>error</b>. Every opportunity that uses the code is queued for re-enrichment; one an architect has verified is never changed.
         </div>
-        <Toolbar t={t} filter={filter} onFilter={setFilter} counts={data?.counts ?? null} draft={draft} onSearch={search} />
-        {notice && <Notice t={t} text={notice.text} requeued={notice.requeued} onRun={onEnrichment} />}
+        <Toolbar t={t} filter={filter} onFilter={setFilter} counts={data?.counts ?? null} draft={draft} onSearch={search} onReload={() => void reload()} reloading={reloading} />
+        {notice && <Notice t={t} text={notice.text} requeued={notice.requeued} started={notice.started} bare={notice.bare} onRun={onEnrichment} />}
         {error && (
           <div role="alert" style={{ fontSize: 12, color: t.red, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <span>⚠ {error}</span>
@@ -150,7 +176,8 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
 /** The line after a resolution: what was done, how many opportunities are now waiting, and the way to run the enrichment. */
 // Resolving only marks the deals as waiting. Nothing is re-read until someone starts a run, because a
 // run can be slow on a big book. "pending" is the scope that picks up exactly those waiting deals.
-function Notice({ t, text, requeued, onRun }: { t: T; text: string; requeued: number; onRun: () => void }) {
+// `bare` leaves off the "queued for re-enrichment" part, for a reload that found nothing to close.
+function Notice({ t, text, requeued, started, bare, onRun }: { t: T; text: string; requeued: number; started?: boolean; bare?: boolean; onRun: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function run() {
@@ -160,10 +187,14 @@ function Notice({ t, text, requeued, onRun }: { t: T; text: string; requeued: nu
       onRun()
     } catch (e) { setError(errText(e)); setBusy(false) }
   }
+  // What follows the sentence: nothing for a reload that found nothing, "being re-read now" when a run was started, else "queued".
+  let tail = ` — ${requeuedText(requeued)}`
+  if (started) tail = ` — ${requeued.toLocaleString()} ${requeued === 1 ? 'opportunity' : 'opportunities'} being re-read now`
+  if (bare) tail = ''
   return (
     <div role="status" style={{ fontSize: 12, color: t.text, padding: '7px 10px', borderRadius: 6, border: `1px solid ${t.green}66`, background: t.green + '12', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={{ color: t.green }}>✓ {text} — {requeuedText(requeued)}.</span>
-      {requeued > 0 && <button type="button" disabled={busy} onClick={() => void run()} style={iconBtn(t, t.blue)}>{busy ? 'Starting…' : 'Run auto-enrichment now'}</button>}
+      <span style={{ color: t.green }}>✓ {text}{tail}.</span>
+      {requeued > 0 && !started && <button type="button" disabled={busy} onClick={() => void run()} style={iconBtn(t, t.blue)}>{busy ? 'Starting…' : 'Run auto-enrichment now'}</button>}
       {requeued > 0 && <button type="button" onClick={onRun} style={iconBtn(t)}>Open Auto-enrichment</button>}
       {error && <span role="alert" style={{ color: t.red }}>⚠ {error}</span>}
     </div>
@@ -183,8 +214,9 @@ interface RowCtx {
 
 // The Open / Resolved / All buttons with their counts, and the search box. The counts come from the
 // server and cover every code, whatever the current search is.
-function Toolbar({ t, filter, onFilter, counts, draft, onSearch }: {
+function Toolbar({ t, filter, onFilter, counts, draft, onSearch, onReload, reloading }: {
   t: T; filter: Filter; onFilter: (f: Filter) => void; counts: Record<UnmappedCodeStatus, number> | null; draft: string; onSearch: (v: string) => void
+  onReload: () => void; reloading: boolean
 }) {
   const resolved = counts ? counts.target_site + counts.mapped + counts.error : null
   const shown: Record<Filter, number | null> = { open: counts?.open ?? null, resolved, all: counts && resolved != null ? counts.open + resolved : null }
@@ -202,6 +234,10 @@ function Toolbar({ t, filter, onFilter, counts, draft, onSearch }: {
         <span>Search</span>
         <input type="search" value={draft} onChange={e => onSearch(e.target.value)} placeholder="a code, or part of one" style={{ ...inputStyle(t), fontFamily: CODE_FONT }} />
       </label>
+      <button type="button" disabled={reloading} onClick={onReload} style={iconBtn(t, t.blue)}
+        title="Check the open codes against our nodes now, for when you have just added, renamed or given a node an alias. Codes that now resolve are closed, and only the opportunities that used them are re-read.">
+        {reloading ? 'Reloading…' : '↻ Reload'}
+      </button>
     </div>
   )
 }

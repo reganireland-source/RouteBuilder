@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..data_loader import (
-    delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_target_sites, upsert_forecast_doc,
+    delete_forecast_doc, load_forecast_docs, load_nodes, load_projects, load_target_sites, upsert_forecast_doc, upsert_forecast_docs,
     upsert_projects, upsert_target_site,
 )
 from ..forecast import auto_enrich, demand, enrichment, logic
@@ -109,10 +109,11 @@ class ResolveIn(BaseModel):
     note: Optional[str] = Field(default=None, max_length=300)
 
 
-# It does not read any deal itself. It only flags deals for the next run. `resolve_code` is the caller.
-def requeue_users_of(code: str, viewer: Viewer) -> int:
-    """Mark every opportunity that uses the code `pending` again (never one an architect has verified, nor one that needs no reading)."""
-    # We ask the importer which codes each deal carries, and put the deals that carry this one back to "pending".
+# It does not read any deal itself. It only flags deals for the next run. `resolve_code` and `reload_codes` are the callers.
+def requeue_ids_using(codes: set[str], viewer: Viewer) -> list[str]:
+    """Mark every opportunity that uses any of the codes `pending` again (never one an architect has verified, nor one that needs no
+    reading). Returns the ids of the deals that were re-queued, each once however many of the codes it uses."""
+    # We ask the importer which codes each deal carries, and put the deals that carry one of these back to "pending".
     # Merged deals and NDA deals the viewer cannot see are skipped, so resolving a code never touches a deal they have
     # no right to. `enrichment.mark` leaves a verified deal alone, or one that needs no reading, so only "pending" results
     # are saved and counted.
@@ -122,13 +123,57 @@ def requeue_users_of(code: str, viewer: Viewer) -> int:
     for p in load_projects():
         if p.status == "merged" or (p.nda and not viewer.sees_nda):
             continue
-        if code not in imp.codes_of(p):
+        if not codes & set(imp.codes_of(p)):
             continue
         out, kind, _ = enrichment.mark(p, today)
         if kind == "pending":
             changed.append(out)
     upsert_projects(changed)
-    return len(changed)
+    return [p.id for p in changed]
+
+
+def requeue_users_of(code: str, viewer: Viewer) -> int:
+    """The same for one code: how many opportunities were put back in the queue."""
+    return len(requeue_ids_using({code}, viewer))
+
+
+# Re-check the open codes against what we have NOW, for when a node was added, renamed or given an alias after the import. A code that is
+# now one of our nodes (or has an alias rule) is closed as "mapped", the opportunities that use those codes (and only those) go back in the
+# queue, and, unless asked not to, a run reads just them straight away. Nothing else is touched. It is a write, so it needs a named user.
+class ReloadIn(BaseModel):
+    run: bool = True
+
+
+@router.post("/unmapped-codes/reload")
+def reload_codes(body: ReloadIn, request: Request):
+    # Steps: check who is asking; build a fresh catalogue of our nodes and alias rules; close every open code that now resolves; re-queue the
+    # deals that use those codes; start a run over exactly those deals (unless one is already running); audit.
+    viewer = viewer_from_request(request)
+    require_identity(viewer)
+    _require_all(viewer)
+    imp = make_importer()
+    today = _today()
+    open_docs = [u for u in load_forecast_docs(CODES_TABLE, UnmappedCode) if u.status == "open"]
+    closed: list[UnmappedCode] = []
+    for u in open_docs:
+        ep, how = imp.cat.resolve_code(u.code.upper())
+        if how in ("node", "alias"):
+            closed.append(u.model_copy(update={"status": "mapped", "resolution": {
+                "action": "auto", "node_id": getattr(ep, "node_id", None), "by": viewer.user or "reload", "at": today,
+                "note": "found when the list was reloaded: the code is now one of our nodes or has an alias rule"}}))
+    upsert_forecast_docs(CODES_TABLE, closed)
+    ids = requeue_ids_using({u.code.upper() for u in closed}, viewer)
+    run, blocked = None, False
+    if body.run and ids:
+        try:
+            run = _start(StartIn(scope="ids", ids=ids), viewer)
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            blocked = True               # a run is already going: the deals stay queued for the next one
+    for u in closed:
+        _audit(viewer, "unmapped_code", u.code, [("status", "open", "mapped")])
+    return {"checked": len(open_docs), "closed": [u.code for u in closed], "requeued": len(ids), "run": run, "blocked": blocked}
 
 
 # POST a person's decision on one code. This is a write, so it needs a named user with a role
@@ -309,6 +354,11 @@ def start_run(body: StartIn, request: Request):
     viewer = viewer_from_request(request)
     require_identity(viewer)
     _require_all(viewer)
+    return _start(body, viewer)
+
+
+# The work of starting a run, for start_run and for the reload of the unmapped codes. Raises 409 if a run is already going.
+def _start(body: StartIn, viewer: Viewer) -> dict:
     with _lock:
         if _running() is not None:
             raise HTTPException(status_code=409, detail="An enrichment run is already running — pause or cancel it first.")
