@@ -42,7 +42,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from ..models import ForecastSettings, Project
-from . import demand, logic, redaction, search
+from . import demand, logic, places, redaction, search
 from .access import Viewer
 from .places import country_name
 
