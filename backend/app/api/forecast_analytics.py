@@ -44,16 +44,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..data_loader import (
-    load_capacity, load_forecast_audit, load_nodes, load_projects, load_segments, load_systems,
+    load_capacity, load_forecast_audit, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
-from ..forecast import cable_types, demand, logic, market, projection, pyramid, redaction, search, segment_use, subregions
+from ..forecast import cable_types, demand, logic, market, prices, projection, pyramid, redaction, search, segment_use, subregions
 from ..forecast.access import FORECASTING, INFRADEV, Viewer, require_identity, require_role, viewer_from_request
-from ..models import Ownership
+from ..models import Ownership, PriceData
 from .forecast import _audit
 from .forecast_crm import get_settings
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
+# The stored latest-price document (see api/forecast_prices.py). Only its table name is needed here.
+PRICE_TABLE = "forecast_price_data"
 
 # What a demand view can be grouped by. The list matches demand.GROUPINGS.
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
@@ -154,6 +156,16 @@ class Filters:
                 and s.band in self.bands]
 
 
+# The price book this viewer may use, or None. ASV is shown only to Forecasting / InfraDev NDA (the price file is licensed), only when the
+# Settings switch is on, and only once a price file has been uploaded. Returns the stored price documents as well, because their identity
+# goes into the cache key below: a new upload is a new object, so the demand lines are rebuilt with the new prices.
+def price_book_for(viewer: Viewer, settings) -> tuple[Optional[prices.PriceBook], list]:
+    docs = load_forecast_docs(PRICE_TABLE, PriceData)
+    if not (viewer.roles & {FORECASTING, INFRADEV}) or not settings.show_asv or not docs:
+        return None, docs
+    return prices.book_for(docs[0]), docs
+
+
 # Built demand lines, kept in memory. One copy per process, not shared between workers.
 _svc_cache: dict = {}
 
@@ -172,14 +184,16 @@ def _services_cached(net: demand.Network, f: Filters, assume: bool) -> list[dema
     of the cached data lists, so any write that replaces one invalidates it."""
     projects = load_projects()
     settings = get_settings()
+    book, price_docs = price_book_for(f.viewer, settings)
     key = (id(projects), id(load_nodes()), id(load_segments()), id(load_capacity()), id(load_target_sites()), id(load_systems()),
-           settings.model_dump_json(), f.viewer.sees_nda, redaction._salt(), f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else ())
+           settings.model_dump_json(), f.viewer.sees_nda, redaction._salt(), f.include_won, f.include_watchlist, tuple(f.assume_sites) if assume else (), tuple(f.assume_cables) if assume else (),
+           id(price_docs) if book is not None else None)
     hit = _svc_cache.get(key)
     if hit is not None and hit[0] is projects:
         return hit[1]
     # Deals are cloaked like the network: a viewer without InfraDev NDA gets opaque ids for NDA cables and landings in every route.
     svcs = demand.services(redaction.cloak_for(f.viewer).projects(projects), net, settings, include_won=f.include_won, include_watchlist=f.include_watchlist,
-                           assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else ())
+                           assume_sites=f.assume_sites if assume else (), assume_cables=f.assume_cables if assume else (), prices=book)
     # A crude size cap. Past 6 entries we throw the lot away rather than track what was used last.
     if len(_svc_cache) > 6:
         _svc_cache.clear()

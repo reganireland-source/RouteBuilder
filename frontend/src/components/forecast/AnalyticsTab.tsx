@@ -60,6 +60,7 @@ import { FilterPanel, ViewPanel } from './AnalyticsChrome'
 import type { ViewTab } from './AnalyticsChrome'
 import { SliceBar } from './SliceBar'
 import { useFetch } from './useFetch'
+import { AsvLine, fmtUsd, useAsvKey, useAsvVisible } from './Asv'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters, Mode } from './demandView'
 import type { UnitMode } from './forecastUi'
@@ -278,6 +279,9 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void; onSegmentUse: (key: string) => void
 }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
+  // ASV (Annual Sales Value) shows as a quiet second line, only to those who may see it. asvKey makes the figures load again when it is switched or a price file changes.
+  const asvVisible = useAsvVisible()
+  const asvKey = useAsvKey()
   // RouteWise (circuits, what we sell) or SegmentWise (every segment used, what we build). It changes
   // the ranking as well as the numbers shown. They are never added together (spec §30).
   const [basis, setBasis] = useState<Basis>('route')
@@ -289,7 +293,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   // The dependency list names every filter that changes the answer. We list them one by one instead of
   // passing `f`, because `f` also holds things this tab ignores (like the what-if lists), and those
   // shouldn't trigger a refetch.
-  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
+  const { data, error, loading } = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200, basis })), [groupBy, basis, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey, asvKey])
   // Pass the coverage numbers up so the banner above all tabs stays in step.
   useEffect(() => { if (data) onCoverage(data.coverage) }, [data, onCoverage])
 
@@ -306,6 +310,8 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   // data, so only Forecasting and InfraDev NDA get them (the server enforces it too, BR-09).
   const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
+  // The end of a row's small text: its ASV, when this person may see it and there is some.
+  const asvTail = (g: DemandGroup) => (asvVisible && g.total.asv > 0 ? ' · ≈ ' + fmtUsd(g.total.asv) + ' ASV' : '')
   // How long a group's bar is, from 0 to 1. In "separate" mode a group with no lit demand is sized by
   // its fibre pairs instead, so fibre-only groups don't show an empty bar.
   const rankShare = (g: DemandGroup) => (f.unit === 'fp' || (f.unit === 'separate' && g.total[gKey] === 0) ? g.total[fKey] / maxFp : g.total[gKey] / max)
@@ -316,6 +322,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   return (
     <div style={{ display: 'flex', gap: 10, flexDirection: 'column' }}>
     {data && <BasisStrip t={t} view={data} unit={f.unit} />}
+    {data && <AsvLine t={t} asv={data.overall.asv} est={data.overall.asv_est} thin={data.overall.asv_thin} unpricedGbps={data.overall.unpriced_gbps} style={{ display: 'block' }} />}
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
       <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
         <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -333,7 +340,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
           {data && groups.length === 0 && <Message t={t}>No counted demand in this window. Verify deals, load simulated demand in Settings, or widen the filters.</Message>}
           {groups.map(g => (
             <RankBar key={g.key} t={t} label={g.label} selected={g.key === current?.key} onClick={() => { setPicked(g.key); setQIndex(null) }}
-              value={primary(g)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'} · ${other(g)}`}
+              value={primary(g)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'} · ${other(g)}${asvTail(g)}`}
               share={rankShare(g)}
               color={basisColor(t, basis)}
               badge={groupBy === 'segment' && (g.excess_gbps ?? []).some(x => x > 0) ? 'FULL' : undefined} />
@@ -393,6 +400,9 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
 }
 
+// The last number in a list, or nothing when there is no list (the projection has not run).
+const lastOf = (xs?: number[]) => (xs && xs.length ? xs[xs.length - 1] : undefined)
+
 // The right-hand side of the Demand tab for one group: its totals, the explanation of what RouteWise
 // and SegmentWise mean here, the "Demand passes Free capacity" warning, and the stacked charts.
 function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjecting, onSegmentUse }: {
@@ -402,7 +412,8 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
   // In 'separate' mode we drop a chart that would be all zeros (RouteWise and SegmentWise).
   const charts = metricsFor(f.unit).filter(c => f.unit !== 'separate' || g.total[c.metric] > 1e-9 || g.total[swMetric(c.metric)] > 1e-9)
   // Ask the projection endpoint only for the metrics we are about to draw, route and segment versions.
-  const wanted = charts.flatMap(c => [c.metric, swMetric(c.metric)]).join(',')
+  const asvVisible = useAsvVisible()
+  const wanted = charts.flatMap(c => [c.metric, swMetric(c.metric)]).concat(asvVisible ? ['asv'] : []).join(',')
   // The Monte Carlo band (P10, expected, P90) drawn over the bars. When the switch is off the loader
   // is null, so nothing is fetched. It is a separate request from the main one, so the bars can draw
   // without waiting for the projection.
@@ -426,6 +437,8 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
         <BasisLine t={t} totals={g.total} split={g.segment_split} unit={f.unit} style={{ display: 'block', fontSize: 12.5, color: t.text, marginTop: 3 }} />
         <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{BASIS_NOTE[groupBy]}</div>
         {groupBy === 'segment' && <button type="button" onClick={() => onSegmentUse(g.key)} style={{ marginTop: 6, background: 'none', border: 'none', padding: 0, color: t.blue, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>How is this segment consumed, and what is it used with? →</button>}
+        <AsvLine t={t} asv={g.total.asv} est={g.total.asv_est} thin={g.total.asv_thin} unpricedGbps={g.total.unpriced_gbps}
+          low={lastOf(shown?.series.asv?.cumulative.low)} high={lastOf(shown?.series.asv?.cumulative.high)} style={{ display: 'block', marginTop: 2 }} />
         <ProjectionToggle t={t} on={projecting} onChange={onProjecting} p={proj.data} loading={proj.loading} />
         {projecting && proj.error && <div style={{ fontSize: 11.5, color: t.red, marginTop: 2 }}>⚠ {proj.error}</div>}
         {firstFull >= 0 && (

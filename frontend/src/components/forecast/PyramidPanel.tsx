@@ -16,6 +16,9 @@
  * The bottom tier covers what is picked (a city pair, a country pair or a sub-region pair); with nothing picked it covers all demand —
  * the same segment under several city pairs is one block — so it is never quietly narrowed to one pair.
  */
+// ASV (BR-96): when the viewer may see money, the RouteWise tiers also show a small ASV figure beside each capacity label and in the
+// header summary. It is one more fetch of the same pyramid with metric 'asv', joined to the rows by key. Never for the SegmentWise
+// bottom tier, and nothing at all (no request either) when ASV is not visible.
 // Where this sits: the Demand Pyramid panel (BR-89), shown on the Analytics page. The parent passes
 // in the shared demand view `f`. The server returns the tiers as flat lists
 // (/forecast/demand/pyramid). The layout maths (block widths, what fades, zoom) is in
@@ -30,6 +33,7 @@ import { api } from '../../api/client'
 import type { DemandPyramid, PyramidBlock } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle } from '../fullViewChrome'
+import { AsvLine, fmtUsd, useAsvVisible } from './Asv'
 import { BASIS_HINT, BASIS_NAME, basisColor } from './basis'
 import type { Basis } from './basis'
 import { demandQuery as query } from './demandView'
@@ -45,6 +49,9 @@ type Kind = 'gbps' | 'fp'
 // Height of one tier row in pixels.
 const ROW_H = 46
 // Fibre-pair metrics are written in FP, everything else in Gbps.
+// ASV per block key, for one tier. Empty when there is no ASV to show.
+type AsvByKey = Map<string, number>
+const asvByKey = (rows: PyramidBlock[] | undefined): AsvByKey => new Map((rows ?? []).map(r => [r.key, r.value]))
 const fmtOf = (metric: string) => (metric.endsWith('fp') ? fmtFp : fmtGbps)
 
 // Which server metric to ask for. The unit is either one converted number (eq_fp or eq_gbps) or
@@ -73,9 +80,13 @@ function cursorOf(b: Laid, zoomable: boolean): string {
 // One block. Its left and width are shares of the whole row, already worked out by the layout.
 // `strength` fades it when something else is picked. A block that can't be selected (the folded
 // 'Other') is drawn fainter still.
-function Block({ t, b, color, fmt, selected, zoomable, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; selected: boolean; zoomable: boolean; onClick: () => void }) {
+// `asv` is this block's ASV, shown small and muted after the capacity. It adds text inside the same line, never width.
+function Block({ t, b, color, fmt, asv, selected, zoomable, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; asv?: number; selected: boolean; zoomable: boolean; onClick: () => void }) {
+  const showAsv = asv != null && asv > 0
+  const asvTip = showAsv ? ' · ≈ ' + fmtUsd(asv) + ' ASV' : ''
   return (
-    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected} title={`${b.label} · ${fmt(b.value)}${zoomable ? ' · click again to zoom in' : ''}`}
+    <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected}
+      title={`${b.label} · ${fmt(b.value)}${asvTip}${zoomable ? ' · click again to zoom in' : ''}`}
       style={{
         position: 'absolute', top: 0, bottom: 0, left: `${b.left * 100}%`, width: `${b.width * 100}%`, boxSizing: 'border-box', padding: '5px 5px',
         textAlign: 'left', fontFamily: 'inherit', color: '#fff', background: color, border: `1px solid ${t.bgCard}`, borderRadius: 3,
@@ -83,15 +94,15 @@ function Block({ t, b, color, fmt, selected, zoomable, onClick }: { t: T; b: Lai
         opacity: b.selectable ? b.strength : b.strength * 0.6,
       }}>
       <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.label}</div>
-      <div style={{ fontSize: 11, opacity: 0.92, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt(b.value)}</div>
+      <div style={{ fontSize: 11, opacity: 0.92, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt(b.value)}{showAsv && <span style={{ fontSize: 10, opacity: 0.7, marginLeft: 6 }}>≈ {fmtUsd(asv)}</span>}</div>
     </button>
   )
 }
 
 /** One tier: its blocks, already laid out to scale. */
-function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect, fmt, action }: {
+function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect, fmt, asv, action }: {
   t: T; basis: Basis; tier: number; title: string; note: string; blocks: Laid[]; selected: (string | null)[]; canZoom: boolean
-  onSelect: (b: Laid) => void; fmt: (v: number) => string; action?: React.ReactNode
+  onSelect: (b: Laid) => void; fmt: (v: number) => string; asv?: AsvByKey; action?: React.ReactNode
 }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -101,7 +112,7 @@ function Tier({ t, basis, tier, title, note, blocks, selected, canZoom, onSelect
       </div>
       <div style={{ position: 'relative', height: ROW_H }}>
         {blocks.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 12 }}>Nothing here.</div>}
-        {blocks.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} selected={selected.includes(b.key)} zoomable={canZoom && selected.includes(b.key)} onClick={() => onSelect(b)} />)}
+        {blocks.map(b => <Block key={b.key} t={t} b={b} color={tierColor(t, basis, tier, b.kind)} fmt={fmt} asv={asv?.get(b.key)} selected={selected.includes(b.key)} zoomable={canZoom && selected.includes(b.key)} onClick={() => onSelect(b)} />)}
       </div>
     </section>
   )
@@ -129,7 +140,8 @@ function scopeInfo(d: DemandPyramid | null | undefined, scope: Scope): { value: 
 // the top three tiers, and the matching sw_ metric for the bottom tier. In SegmentWise the one
 // request serves both. `deps` lists the filter fields one by one so the fetch only reruns when a
 // real value changes. `loading` is only true for a first load, so the old picture stays up while a
-// refresh runs.
+// refresh runs. When ASV is visible and the basis is RouteWise, a third request asks for metric 'asv' (it does not depend on the
+// unit or measure pickers); otherwise it is not made.
 function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: Pick, zoomWanted: Zoom, showBackhaul: boolean) {
   const metric = metricOf(basis, kind, f.unit)
   const segMetric = metricOf('segment', kind, f.unit)
@@ -137,13 +149,18 @@ function usePyramid(f: Filters, basis: Basis, kind: Kind, phone: boolean, pick: 
   const deps = [f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey]
   const top = useFetch<DemandPyramid>(() => api.getPyramid(query(f, { metric })), [metric, ...deps])
   const seg = useFetch<DemandPyramid>(route ? () => api.getPyramid(query(f, { metric: segMetric })) : null, [segMetric, route, ...deps])
+  const asvOn = useAsvVisible() && route
+  const asvData = useFetch<DemandPyramid>(asvOn ? () => api.getPyramid(query(f, { metric: 'asv' })) : null, ['asv', asvOn, ...deps])
   const data = top.data
+  // Only read the ASV answer while it is wanted; the hook keeps its last answer after the fetch is switched off.
+  const asvRows = asvOn ? asvData.data : null
+  const asv = { total: asvRows?.total.value ?? 0, subs: asvByKey(asvRows?.subregions), countries: asvByKey(asvRows?.countries), cities: asvByKey(asvRows?.cities) }
   // The segment tier is always SegmentWise, so in RouteWise it comes from the second fetch.
   const bottom = route ? seg.data : data      // the segment tier is always SegmentWise
   const tiers = tiersOf({ subregions: data?.subregions ?? [], countries: data?.countries ?? [], cities: data?.cities ?? [], blocks: bottom?.blocks ?? [], total: data?.total.value ?? 0 },
     { phone, route, pick, zoomWanted, showBackhaul })
   return {
-    ...tiers, metric, segMetric, route, data, total: data?.total.value ?? 0,
+    ...tiers, metric, segMetric, route, data, asv, total: data?.total.value ?? 0,
     scopeRoute: scopeInfo(data, tiers.scope).value, scopeLabel: scopeInfo(data, tiers.scope).label,
     error: top.error ?? (route ? seg.error : null),
     loading: (top.loading && !data) || (route && seg.loading && !seg.data),
@@ -318,13 +335,13 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
           <Trail t={t} pick={pick} labels={trail} zoom={v.zoom} onBack={back} onCrumb={crumb} />
           {v.zoom === 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>Total demand</b> · {BASIS_NAME[basis]} · {v.data.total.deals} deal{v.data.total.deals === 1 ? '' : 's'}</div>
+              <div style={{ fontSize: 11, color: t.textMuted }}><b style={{ color: t.text }}>Total demand</b> · {BASIS_NAME[basis]} · {v.data.total.deals} deal{v.data.total.deals === 1 ? '' : 's'}{v.asv.total > 0 && <> · <AsvLine t={t} asv={v.asv.total} /></>}</div>
               <div style={{ background: tierColor(t, basis, 0), color: '#fff', borderRadius: 3, padding: '0 8px', display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 800, height: ROW_H }}>{fmt(v.total)}</div>
             </section>
           )}
-          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Sub-region pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.subs} selected={[pick.sub]} canZoom={v.zoom === 0} onSelect={clickSub} fmt={fmt} />}
-          {v.zoom < 3 && <Tier t={t} basis={basis} tier={2} title="Country pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.countries} selected={[pick.country]} canZoom={v.zoom < 2} onSelect={clickCountry} fmt={fmt} />}
-          <Tier t={t} basis={basis} tier={3} title="City pair" note={zoomNote(basis, v.zoom === 3)} blocks={v.cities} selected={[pick.city]} canZoom={v.zoom < 3} onSelect={clickCity} fmt={fmt} />
+          {v.zoom < 2 && <Tier t={t} basis={basis} tier={1} title="Sub-region pair" note={zoomNote(basis, v.zoom === 1)} blocks={v.subs} selected={[pick.sub]} canZoom={v.zoom === 0} onSelect={clickSub} fmt={fmt} asv={v.asv.subs} />}
+          {v.zoom < 3 && <Tier t={t} basis={basis} tier={2} title="Country pair" note={zoomNote(basis, v.zoom === 2)} blocks={v.countries} selected={[pick.country]} canZoom={v.zoom < 2} onSelect={clickCountry} fmt={fmt} asv={v.asv.countries} />}
+          <Tier t={t} basis={basis} tier={3} title="City pair" note={zoomNote(basis, v.zoom === 3)} blocks={v.cities} selected={[pick.city]} canZoom={v.zoom < 3} onSelect={clickCity} fmt={fmt} asv={v.asv.cities} />
           {v.route && (
             <div role="separator" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, color: segColor }}>
               <span style={{ flex: 1, borderTop: `1px dashed ${segColor}` }} />

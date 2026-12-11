@@ -1594,6 +1594,8 @@ export interface ForecastSettings {
   projection_slip?: number
   projection_low?: number
   projection_high?: number
+  /** Show Annual Sales Value (12 x market MRC) beside RouteWise capacity. Off hides it everywhere. */
+  show_asv?: boolean
 }
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
@@ -1796,9 +1798,10 @@ export interface AliasRule {
 export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'subregion_pair' | 'site' | 'pop' | 'pop_route' | 'reason' | 'customer'
   | 'customer_segment' | 'vertical' | 'owner' | 'architect'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
-/** gbps / fp / eq_* / unconv_* are RouteWise (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
+/** gbps / fp / eq_* / unconv_* / asv* / unpriced_gbps are RouteWise (asv* are USD a year, the rest of the money lives in `Asv.tsx`) (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
  *  (every segment the circuit uses, summed — what we BUILD and PLAN). See the spec §30. */
-export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp' | 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
+export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp' | 'asv' | 'asv_est' | 'asv_thin' | 'unpriced_gbps'
+  | 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
 export type SegmentMetric = 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
 /** SegmentWise at the end of the window, by medium. */
 export type SegmentSplit = Record<'wet' | 'terrestrial', Record<SegmentMetric, number>>
@@ -2424,3 +2427,24 @@ export interface PublishResult {
 }
 
 export interface Estimate { length_km: number; latency: number; cost_weight: number; reliability: number }
+
+
+/** The TeleGeography wavelength price file behind ASV (backend forecast/prices.py). Anyone signed in gets `enabled` and `visible`;
+ *  only Forecasting / InfraDev NDA get the rest. */
+export interface PriceStatus {
+  enabled: boolean
+  /** ASV shows for this viewer: allowed, switched on in Settings, and a price file is loaded. */
+  visible: boolean
+  loaded?: boolean
+  source?: string
+  unit?: string
+  filename?: string | null
+  uploaded_by?: string | null
+  uploaded_at?: string | null
+  latest_quarter?: string | null
+  quarters?: number
+  country_pairs?: number
+  prices?: number
+  /** Country names in the file that could not be matched to one of our country codes. */
+  unmatched?: string[]
+}

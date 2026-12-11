@@ -30,7 +30,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, setForecastIdentity } from '../../api/client'
-import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, Route, TargetSite } from '../../types'
+import type { CableNode, CableSegment, CableSystem, DealFilters, ForecastOpportunity, ForecastRole, ForecastSettings, ForecastViewer, PriceStatus, Route, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import { useAuth } from '../../context/AuthContext'
 import { PHONE_PX, inputStyle, useMaxWidth } from '../fullViewChrome'
@@ -51,6 +51,7 @@ import { NdaCablesTab } from './NdaCablesTab'
 import { SitesTab } from './SitesTab'
 import { EMPTY_FILTERS, ROLE_LABEL, errText } from './forecastUi'
 import { BusyVeil, PixelVeil } from './PixelLoader'
+import { AsvContext } from './Asv'
 
 // The pages are loaded on demand, so opening the app only downloads the page you land on. The ones
 // imported normally above (Deals, Sites, NDA cables) are the small or always-needed ones.
@@ -131,6 +132,10 @@ function useForecastData(name: string, viewAs: string, isAdmin: boolean) {
   const [settings, setSettings] = useState<ForecastSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [queueCount, setQueueCount] = useState<number | null>(null)
+  // Whether ASV (Annual Sales Value) may be shown to this person, and what price file is loaded. Screens read it through AsvContext. Loading
+  // it again (refreshPrices) is how the Settings switch and the price upload make every screen follow straight away.
+  const [prices, setPrices] = useState<PriceStatus | null>(null)
+  const refreshPrices = useCallback(() => { api.getPrices().then(setPrices).catch(() => setPrices(null)) }, [])
   useEffect(() => {
     // The identity has to be set BEFORE the calls below, because it adds the X-Forecast-User and
     // X-Forecast-View-As headers that the server reads to decide who you are.
@@ -138,13 +143,14 @@ function useForecastData(name: string, viewAs: string, isAdmin: boolean) {
     api.forecastMe().then(setViewer).catch(e => setError(errText(e)))
     api.getTargetSites().then(setSites).catch(() => setSites([]))
     api.getForecastSettings().then(setSettings).catch(() => setSettings(null))
+    refreshPrices()
     // limit=1: we only want the counts for the badge, not the rows. The badge is everything still to do.
     api.getQueue('architect=me&limit=1').then(q => setQueueCount(q.counts.not_started + q.counts.needs_completing + q.counts.ready)).catch(() => setQueueCount(null))
   // isAdmin: unlocking (or locking) admin mode changes who the server sees, so the roles and everything that follows from them are read again.
-  }, [name, viewAs, isAdmin])
+  }, [name, viewAs, isAdmin, refreshPrices])
   // When the shell goes away, reset "view as" (the saved name stays), so "view as" never outlives the page.
   useEffect(() => () => setForecastIdentity(loadName(), ''), [])
-  return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount }
+  return { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount, prices, refreshPrices }
 }
 
 /** How many node codes from the feasibility import are still unmapped (the badge on the Unmapped Node Codes page); only for those who see it. */
@@ -241,7 +247,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
   const [viewAs, setViewAs] = useState('')
   const [saved] = useState(loadSaved)
   const [page, setPageState] = useState<Page>(pageFromHash)
-  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount } = useForecastData(name, viewAs, isAdmin)
+  const { viewer, sites, setSites, settings, setSettings, error, queueCount, setQueueCount, prices, refreshPrices } = useForecastData(name, viewAs, isAdmin)
   const [focusDeal, setFocusDeal] = useState<string | null>(saved?.focusDeal ?? null)
   const [dealFilters, setDealFilters] = useState<DealFilters | null>(saved?.dealFilters ?? null)
   const [dv, setDv] = useState<DemandViewFilters>(saved?.dv ?? DEFAULT_DEMAND_VIEW)
@@ -332,6 +338,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     go('dashboard')
   }
 
+  // What every screen reads to decide whether to show ASV. Rebuilt only when the status changes.
+  const asvState = useMemo(() => ({ status: prices, refresh: refreshPrices }), [prices, refreshPrices])
   // Nothing is drawn until we know who you are, because every page depends on the roles.
   const body = viewer && (
     <PageBody page={page} viewer={viewer} identityKey={identityKey} ctx={ctx} nodes={nodes} segments={segments} systems={systems}
@@ -342,6 +350,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 
   return (
     <NarrowContext.Provider value={phone}>
+      <AsvContext.Provider value={asvState}>
       <SearchRefsContext.Provider value={searchRefs}>
       <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: t.bgBase, color: t.text, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums' }}>
         <a href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }} className="rb-skip">Skip to content</a>
@@ -359,6 +368,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
         {phone && page === 'settings' && status}
       </div>
       </SearchRefsContext.Provider>
+      </AsvContext.Provider>
     </NarrowContext.Provider>
   )
 }

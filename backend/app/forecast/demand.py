@@ -79,10 +79,14 @@ BANDS = ("firm", "likely", "speculative", "won", "watchlist")
 # Units: gbps is lit capacity, fp is fibre pairs. eq_* converts one into the other using the design
 # capacity (eq_gbps = everything as Gbps, eq_fp = everything as fibre pairs). unconv_* is demand we
 # could not convert because no design capacity is known. All of these are RouteWise.
-ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp")
+# The last four are money, in USD a year (prices.py, BR-96): asv is Annual Sales Value, 12 x the market MRC, probability-weighted like the
+# capacity. asv_est is the part of it that rests on an older or estimated price, asv_thin the part resting on fewer than 3 quotes. And
+# unpriced_gbps is the lit capacity that could not be priced at all (an IRU, or a pair with no price), so the total never hides it.
+ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp", "asv", "asv_est", "asv_thin", "unpriced_gbps")
 # Same four ideas but SegmentWise: summed over every segment the circuit uses.
 SEG_METRICS = ("sw_gbps", "sw_fp", "sw_eq_gbps", "sw_eq_fp")
 METRICS = (*ROUTE_METRICS, *SEG_METRICS)
+ASV_METRICS = ("asv", "asv_est", "asv_thin", "unpriced_gbps")
 # wet = undersea, terrestrial = on land (and assumed local loops). They are kept apart so we can say
 # "200G wet + 200G terrestrial" for the same circuit.
 SEG_KINDS = ("wet", "terrestrial")
@@ -225,6 +229,13 @@ class Service:
     route_nodes: list = field(default_factory=list)  # every node on its primary AND protect route, end or transit, no branching units; its PoP end points when unrouted
     commercial: str = "lease"        # the solution's: lease (monthly) or iru (paid up front) — spec §31
     price_basis: str = "monthly"     # one_off for an IRU
+    # Annual Sales Value in USD a year for this line (weighted by probability, like gbps), and the parts of it that are an estimate or
+    # thin. unpriced_gbps is this line's lit capacity when it could not be priced. All zero when there is no price file, or the viewer
+    # may not see ASV. See prices.py.
+    asv: float = 0.0
+    asv_est: float = 0.0
+    asv_thin: float = 0.0
+    unpriced_gbps: float = 0.0
 
 
 def _quarter_of(iso: Optional[str]) -> Optional[str]:
@@ -295,11 +306,30 @@ def _quantity_text(sol) -> str:
 #   4. Build the Service.
 # Only verified and high-confidence solutions are used (BR-18), and `logic.summary` has already done
 # the probability maths, so here we only read its figures.
+# Prices one demand line (BR-96). Only a lit lease with a size and two different countries can be priced. The ASV is 12 x the monthly price of
+# ONE circuit of this solution's size x the number of circuits, and the number of circuits is the line's weighted Gbps over the size (so it is
+# already weighted by probability and by the option's share, exactly like the capacity). Returns (asv, asv_est, asv_thin, unpriced_gbps):
+# the last is the line's lit capacity when it could not be priced, so the totals can say how much was left out.
+def _price(book, sol: ForecastSolution, a: Optional[End], z: Optional[End], weighted_gbps: float) -> tuple[float, float, float, float]:
+    if sol.service_type != "lit" or not weighted_gbps:
+        return 0.0, 0.0, 0.0, 0.0
+    if book is None:
+        return 0.0, 0.0, 0.0, 0.0                   # no price file, or not for this viewer: nothing is computed, nothing is left out
+    quote = None
+    if sol.commercial == "lease" and sol.bandwidth_gbps and a is not None and z is not None:
+        quote = book.quote(a.country, z.country, sol.bandwidth_gbps)
+    if quote is None:
+        return 0.0, 0.0, 0.0, weighted_gbps
+    asv = 12.0 * quote.monthly * weighted_gbps / sol.bandwidth_gbps
+    return asv, asv if quote.estimated else 0.0, asv if quote.thin else 0.0, 0.0
+
+
 def services(projects: Iterable[Project], net: Network, settings: ForecastSettings, *,
              include_won: bool = False, assume_sites: Iterable[str] = (), assume_cables: Iterable[str] = (),
-             today: Optional[date] = None, include_watchlist: bool = False) -> list[Service]:
+             today: Optional[date] = None, include_watchlist: bool = False, prices=None) -> list[Service]:
     """Counted demand only: solutions that are verified or auto-enriched
     with high confidence (spec §4a, BR-18). See coverage() for the rest."""
+    # `prices` is a prices.PriceBook, or None when there is no price file or this viewer may not see ASV (then every ASV figure is 0).
     assume_sites, assume_cables = set(assume_sites), set(assume_cables)
     now_q = current_quarter(today)
     out: list[Service] = []
@@ -365,6 +395,7 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                 # up as unconv_*).
                 designs = [net.design_t(sid) for sid, _, _ in (paths[0][1] if paths else [])]
                 designs = [d for d in designs if d]
+                asv, asv_est, asv_thin, unpriced = _price(prices, sol, a, z, fig["weighted_gbps"])
                 out.append(Service(
                     opp=p, sol=sol, solution_id=sol.solution_id, option_id=c.circuit_id if c else None,
                     gbps=fig["weighted_gbps"], fp=fig["weighted_fp"], quarter=quarter, band=band,
@@ -375,6 +406,7 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                     provisional=sol.enrichment == "auto_high", commercial=sol.commercial,
                     loops=sorted({sid for _, segs in paths for sid, _, _ in segs if is_loop(sid)}),
                     price_basis="one_off" if sol.commercial == "iru" else "monthly",
+                    asv=asv, asv_est=asv_est, asv_thin=asv_thin, unpriced_gbps=unpriced,
                 ))
     return out
 
@@ -437,6 +469,8 @@ class Record:
             "eq_fp": f + (g / (d * 1000) if d else 0.0),
             "unconv_gbps": 0.0 if d else g,
             "unconv_fp": 0.0 if d else f,
+            # getattr with a 0 default: a Service always has these, but the tests build lightweight stand-ins that predate them.
+            **{m: getattr(self.svc, m, 0.0) for m in ASV_METRICS},
             **{m: sp["wet"][m] + sp["terrestrial"][m] for m in SEG_METRICS},
         }
 

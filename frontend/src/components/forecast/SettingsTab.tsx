@@ -31,6 +31,7 @@ import { useNarrow } from './narrow'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
 import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
+import { useAsv } from './Asv'
 
 type T = ReturnType<typeof useTheme>
 
@@ -100,6 +101,8 @@ function Labelled({ t, label, children }: { t: T; label: string; children: React
 // The `??` defaults below match the server's own defaults, for settings saved before those fields existed.
 // Band thresholds are shown as percents here and sent as fractions (75 becomes 0.75).
 function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; canEdit: boolean; onSaved: (s: ForecastSettings) => void }) {
+  // After a save the ASV switch may have changed, so the shell is asked to load the ASV status again and every screen follows.
+  const { refresh: refreshAsv } = useAsv()
   // "Firm" and "likely" are the probability bands. A solution at or above `firm` is firm, at or above
   // `likely` is likely, anything below is speculative. They apply to P(opportunity) x P(solution).
   // The server's defaults are 75% and 40%.
@@ -109,6 +112,8 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const [currency, setCurrency] = useState(s.currency)
   const [stale, setStale] = useState(s.stale_days ?? 45)
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
+  // Show ASV (Annual Sales Value) beside the capacity. Switching it off hides it everywhere, for example in a demo.
+  const [showAsv, setShowAsv] = useState(s.show_asv ?? true)
   // The Projection settings: how many Monte Carlo runs, the chance a winning deal slips a quarter or two,
   // and which percentiles make the band (10 and 90 by default, so P10 and P90).
   const [pRuns, setPRuns] = useState(s.projection_runs ?? 2000)
@@ -132,11 +137,11 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     try {
       const saved = await api.saveForecastSettings({
         ...s, band_firm: firm / 100, band_likely: likely / 100, horizon_quarters: horizon,
-        currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, won_stages: list(won), lost_stages: list(lost),
+        currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, show_asv: showAsv, won_stages: list(won), lost_stages: list(lost),
         projection_runs: pRuns, projection_slip: pSlip / 100, projection_low: pLow / 100, projection_high: pHigh / 100,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
-      onSaved(saved); setMsg('Saved.')
+      onSaved(saved); refreshAsv(); setMsg('Saved.')
     } catch (e) { setError(errText(e)) }
   }
 
@@ -157,6 +162,13 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <input type="checkbox" disabled={ro} checked={routes} onChange={e => setRoutes(e.target.checked)} />
           Auto-enrichment also finds routes for high-confidence readings (so they count on segments and systems)
         </label>
+      </Section>
+      <Section t={t} title="ASV" hint={ro ? 'Only Forecasting Management can change these.' : 'Annual Sales Value, a rough view of capacity against revenue.'}>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
+          <input type="checkbox" disabled={ro} checked={showAsv} onChange={e => setShowAsv(e.target.checked)} />
+          Show ASV beside RouteWise capacity
+        </label>
+        <div style={{ fontSize: 11.5, color: t.textMuted }}>ASV is 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell. It shows only to Forecasting and InfraDev NDA, and only once a price file has been loaded on the Market tab (Analytics). Switch it off to hide it everywhere.</div>
       </Section>
       <Section t={t} title="Projection" hint={ro ? 'Only Forecasting Management can change these.' : 'The overlay on the Analytics bars.'}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>

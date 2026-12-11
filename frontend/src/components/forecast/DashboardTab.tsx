@@ -39,6 +39,7 @@ import { BASIS_EXAMPLE, BASIS_NAME, basisColor, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
+import { AsvLine, useAsvKey, useAsvVisible } from './Asv'
 import type { DealSearch, EnrichmentLevel } from '../../types'
 
 type T = ReturnType<typeof useTheme>
@@ -65,6 +66,8 @@ interface Data {
   customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
   unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
+  // The Projection (Monte Carlo) for ASV over everything in the slice, for the P10 to P90 range on the RouteWise tile. Null unless ASV is shown.
+  projAsv: ReturnType<typeof useFetch<DemandProjection>>
 }
 
 /** Everything the page shows, fetched once for the current demand view and slice. */
@@ -80,7 +83,10 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const slice = { ...dv.slice, scope: 'all' as const }
   // The refetch key. The unit is not in it: the server returns both the Gbps and the fibre-pair
   // numbers, so switching unit needs no refetch.
-  const key = [dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey]
+  // asvKey changes when ASV is switched on or off or a new price file is loaded, so the figures are asked for again.
+  const asvVisible = useAsvVisible()
+  const asvKey = useAsvKey()
+  const key = [dv.from, dv.to, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey, asvKey]
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
@@ -90,6 +96,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const routePops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop_route', limit: 8 })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
+  const projAsv = useFetch<DemandProjection>(asvVisible ? () => api.getProjection(demandQuery(dv, { group_by: 'reason', metrics: 'asv' })) : null, key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
   // The pipeline, leads and deals views use the deal filters (`slice`), not the demand view, so
   // they only depend on the slice.
@@ -102,7 +109,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, routePops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, routePops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands, projAsv }
 }
 
 // The pages the dashboard can jump to when a tile or link is clicked.
@@ -208,17 +215,26 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
   // Demand locked to a cable that isn't available (a Prospective or InfraDev NDA cable). It would
   // disappear if that cable is never built. Plain Available cables are not counted.
   const atRisk = (d.exposure.data?.cables ?? []).filter(c => c.type !== 'available').reduce((s, c) => s + c.at_risk[d.metric], 0)
+  // ASV, quietly, under the RouteWise figures: the expected value over the ticked bands, with the Monte Carlo P10 to P90 range on the main tile.
+  // For one band there is no range (the simulation runs over all the bands that are on), so only the expected value shows.
+  const asvAll = d.reasons.data ? sum('asv') : null
+  const band = d.projAsv.data?.series.asv?.cumulative
+  const asvLine = (v: number | null, wide = false) => (
+    <AsvLine t={t} asv={v} low={wide ? band?.low[last] : undefined} high={wide ? band?.high[last] : undefined}
+      est={wide ? sum('asv_est') : 0} thin={wide ? sum('asv_thin') : 0} unpricedGbps={wide ? sum('unpriced_gbps') : 0} style={{ display: 'block' }} />
+  )
+  const withAsv = (text: React.ReactNode, v: number | null, wide = false) => <>{text}{text ? <br /> : null}{asvLine(v, wide)}</>
   const segSplit = split ? splitText(split, unit) : undefined
   const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
   return (
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
       <Tile t={t} label="RouteWise · what we sell" value={d.reasons.data ? d.fmt(sum(d.metric)) : '…'} tone={basisColor(t, 'route')}
-        sub={d.deals.data ? `${plural(d.deals.data.total, 'deal')} · the end-to-end circuits` : undefined} onClick={() => onGo('analytics')} />
+        sub={withAsv(d.deals.data ? `${plural(d.deals.data.total, 'deal')} · the end-to-end circuits` : undefined, asvAll, true)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')}
         sub={segSplit ?? 'every segment those circuits use'} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Firm · RouteWise" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={both('firm')} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Likely · RouteWise" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={both('likely')} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="Speculative · RouteWise" value={bandAt('speculative')} tone={bandColor(t, 'speculative')} sub={both('speculative')} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Firm · RouteWise" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={withAsv(both('firm'), d.reasons.data ? bandValue('firm', 'asv') : null)} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Likely · RouteWise" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={withAsv(both('likely'), d.reasons.data ? bandValue('likely', 'asv') : null)} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="Speculative · RouteWise" value={bandAt('speculative')} tone={bandColor(t, 'speculative')} sub={withAsv(both('speculative'), d.reasons.data ? bandValue('speculative', 'asv') : null)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Verified" value={pt ? pct(pt.verified_share) : '…'} tone={enrichmentColor(t, 'verified')}
         sub={pt ? `${plural(pt.not_complete, 'deal')} not complete` : undefined} onClick={() => onGo('pipeline')} />
       <Tile t={t} label="Unmet · RouteWise" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub={unmetSub} onClick={() => onGo('map')} />
@@ -327,7 +343,7 @@ const linkBtn = (t: T): React.CSSProperties => ({ background: 'none', border: 'n
 const rowBtn = (t: T): React.CSSProperties => ({ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, color: t.text, padding: '2px 0' })
 
 // A tile is just the shared Kpi card.
-function Tile(p: { t: T; label: string; value: string; sub?: string; tone: string; onClick?: () => void }) { return <Kpi {...p} /> }
+function Tile(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone: string; onClick?: () => void }) { return <Kpi {...p} /> }
 
 function Action({ t, n, label, onClick }: { t: T; n: number; label: string; onClick: () => void }) {
   return (

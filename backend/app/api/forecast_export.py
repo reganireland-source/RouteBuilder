@@ -28,7 +28,7 @@ from fastapi.responses import Response
 from ..data_loader import load_projects
 from ..forecast import demand, export, redaction
 from .forecast import _audit
-from .forecast_analytics import Filters, _attr_of, _filters, _network
+from .forecast_analytics import Filters, _attr_of, _filters, _network, price_book_for
 from .forecast_crm import get_settings
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
@@ -90,6 +90,9 @@ def export_master(request: Request, format: Literal["xlsx", "csv"] = "xlsx",
     inputs = export.Inputs(
         viewer=f.viewer, projects=projects, net=net, settings=settings, svcs=f.services(net), quarters=quarters, bands=bands,
         attr_of=_attr_of(f.viewer), include_won=f.include_won, include_watchlist=f.include_watchlist,
+        # ASV columns only for a viewer who gets a price book: the same rule that fills ASV in the demand lines (Forecasting / InfraDev,
+        # Settings switch on, a price file uploaded). Anyone else gets the workbook exactly as it was.
+        show_asv=price_book_for(f.viewer, settings)[0] is not None,
         allowed_ids=f.allowed_ids(), filters_text=_filters_text(f), stale_days=settings.stale_days, cloak=redaction.cloak_for(f.viewer),
     )
     # Step 4: build the sheets, then write them in the format asked for.

@@ -1031,6 +1031,7 @@ class ForecastSettings(BaseModel):
     projection_slip: float = Field(default=0.25, ge=0, le=1)     # chance a winning deal lands one or two quarters late
     projection_low: float = Field(default=0.10, gt=0, lt=0.5)    # the lower edge of the band (a percentile)
     projection_high: float = Field(default=0.90, gt=0.5, lt=1)   # the upper edge
+    show_asv: bool = True                                      # show Annual Sales Value (12 x market MRC) beside RouteWise capacity; off hides it everywhere
 
     @model_validator(mode="after")
     def _bands_ordered(self):
@@ -1063,6 +1064,39 @@ class MarketData(BaseModel):
     years: list[int] = []
     rows: list[MarketRow] = []
     notes: Optional[str] = None
+
+
+class PriceRow(BaseModel):
+    """One market price: what a circuit of one size costs per month between two countries (or two regions), in USD."""
+    pair: str                        # two ISO codes joined by "|", in sorted order ("AU|JP"); for a region row, two region names ("Asia|Oceania")
+    size: str                        # the circuit size as TeleGeography names it: GigE, 2.5G, 10G, 40G, 100G, 400G
+    quarter: str                     # the quarter the price is from, "2026-Q3"
+    price: float                     # USD per month for ONE circuit
+    n: int = 0                       # how many quotes it rests on
+
+
+class PriceData(BaseModel):
+    """The LATEST TeleGeography wavelength prices, loaded through the Market page (document table `forecast_price_data`, id "telegeography_prices").
+    This small table is all the ASV calculation reads. The full history is kept apart (PriceHistory) so it never slows the live figures.
+    Licensed (© TeleGeography): never committed to the repository, loaded by Forecasting / InfraDev NDA, shown only to them."""
+    id: str = "telegeography_prices"
+    source: str = "TeleGeography"
+    unit: str = "USD per month per circuit"
+    filename: Optional[str] = None
+    uploaded_by: Optional[str] = None
+    uploaded_at: Optional[str] = None
+    latest_quarter: Optional[str] = None
+    quarters: int = 0                # how many quarters the file covers
+    rows: list[PriceRow] = []        # newest price for each country pair and size
+    regions: list[PriceRow] = []     # region-pair averages, the fallback when a country pair has no price
+    unmatched: list[str] = []        # country names in the file that we could not match to a country code
+
+
+class PriceHistory(BaseModel):
+    """Every quarter of the price file, one compact line per country pair, size and quarter: [pair, size, quarter, price, n].
+    Kept for a future Price Trend Analyser. Nothing in the live calculations reads it (document table `forecast_price_history`)."""
+    id: str = "telegeography_prices"
+    rows: list[list] = []
 
 
 class MarketIntel(BaseModel):

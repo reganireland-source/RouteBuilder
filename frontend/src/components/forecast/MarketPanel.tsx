@@ -22,6 +22,7 @@ import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
+import { PricePanel } from './PricePanel'
 
 type T = ReturnType<typeof useTheme>
 
@@ -156,6 +157,7 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {status.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {status.error}</div>}
       {status.data && <Upload t={t} status={status.data} onChanged={() => setRev(r => r + 1)} />}
+      <PricePanel t={t} />
       {status.data?.loaded && (
         <>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: t.textMuted }}>

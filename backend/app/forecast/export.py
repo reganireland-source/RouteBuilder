@@ -97,11 +97,28 @@ class Inputs:
     allowed_ids: Optional[set] = None              # deals the filters keep; None = all
     filters_text: str = ""
     stale_days: int = 45
+    show_asv: bool = False                         # add the ASV columns: only when this viewer may see ASV (set by the API, see below)
     cloak: Optional[redaction.Cloak] = None        # replaces the ids of NDA cables / landings in the routes of deals the viewer sees in full
     generated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
 
 
 # ── Small helpers ────────────────────────────────────────────────────────────
+
+# The ASV columns, next to RouteWise capacity wherever it is written: heading, then the demand metric that feeds it (prices.py,
+# BR-96). They are added only when Inputs.show_asv is on, and never to SegmentWise. With it off the workbook has no trace of ASV.
+ASV_COLS = [("ASV (USD/yr)", "asv"), ("ASV estimated (USD/yr)", "asv_est"), ("ASV thin (USD/yr)", "asv_thin"), ("Not priced (Gbps)", "unpriced_gbps")]
+
+
+def _asv_heads(i: "Inputs") -> list[str]:
+    return [h for h, _ in ASV_COLS] if i.show_asv else []
+
+
+# The four ASV figures of a group at the end of the window, over the bands the export shows. Empty when ASV is off.
+def _asv_totals(g: Optional[dict], i: "Inputs") -> list:
+    if not i.show_asv:
+        return []
+    return [_n(_total(g, m, i.bands)) if g else 0.0 for _, m in ASV_COLS]
+
 
 # Round floats to 3 places. Anything that is not a float (ints, text, None) passes through
 # untouched.
@@ -200,7 +217,7 @@ def _summary(name: str, groups: dict, i: Inputs, lead: list[str], lead_fn: Calla
     # PoP has no segments of its own.
     seg_cols = ["SegmentWise total (Gbps eq)", "SegmentWise wet (Gbps eq)", "SegmentWise terrestrial (Gbps eq)", "SegmentWise total (FP eq)"] if segmentwise else []
     cols = [*lead, "Deals", *[f"{BAND_LABEL[b]} · RouteWise (Gbps eq)" for b in bands], "RouteWise total (Gbps eq)", "RouteWise lit (Gbps)",
-            "RouteWise fibre & spectrum (FP)", "RouteWise total (FP eq)", *seg_cols, *(after[0] if after else []),
+            "RouteWise fibre & spectrum (FP)", "RouteWise total (FP eq)", *_asv_heads(i), *seg_cols, *(after[0] if after else []),
             *[f"RouteWise cum. {q}" for q in qs], *([f"SegmentWise cum. {q}" for q in qs] if segmentwise else [])]
     # Step 3: one row per group. The quarter columns are the running total at the end of each
     # quarter (including demand that started before the window), added up over the bands.
@@ -211,7 +228,7 @@ def _summary(name: str, groups: dict, i: Inputs, lead: list[str], lead_fn: Calla
         rows.append([
             *lead_fn(g), g["deals"], *[_n(g["cumulative"]["eq_gbps"][b][-1]) for b in bands],
             _n(_total(g, "eq_gbps", bands)), _n(_total(g, "gbps", bands)), _n(_total(g, "fp", bands)), _n(_total(g, "eq_fp", bands)),
-            *seg_vals, *(after[1](g) if after else []),
+            *_asv_totals(g, i), *seg_vals, *(after[1](g) if after else []),
             *[_n(sum(g["cumulative"]["eq_gbps"][b][k] for b in bands)) for k in range(len(qs))],
             *([_n(sum(g["cumulative"]["sw_eq_gbps"][b][k] for b in bands)) for k in range(len(qs))] if segmentwise else []),
         ])
@@ -291,6 +308,8 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
         head_split("   of which wet segments (Gbps eq)", "wet", "sw_eq_gbps"),
         head_split("   of which terrestrial segments (Gbps eq)", "terrestrial", "sw_eq_gbps"),
         head_split("SegmentWise · everything as fibre pairs (FP eq)", None, "sw_eq_fp"),
+        # ASV rows go last, after the capacity rows they sit next to, and only for a viewer who may see them.
+        *([head("RouteWise · " + h, m) for h, m in ASV_COLS] if i.show_asv else []),
     ], title=f"Demand at the end of the window ({qs[-1]})", note="Weighted by probability. Counts verified and auto high-confidence solutions only. "
        "RouteWise = the capacity of the end-to-end circuits (what we sell). SegmentWise = the capacity of every segment those circuits use, summed (what we build and plan): "
        "a 100G circuit over 2 wet and 2 terrestrial hops is 100G RouteWise and 400G SegmentWise (200G wet + 200G terrestrial). Demand with no route yet has RouteWise only.")
@@ -311,14 +330,18 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
     new_sw = Block(qcols, [qrow(k, "new", "sw_eq_gbps") for k in range(len(qs))],
                    title="SegmentWise · new demand by quarter (Gbps eq)", note="The same new demand counted on every segment it uses.")
 
+    # ASV by quarter, only when it is shown: the running total at the end of each quarter, like the capacity block above.
+    asv_cumulative = Block(qcols, [qrow(k, "cumulative", "asv") for k in range(len(qs))], title="RouteWise · cumulative ASV by quarter (USD/yr)",
+                           note="Annual Sales Value of the demand counted so far, at the end of each quarter. A rough view, not a quote.") if i.show_asv else None
+
     # Serviceability table. Every reason gets a row even when it is empty, so the table has the
     # same shape each time.
     reason_rows = []
     for key in demand.REASONS:
         g = by_reason.get(key)
         reason_rows.append([REASON_LABEL[key], g["deals"] if g else 0, _n(_total(g, "eq_gbps", bands)) if g else 0.0, _n(_total(g, "eq_fp", bands)) if g else 0.0,
-                            _n(_sw(g, None, "sw_eq_gbps")) if g else 0.0])
-    reasons = Block(["Serviceability", "Deals", "RouteWise total (Gbps eq)", "RouteWise total (FP eq)", "SegmentWise total (Gbps eq)"], reason_rows, title="Can we serve it today?",
+                            *_asv_totals(g, i), _n(_sw(g, None, "sw_eq_gbps")) if g else 0.0])
+    reasons = Block(["Serviceability", "Deals", "RouteWise total (Gbps eq)", "RouteWise total (FP eq)", *_asv_heads(i), "SegmentWise total (Gbps eq)"], reason_rows, title="Can we serve it today?",
                     note="Per service: Target Site end → no presence; path over a Prospective Cable → not on our system; no route yet → no route yet.")
 
     # Coverage (BR-18): how many deals sit at each enrichment level and how much demand is waiting
@@ -328,7 +351,7 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
     coverage = Block(["Enrichment level", "Deals", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Counted in demand?"], [
         [LEVEL_LABEL[k], v["deals"], _n(v["gbps"]), _n(v["fp"]), _yn(k in ("verified", "auto_high"))] for k, v in cov["levels"].items()
     ], title="How much of the pipeline is counted", note="Deals in the forecast, by how far enrichment has got. The aim is 100% verified.")
-    return Sheet("Overview", "summary", [headline, cumulative, cumulative_sw, new, new_sw, reasons, coverage])
+    return Sheet("Overview", "summary", [headline, cumulative, *([asv_cumulative] if asv_cumulative else []), cumulative_sw, new, new_sw, reasons, coverage])
 
 
 # ── Raw tabs ─────────────────────────────────────────────────────────────────
@@ -527,6 +550,9 @@ LINE_COLS = [
 # A deal the viewer cannot see at all is skipped. An NDA deal they can only see as quantities
 # keeps its numbers, but the id is opaque and the name, end points, route and size are left out.
 def _lines(i: Inputs) -> Sheet:
+    # The ASV columns sit right after RouteWise FP eq, before the SegmentWise ones.
+    at = LINE_COLS.index("RouteWise FP eq") + 1
+    cols = [*LINE_COLS[:at], *_asv_heads(i), *LINE_COLS[at:]]
     rows = []
     for s in i.svcs:
         p = s.opp
@@ -545,6 +571,9 @@ def _lines(i: Inputs) -> Sheet:
             "SegmentWise Gbps eq": _n(eq["sw_eq_gbps"]), "SegmentWise wet Gbps eq": _n(sp["wet"]["sw_eq_gbps"]),
             "SegmentWise terrestrial Gbps eq": _n(sp["terrestrial"]["sw_eq_gbps"]), "SegmentWise FP eq": _n(eq["sw_eq_fp"]),
         }
+        # ASV of this one line, from the same values() as the capacity. Not filled at all when ASV is off (the columns are not there).
+        if i.show_asv:
+            v.update({h: _n(eq[m]) for h, m in ASV_COLS})
         if _hidden(p, i.viewer):    # an NDA deal: quantities only — no name, end points, route or size
             v.update({"Deal ID": logic._opaque(p.id), "Deal": "NDA deal"})
         else:
@@ -563,8 +592,8 @@ def _lines(i: Inputs) -> Sheet:
                 "Cable systems": _systems_chain([*primary, *protect], i.net),
                 "Assumed local loops": ", ".join(s.loops),
             })
-        rows.append([v.get(c, "") for c in LINE_COLS])
-    return Sheet("Demand Lines", "raw", [Block(LINE_COLS, rows, note="The raw feed behind every summary tab: one row per circuit option of each counted solution (a solution with no route yet is one row at city-pair level).")], freeze_cols=2)
+        rows.append([v.get(c, "") for c in cols])
+    return Sheet("Demand Lines", "raw", [Block(cols, rows, note="The raw feed behind every summary tab: one row per circuit option of each counted solution (a solution with no route yet is one row at city-pair level).")], freeze_cols=2)
 
 
 # The two reference tabs, so a reader can join the ids in the raw tabs to names. net is the
@@ -626,6 +655,10 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["City Pair, Country Pair, Sub-region Pair tabs", "A service counts once, on its end-to-end pair: RouteWise is the circuit, SegmentWise is every segment it uses (wet and terrestrial shown apart)."],
         ["Country tab", "A service counts once for each end's country (twice if the ends are in different countries)."],
         ["PoP tab", "'Terminating' = where the primary route starts and ends; 'Transited' = passes through. Unrouted services count only at ends that are PoPs."],
+        *([["ASV (USD/yr)", "Annual Sales Value: 12 × the TeleGeography monthly price for the country pair and circuit size, for lit leases only (an IRU, dark fibre, spectrum "
+            "and circuits inside one country are not priced), weighted by probability like the capacity. A rough view of what the capacity is worth, not a quote. "
+            "'ASV estimated' is the part resting on an older, split or region-average price, 'ASV thin' the part resting on fewer than 3 quotes, and 'Not priced (Gbps)' "
+            "is the lit capacity that could not be priced. SegmentWise has no ASV."]] if i.show_asv else []),
         ["Counted demand", "Solutions that are verified, or read automatically with high confidence. Others appear in the Solutions tab with the reason they are not counted."],
     ], title="How to read the numbers")
     kinds = {"summary": "Summary", "raw": "Raw", "reference": "Reference", "guide": "Guide"}
