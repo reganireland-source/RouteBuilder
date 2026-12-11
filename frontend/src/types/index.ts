@@ -1800,7 +1800,7 @@ export interface AliasRule {
 }
 
 export type DemandGrouping = 'system' | 'segment' | 'city_pair' | 'country_pair' | 'subregion_pair' | 'site' | 'pop' | 'pop_route' | 'reason' | 'customer'
-  | 'customer_segment' | 'vertical' | 'owner' | 'architect'
+  | 'customer_segment' | 'vertical' | 'owner' | 'architect' | 'terrestrial_country'
 export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 /** gbps / fp / eq_* / unconv_* / asv* / unpriced_gbps are RouteWise (asv* are USD a year, the rest of the money lives in `Asv.tsx`) (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
  *  (every segment the circuit uses, summed — what we BUILD and PLAN). See the spec §30. */

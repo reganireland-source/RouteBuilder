@@ -668,7 +668,7 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
     kinds = {"summary": "Summary", "raw": "Raw", "reference": "Reference", "guide": "Guide"}
     # What one row means on each tab. Tabs not listed here get a blank.
     per = {"Overview": "section", "Country Demand": "country", "Country Pair Demand": "country pair", "Sub-region Pair Demand": "sub-region pair", "City Pair Demand": "city pair",
-           "Cable System Demand": "cable system", "Segment Demand": "cable segment", "PoP Demand": "PoP", "Customer Demand": "customer",
+           "Cable System Demand": "cable system", "Terrestrial Demand": "country", "Segment Demand": "cable segment", "PoP Demand": "PoP", "Customer Demand": "customer",
            "Deals": "deal", "Solutions": "solution", "Circuit Options": "circuit option", "Demand Lines": "circuit option of a counted solution",
            "Ref Segments": "segment", "Ref PoPs": "PoP"}
     tabs = Block(["Tab", "Type", "One row per", "Rows"], [
@@ -700,6 +700,7 @@ def build_master(i: Inputs) -> list[Sheet]:
     pairs_sub = agg("subregion_pair")
     pairs_city = agg("city_pair")
     systems = agg("system")
+    terrestrial = agg("terrestrial_country")
     segments = agg("segment")
     # Adds free capacity and "over free" figures to each segment group, in place. The Segment tab
     # shows them next to the demand.
@@ -727,6 +728,9 @@ def build_master(i: Inputs) -> list[Sheet]:
                  "Demand between pairs of TeleGeography sub-regions: each service counts once, on its end-to-end pair.", freeze=3),
         _summary("City Pair Demand", pairs_city, i, ["City A", "City B", "Pair"], lambda g: [parts(g)[0], parts(g)[1], g["label"]],
                  "Demand between pairs of cities: each service counts once, on its end-to-end pair.", freeze=3),
+        _summary("Terrestrial Demand", terrestrial, i, ["Country code", "Country"], lambda g: [g["key"], g["label"]],
+                 "Terrestrial legs by country: real terrestrial segments, assumed local loops and assumed backhaul. RouteWise is the circuits using terrestrial in the country, "
+                 "SegmentWise the capacity on those legs."),
         _summary("Cable System Demand", systems, i, ["System ID", "System", "Design capacity per FP (T)"],
                  lambda g: [g["key"], g["label"], net.system_design_t(g["key"])],
                  "Demand on each cable system: a service counts once for every system its paths cross.", freeze=2),

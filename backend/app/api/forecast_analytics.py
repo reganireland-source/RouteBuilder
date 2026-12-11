@@ -60,7 +60,7 @@ PRICE_TABLE = "forecast_price_data"
 # What a demand view can be grouped by. The list matches demand.GROUPINGS.
 # "segment" is a CABLE segment; the customer's segment from the CRM is "customer_segment".
 Grouping = Literal["system", "segment", "city_pair", "country_pair", "subregion_pair", "site", "pop", "pop_route", "reason", "customer",
-                   "customer_segment", "vertical", "owner", "architect"]
+                   "customer_segment", "vertical", "owner", "architect", "terrestrial_country"]
 # Groupings that name people or accounts: Forecasting / InfraDev only.
 _PEOPLE_GROUPINGS = {"customer", "owner", "architect"}
 

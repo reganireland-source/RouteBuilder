@@ -89,7 +89,7 @@ def test_the_legs_show_up_as_a_named_terrestrial_segment_per_city(client):
     assert labels == ["Fuzzy backhaul · Sydney → SYD2", "Fuzzy backhaul · Tokyo → JTHA"]
     assert all(g["total"]["sw_gbps"] == 200 for g in r["groups"])
     sysview = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "system", "from": "2027-Q1", "to": "2027-Q4"}).json()
-    assert [g["label"] for g in sysview["groups"]] == ["Fuzzy backhaul"]
+    assert sysview["groups"] == []                                                         # not a cable: the system view leaves it out (see below)
     split = r["overall_split"]
     assert split["terrestrial"]["sw_gbps"] == 400 and split["wet"]["sw_gbps"] == 0         # a leg is terrestrial
 
@@ -99,3 +99,34 @@ def test_a_routed_solution_is_left_alone_and_a_fuzzy_leg_is_never_a_cable_exposu
     r = client.get("/api/forecast/cable-exposure", headers=INFRADEV, params={"from": "2027-Q1", "to": "2027-Q4"})
     assert r.status_code == 200
     assert all(c["id"] != "FUZZY_BACKHAUL" for c in r.json()["cables"])
+
+
+# ── Terrestrial by country (BR-98) ───────────────────────────────────────────
+
+def _view(client, group_by):
+    r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": group_by, "from": "2027-Q1", "to": "2027-Q4", "limit": 200})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_terrestrial_by_country_splits_the_legs_by_the_country_they_are_in(client):
+    data_loader.upsert_projects([_deal("cc", CITY("Sydney", "AU"), CITY("Tokyo", "JP"), qty=2), _deal("c2", CITY("Perth", "AU"), POP("JTHA"))])
+    v = _view(client, "terrestrial_country")
+    by = {g["label"]: g for g in v["groups"]}
+    assert set(by) == {"Australia", "Japan"}
+    assert by["Australia"]["total"]["sw_gbps"] == 200 + 100                                # Sydney (2 x 100 G) and Perth (100 G)
+    assert by["Japan"]["total"]["sw_gbps"] == 200                                          # Tokyo's end only: the other deal's Tokyo end is a PoP
+    assert by["Australia"]["total"]["gbps"] == 300 and by["Japan"]["total"]["gbps"] == 200 # RouteWise: the circuits that use terrestrial there
+    assert by["Australia"]["total"]["sw_fuzzy_gbps"] == 300                                # all of it assumed in this data
+
+
+def test_the_system_view_no_longer_lists_terrestrial_or_assumed_legs_as_systems(client):
+    data_loader.upsert_projects([_deal("cc", CITY("Sydney", "AU"), CITY("Tokyo", "JP"))])
+    labels = {g["label"] for g in _view(client, "system")["groups"]}
+    assert not labels & {"Terrestrial", "Fuzzy backhaul", "Assumed local loops"}
+
+
+def test_terrestrial_by_country_is_not_offered_to_people_without_the_right_to_see_the_data_it_uses_but_is_a_plain_view(client):
+    data_loader.upsert_projects([_deal("cc", CITY("Sydney", "AU"), CITY("Tokyo", "JP"))])
+    r = client.get("/api/forecast/demand", headers={"x-forecast-user": "Sam Sales"}, params={"group_by": "terrestrial_country"})
+    assert r.status_code == 200                                                            # no names or accounts in it: any viewer may see it

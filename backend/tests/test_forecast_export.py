@@ -18,7 +18,7 @@ from openpyxl import load_workbook
 from tests.test_forecast_phase1 import FORECASTING, INFRADEV, SALES_A, SALES_B, _a_route, _deal, _option, _route, _solution, client  # noqa: F401
 from tests.test_forecast_phase2_4 import _routed_deal
 
-SUMMARY_TABS = ["Overview", "Country Demand", "Country Pair Demand", "Sub-region Pair Demand", "City Pair Demand", "Cable System Demand", "Segment Demand", "PoP Demand"]
+SUMMARY_TABS = ["Overview", "Country Demand", "Country Pair Demand", "Sub-region Pair Demand", "City Pair Demand", "Terrestrial Demand", "Cable System Demand", "Segment Demand", "PoP Demand"]
 RAW_TABS = ["Deals", "Solutions", "Circuit Options", "Demand Lines"]
 WINDOW = {"from": "2027-Q1", "to": "2027-Q4"}
 

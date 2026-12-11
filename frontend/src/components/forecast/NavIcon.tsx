@@ -26,6 +26,8 @@ const PATHS: Record<string, React.ReactNode> = {
   codes: <><path d="M5.5 3 2.5 8l3 5M10.5 3l3 5-3 5" /><circle cx="8" cy="8" r="1" /></>,
   // Analytics views
   demandbars: <><rect x="2.5" y="9" width="3" height="5" rx=".6" /><rect x="6.5" y="5" width="3" height="9" rx=".6" /><path d="M6.5 9h3" /><rect x="10.5" y="2" width="3" height="12" rx=".6" /><path d="M10.5 6h3M10.5 10h3" /></>,
+  // Terrestrial: a road running away, with its dashed centre line.
+  terrestrial: <><path d="M5 14.5 6.6 1.5M11 14.5 9.4 1.5" /><path d="M8 3v1.8M8 7v1.8M8 11v1.8" /></>,
   pyramid: <><path d="M8 2 14.5 14h-13z" /><path d="M5.6 6.5h4.8M3.7 10.2h8.6" /></>,
   // Segment use: one segment between two landings, with the circuits that use it arcing over.
   segmentuse: <><circle cx="3" cy="11.5" r="1.4" /><circle cx="13" cy="11.5" r="1.4" /><path d="M4.4 11.5h7.2" /><path d="M3 10C3 3.5 13 3.5 13 10" /><path d="M8 5.4v3" /></>,

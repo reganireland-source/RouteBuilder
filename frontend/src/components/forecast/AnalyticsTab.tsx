@@ -72,11 +72,12 @@ const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.Deman
 // The theme object type, for the panels below.
 type T = ReturnType<typeof useTheme>
 // The tabs. Which of these show depends on the viewer (see `tabs` in AnalyticsTab).
-type View = 'demand' | 'pyramid' | 'segments' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
+type View = 'demand' | 'pyramid' | 'segments' | 'terrestrial' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
 const VIEW_TABS: ViewTab<View>[] = [
   { id: 'demand', label: 'Demand', icon: 'demandbars' },
   { id: 'pyramid', label: 'Pyramid', icon: 'pyramid' },
   { id: 'segments', label: 'Segment use', icon: 'segmentuse' },
+  { id: 'terrestrial', label: 'Terrestrial', icon: 'terrestrial' },
   { id: 'unmet', label: 'Unmet demand', icon: 'unmet' },
   { id: 'cables', label: 'Cables', icon: 'cables' },
   { id: 'map', label: 'Map', icon: 'map' },
@@ -91,7 +92,7 @@ const GROUP_LABEL: Record<DemandGrouping, string> = {
   system: 'Cable system', segment: 'Cable segment', city_pair: 'City pair', country_pair: 'Country pair', subregion_pair: 'Sub-region pair', site: 'Into a site / PoP', pop: 'Handoff Traffic',
   pop_route: 'Transiting plus Handoff traffic',
   reason: 'Reason', customer: 'Customer (CRM)', customer_segment: 'Customer segment (CRM)', vertical: 'Vertical (CRM)',
-  owner: 'Seller (CRM)', architect: 'Solution architect',
+  owner: 'Seller (CRM)', architect: 'Solution architect', terrestrial_country: 'Terrestrial, by country',
 }
 
 /** The unit(s) to chart for a mode: one chart per metric. */
@@ -162,6 +163,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
           <Suspense fallback={<div style={{ fontSize: 12, color: t.textFaint }}>Loading…</div>}>
             {view === 'demand' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} />}
             {view === 'segments' && <SegmentUsePanel t={t} phone={phone} f={f} focus={segFocus} onFocus={setSegFocus} nodes={nodes} segments={segments} systems={systems} />}
+            {view === 'terrestrial' && <DemandPanel t={t} phone={phone} f={f} seesAll={seesAll} onCoverage={setCoverage} onOpenDeal={onOpenDeal} onSegmentUse={openSegment} only="terrestrial_country" />}
             {view === 'pyramid' && <PyramidPanel t={t} phone={phone} f={f} />}
             {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
             {view === 'cables' && <CablesPanel f={f} />}
@@ -275,16 +277,18 @@ function bandSeries(t: T, g: DemandGroup, metric: DemandMetric, mode: Mode, incl
 // The Demand tab. Left: a ranked list of groups (cable systems, city pairs, customers ...). Right: the
 // picked group's detail and, after you click a quarter, the top deals for it. The list asks the server
 // for up to 200 groups, already ranked, so we don't sort anything here.
-function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUse }: {
+// `only` fixes the grouping (the Terrestrial tab is this same view grouped by country, ranked by SegmentWise because that is what terrestrial is for).
+function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUse, only }: {
   t: T; phone: boolean; f: Filters; seesAll: boolean; onCoverage: (c: ForecastCoverage) => void; onOpenDeal: (id: string) => void; onSegmentUse: (key: string) => void
+  only?: DemandGrouping
 }) {
-  const [groupBy, setGroupBy] = useState<DemandGrouping>('system')
+  const [groupBy, setGroupBy] = useState<DemandGrouping>(only ?? 'system')
   // ASV (Annual Sales Value) shows as a quiet second line, only to those who may see it. asvKey makes the figures load again when it is switched or a price file changes.
   const asvVisible = useAsvVisible()
   const asvKey = useAsvKey()
   // RouteWise (circuits, what we sell) or SegmentWise (every segment used, what we build). It changes
   // the ranking as well as the numbers shown. They are never added together (spec §30).
-  const [basis, setBasis] = useState<Basis>('route')
+  const [basis, setBasis] = useState<Basis>(only ? 'segment' : 'route')
   // `picked` is the group key you clicked. `qIndex` is the clicked quarter column in the chart, which
   // opens the "top deals" box. Both reset when the grouping changes, as the old keys no longer apply.
   const [picked, setPicked] = useState<string | null>(null)
@@ -308,7 +312,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   const maxFp = Math.max(...groups.map(g => g.total[fKey]), 1e-9)
   // The grouping choices. 'reason' belongs to the Unmet tab. Customer, seller and architect are people
   // data, so only Forecasting and InfraDev NDA get them (the server enforces it too, BR-09).
-  const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
+  const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && g !== 'terrestrial_country' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
   // A row's ASV for its small text, when this person may see it and there is some. It goes before the SegmentWise figure, because the row is
   // narrow and the end of the line is what gets cut off.
@@ -327,9 +331,13 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
       <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
         <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: '1 1 100%' }}>
-            {options.map(g => <option key={g} value={g}>By {GROUP_LABEL[g].toLowerCase()}</option>)}
-          </select>
+          {only
+            ? <span style={{ flex: '1 1 100%', fontSize: 12.5, fontWeight: 700, color: t.text }}>{GROUP_LABEL[only]}</span>
+            : (
+              <select aria-label="Group demand by" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setPicked(null); setQIndex(null) }} style={{ ...inputStyle(t), flex: '1 1 100%' }}>
+                {options.map(g => <option key={g} value={g}>By {GROUP_LABEL[g].toLowerCase()}</option>)}
+              </select>
+            )}
           <select aria-label="Rank and size by" value={basis} onChange={e => setBasis(e.target.value as Basis)} title={BASIS_EXAMPLE} style={{ ...inputStyle(t), flex: '1 1 auto', color: basisColor(t, basis), fontWeight: 700 }}>
             <option value="route">Rank by RouteWise</option><option value="segment">Rank by SegmentWise</option>
           </select>
@@ -399,6 +407,7 @@ const BASIS_NOTE: Record<DemandGrouping, string> = {
   vertical: 'RouteWise = what this vertical buys. SegmentWise = the network capacity its circuits consume.',
   owner: 'RouteWise = what this seller sells. SegmentWise = the network capacity those circuits consume.',
   architect: 'RouteWise = the circuits designed. SegmentWise = the network capacity they consume.',
+  terrestrial_country: 'The terrestrial legs in this country: real terrestrial segments, assumed local loops and assumed (fuzzy) backhaul. RouteWise = the circuits that use terrestrial here (once each). SegmentWise = the capacity on those legs. Wet segments are not in this view.',
 }
 
 // The last number in a list, or nothing when there is no list (the projection has not run).

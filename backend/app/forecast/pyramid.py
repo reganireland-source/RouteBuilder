@@ -35,13 +35,8 @@ MAX_BLOCKS = 3000          # only the largest blocks of the bottom tier are sent
 
 
 def _country_of(net: Network, sid: str) -> str:
-    """Where a terrestrial segment is: the country of its start node (an assumed local loop: of its first end)."""
-    if is_loop(sid):
-        n = net.nodes.get(loop_ends(sid)[0])
-    else:
-        seg = net.segments.get(sid)
-        n = net.nodes.get(seg.start_node_id) if seg else None
-    return (n.country if n is not None and n.country else "?")
+    """Where a terrestrial segment is (demand.segment_country): the country of its start node, or of an assumed leg's first end."""
+    return demand.segment_country(net, sid)
 
 
 # Label of a wet block: the segment's name, or a made-up one for an assumed local loop, or the raw

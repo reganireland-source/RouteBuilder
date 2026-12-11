@@ -95,7 +95,7 @@ METRICS = (*ROUTE_METRICS, *SEG_METRICS, *FUZZY_METRICS)
 SEG_KINDS = ("wet", "terrestrial")
 # Everything the demand view can be grouped by. The caller picks one with `group_by`.
 GROUPINGS = ("system", "segment", "city_pair", "country_pair", "subregion_pair", "site", "pop", "pop_route", "reason", "customer", "customer_segment",
-             "vertical", "owner", "architect")
+             "vertical", "owner", "architect", "terrestrial_country")
 # These group by something about the DEAL (who, which industry) not about the network. For NDA deals
 # the API swaps the real value for an "NDA deals" bucket, see `attr_of` in records().
 ATTRIBUTE_GROUPINGS = ("customer", "customer_segment", "vertical", "owner", "architect")
@@ -445,6 +445,22 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
 
 # ── Records (one service's contribution to one group) ────────────────────────
 
+# "Systems" that are not cables: the reference data's catch-all system for every terrestrial segment, the assumed local loops and the assumed
+# (fuzzy) backhaul. SegmentWise needs a system on every segment, so they exist, but a person asking "which cable system" does not mean them,
+# so the system grouping leaves them out (terrestrial has its own view, by country: group_by "terrestrial_country").
+PSEUDO_SYSTEMS = frozenset({"TERRESTRIAL", LOOP_SYSTEM, FUZZY_SYSTEM})
+
+
+def segment_country(net: Network, sid: str) -> str:
+    """Where a terrestrial segment is: the country of its start node (an assumed local loop or fuzzy leg: of its first end, our site). '?' if unknown."""
+    if is_loop(sid):
+        n = net.nodes.get(loop_ends(sid)[0])
+    else:
+        seg = net.segments.get(sid)
+        n = net.nodes.get(seg.start_node_id) if seg else None
+    return n.country if n is not None and n.country else "?"
+
+
 def _kind_of(net: Optional[Network], sid: str) -> str:
     if is_loop(sid):
         return "terrestrial"          # an assumed local loop is a terrestrial hop (spec §32)
@@ -556,6 +572,8 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
             for _, segs in s.paths:
                 seen = []
                 for sid, sys_id, _ in segs:
+                    if sys_id in PSEUDO_SYSTEMS:
+                        continue                 # not a cable: terrestrial and assumed legs have their own view
                     if sys_id not in seen:
                         seen.append(sys_id)
                         sy = net.systems.get(sys_id)
@@ -563,6 +581,17 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                         mine = tuple(x for x, y, _ in segs if y == sys_id)
                         out.append(Record(sys_id, sy_label, s,
                                           net.system_design_t(sys_id) or net.design_t(sid), mine, net))
+        # Terrestrial, by country (BR-98): one record per country per path, holding that country's terrestrial legs (real terrestrial segments,
+        # assumed local loops and fuzzy backhaul). RouteWise is the circuits that use terrestrial in the country (once each), SegmentWise is the
+        # capacity on those legs. Wet segments are not here.
+        elif group_by == "terrestrial_country":
+            for _, segs in s.paths:
+                by_country: dict[str, list[str]] = {}
+                for sid, _sys, _own in segs:
+                    if _kind_of(net, sid) == "terrestrial":
+                        by_country.setdefault(segment_country(net, sid), []).append(sid)
+                for cc, sids in by_country.items():
+                    out.append(Record(cc, places.country_name(cc) if cc != "?" else "Unknown country", s, None, tuple(sids), net))
         elif group_by == "city_pair":
             key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")
             out.append(service_record(s, net, key, label))
