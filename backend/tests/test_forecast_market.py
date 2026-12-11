@@ -134,3 +134,11 @@ def test_subregion_centres_place_each_subregion_for_the_map(client):
     assert {"East Asia", "Oceania", "U.S. & Canada"} <= set(by)
     assert by["U.S. & Canada"]["lng"] > 180 and by["East Asia"]["lat"] > 0 > by["Oceania"]["lat"]       # Pacific-normalised, like the map
     assert by["East Asia"]["region"] == "Asia"
+
+
+def test_the_import_report_lists_the_lines_read_and_the_notes():
+    rep = market.parse("tg.xlsx", _workbook()).import_report
+    assert rep["read"] >= rep["used"] == 4 and rep["columns"][-1] == "Result"
+    first = rep["rows"][0]
+    assert first[1:4] == ["East Asia", "Oceania", "Total Used"] and first[-1] == "read"
+    assert any(r[-1].startswith("note line") for r in rep["rows"])

@@ -1064,6 +1064,8 @@ class MarketData(BaseModel):
     years: list[int] = []
     rows: list[MarketRow] = []
     notes: Optional[str] = None
+    # What the last import did with the file, for the import table on the Market tab: counts, and how the first rows were read.
+    import_report: Optional[dict] = None
 
 
 class PriceRow(BaseModel):
@@ -1090,6 +1092,8 @@ class PriceData(BaseModel):
     rows: list[PriceRow] = []        # newest price for each country pair and size
     regions: list[PriceRow] = []     # region-pair averages, the fallback when a country pair has no price
     unmatched: list[str] = []        # country names in the file that we could not match to a country code
+    # What the last import did with the file, for the import table on the Market tab: counts, and how the first rows were read.
+    import_report: Optional[dict] = None
 
 
 class PriceHistory(BaseModel):

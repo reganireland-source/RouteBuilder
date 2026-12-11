@@ -1858,8 +1858,19 @@ export interface AffinityPair {
 export interface SegmentAffinity { metric: string; wet_only: boolean; segment: string | null; pairs: AffinityPair[]; count: number }
 
 /** The TeleGeography market data (backend forecast/market.py): what is loaded, and our lit demand beside its used capacity per sub-region pair. */
+/** What an upload did with the file, shown as the import table (backend `import_report`): the steps, the counts, and how the first lines were read. */
+export interface ImportReport {
+  stages: string[]
+  read: number
+  used: number
+  skipped: Record<string, number>
+  columns: string[]
+  rows: (string | number | null)[][]
+}
+
 export interface MarketStatus {
   loaded: boolean
+  import_report?: ImportReport | null
   source?: string
   report?: string | null
   filename?: string | null
@@ -2447,4 +2458,5 @@ export interface PriceStatus {
   prices?: number
   /** Country names in the file that could not be matched to one of our country codes. */
   unmatched?: string[]
+  import_report?: ImportReport | null
 }

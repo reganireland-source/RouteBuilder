@@ -13,6 +13,7 @@ import { api } from '../../api/client'
 import { useTheme } from '../../theme'
 import { useAsv } from './Asv'
 import { errText } from './forecastUi'
+import { ImportTable } from './ImportTable'
 
 type T = ReturnType<typeof useTheme>
 
@@ -21,10 +22,12 @@ export function PricePanel({ t }: { t: T }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // True right after an upload, so the import table opens by itself to show what was read. It stays folded away on later visits.
+  const [fresh, setFresh] = useState(false)
   // The file box is cleared afterwards so choosing the same file again still counts as a change.
   async function send(file: File) {
     setBusy(true); setError(null)
-    try { await api.uploadPrices(file); refresh() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
+    try { await api.uploadPrices(file); setFresh(true); refresh() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     if (!window.confirm('Remove the TeleGeography price data from this application? ASV will disappear until a file is loaded again.')) return
@@ -47,6 +50,7 @@ export function PricePanel({ t }: { t: T }) {
       <button type="button" disabled={busy} onClick={() => input.current?.click()} style={btn}>{loaded ? 'Replace file' : 'Upload file'}</button>
       {loaded && <button type="button" disabled={busy} onClick={() => void remove()} style={{ ...btn, border: `1px solid ${t.border}`, background: 'none', color: t.textMuted }}>Remove</button>}
       {error && <div style={{ flexBasis: '100%', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+      {loaded && <ImportTable t={t} report={status?.import_report} open={fresh} />}
     </div>
   )
 }

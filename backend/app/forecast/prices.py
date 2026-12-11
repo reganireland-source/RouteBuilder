@@ -127,6 +127,24 @@ def _num(v) -> Optional[float]:
         return None
 
 
+# How many of the file's first lines the import table shows, and how many skipped lines from further down are added to it.
+SAMPLE_ROWS = 40
+SAMPLE_SKIPPED = 15
+
+
+# What becomes of one line of the file: "used", or the reason it is skipped.
+def _verdict(names, size, q, price, a, b) -> str:
+    if len(names) != 2:
+        return "bad line"
+    if a is None or b is None:
+        return "unknown country"
+    if size not in LABEL_SIZE:
+        return "size TeleGeography does not price"
+    if q is None or price is None:
+        return "no price or quarter"
+    return "used"
+
+
 # Steps:
 #   1. Check the file name looks like an Excel workbook, and open the first sheet read-only.
 #   2. Find the header row and work out which column is which from the header names, so column order does not matter.
@@ -161,23 +179,33 @@ def parse(filename: str, content: bytes) -> tuple[PriceData, PriceHistory]:
         # (pair key, size, quarter) -> [sum of price x n, sum of n]
         acc: dict[tuple[str, str, str], list[float]] = {}
         unmatched: set[str] = set()
-        for r in rows:
+        # The import report: how many lines were read and what became of them, and a table of the first lines with the verdict on each
+        # (plus a few skipped ones from further down, so the reasons are visible). The screen shows it as the import table.
+        read, skipped = 0, {"unknown country": 0, "size TeleGeography does not price": 0, "no price or quarter": 0, "bad line": 0}
+        first, rejected = [], []
+        for line, r in enumerate(rows, start=2):
             if not r or len(r) <= max(c_pair, c_size, c_date, c_price):
                 continue
+            read += 1
             size, q = str(r[c_size] or "").strip(), _quarter(r[c_date])
             names = str(r[c_pair] or "").split("-")
             price = _num(r[c_price])
             if price is None and c_med is not None and c_med < len(r):
                 price = _num(r[c_med])
-            if q is None or size not in LABEL_SIZE or price is None or len(names) != 2:
-                continue
-            a, b = iso_of(names[0]), iso_of(names[1])
-            for name, code in zip(names, (a, b)):
-                if code is None:
-                    unmatched.add(name.strip())
-            if a is None or b is None:
-                continue
             n = max(1, int(_num(r[c_n]) or 1)) if c_n is not None and c_n < len(r) else 1
+            a, b = (iso_of(names[0]), iso_of(names[1])) if len(names) == 2 else (None, None)
+            verdict = _verdict(names, size, q, price, a, b)
+            if verdict != "used":
+                skipped[verdict] += 1
+            row = {"line": line, "pair": str(r[c_pair] or ""), "size": size, "quarter": q or str(r[c_date] or ""), "price": price, "n": n, "result": verdict}
+            if len(first) < SAMPLE_ROWS:
+                first.append(row)
+            elif verdict != "used" and len(rejected) < SAMPLE_SKIPPED:
+                rejected.append(row)
+            if verdict == "unknown country":
+                unmatched.update(name.strip() for name, code in zip(names, (a, b)) if code is None)
+            if verdict != "used":
+                continue
             cell = acc.setdefault((pair_key(a, b), size, q), [0.0, 0.0])
             cell[0] += price * n
             cell[1] += n
@@ -209,8 +237,17 @@ def parse(filename: str, content: bytes) -> tuple[PriceData, PriceHistory]:
         cell[0] += v[0]
         cell[1] += v[1]
     regions = [PriceRow(pair=rp, size=s, quarter=latest_q, price=round(v[0] / v[1], 2), n=int(v[1])) for (rp, s), v in sorted(reg.items()) if v[1] > 0]
+    report = {
+        "stages": [f"Read the workbook: {read:,} lines", f"Matched countries: {len(unmatched)} names not recognised" if unmatched else "Matched every country name",
+                   f"Combined city pairs into {len({k[0] for k in acc}):,} country pairs over {len({k[2] for k in acc})} quarters",
+                   f"Kept the newest price for {len(rows_out):,} pair-and-size combinations", f"Averaged {len(regions):,} region-pair prices (the fallback)",
+                   f"Kept {len(history):,} history points for the Price Trend Analyser"],
+        "read": read, "used": read - sum(skipped.values()), "skipped": {k: v for k, v in skipped.items() if v},
+        "columns": ["Line", "Country pair", "Circuit", "Quarter", "Weighted median (USD/month)", "Quotes", "Result"],
+        "rows": [[x["line"], x["pair"], x["size"], x["quarter"], x["price"], x["n"], x["result"]] for x in first + rejected],
+    }
     data = PriceData(filename=filename, latest_quarter=latest_q, quarters=len({k[2] for k in acc}), rows=rows_out, regions=regions,
-                     unmatched=sorted(unmatched)[:60])
+                     unmatched=sorted(unmatched)[:60], import_report=report)
     return data, PriceHistory(rows=history)
 
 
@@ -307,4 +344,4 @@ def summary(data: Optional[PriceData]) -> dict:
     pairs = {r.pair for r in data.rows}
     return {"loaded": True, "source": data.source, "unit": data.unit, "filename": data.filename, "uploaded_by": data.uploaded_by,
             "uploaded_at": data.uploaded_at, "latest_quarter": data.latest_quarter, "quarters": data.quarters, "country_pairs": len(pairs),
-            "prices": len(data.rows), "unmatched": data.unmatched}
+            "prices": len(data.rows), "unmatched": data.unmatched, "import_report": data.import_report}

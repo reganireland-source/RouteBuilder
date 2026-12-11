@@ -257,3 +257,31 @@ def test_the_projection_gives_asv_a_p10_to_p90_range(client):
     assert r.status_code == 200, r.text
     asv = r.json()["series"]["asv"]["cumulative"]
     assert asv["low"][-1] <= asv["mean"][-1] <= asv["high"][-1] and asv["mean"][-1] > 0
+
+
+# ── The import report (the import table on the Market tab) ───────────────────
+
+def test_the_import_report_says_what_became_of_each_line():
+    data, _ = prices.parse("tg.xlsx", _workbook())
+    rep = data.import_report
+    assert rep["read"] == 9 and rep["used"] == 7 and rep["skipped"] == {"unknown country": 1, "size TeleGeography does not price": 1}
+    assert rep["columns"][-1] == "Result" and len(rep["stages"]) >= 5
+    by_pair = {(r[1], r[2], r[3]): r[-1] for r in rep["rows"]}
+    assert by_pair[("Australia-Japan", "100G", "2026-Q3")] == "used"
+    assert by_pair[("Japan-Narnia", "100G", "2026-Q3")] == "unknown country"
+    assert by_pair[("Australia-Japan", "20G", "2026-Q3")] == "size TeleGeography does not price"
+
+
+def test_the_report_is_stored_and_comes_back_in_the_status(client):
+    r = _upload(client, INFRADEV).json()
+    assert r["import_report"]["read"] == 9 and r["import_report"]["rows"][0][0] == 2          # line 2 is the first line under the header
+    assert client.get("/api/forecast/prices", headers=INFRADEV).json()["import_report"]["used"] == 7
+    assert "import_report" not in client.get("/api/forecast/prices", headers=SALES_A).json()   # only for those who may see it
+
+
+def test_a_long_file_shows_only_the_first_lines_and_a_few_skipped_ones():
+    rows = [_line("Australia-Japan", f"City{i}-Tokyo", "100G", "Q3 2026", 30000 + i, 2) for i in range(200)]
+    rows += [_line("Japan-Narnia", "A-B", "100G", "Q3 2026", 1, 1)] * 30
+    rep = prices.parse("tg.xlsx", _workbook(rows))[0].import_report
+    assert rep["read"] == 230 and len(rep["rows"]) == prices.SAMPLE_ROWS + prices.SAMPLE_SKIPPED
+    assert [r[-1] for r in rep["rows"]].count("unknown country") == prices.SAMPLE_SKIPPED

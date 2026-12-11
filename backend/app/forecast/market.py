@@ -30,6 +30,10 @@ from . import demand, subregions
 from .demand import Network, Record, Service
 
 
+# How many lines of the file the import table shows.
+REPORT_ROWS = 40
+
+
 class MarketFileError(ValueError):
     """The workbook is not the TeleGeography Subregion-to-Subregion file (the message says what is missing)."""
 
@@ -94,12 +98,19 @@ def parse(filename: str, content: bytes) -> MarketData:
     cagr_i = next((i for i, h in enumerate(low) if "cagr" in h), None)
     out: list[MarketRow] = []
     notes: list[str] = []
-    for r in rows[hi + 1:]:
+    # The import report: how each line of the file was read, shown as the import table on the Market tab. The first lines are listed with
+    # their verdict; note and footnote lines are counted and the first few shown.
+    shown: list[list] = []
+    note_lines = 0
+    for line, r in enumerate(rows[hi + 1:], start=hi + 2):
         a, b = (str(r[col["subregion1"]] or "").strip(), str(r[col["subregion2"]] or "").strip()) if len(r) > col["subregion2"] else ("", "")
         if not a or not b:
             text = " ".join(str(c).strip() for c in r if c not in (None, ""))
             if text:
                 notes.append(text)
+                note_lines += 1
+                if len(shown) < REPORT_ROWS:
+                    shown.append([line, text[:70], "", "", "", "", "note line, kept as a note"])
             continue
         out.append(MarketRow(sub1=a, sub2=b, region1=str(r[r1] or "").strip() or None if r1 is not None else None,
                              region2=str(r[r2] or "").strip() or None if r2 is not None else None,
@@ -110,11 +121,23 @@ def parse(filename: str, content: bytes) -> MarketData:
                              # is a missing year, not zero.
                              values={str(y): v for i, y in years.items() if i < len(r) and (v := _num(r[i])) is not None},
                              cagr=_num(r[cagr_i]) if cagr_i is not None and cagr_i < len(r) else None))
+        if len(shown) < REPORT_ROWS:
+            last = out[-1]
+            yrs = sorted(last.values)
+            shown.append([line, last.sub1, last.sub2, last.network_type, len(yrs), f"{yrs[-1]}: {last.values[yrs[-1]]:,.0f} Gbps" if yrs else "", "read"])
     if not out:
         raise MarketFileError("The file has no rows under the header.")
     report = next((n.split(":", 1)[1].strip() for n in notes if n.lower().startswith("report:")), None)
     keep = [n for n in notes if n.lower().startswith("notes:")]
-    return MarketData(filename=filename, years=sorted(years.values()), rows=out, report=report, notes=(keep[0][:1200] if keep else None))
+    import_report = {
+        "stages": [f"Read the workbook: {len(rows) - hi - 1:,} lines under the header", f"Found {len(years)} year columns ({min(years.values())} to {max(years.values())})",
+                   f"Read {len(out):,} sub-region pair rows", f"Kept {note_lines} note lines" if note_lines else "No note lines"],
+        "read": len(rows) - hi - 1, "used": len(out), "skipped": {"note or blank line": note_lines} if note_lines else {},
+        "columns": ["Line", "Sub-region 1", "Sub-region 2", "Network type", "Years", "Newest value", "Result"],
+        "rows": shown,
+    }
+    return MarketData(filename=filename, years=sorted(years.values()), rows=out, report=report, notes=(keep[0][:1200] if keep else None),
+                      import_report=import_report)
 
 
 # Same key as the rest of the demand code (a sorted pair), so a market row and our demand for the

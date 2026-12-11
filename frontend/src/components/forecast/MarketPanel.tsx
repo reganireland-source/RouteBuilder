@@ -23,6 +23,7 @@ import type { DemandViewFilters as Filters } from './demandView'
 import { fmtGbps } from './forecastUi'
 import { useFetch } from './useFetch'
 import { PricePanel } from './PricePanel'
+import { ImportTable } from './ImportTable'
 
 type T = ReturnType<typeof useTheme>
 
@@ -45,10 +46,12 @@ function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChange
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // True right after an upload, so the import table opens by itself to show what was read.
+  const [fresh, setFresh] = useState(false)
   async function send(file: File) {
     setBusy(true); setError(null)
     // Clear the file box so choosing the same file again still counts as a change.
-    try { await api.uploadMarket(file); onChanged() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
+    try { await api.uploadMarket(file); setFresh(true); onChanged() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     if (!window.confirm('Remove the TeleGeography data from this application?')) return
@@ -67,6 +70,7 @@ function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChange
       <button type="button" disabled={busy} onClick={() => input.current?.click()} style={btn}>{status.loaded ? 'Replace file' : 'Upload file'}</button>
       {status.loaded && <button type="button" disabled={busy} onClick={() => void remove()} style={{ ...btn, border: `1px solid ${t.border}`, background: 'none', color: t.textMuted }}>Remove</button>}
       {error && <div style={{ flexBasis: '100%', fontSize: 12, color: t.red }}>⚠ {error}</div>}
+      {status.loaded && <ImportTable t={t} report={status.import_report} open={fresh} />}
     </div>
   )
 }

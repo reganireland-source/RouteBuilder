@@ -237,9 +237,9 @@ html {
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
   animation: rb-fade-in 0.18s ease-out;
 }
-/* Under "reduce motion" the dots sit still and the blur stays, which
-   is calm enough. */
+/* "Reduce motion" turns off the veil's fade-in but NOT the dots. The dots are the only sign that something is working and not frozen, so they
+   are an essential animation, and they are tiny and stay in one place (nothing slides or zooms). With them switched off, a Mac with Reduce
+   Motion on showed six dim dots that never moved, which looks exactly like a hang. */
 @media (prefers-reduced-motion: reduce) {
-  .rb-px i { animation: none; opacity: 0.5; }
   .rb-veil { animation: none; }
 }

@@ -40,7 +40,8 @@ def _summary(md: MarketData | None) -> dict:
         return {"loaded": False, **notes}
     subs = sorted({x for r in md.rows for x in (r.sub1, r.sub2)})
     return {"loaded": True, "source": md.source, "report": md.report, "filename": md.filename, "uploaded_by": md.uploaded_by,
-            "uploaded_at": md.uploaded_at, "years": md.years, "rows": len(md.rows), "subregions": subs, "unit": md.unit, "notes": md.notes, **notes}
+            "uploaded_at": md.uploaded_at, "years": md.years, "rows": len(md.rows), "subregions": subs, "unit": md.unit, "notes": md.notes,
+            "import_report": md.import_report, **notes}
 
 
 @router.get("/market")
