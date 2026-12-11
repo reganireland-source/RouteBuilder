@@ -580,3 +580,13 @@ export function filtersActive(f: DealFilters): boolean {
 export function titleCase(v: string): string {
   return v.replace(/\b\w/g, c => c.toUpperCase())
 }
+
+/** For a failed file upload: the real message when the server gave one, and a plain explanation when the browser only says "Failed to fetch" (no
+ *  answer came back at all: the server restarted, timed out while reading the file, or crashed before it could reply). */
+export function uploadErrText(e: unknown): string {
+  const msg = errText(e)
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+    return 'The server did not answer. It may have restarted or timed out while reading the file. Try once more; if it keeps happening, the server log will say why.'
+  }
+  return msg
+}

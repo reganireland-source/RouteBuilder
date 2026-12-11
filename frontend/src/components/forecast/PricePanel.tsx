@@ -12,7 +12,7 @@ import { useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { useTheme } from '../../theme'
 import { useAsv } from './Asv'
-import { errText } from './forecastUi'
+import { errText, uploadErrText } from './forecastUi'
 import { ImportTable } from './ImportTable'
 
 type T = ReturnType<typeof useTheme>
@@ -27,7 +27,7 @@ export function PricePanel({ t }: { t: T }) {
   // The file box is cleared afterwards so choosing the same file again still counts as a change.
   async function send(file: File) {
     setBusy(true); setError(null)
-    try { await api.uploadPrices(file); setFresh(true); refresh() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
+    try { await api.uploadPrices(file); setFresh(true); refresh() } catch (e) { setError(uploadErrText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     if (!window.confirm('Remove the TeleGeography price data from this application? ASV will disappear until a file is loaded again.')) return

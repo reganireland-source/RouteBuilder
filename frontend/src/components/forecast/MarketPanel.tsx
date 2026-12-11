@@ -20,7 +20,7 @@ import type { MarketRow, MarketShare, MarketStatus } from '../../types'
 import { useTheme } from '../../theme'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
-import { fmtGbps } from './forecastUi'
+import { fmtGbps, uploadErrText } from './forecastUi'
 import { useFetch } from './useFetch'
 import { PricePanel } from './PricePanel'
 import { ImportTable } from './ImportTable'
@@ -51,7 +51,7 @@ function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChange
   async function send(file: File) {
     setBusy(true); setError(null)
     // Clear the file box so choosing the same file again still counts as a change.
-    try { await api.uploadMarket(file); setFresh(true); onChanged() } catch (e) { setError(errText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
+    try { await api.uploadMarket(file); setFresh(true); onChanged() } catch (e) { setError(uploadErrText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
     if (!window.confirm('Remove the TeleGeography data from this application?')) return

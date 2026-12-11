@@ -13,6 +13,7 @@
 # forecast_analytics.py. This file only checks who is asking, stores or removes the document, and
 # writes the audit line.
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..data_loader import delete_forecast_doc, load_forecast_docs, upsert_forecast_doc
 from ..forecast import market, subregions
@@ -72,7 +73,7 @@ async def upload_market(request: Request, file: UploadFile = File(...)):
     if len(content) > MAX_IMPORT_BYTES:
         raise HTTPException(status_code=413, detail="The file is larger than 10 MB.")
     try:
-        md = market.parse(file.filename or "upload.xlsx", content)
+        md = await run_in_threadpool(market.parse, file.filename or "upload.xlsx", content)      # off the main thread: see forecast_prices.py
     except market.MarketFileError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     md = md.model_copy(update={"uploaded_by": viewer.user, "uploaded_at": _now()})

@@ -14,6 +14,7 @@
 # The one idea: an upload stores TWO documents. The small "latest" one is all the calculations read. The "history" one holds every
 # quarter for a future Price Trend Analyser and is never read by the live figures, so it cannot slow them down.
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..data_loader import delete_forecast_doc, load_forecast_docs, upsert_forecast_doc
 from ..forecast import prices
@@ -67,13 +68,15 @@ async def upload_prices(request: Request, file: UploadFile = File(...)):
     if len(content) > MAX_IMPORT_BYTES:
         raise HTTPException(status_code=413, detail="The file is larger than 10 MB.")
     try:
-        data, history = prices.parse(file.filename or "upload.xlsx", content)
+        # Reading the workbook takes seconds and storing it more. Both run on a worker thread, so the server keeps answering other requests
+        # (and health checks) meanwhile instead of freezing until the upload is done.
+        data, history = await run_in_threadpool(prices.parse, file.filename or "upload.xlsx", content)
     except prices.PriceFileError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     data = data.model_copy(update={"uploaded_by": viewer.user, "uploaded_at": _now()})
     before = load_prices()
-    upsert_forecast_doc(TABLE, data)
-    upsert_forecast_doc(HISTORY_TABLE, history)
+    await run_in_threadpool(upsert_forecast_doc, TABLE, data)
+    await run_in_threadpool(upsert_forecast_doc, HISTORY_TABLE, history)
     _audit(viewer, "price_data", DOC_ID, [("prices", len(before.rows) if before else 0, len(data.rows)), ("filename", before.filename if before else None, data.filename)])
     return _status(viewer, data)
 

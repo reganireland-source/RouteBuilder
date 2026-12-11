@@ -27,6 +27,7 @@
 import io
 import math
 import re
+from functools import lru_cache
 from typing import NamedTuple, Optional
 
 from ..models import PriceData, PriceHistory, PriceRow
@@ -83,12 +84,14 @@ def _build_name_index() -> dict[str, str]:
 _NAME_INDEX = _build_name_index()
 
 
+@lru_cache(maxsize=4096)       # the same few hundred names repeat over tens of thousands of lines
 def iso_of(name: str) -> Optional[str]:
     """TeleGeography's country name -> our two-letter code, or None when we do not know it."""
     return _NAME_INDEX.get(_norm(name))
 
 
 # "Q3 2026" -> "2026-Q3" (the form the rest of RouteForecaster uses), or None if it is not a quarter.
+@lru_cache(maxsize=1024)
 def _quarter(text) -> Optional[str]:
     m = re.fullmatch(r"\s*Q([1-4])\s+(\d{4})\s*", "" if text is None else str(text))
     return f"{m.group(2)}-Q{m.group(1)}" if m else None
@@ -183,32 +186,38 @@ def parse(filename: str, content: bytes) -> tuple[PriceData, PriceHistory]:
         # (plus a few skipped ones from further down, so the reasons are visible). The screen shows it as the import table.
         read, skipped = 0, {"unknown country": 0, "size TeleGeography does not price": 0, "no price or quarter": 0, "bad line": 0}
         first, rejected = [], []
-        for line, r in enumerate(rows, start=2):
-            if not r or len(r) <= max(c_pair, c_size, c_date, c_price):
-                continue
-            read += 1
-            size, q = str(r[c_size] or "").strip(), _quarter(r[c_date])
-            names = str(r[c_pair] or "").split("-")
-            price = _num(r[c_price])
-            if price is None and c_med is not None and c_med < len(r):
-                price = _num(r[c_med])
-            n = max(1, int(_num(r[c_n]) or 1)) if c_n is not None and c_n < len(r) else 1
-            a, b = (iso_of(names[0]), iso_of(names[1])) if len(names) == 2 else (None, None)
-            verdict = _verdict(names, size, q, price, a, b)
-            if verdict != "used":
-                skipped[verdict] += 1
-            row = {"line": line, "pair": str(r[c_pair] or ""), "size": size, "quarter": q or str(r[c_date] or ""), "price": price, "n": n, "result": verdict}
-            if len(first) < SAMPLE_ROWS:
-                first.append(row)
-            elif verdict != "used" and len(rejected) < SAMPLE_SKIPPED:
-                rejected.append(row)
-            if verdict == "unknown country":
-                unmatched.update(name.strip() for name, code in zip(names, (a, b)) if code is None)
-            if verdict != "used":
-                continue
-            cell = acc.setdefault((pair_key(a, b), size, q), [0.0, 0.0])
-            cell[0] += price * n
-            cell[1] += n
+        line = 1
+        try:
+            for line, r in enumerate(rows, start=2):
+                if not r or len(r) <= max(c_pair, c_size, c_date, c_price):
+                    continue
+                read += 1
+                size, q = str(r[c_size] or "").strip(), _quarter(r[c_date])
+                names = str(r[c_pair] or "").split("-")
+                price = _num(r[c_price])
+                if price is None and c_med is not None and c_med < len(r):
+                    price = _num(r[c_med])
+                n = max(1, int(_num(r[c_n]) or 1)) if c_n is not None and c_n < len(r) else 1
+                a, b = (iso_of(names[0]), iso_of(names[1])) if len(names) == 2 else (None, None)
+                verdict = _verdict(names, size, q, price, a, b)
+                if verdict != "used":
+                    skipped[verdict] += 1
+                row = {"line": line, "pair": str(r[c_pair] or ""), "size": size, "quarter": q or str(r[c_date] or ""), "price": price, "n": n, "result": verdict}
+                if len(first) < SAMPLE_ROWS:
+                    first.append(row)
+                elif verdict != "used" and len(rejected) < SAMPLE_SKIPPED:
+                    rejected.append(row)
+                if verdict == "unknown country":
+                    unmatched.update(name.strip() for name, code in zip(names, (a, b)) if code is None)
+                if verdict != "used":
+                    continue
+                cell = acc.setdefault((pair_key(a, b), size, q), [0.0, 0.0])
+                cell[0] += price * n
+                cell[1] += n
+        except PriceFileError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — an odd cell must not crash the upload: say which line it was
+            raise PriceFileError(f"Could not read line {line} of the file: {type(exc).__name__}: {exc}") from exc
     finally:
         wb.close()
     if not acc:
