@@ -17,8 +17,29 @@ function bump(by: number) {
   listeners.forEach(cb => cb())
 }
 
-/** Same as fetch(), but counted while it is waiting for the server. */
+// Reads the app makes on its own, on a timer or to keep a status light up to date: the footer's health and feed checks, the ship and hazard
+// feeds, the sign-in check, and the progress of an enrichment run, an import or the sample data. Nobody asked for these, so a slow one must
+// never blur the page. (Only reads: anything that writes is always a person's action.)
+const BACKGROUND_READS = [
+  /\/api\/health(\/|\?|$)/, /\/api\/ships/, /\/api\/hazards/, /\/api\/auth\//,
+  /\/api\/forecast\/enrichment\/status/, /\/api\/forecast\/import\/jobs\//, /\/api\/forecast\/sample-data/,
+]
+
+// The address of a request given as a URL object or a Request object.
+function urlOf(input: URL | Request): string {
+  return input instanceof URL ? input.href : input.url
+}
+
+/** True for a request the app makes by itself (see BACKGROUND_READS). */
+export function isBackgroundRead(input: RequestInfo | URL, init?: RequestInit): boolean {
+  if ((init?.method ?? 'GET').toUpperCase() !== 'GET') return false
+  const url = typeof input === 'string' ? input : urlOf(input)
+  return BACKGROUND_READS.some(re => re.test(url))
+}
+
+/** Same as fetch(), but counted while it is waiting for the server, so a slow one can show the veil. Background reads are not counted. */
 export function trackedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (isBackgroundRead(input, init)) return fetch(input, init)
   bump(1)
   return fetch(input, init).finally(() => bump(-1))
 }
