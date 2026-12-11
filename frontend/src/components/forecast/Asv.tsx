@@ -11,6 +11,7 @@
 import { createContext, useContext } from 'react'
 import type { useTheme } from '../../theme'
 import type { PriceStatus } from '../../types'
+import { Tooltip } from '../Tooltip'
 
 type T = ReturnType<typeof useTheme>
 
@@ -47,7 +48,7 @@ export function fmtUsd(v: number): string {
 const EXPLAIN = 'Annual Sales Value: 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell '
   + '(weighted by probability). A rough view of capacity against revenue, not a quote. Lit leases only.'
 
-/** The quiet second line: "≈ $12.4M ASV · P10–P90 $6.1M–$19.6M · 12% estimated · 4% thin · 40 G not priced".
+/** The quiet second line: "≈ $12.4M ASV". Hover it for "P10–P90 $6.1M–$19.6M · 12% estimated · 4% thin · 40 G not priced" and what ASV is.
  *  `low` and `high` come from the Projection (Monte Carlo) when the screen has it. Renders nothing when ASV is not for this viewer. */
 export function AsvLine({ t, asv, est = 0, thin = 0, unpricedGbps = 0, low, high, style }: {
   t: T; asv: number | null | undefined; est?: number; thin?: number; unpricedGbps?: number; low?: number | null; high?: number | null; style?: React.CSSProperties
@@ -61,9 +62,12 @@ export function AsvLine({ t, asv, est = 0, thin = 0, unpricedGbps = 0, low, high
     thin > 0 && asv > 0 ? `${share(thin)} thin` : null,
     unpricedGbps > 0.5 ? `${Math.round(unpricedGbps).toLocaleString()} G not priced` : null,
   ].filter(Boolean)
+  // The line itself is just the figure. The range, how much of it is an estimate or thin, and what was not priced are in the hover, with what ASV is.
   return (
-    <span title={EXPLAIN} style={{ fontSize: 11.5, color: t.textMuted, fontVariantNumeric: 'tabular-nums', ...style }}>
-      ≈ <b style={{ fontWeight: 600, color: t.text }}>{fmtUsd(asv)}</b> ASV{notes.length ? ` · ${notes.join(' · ')}` : ''}
-    </span>
+    <Tooltip label={[...notes, EXPLAIN].join(' · ')} delay={250}>
+      <span tabIndex={0} style={{ fontSize: 11.5, color: t.textMuted, fontVariantNumeric: 'tabular-nums', cursor: 'help', ...style }}>
+        ≈ <b style={{ fontWeight: 600, color: t.text }}>{fmtUsd(asv)}</b> ASV
+      </span>
+    </Tooltip>
   )
 }

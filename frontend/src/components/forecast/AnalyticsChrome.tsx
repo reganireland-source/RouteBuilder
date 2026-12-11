@@ -12,6 +12,7 @@
 import { useState } from 'react'
 import type { useTheme } from '../../theme'
 import { NavIcon } from './NavIcon'
+import { Hint } from './Hint'
 
 // The theme object, taken from the hook's return type. The components here get `t` passed in rather
 // than calling useTheme() themselves, and we only import the hook as a type for this.
@@ -26,14 +27,14 @@ export function AreaHeading({ t, icon, title, hint }: { t: T; icon: string; titl
     <div style={{ display: 'flex', alignItems: 'center', columnGap: 8, rowGap: 2, flexWrap: 'wrap', color: t.textMuted, minWidth: 0 }}>
       <NavIcon id={icon} size={15} />
       <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: t.text, whiteSpace: 'nowrap' }}>{title}</span>
-      <span style={{ fontSize: 12, color: t.textFaint }}>{hint}</span>
+      <Hint text={hint} />
     </div>
   )
 }
 
 /** Where the filters live — a raised panel, so it reads as controls and not as content. It can be folded away (folded by default on a phone,
  *  where it would otherwise fill the first screen) and then shows `summary`, so what is counted is still visible. */
-export function FilterPanel({ t, phone, summary, children }: { t: T; phone: boolean; summary: string; children: React.ReactNode }) {
+export function FilterPanel({ t, phone, summary, note, children }: { t: T; phone: boolean; summary: string; note?: string; children: React.ReactNode }) {
   // When folded we show `summary` (one line) in place of the controls, so you can still see what the
   // numbers below are counting. Only the starting state depends on `phone`. If the window is resized later the panel keeps
   // whatever the user last chose.
@@ -41,7 +42,7 @@ export function FilterPanel({ t, phone, summary, children }: { t: T; phone: bool
   return (
     <section aria-label="Filter and configure" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between' }}>
-        <AreaHeading t={t} icon="filters" title="Filter & configure" hint="what is counted — applies to every view below" />
+        <AreaHeading t={t} icon="filters" title="Filter & configure" hint={['what is counted — applies to every view below.', note].filter(Boolean).join(' ')} />
         <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}
           style={{ flexShrink: 0, padding: '4px 10px', borderRadius: 14, border: `1px solid ${t.border}`, background: 'transparent', color: t.textMuted, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
           {open ? 'Hide' : 'Show'}

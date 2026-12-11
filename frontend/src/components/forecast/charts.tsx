@@ -25,6 +25,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTheme } from '../../theme'
 import type { DemandBand } from '../../types'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -144,7 +145,7 @@ export function Legend({ t, items }: { t: T; items: { key: string; label: string
 //   - `selected` / `onSelect`: lets the parent mark a quarter and show its top deals when it is clicked.
 // The y axis is shared by everything, so it is sized from the biggest of the stack totals, the line and
 // the projection's high value. Otherwise a tall projection band would run off the top.
-export function StackedBars({ title, quarters, series, format, line, projection, selected, onSelect, height = 220, unitLabel, xLabel }: {
+export function StackedBars({ title, quarters, series, format, line, projection, selected, onSelect, height = 220, unitLabel, info, xLabel }: {
   title: string
   quarters: string[]
   series: Series[]
@@ -157,6 +158,8 @@ export function StackedBars({ title, quarters, series, format, line, projection,
   onSelect?: (index: number) => void
   height?: number
   unitLabel?: string
+  /** What the chart means, behind a small ⓘ next to the title (hover it), so the explanation is not printed on the screen. */
+  info?: string
   /** How an x value is written on the axis; default is a quarter ("Q3 '27"). */
   xLabel?: (x: string) => string
 }) {
@@ -190,7 +193,7 @@ export function StackedBars({ title, quarters, series, format, line, projection,
     // Step 3: draw. The title row and the chart/table switch first, then either the table or the SVG.
     <figure ref={ref as React.RefObject<HTMLElement> as never} style={{ margin: 0, position: 'relative' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-        <figcaption style={{ fontSize: 12, fontWeight: 700, color: t.text, flex: 1 }}>{title}{unitLabel ? <span style={{ color: t.textFaint, fontWeight: 500 }}> · {unitLabel}</span> : null}</figcaption>
+        <figcaption style={{ fontSize: 12, fontWeight: 700, color: t.text, flex: 1 }}>{title}{unitLabel ? <span style={{ color: t.textFaint, fontWeight: 500 }}> · {unitLabel}</span> : null}{info ? <Hint text={info} style={{ marginLeft: 6 }} /> : null}</figcaption>
         <button type="button" onClick={() => setAsTable(!asTable)} style={{ background: 'none', border: 'none', color: t.blue, fontSize: 12, cursor: 'pointer', padding: '4px 2px', fontFamily: 'inherit' }}>
           {asTable ? 'Show chart' : 'Show as table'}
         </button>

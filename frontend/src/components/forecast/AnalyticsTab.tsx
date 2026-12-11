@@ -50,7 +50,7 @@ import {
 import type { Series } from './charts'
 import { ProjectionToggle, overlayOf } from './projectionOverlay'
 import { UNIT_LABEL, fmtFp, fmtGbps, fmtMoney, fmtSegTotal, fmtTotal, plural, quarterOptions, swMetric } from './forecastUi'
-import { BASIS_EXAMPLE, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
+import { BASIS_EXAMPLE, BASIS_HINT, BASIS_NAME, BasisLine, BasisStrip, basisColor } from './basis'
 import type { Basis } from './basis'
 import { CablesPanel } from './CablesPanel'
 import { PyramidPanel } from './PyramidPanel'
@@ -64,6 +64,7 @@ import { AsvLine, fmtUsd, useAsvKey, useAsvVisible } from './Asv'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters, Mode } from './demandView'
 import type { UnitMode } from './forecastUi'
+import { Hint } from './Hint'
 
 // The map tab is lazy because it pulls in the whole map library, which most visits to this page never need.
 const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.DemandMap })))
@@ -152,8 +153,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {embedded && <div style={{ fontSize: 11.5, color: t.textMuted }}>These settings also drive the demand drawn on the map.</div>}
-        <FilterPanel t={t} phone={phone} summary={filterSummary(f, coverage)}>
+        <FilterPanel t={t} phone={phone} summary={filterSummary(f, coverage)} note={embedded ? 'These settings also drive the demand drawn on the map.' : undefined}>
           <CoverageBanner t={t} c={coverage} />
           <SliceBar t={t} slice={f.slice} onChange={setSlice} people={seesAll} onShow={() => onShowDeals(f.slice)} />
           <Toolbar t={t} f={f} set={set} toggleBand={toggleBand} showWhatIf={view === 'unmet'} />
@@ -436,7 +436,7 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
           {designNote}
         </div>
         <BasisLine t={t} totals={g.total} split={g.segment_split} unit={f.unit} style={{ display: 'block', fontSize: 12.5, color: t.text, marginTop: 3 }} />
-        <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{BASIS_NOTE[groupBy]}</div>
+        <div style={{ marginTop: 2 }}><Hint text={BASIS_NOTE[groupBy]} /></div>
         {groupBy === 'segment' && <button type="button" onClick={() => onSegmentUse(g.key)} style={{ marginTop: 6, background: 'none', border: 'none', padding: 0, color: t.blue, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>How is this segment consumed, and what is it used with? →</button>}
         <AsvLine t={t} asv={g.total.asv} est={g.total.asv_est} thin={g.total.asv_thin} unpricedGbps={g.total.unpriced_gbps}
           low={lastOf(shown?.series.asv?.cumulative.low)} high={lastOf(shown?.series.asv?.cumulative.high)} style={{ display: 'block', marginTop: 2 }} />
@@ -454,7 +454,7 @@ function GroupDetail({ t, g, view, f, groupBy, qIndex, onQ, projecting, onProjec
         const metric = b === 'segment' ? swMetric(c.metric) : c.metric
         const title = groupBy === 'segment' ? `Capacity on this segment (SegmentWise) · ${c.title}` : `${BASIS_NAME[b]} · ${c.title}`
         return (
-          <StackedBars key={`${b}-${c.metric}`} title={title} unitLabel={(f.mode === 'cumulative' ? 'cumulative' : 'new each quarter') + (b === 'segment' ? ', every segment used' : ', the circuit once')} quarters={view.quarters}
+          <StackedBars key={`${b}-${c.metric}`} title={title} unitLabel={f.mode === 'cumulative' ? 'cumulative' : 'new each quarter'} info={b === 'segment' ? BASIS_HINT.segment : BASIS_HINT.route} quarters={view.quarters}
             series={bandSeries(t, g, metric, f.mode, f.includeWon, f.bands, f.includeWatchlist)} format={fmtKind(c.kind)}
             line={f.mode === 'cumulative' && b === 'segment' ? freeLine(g, c.metric, c.kind) : null}
             projection={overlayOf(shown, metric, f.mode)} selected={qIndex} onSelect={onQ} />

@@ -17,6 +17,7 @@ import type { useTheme } from '../../theme'
 import type { DemandView, SegmentSplit } from '../../types'
 import { fmtSegTotal, fmtTotal } from './forecastUi'
 import type { Totals, UnitMode } from './forecastUi'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -68,9 +69,10 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
         <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: basisColor(t, b), display: 'inline-block' }} />
         <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.textMuted }}>{BASIS_NAME[b]}</span>
         <span style={{ fontSize: 11, color: t.textFaint }}>· {BASIS_ROLE[b]}</span>
+        <Hint text={`${BASIS_HINT[b]} ${BASIS_EXAMPLE} You sell RouteWise; you build and plan SegmentWise. Both are valid and never interchangeable.`} style={{ marginLeft: 'auto' }} />
       </div>
       <div style={{ fontSize: 22, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      <div style={{ fontSize: 11, color: t.textFaint }}>{sub}</div>
+      {sub && <div style={{ fontSize: 11, color: t.textFaint }}>{sub}</div>}
     </div>
   )
   const o = view.overall
@@ -80,11 +82,8 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {card('route', fmtTotal(o, unit), BASIS_HINT.route)}
+        {card('route', fmtTotal(o, unit), '')}
         {card('segment', fmtSegTotal(o, unit), splitText(view.overall_split, unit) + (unrouted ? ` · excludes ${fmtTotal(unrouted, unit)} not routed yet` : ''))}
-      </div>
-      <div style={{ fontSize: 11, color: t.textFaint }}>
-        Both are valid and never interchangeable. {BASIS_EXAMPLE} You sell RouteWise; you build and plan SegmentWise.
       </div>
     </div>
   )

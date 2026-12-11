@@ -10,6 +10,7 @@ import { useTheme } from '../../theme'
 import { projectionColor } from './charts'
 import type { ProjectionOverlay } from './charts'
 import type { Mode } from './demandView'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -32,7 +33,7 @@ export function ProjectionToggle({ t, on, onChange, p, loading }: { t: T; on: bo
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: on ? color : t.textMuted, cursor: 'pointer' }}>
         <input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} /> Projection
       </label>
-      {on && note && <div style={{ fontSize: 11, color: t.textFaint, marginTop: 2 }}>{note}</div>}
+      {on && note && <Hint text={note} style={{ marginLeft: 6 }} />}
     </div>
   )
 }

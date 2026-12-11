@@ -43,6 +43,8 @@ interface Props {
   /** Which side of the trigger to prefer. Falls back to the other side if
    *  the preferred one would run off the top of the viewport. */
   side?: 'top' | 'bottom'
+  /** How long the pointer has to rest before it shows, in ms (default 600). A hint icon whose whole job is to be hovered uses a shorter one. */
+  delay?: number
 }
 
 /** Where the tooltip pill is anchored horizontally: `left`/`right` are CSS
@@ -77,7 +79,7 @@ function estimateTooltipWidth(label: string): number {
   return Math.min(MAX_TOOLTIP_WIDTH, label.length * 6.3 + 16)
 }
 
-export function Tooltip({ label, children, side = 'top' }: Props) {
+export function Tooltip({ label, children, side = 'top', delay = SHOW_DELAY_MS }: Props) {
   const t = useTheme()
   const { tooltipsEnabled } = useTooltipSettings()
   const [pos, setPos] = useState<TooltipPos | null>(null)
@@ -109,7 +111,7 @@ export function Tooltip({ label, children, side = 'top' }: Props) {
       } else {
         setPos({ top, side: actualSide, centerX: center })
       }
-    }, SHOW_DELAY_MS)
+    }, delay)
   }
 
   function hide() {

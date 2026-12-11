@@ -6,6 +6,7 @@
 // Used by: the Dashboard, Pipeline, Signals and Enrichment status pages. The caller formats the value
 // as a string (units and all), so this file only decides how it looks.
 import type { useTheme } from '../../theme'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -22,8 +23,10 @@ function splitValue(value: string): [string, string] | null {
 
 // When onClick is given, the tile is a real button (for tiles that jump to a page). Otherwise
 // it's a plain box. tone is the colour of the small key square, for example a band colour.
-export function Kpi({ t, label, value, sub, tone, onClick }: {
-  t: T; label: string; value: string; sub?: React.ReactNode; tone?: string; onClick?: () => void
+// `info` is the explanation of the figure. It sits behind a small ⓘ in the label row (hover or tab to it) instead of on the tile, so the tile stays
+// to the number and its data.
+export function Kpi({ t, label, value, sub, tone, onClick, info }: {
+  t: T; label: string; value: string; sub?: React.ReactNode; tone?: string; onClick?: () => void; info?: string
 }) {
   const m = splitValue(value)
   const body = (
@@ -31,6 +34,7 @@ export function Kpi({ t, label, value, sub, tone, onClick }: {
       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: tone ?? t.textFaint, flexShrink: 0 }} />
         <span style={{ fontSize: 11, fontWeight: 700, color: t.textMuted, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</span>
+        {info && <Hint text={info} style={{ marginLeft: 'auto' }} />}
       </span>
       <span style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15, letterSpacing: '-0.01em', margin: '3px 0 2px', color: t.text, fontVariantNumeric: 'tabular-nums' }}>
         {m ? <>{m[0]}{m[1] && <span style={{ fontSize: '0.5em', fontWeight: 600, color: t.textMuted, marginLeft: 4, letterSpacing: 0 }}>{m[1]}</span>}</> : value}

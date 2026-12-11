@@ -35,12 +35,13 @@ import { ProjectionToggle, overlayOf } from './projectionOverlay'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, rememberPops, swMetric } from './forecastUi'
-import { BASIS_EXAMPLE, BASIS_NAME, basisColor, splitText } from './basis'
+import { BASIS_EXAMPLE, BASIS_HINT, BASIS_NAME, BASIS_ROLE, basisColor, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
 import { AsvLine, useAsvKey, useAsvVisible } from './Asv'
 import type { DealSearch, EnrichmentLevel } from '../../types'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 // The three confidence bands in display order (firm, likely, speculative). Won and watchlist are
@@ -183,7 +184,7 @@ function Toolbar({ t, dv, setDv, fp }: { t: T; dv: DemandViewFilters; setDv: Rea
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: t.text }}>Dashboard</h1>
-      <span style={{ fontSize: 12, color: t.textMuted }}>The forecast at a glance. Only verified and high-confidence demand counts.</span>
+      <Hint text="The forecast at a glance. Only verified and high-confidence demand counts." />
       <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
         <button type="button" aria-pressed={!fp} onClick={() => setDv(p => ({ ...p, unit: 'gbps' }))} style={chip(t, !fp)}>Capacity</button>
         <button type="button" aria-pressed={fp} onClick={() => setDv(p => ({ ...p, unit: 'fp' }))} style={chip(t, fp)}>Fibre pairs</button>
@@ -225,22 +226,22 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
   )
   const withAsv = (text: React.ReactNode, v: number | null, wide = false) => <>{text}{text ? <br /> : null}{asvLine(v, wide)}</>
   const segSplit = split ? splitText(split, unit) : undefined
-  const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
+  const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)}` : undefined
   return (
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-      <Tile t={t} label="RouteWise · what we sell" value={d.reasons.data ? d.fmt(sum(d.metric)) : '…'} tone={basisColor(t, 'route')}
-        sub={withAsv(d.deals.data ? `${plural(d.deals.data.total, 'deal')} · the end-to-end circuits` : undefined, asvAll, true)} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')}
-        sub={segSplit ?? 'every segment those circuits use'} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="RouteWise · what we sell" value={d.reasons.data ? d.fmt(sum(d.metric)) : '…'} tone={basisColor(t, 'route')} info={`${BASIS_HINT.route} ${BASIS_EXAMPLE}`}
+        sub={withAsv(d.deals.data ? plural(d.deals.data.total, 'deal') : undefined, asvAll, true)} onClick={() => onGo('analytics')} />
+      <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')} info={`${BASIS_HINT.segment} ${BASIS_EXAMPLE}`}
+        sub={segSplit} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Firm · RouteWise" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={withAsv(both('firm'), d.reasons.data ? bandValue('firm', 'asv') : null)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Likely · RouteWise" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={withAsv(both('likely'), d.reasons.data ? bandValue('likely', 'asv') : null)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Speculative · RouteWise" value={bandAt('speculative')} tone={bandColor(t, 'speculative')} sub={withAsv(both('speculative'), d.reasons.data ? bandValue('speculative', 'asv') : null)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Verified" value={pt ? pct(pt.verified_share) : '…'} tone={enrichmentColor(t, 'verified')}
         sub={pt ? `${plural(pt.not_complete, 'deal')} not complete` : undefined} onClick={() => onGo('pipeline')} />
-      <Tile t={t} label="Unmet · RouteWise" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub={unmetSub} onClick={() => onGo('map')} />
+      <Tile t={t} label="Unmet · RouteWise" value={d.unmet.data ? d.fmt(d.unmetTotal) : '…'} tone={t.orange} sub={unmetSub} info="Demand we cannot serve today: no presence at an end, no route, or not on our system." onClick={() => onGo('map')} />
       <Tile t={t} label="Locked to a cable we don't have" value={d.exposure.data ? d.fmt(atRisk) : '…'} tone={t.red}
-        sub="disappears if a Prospective or InfraDev NDA cable is not built" onClick={() => onGo('analytics')} />
-      {wl > 0 && <Tile t={t} label="Watchlist upside" value={plural(wl, 'lead')} tone={t.textFaint} sub="kept out of the firm forecast" onClick={() => onOpen({ watchlist: 'yes' })} />}
+        info="This demand disappears if a Prospective or InfraDev NDA cable is not built." onClick={() => onGo('analytics')} />
+      {wl > 0 && <Tile t={t} label="Watchlist upside" value={plural(wl, 'lead')} tone={t.textFaint} info="Leads kept out of the firm forecast." onClick={() => onOpen({ watchlist: 'yes' })} />}
     </div>
   )
 }
@@ -279,12 +280,11 @@ function OverTime({ t, d, dv }: { t: T; d: Data; dv: DemandViewFilters }) {
   const what = d.fp ? 'fibre pairs' : 'capacity'
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <StackedBars title={`${BASIS_NAME.route} · cumulative demand as ${what}`} unitLabel="the end-to-end circuit, counted once — what we sell" quarters={quarters} series={seriesOf(d.metric)} format={format} height={200}
+      <StackedBars title={`${BASIS_NAME.route} · cumulative demand as ${what}`} info={`${BASIS_HINT.route} ${BASIS_ROLE.route}. ${BASIS_EXAMPLE}`} quarters={quarters} series={seriesOf(d.metric)} format={format} height={200}
         projection={overlayOf(shown, d.metric, 'cumulative')} />
-      <StackedBars title={`${BASIS_NAME.segment} · cumulative demand as ${what}`} unitLabel="every segment the circuits use, summed — what we build and plan" quarters={quarters} series={seriesOf(swMetric(d.metric))} format={format} height={200}
+      <StackedBars title={`${BASIS_NAME.segment} · cumulative demand as ${what}`} info={`${BASIS_HINT.segment} ${BASIS_ROLE.segment}. ${BASIS_EXAMPLE}`} quarters={quarters} series={seriesOf(swMetric(d.metric))} format={format} height={200}
         projection={overlayOf(shown, swMetric(d.metric), 'cumulative')} />
       <ProjectionToggle t={t} on={projecting} onChange={setProjecting} p={proj.data} loading={proj.loading} />
-      <div style={{ fontSize: 11, color: t.textFaint }}>{BASIS_EXAMPLE}</div>
     </div>
   )
 }
@@ -343,7 +343,7 @@ const linkBtn = (t: T): React.CSSProperties => ({ background: 'none', border: 'n
 const rowBtn = (t: T): React.CSSProperties => ({ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, color: t.text, padding: '2px 0' })
 
 // A tile is just the shared Kpi card.
-function Tile(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone: string; onClick?: () => void }) { return <Kpi {...p} /> }
+function Tile(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone: string; onClick?: () => void; info?: string }) { return <Kpi {...p} /> }
 
 function Action({ t, n, label, onClick }: { t: T; n: number; label: string; onClick: () => void }) {
   return (
@@ -358,7 +358,7 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: '10px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: t.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>{title}</span>
-        {hint && <span title={hint} style={{ fontSize: 11, color: t.textFaint, flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hint}</span>}
+        {hint && <Hint text={hint} />}
         <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>{action}</span>
       </div>
       {children}

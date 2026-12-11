@@ -275,3 +275,8 @@ A quiet second line, `≈ $12.4M ASV · P10–P90 $6.1M–$19.6M · 12% estimate
 ## Naming PoPs and nodes
 
 A PoP, landing station or Target Site is always shown **code first, then name**: `PER1 - Perth`. The codes are what people say out loud, so they lead, in lists, pickers, chips, tooltips and the export's text alike. One helper in each language writes it (`node_label` in `forecast/places.py`, `codeLabel` in `frontend/src/utils/nodeLabel.ts`), so the server and the browser agree. A node hidden behind an NDA has an opaque id, so it keeps its generic name (`NDA landing`). Where only a city is meant (a city pair, a pyramid tier) the city is shown as before.
+
+
+## Explanations are hover hints
+
+An explanation of a figure, chart or section is not printed on the page: it sits behind a small ⓘ (`Hint`), or on the ASV figure itself, and shows in the app's themed tooltip on hover or keyboard focus. A tile keeps its number and its data (`SegmentWise 24.7 T`, `94.7 T wet · 193.3 T terrestrial`); what the numbers mean lives in the hint. Put new explanatory text behind a `Hint` (or `Kpi`'s `info`, `StackedBars`' `info`) rather than on the screen. The Controls menu's Tooltips switch turns every hint off.
