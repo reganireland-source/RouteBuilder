@@ -67,3 +67,11 @@ export function AsvLine({ t, asv, est = 0, thin = 0, unpricedGbps = 0, low, high
     </span>
   )
 }
+
+/** For the people who may see ASV: a quiet nudge when it is on in Settings but no price file has been uploaded yet, so the missing figure is not a mystery.
+ *  Everyone else (and anyone who has switched ASV off) sees nothing. `loaded` only comes back for those who may see ASV, so for others it is undefined. */
+export function AsvHint({ t, style }: { t: T; style?: React.CSSProperties }) {
+  const status = useContext(AsvContext).status
+  if (!status || !status.enabled || status.loaded !== false) return null
+  return <span style={{ fontSize: 11.5, color: t.textFaint, ...style }}>ASV needs a price file: upload one on Analytics › Market.</span>
+}

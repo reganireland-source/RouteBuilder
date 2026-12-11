@@ -39,7 +39,7 @@ import { BASIS_EXAMPLE, BASIS_NAME, basisColor, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
-import { AsvLine, useAsvKey, useAsvVisible } from './Asv'
+import { AsvHint, AsvLine, useAsvKey, useAsvVisible } from './Asv'
 import type { DealSearch, EnrichmentLevel } from '../../types'
 
 type T = ReturnType<typeof useTheme>
@@ -223,7 +223,8 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
     <AsvLine t={t} asv={v} low={wide ? band?.low[last] : undefined} high={wide ? band?.high[last] : undefined}
       est={wide ? sum('asv_est') : 0} thin={wide ? sum('asv_thin') : 0} unpricedGbps={wide ? sum('unpriced_gbps') : 0} style={{ display: 'block' }} />
   )
-  const withAsv = (text: React.ReactNode, v: number | null, wide = false) => <>{text}{text ? <br /> : null}{asvLine(v, wide)}</>
+  // On the main tile (`wide`) the line is replaced by a hint when ASV is on but no price file has been uploaded yet.
+  const withAsv = (text: React.ReactNode, v: number | null, wide = false) => <>{text}{text ? <br /> : null}{asvLine(v, wide)}{wide ? <AsvHint t={t} style={{ display: 'block' }} /> : null}</>
   const segSplit = split ? splitText(split, unit) : undefined
   const unmetSub = d.unmet.data ? `SegmentWise ${d.fmt(d.unmetSegmentTotal)} · no presence, no route, or not on our system` : undefined
   return (
