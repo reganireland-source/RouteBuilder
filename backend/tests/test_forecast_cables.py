@@ -287,7 +287,10 @@ def test_segmentwise_counts_a_loop_as_terrestrial_and_the_demand_views_label_it(
              paths=[("primary", [("LOOP:PCLS>OUR", LOOP_SYSTEM, "offnet_resell")])], a=None, z=None)
     seg = demand.aggregate(demand.records([svc], "segment", net), [Q])["LOOP:PCLS>OUR"]
     assert seg["label"] == "Assumed local loop PCLS → OUR" and seg["segment_split"]["terrestrial"]["sw_gbps"] == pytest.approx(100)
-    assert demand.aggregate(demand.records([svc], "system", net), [Q])[LOOP_SYSTEM]["label"] == "Assumed local loops"
+    # An assumed loop is not a cable: the system view leaves it out (BR-98), and the terrestrial view counts it (here the node is unknown, so no country).
+    assert demand.aggregate(demand.records([svc], "system", net), [Q]) == {}
+    terr = demand.aggregate(demand.records([svc], "terrestrial_country", net), [Q])
+    assert terr["?"]["label"] == "Unknown country" and terr["?"]["segment_split"]["terrestrial"]["sw_gbps"] == pytest.approx(100)
 
 
 def test_only_infradev_nda_can_make_or_change_a_confidential_landing(client):
