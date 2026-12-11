@@ -21,9 +21,8 @@ import { useBusy } from '../../utils/activity'
 const LOOP_ORDER = [0, 1, 5, 2, 4, 3]
 
 export function PixelIcon({ size = 4 }: { size?: number }) {
-  const t = useTheme()
   return (
-    <span className="rb-px" aria-hidden="true" style={{ ['--rb-px' as string]: t.text, ['--rb-px-size' as string]: `${size}px`, ['--rb-px-gap' as string]: `${Math.max(2, Math.round(size * 0.75))}px` }}>
+    <span className="rb-px" aria-hidden="true" style={{ ['--rb-px-size' as string]: `${size}px`, ['--rb-px-gap' as string]: `${Math.max(2, Math.round(size * 0.75))}px` }}>
       {LOOP_ORDER.map(i => <i key={i} style={{ ['--i' as string]: i }} />)}
     </span>
   )

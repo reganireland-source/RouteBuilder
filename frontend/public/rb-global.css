@@ -215,18 +215,20 @@ html {
    each started a sixth of a cycle after the one before it (--i is the
    dot's place on the loop), so the lit pair travels. A dot stays lit
    for two steps, which is what makes it a pair. Negative delays mean
-   it is already running when it appears. Colour comes from --rb-px
-   and size from --rb-px-size. */
+   it is already running when it appears. Size comes from --rb-px-size;
+   each dot has its own colour. */
 .rb-px { display: inline-grid; grid-template-columns: repeat(2, var(--rb-px-size, 4px)); gap: var(--rb-px-gap, 3px); vertical-align: middle; }
 .rb-px i {
   display: block; width: var(--rb-px-size, 4px); height: var(--rb-px-size, 4px);
-  background: var(--rb-px, currentColor); opacity: 0.12;
+  /* A rainbow round the loop: red, yellow, green, cyan, blue, magenta (60 degrees of hue per place on the loop). The two lit dots are full
+     strength and the other four stay faintly visible, so the whole rainbow can be read. */
+  background: hsl(calc(var(--i) * 60) 90% 58%); opacity: 0.22;
   animation: rb-px-chase 0.42s steps(1, end) infinite;
   animation-delay: calc(var(--i) * 0.07s - 0.42s);
 }
 @keyframes rb-px-chase {
   0%      { opacity: 1; }
-  33.3%, 100% { opacity: 0.12; }
+  33.3%, 100% { opacity: 0.22; }
 }
 /* The veil: the page fades and blurs a little behind the icon while
    something loads. It never catches clicks (pointer-events: none), so
