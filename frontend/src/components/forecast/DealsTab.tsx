@@ -37,6 +37,7 @@ import { useLeadCatalogue } from './leadCatalogue'
 import { OpportunityEditor } from './OpportunityEditor'
 import { OwnershipNote } from './OwnershipNote'
 import { PipeChoice } from './PipeBadge'
+import { Hint } from './Hint'
 import {
   EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, errText, filtersActive, fmtDemand, parsePercent, pct, quarterOf, quarterOptions,
 } from './forecastUi'
@@ -458,8 +459,10 @@ function NewDeal({ t, viewer, onCreated, onCancel }: {
   const label = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' } as const
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: t.text }}>New pre-opportunity</div>
-      <div style={{ fontSize: 12, color: t.textMuted }}>Demand you know about before it is in the CRM: an expected RFP, customer intel, a deal with another supplier. It gets a RouteBuilder ID now and is merged when it reaches the CRM.</div>
+      <div style={{ fontSize: 15, fontWeight: 700, color: t.text, display: 'flex', alignItems: 'center', gap: 6 }}>
+        New pre-opportunity
+        <Hint text="Demand you know about before it is in the CRM: an expected RFP, customer intel, a deal with another supplier. It gets a RouteBuilder ID now and is merged when it reaches the CRM." />
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, alignItems: 'start' }}>
         <label style={label}>Name *<input value={name} onChange={e => setName(e.target.value)} placeholder="Bank X APAC refresh" style={inputStyle(t)} /></label>
         <label style={label}>Customer<input value={customer} onChange={e => setCustomer(e.target.value)} style={inputStyle(t)} /></label>

@@ -44,6 +44,7 @@ from openpyxl.utils import get_column_letter
 from ..models import ForecastSettings, Project
 from . import demand, logic, places, redaction, search
 from .access import Viewer
+from .local_loops import is_fuzzy
 from .places import country_name
 
 # Screen names for the internal codes. These are the words people see in column headings, so a
@@ -538,7 +539,7 @@ LINE_COLS = [
     "A end", "A city", "A country", "Z end", "Z city", "Z country", "City pair", "Country pair",
     "Service type", "Size", "Commercial", "RouteWise weighted (Gbps)", "RouteWise weighted (FP)", "Design capacity per FP (T)", "RouteWise Gbps eq", "RouteWise FP eq",
     "Segments used", "Wet segments", "Terrestrial segments", "SegmentWise Gbps eq", "SegmentWise wet Gbps eq", "SegmentWise terrestrial Gbps eq", "SegmentWise FP eq",
-    "Segments", "Protect segments", "Route km", "Cable systems", "Assumed local loops", "Auto-enriched (unverified)",
+    "Segments", "Protect segments", "Route km", "Cable systems", "Assumed local loops", "Assumed backhaul (no route)", "Auto-enriched (unverified)",
 ]
 
 
@@ -591,6 +592,8 @@ def _lines(i: Inputs) -> Sheet:
                 "Route km": _n((circ.route_snapshot or {}).get("total_length_km")) if circ else None,
                 "Cable systems": _systems_chain([*primary, *protect], i.net),
                 "Assumed local loops": ", ".join(s.loops),
+                # The legs assumed for a city-level end with no route (BR-97), as "Sydney → SYD2". Empty for a routed solution.
+                "Assumed backhaul (no route)": ", ".join(demand.loop_label(sid).removeprefix("Fuzzy backhaul · ") for _, segs in s.paths for sid, _, _ in segs if is_fuzzy(sid)),
             })
         rows.append([v.get(c, "") for c in cols])
     return Sheet("Demand Lines", "raw", [Block(cols, rows, note="The raw feed behind every summary tab: one row per circuit option of each counted solution (a solution with no route yet is one row at city-pair level).")], freeze_cols=2)
@@ -655,6 +658,7 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["City Pair, Country Pair, Sub-region Pair tabs", "A service counts once, on its end-to-end pair: RouteWise is the circuit, SegmentWise is every segment it uses (wet and terrestrial shown apart)."],
         ["Country tab", "A service counts once for each end's country (twice if the ends are in different countries)."],
         ["PoP tab", "'Terminating' = where the primary route starts and ends; 'Transited' = passes through. Unrouted services count only at ends that are PoPs."],
+        ["Assumed backhaul", "A solution with no route and a city at an end is assumed to have one terrestrial backhaul leg there, to the city's primary PoP, so its SegmentWise (terrestrial) includes a leg at each city-level end. They are listed on Demand Lines ('Assumed backhaul (no route)') and can be switched off in Settings. RouteWise is not affected."],
         *([["ASV (USD/yr)", "Annual Sales Value: 12 × the TeleGeography monthly price for the country pair and circuit size, for lit leases only (an IRU, dark fibre, spectrum "
             "and circuits inside one country are not priced), weighted by probability like the capacity. A rough view of what the capacity is worth, not a quote. "
             "'ASV estimated' is the part resting on an older, split or region-average price, 'ASV thin' the part resting on fewer than 3 quotes, and 'Not priced (Gbps)' "

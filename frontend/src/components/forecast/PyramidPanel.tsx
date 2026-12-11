@@ -39,6 +39,7 @@ import type { Basis } from './basis'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
+import { Hint } from './Hint'
 import { tiersOf } from './pyramidLayout'
 import type { Laid, Pick, Scope, Zoom } from './pyramidLayout'
 import { useFetch } from './useFetch'
@@ -171,17 +172,13 @@ function Swatch({ color, children }: { color: string; children: React.ReactNode 
   return <li><span aria-hidden style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: color, marginRight: 5 }} />{children}</li>
 }
 
-// The plain-words explanation under the chart. Two wordings, because the bottom tier is a different
+// The plain-words explanation of the chart, shown behind the info icon. Two wordings, because the bottom tier is a different
 // basis from the rest in RouteWise but not in SegmentWise.
-function Explanation({ t, route }: { t: T; route: boolean }) {
+function explanationOf(route: boolean): string {
   const text = route
     ? 'Drawn to scale: a block’s width is its share of the total, and each tier sits under the block it breaks down. The bottom tier is SegmentWise — every segment a circuit uses, summed (a protect path adds its own) — because a share of a segment would mean nothing. Its total is larger than the city pair above, so it uses the full width.'
     : 'Drawn to scale: a block’s width is its share of the SegmentWise total, and each tier sits under the block it breaks down: every segment a circuit uses is counted (a protect path adds its own).'
-  return (
-    <div style={{ fontSize: 11.5, color: t.textFaint }}>
-      {text} Backhaul counts only circuits of what it sits under — all demand, or the pair you picked. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to highlight it (the rest fades), click it again to zoom in, and Back to return.
-    </div>
-  )
+  return `${text} Backhaul counts only circuits of what it sits under — all demand, or the pair you picked. Cable systems are not a tier: a system (the legacy rings especially) can span several country pairs. Click a block to highlight it (the rest fades), click it again to zoom in, and Back to return.`
 }
 
 const linkBtn = (t: T, on = true): React.CSSProperties => ({
@@ -242,7 +239,7 @@ function Trail({ t, pick, labels, zoom, onBack, onCrumb }: {
       {pick.country && crumb(2, labels.country, zoom === 2 || (zoom < 2 && !pick.city))}
       {pick.city && crumb(3, labels.city, true)}
       <span style={{ flex: 1 }} />
-      <span style={{ fontSize: 11.5, color: t.textFaint }}>{hintOf(pick, zoom)}</span>
+      <Hint text={hintOf(pick, zoom)} />
     </div>
   )
 }
@@ -325,7 +322,7 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
             <option value="gbps">Lit capacity</option><option value="fp">Dark fibre and spectrum</option>
           </select>
         )}
-        <span style={{ fontSize: 12, color: t.textMuted, flex: '1 1 260px' }}>{BASIS_HINT[basis]}</span>
+        <Hint text={`${BASIS_HINT[basis]} ${explanationOf(v.route)}`} />
       </div>
       {v.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {v.error}</div>}
       {v.loading && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
@@ -356,7 +353,6 @@ export function PyramidPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters
             <Swatch color={segColor}>SegmentWise: wet segment</Swatch>
             {showBackhaul && <Swatch color={t.green}>SegmentWise: country backhaul total (all terrestrial in that country, for the circuits this row covers)</Swatch>}
           </ul>
-          <Explanation t={t} route={v.route} />
         </div>
       )}
     </div>

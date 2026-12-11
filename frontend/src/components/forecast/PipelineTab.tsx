@@ -37,6 +37,7 @@ import { StackedBars } from './charts'
 import { SliceBar } from './SliceBar'
 import { EMPTY_FILTERS, ENRICHMENT, dealQuery, enrichmentColor, fmtDemand, pct, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -47,6 +48,9 @@ const ORDER: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high', 'verifi
 const INCOMPLETE: EnrichmentLevel[] = ['unenriched', 'auto_low', 'auto_high']
 // The queue talks in states, the rest of the app in levels. This maps one to the other (BR-30).
 const STATE_LEVEL: Record<'ready' | 'needs_completing' | 'not_started', EnrichmentLevel> = { ready: 'auto_high', needs_completing: 'auto_low', not_started: 'unenriched' }
+
+// What the page is, shown behind the hint beside the first heading.
+const INTRO = "Every open deal in the forecast, and how far each is through enrichment. Verified means a solution architect has confirmed it; everything else is not yet complete. Enrichment level is RouteBuilder's own and kept permanently; segment, vertical, stage and seller are read-only CRM values, replaced each week."
 
 // The ways to cut the pipeline. `crm` marks groupings that come from the CRM (read-only values
 // replaced every week), so we can say so under the picker. `people` ones (seller, architect) are
@@ -97,17 +101,13 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ fontSize: 12.5, color: t.text }}>
-          Every open deal in the forecast, and how far each is through enrichment. <b>Verified</b> means a solution architect has confirmed it; everything else is not yet complete.
-          Enrichment level is RouteBuilder's own and kept permanently; segment, vertical, stage and seller are read-only CRM values, replaced each week.
-        </div>
         <SliceBar t={t} slice={slice} onChange={p => setSlice(prev => ({ ...prev, ...p }))} people={seesAll} onShow={() => onShowDeals({ ...slice, status: ['open'] })} />
         {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
         {!data && !error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
         {data && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, opacity: loading ? 0.6 : 1 }}>
             <Headline t={t} r={data} onShow={() => onShowDeals({ ...slice, level: INCOMPLETE, status: ['open'] })} />
-            <Funnel t={t} r={data} onLevel={lvl => onShowDeals({ ...slice, level: [lvl], status: ['open'] })} />
+            <Funnel t={t} r={data} info={INTRO} onLevel={lvl => onShowDeals({ ...slice, level: [lvl], status: ['open'] })} />
             <Breakdown t={t} r={data} by={by} onBy={setBy} seesAll={seesAll} slice={slice} onShow={onShowDeals} />
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
               <Weekly t={t} r={data} />
@@ -123,7 +123,7 @@ export function PipelineTab({ viewer, onShowDeals, onOpenDeal }: {
 // ── Headline and funnel ──────────────────────────────────────────────────────
 
 // A card is just the shared Kpi.
-function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
+function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string; info?: string }) { return <Kpi {...p} /> }
 
 // The four big numbers across the top. 'Demand waiting on verification' is demand that does not
 // count yet, shown next to what counts now.
@@ -134,7 +134,7 @@ function Headline({ t, r, onShow }: { t: T; r: PipelineResult; onShow: () => voi
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
       <Card t={t} label="Open deals in the forecast" value={tt.deals.toLocaleString()} sub={`${plural(Object.values(r.groups).length, 'group')} in this breakdown`} />
       <Card t={t} label="Complete (verified)" value={tt.deals ? `${tt.by_level.verified.toLocaleString()} · ${pct(tt.verified_share)}` : '—'} tone={enrichmentColor(t, 'verified')}
-        sub="confirmed by a solution architect" />
+        info="Verified: a solution architect has confirmed the deal." />
       <Card t={t} label="Not complete" value={tt.not_complete.toLocaleString()} tone={enrichmentColor(t, 'unenriched')}
         sub={<>{lv.auto_high} ready to verify · {lv.auto_low} needs completing · {lv.unenriched} not started
           <br /><button type="button" onClick={onShow} style={{ background: 'none', border: 'none', color: t.blue, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>Show these deals</button></>} />
@@ -158,11 +158,11 @@ function LevelBar({ t, counts, total, height = 14 }: { t: T; counts: LevelCounts
 }
 
 /** Verified first, then ready, completing, not started: reads as "how full is the bar". */
-function Funnel({ t, r, onLevel }: { t: T; r: PipelineResult; onLevel: (l: EnrichmentLevel) => void }) {
+function Funnel({ t, r, info, onLevel }: { t: T; r: PipelineResult; info: string; onLevel: (l: EnrichmentLevel) => void }) {
   const tt = r.totals
   return (
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 13, fontWeight: 800, color: t.text }}>Where the pipeline is</div>
+      <div style={{ fontSize: 13, fontWeight: 800, color: t.text, display: 'flex', alignItems: 'center', gap: 6 }}>Where the pipeline is<Hint text={info} /></div>
       <LevelBar t={t} counts={tt.by_level} total={tt.deals} height={22} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
         {[...ORDER].reverse().map(l => (
@@ -242,7 +242,8 @@ function Breakdown({ t, r, by, onBy, seesAll, slice, onShow }: {
         <select aria-label="Break down by" value={by} onChange={e => onBy(e.target.value as PipelineGroupBy)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           {BREAKDOWNS.filter(b => seesAll || !b.people).map(b => <option key={b.id} value={b.id}>{b.label}{b.crm ? ' (CRM)' : ''}</option>)}
         </select>
-        <span style={{ fontSize: 11.5, color: t.textFaint }}>{crm ? '🔒 The grouping comes from the CRM; the enrichment shown is RouteBuilder’s. ' : ''}Click a row to see its incomplete deals.</span>
+        {crm && <span style={{ fontSize: 11.5, color: t.textFaint }}>🔒 The grouping comes from the CRM; the enrichment shown is RouteBuilder’s.</span>}
+        <Hint text="Click a row to see its incomplete deals." />
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 820 }}>
@@ -293,10 +294,9 @@ function Weekly({ t, r }: { t: T; r: PipelineResult }) {
   const total = r.weekly.reduce((n, w) => n + w.verified, 0)
   return (
     <section style={{ flex: '1 1 440px', minWidth: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
-      <StackedBars title="Deals verified each week" unitLabel={`${total} in the last ${weeks.length} weeks`} quarters={weeks} xLabel={weekLabel}
+      <StackedBars title="Deals verified each week" unitLabel={`${total} in the last ${weeks.length} weeks`} info="Counted from each open deal's latest verification date." quarters={weeks} xLabel={weekLabel}
         series={[{ key: 'verified', label: 'Verified', color: enrichmentColor(t, 'verified'), values: r.weekly.map(w => w.verified) }]}
         format={v => String(Math.round(v))} height={200} />
-      <div style={{ fontSize: 11, color: t.textFaint, marginTop: 4 }}>Counted from each open deal's latest verification date.</div>
     </section>
   )
 }
@@ -308,8 +308,7 @@ function Biggest({ t, r, onOpen }: { t: T; r: PipelineResult; onOpen: (id: strin
   return (
     <section style={{ flex: '1 1 440px', minWidth: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
       <div style={{ padding: '10px 12px', borderBottom: `1px solid ${t.border}` }}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: t.text }}>Biggest incomplete deals</div>
-        <div style={{ fontSize: 11, color: t.textFaint }}>Ordered by demand × urgency × probability — the same order architects work in.</div>
+        <div style={{ fontSize: 13, fontWeight: 800, color: t.text, display: 'flex', alignItems: 'center', gap: 6 }}>Biggest incomplete deals<Hint text="Ordered by demand × urgency × probability — the same order architects work in." /></div>
       </div>
       {r.top_incomplete.length === 0 && <div style={{ padding: 14, fontSize: 12.5, color: t.green }}>🎉 Nothing incomplete here.</div>}
       {r.top_incomplete.map(d => {

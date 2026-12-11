@@ -14,6 +14,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { TargetSiteForm } from './TargetSiteForm'
 import { errText } from './forecastUi'
+import { Hint } from './Hint'
 import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
@@ -48,10 +49,10 @@ export function SitesTab({ t, phone, sites, viewer, nodes, onChanged }: {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 900 }}>
-        <div style={{ fontSize: 12, color: t.textMuted }}>
-          Places where we are not present but customers want service. Demand at a Target Site counts as unmet demand (no presence) and builds the case for popping out there. Once we are there, promote the site to its new PoP: its demand moves with it.
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!creating && <button type="button" onClick={() => setCreating(true)} style={iconBtn(t, t.green)}>+ New Target Site</button>}
+          <Hint text="Places where we are not present but customers want service. Demand at a Target Site counts as unmet demand (no presence) and builds the case for popping out there. Once we are there, promote the site to its new PoP: its demand moves with it." />
         </div>
-        {!creating && <button type="button" onClick={() => setCreating(true)} style={{ ...iconBtn(t, t.green), alignSelf: 'flex-start' }}>+ New Target Site</button>}
         {creating && (
           <TargetSiteForm onCancel={() => setCreating(false)}
             onCreated={s => { api.getTargetSites().then(onChanged).catch(() => onChanged([...sites, s])); setCreating(false) }} />

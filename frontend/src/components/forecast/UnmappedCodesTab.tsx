@@ -31,6 +31,7 @@ import { TargetSiteForm } from './TargetSiteForm'
 import { useFetch } from './useFetch'
 import { errText } from './forecastUi'
 import { codeLabel } from '../../utils/nodeLabel'
+import { Hint } from './Hint'
 
 // The theme object type, so the helper components below can take `t` as a prop.
 type T = ReturnType<typeof useTheme>
@@ -46,6 +47,8 @@ const FILTERS: { id: Filter; label: string }[] = [{ id: 'open', label: 'Open' },
 const DONE: Record<ResolveCodeInput['action'], string> = {
   target_site: 'linked to a Target Site', map: 'mapped to a node', error: 'marked as an error', reopen: 'reopened',
 }
+// What the page is for. It sits behind a hint at the end of the toolbar.
+const INTRO = 'PoP codes that came in on feasibilities and are none of our nodes. Until a code is resolved, an opportunity that uses it cannot be placed on our network. Link a code to a Target Site (a place we are not present — the demand counts as unmet), map it to a node we have (a bad or alternate code, remembered for the next import), or mark it an error. Every opportunity that uses the code is queued for re-enrichment; one an architect has verified is never changed.'
 // The line shown after a reload: how many open codes were checked and which of them now resolve.
 function reloadText(r: ReloadCodesResult): string {
   const checked = `Re-checked ${r.checked.toLocaleString()} open codes`
@@ -153,11 +156,6 @@ export function UnmappedCodesTab({ viewer, nodes, sites, onSites, onOpenDeal, on
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
-        <div style={{ fontSize: 12.5, color: t.text }}>
-          PoP codes that came in on feasibilities and are none of our nodes. Until a code is resolved, an opportunity that uses it cannot be placed on our network.
-          Link a code to a <b>Target Site</b> (a place we are not present — the demand counts as unmet), <b>map it to a node</b> we have (a bad or alternate code,
-          remembered for the next import), or mark it an <b>error</b>. Every opportunity that uses the code is queued for re-enrichment; one an architect has verified is never changed.
-        </div>
         <Toolbar t={t} filter={filter} onFilter={setFilter} counts={data?.counts ?? null} draft={draft} onSearch={search} onReload={() => void reload()} reloading={reloading} />
         {notice && <Notice t={t} text={notice.text} requeued={notice.requeued} started={notice.started} bare={notice.bare} onRun={onEnrichment} />}
         {error && (
@@ -238,6 +236,7 @@ function Toolbar({ t, filter, onFilter, counts, draft, onSearch, onReload, reloa
         title="Check the open codes against our nodes now, for when you have just added, renamed or given a node an alias. Codes that now resolve are closed, and only the opportunities that used them are re-read.">
         {reloading ? 'Reloading…' : '↻ Reload'}
       </button>
+      <Hint text={INTRO} />
     </div>
   )
 }
@@ -404,7 +403,7 @@ function ActionPanel({ t, code, panel, ctx, busy, error, run, onCancel }: PanelP
   return <ErrorPanel {...common} code={code} />
 }
 
-// The box around each form: title, one line of explanation, the fields, any error, then the buttons.
+// The box around each form: title (with its explanation behind a hint), the fields, any error, then the buttons.
 // Escape cancels, so you can back out of a form without reaching for the mouse.
 function PanelFrame({ t, title, hint, actions, error, onCancel, children }: {
   t: T; title: string; hint: string; actions?: React.ReactNode; error: string | null; onCancel: () => void; children: React.ReactNode
@@ -412,8 +411,7 @@ function PanelFrame({ t, title, hint, actions, error, onCancel, children }: {
   return (
     <div role="group" aria-label={title} onKeyDown={e => { if (e.key === 'Escape') onCancel() }}
       style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, background: t.bgDeep, border: `1px solid ${t.border}` }}>
-      <div style={{ fontSize: 12.5, fontWeight: 700, color: t.text }}>{title}</div>
-      <div style={{ fontSize: 11.5, color: t.textMuted }}>{hint}</div>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: t.text, display: 'flex', alignItems: 'center', gap: 6 }}>{title}<Hint text={hint} /></div>
       {children}
       {error && <div role="alert" style={{ fontSize: 11.5, color: t.red }}>⚠ {error}</div>}
       {actions && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{actions}<button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button></div>}

@@ -35,7 +35,7 @@ import { ProjectionToggle, overlayOf } from './projectionOverlay'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
 import { ENRICHMENT, dealQuery, enrichmentColor, fmtGbps, pct, plural, rememberPops, swMetric } from './forecastUi'
-import { BASIS_EXAMPLE, BASIS_HINT, BASIS_NAME, BASIS_ROLE, basisColor, splitText } from './basis'
+import { BASIS_EXAMPLE, BASIS_HINT, BASIS_NAME, BASIS_ROLE, basisColor, fuzzyNote, splitText } from './basis'
 import { SliceBar } from './SliceBar'
 import { useNarrow } from './narrow'
 import { useFetch } from './useFetch'
@@ -231,7 +231,7 @@ function Tiles({ t, d, last, onGo, onOpen }: { t: T; d: Data; last: number; onGo
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
       <Tile t={t} label="RouteWise · what we sell" value={d.reasons.data ? d.fmt(sum(d.metric)) : '…'} tone={basisColor(t, 'route')} info={`${BASIS_HINT.route} ${BASIS_EXAMPLE}`}
         sub={withAsv(d.deals.data ? plural(d.deals.data.total, 'deal') : undefined, asvAll, true)} onClick={() => onGo('analytics')} />
-      <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')} info={`${BASIS_HINT.segment} ${BASIS_EXAMPLE}`}
+      <Tile t={t} label="SegmentWise · what we build" value={d.reasons.data ? d.fmt(sum(sw)) : '…'} tone={basisColor(t, 'segment')} info={`${BASIS_HINT.segment} ${BASIS_EXAMPLE}${fuzzyNote(d.reasons.data?.overall.sw_fuzzy_gbps)}`}
         sub={segSplit} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Firm · RouteWise" value={bandAt('firm')} tone={bandColor(t, 'firm')} sub={withAsv(both('firm'), d.reasons.data ? bandValue('firm', 'asv') : null)} onClick={() => onGo('analytics')} />
       <Tile t={t} label="Likely · RouteWise" value={bandAt('likely')} tone={bandColor(t, 'likely')} sub={withAsv(both('likely'), d.reasons.data ? bandValue('likely', 'asv') : null)} onClick={() => onGo('analytics')} />

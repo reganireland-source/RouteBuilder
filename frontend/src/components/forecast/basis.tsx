@@ -15,7 +15,7 @@
 // they differ for the same circuit.
 import type { useTheme } from '../../theme'
 import type { DemandView, SegmentSplit } from '../../types'
-import { fmtSegTotal, fmtTotal } from './forecastUi'
+import { fmtGbps, fmtSegTotal, fmtTotal } from './forecastUi'
 import type { Totals, UnitMode } from './forecastUi'
 import { Hint } from './Hint'
 
@@ -31,6 +31,11 @@ export const BASIS_HINT: Record<Basis, string> = {
 }
 // The worked example used in the tooltips and the footnote. The same circuit is 100 G one way and
 // 400 G the other.
+/** What to add to a SegmentWise explanation when part of it is assumed backhaul (BR-97): nothing when there is none. */
+export function fuzzyNote(gbps: number | undefined): string {
+  if (!gbps || gbps < 0.5) return ''
+  return ` Includes ${fmtGbps(gbps)} of assumed backhaul: one leg in each city where a solution has no route yet, to our primary PoP there.`
+}
 export const BASIS_EXAMPLE = 'A 100 G circuit over 2 wet and 2 terrestrial hops is 100 G RouteWise and 400 G SegmentWise (200 G wet + 200 G terrestrial).'
 
 /** The colour a basis is drawn in, so the two are told apart at a glance. */
@@ -69,7 +74,7 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
         <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: basisColor(t, b), display: 'inline-block' }} />
         <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.textMuted }}>{BASIS_NAME[b]}</span>
         <span style={{ fontSize: 11, color: t.textFaint }}>· {BASIS_ROLE[b]}</span>
-        <Hint text={`${BASIS_HINT[b]} ${BASIS_EXAMPLE} You sell RouteWise; you build and plan SegmentWise. Both are valid and never interchangeable.`} style={{ marginLeft: 'auto' }} />
+        <Hint text={`${BASIS_HINT[b]} ${BASIS_EXAMPLE} You sell RouteWise; you build and plan SegmentWise. Both are valid and never interchangeable.${b === 'segment' ? fuzzyNote(view.overall.sw_fuzzy_gbps) : ''}`} style={{ marginLeft: 'auto' }} />
       </div>
       <div style={{ fontSize: 22, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
       {sub && <div style={{ fontSize: 11, color: t.textFaint }}>{sub}</div>}

@@ -21,6 +21,7 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { DealPicker } from './DealPicker'
 import { errText, fmtDemand, parsePercent, pct } from './forecastUi'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -42,10 +43,10 @@ export function LinkedTab() {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
-        <div style={{ fontSize: 12, color: t.textMuted }}>
-          Deals that are the same underlying need — typically one direct bid and partners bidding the same RFP. Linking makes the need count once.
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!creating && <button type="button" onClick={() => setCreating(true)} style={iconBtn(t, t.green)}>+ Link deals</button>}
+          <Hint text="Deals that are the same underlying need — typically one direct bid and partners bidding the same RFP. Linking makes the need count once." />
         </div>
-        {!creating && <button type="button" onClick={() => setCreating(true)} style={{ ...iconBtn(t, t.green), alignSelf: 'flex-start' }}>+ Link deals</button>}
         {creating && (
           <GroupForm t={t} onCancel={() => setCreating(false)}
             onSave={async body => { await api.createLinkedGroup(body); setCreating(false); load() }} />
@@ -96,11 +97,11 @@ function GroupForm({ t, onSave, onCancel }: {
       ))}
       <DealPicker extra={{ linked: false }} exclude={members.map(m => m.opportunity_id)} onPick={add}
         placeholder="Find a deal to add — by name, customer, ID or seller…" />
-      <div style={{ fontSize: 11, color: t.textFaint }}>One deal is direct; indirect deals start at 0% so the need is counted once.</div>
       {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="button" onClick={() => void save()} disabled={!valid} style={{ ...iconBtn(t, valid ? t.green : undefined), opacity: valid ? 1 : 0.5 }}>Link</button>
         <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
+        <Hint text="One deal is direct; indirect deals start at 0% so the need is counted once." style={{ alignSelf: 'center' }} />
       </div>
     </div>
   )

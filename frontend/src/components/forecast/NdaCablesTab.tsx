@@ -18,6 +18,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, scrollerStyle } from '../fullViewChrome'
 import { errText } from './forecastUi'
 import { useFetch } from './useFetch'
+import { Hint } from './Hint'
 import { codeLabel } from '../../utils/nodeLabel'
 
 // The wizard is big and only needed when someone clicks New or Edit, so it is loaded on demand.
@@ -142,10 +143,10 @@ export function NdaCablesTab({ t, phone, viewer, onNetworkChanged }: { t: T; pho
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 900 }}>
-        <div style={{ fontSize: 12, color: t.textMuted }}>
-          Confidential cable projects, known by a code name. Nobody without InfraDev NDA is told they exist: they are never routed over in a solution and only gather demand, under their code name. Flag each landing confidential too, so it is hidden with the cable. Build a new one, or edit one, in the Cable Wizard.
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button type="button" onClick={() => setWizard({ kind: 'blank' })} style={iconBtn(t, t.green)}>+ New InfraDev NDA cable</button>
+          <Hint text="Confidential cable projects, known by a code name. Nobody without InfraDev NDA is told they exist: they are never routed over in a solution and only gather demand, under their code name. Flag each landing confidential too, so it is hidden with the cable. Build a new one, or edit one, in the Cable Wizard." />
         </div>
-        <button type="button" onClick={() => setWizard({ kind: 'blank' })} style={{ ...iconBtn(t, t.green), alignSelf: 'flex-start' }}>+ New InfraDev NDA cable</button>
         {(error ?? loadError) && <div style={{ fontSize: 12, color: t.red }}>⚠ {error ?? loadError}</div>}
         {data && cables.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>No InfraDev NDA cables yet.</div>}
         {data && cables.map(s => (

@@ -9,6 +9,7 @@
 // stays folded away otherwise. The rows fade in one after another so you can watch the file go through.
 import { useTheme } from '../../theme'
 import type { ImportReport } from '../../types'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -36,6 +37,7 @@ export function ImportTable({ t, report, open }: { t: T; report: ImportReport | 
       <summary style={{ cursor: 'pointer', fontWeight: 700, color: t.text }}>
         Import details · {report.read.toLocaleString()} lines read · {report.used.toLocaleString()} used
         {skippedTotal > 0 && <span style={{ color: t.orange }}> · {skippedTotal.toLocaleString()} skipped ({skipped.map(([k, n]) => `${n.toLocaleString()} ${k}`).join(', ')})</span>}
+        {report.read > report.rows.length && <> <Hint text={`The table shows the first lines of the file, plus a few skipped ones from further down. ${report.read.toLocaleString()} lines were read in all.`} /></>}
       </summary>
       <ol style={{ margin: '6px 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 2 }}>
         {report.stages.map((s, i) => <li key={s} style={{ animation: 'rb-fade-in 0.3s both', animationDelay: `${i * 120}ms` }}><span style={{ color: t.green }}>✓</span> {s}</li>)}
@@ -56,7 +58,6 @@ export function ImportTable({ t, report, open }: { t: T; report: ImportReport | 
           </tbody>
         </table>
       </div>
-      {report.read > report.rows.length && <div style={{ marginTop: 4, color: t.textFaint }}>The first lines of the file, plus a few skipped ones from further down. {report.read.toLocaleString()} lines were read in all.</div>}
     </details>
   )
 }

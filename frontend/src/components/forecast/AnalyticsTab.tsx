@@ -641,8 +641,7 @@ function Ranking({ t, title, hint, empty, children }: { t: T; title: string; hin
   return (
     <section style={{ flex: 1, minWidth: 0, width: '100%', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
       <div style={{ padding: '8px 12px', borderBottom: `1px solid ${t.border}` }}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: t.text }}>{title}</div>
-        <div style={{ fontSize: 11, color: t.textFaint }}>{hint}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 800, color: t.text }}>{title}<Hint text={hint} /></div>
       </div>
       {has ? children : <Message t={t}>{empty}</Message>}
     </section>
@@ -705,12 +704,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 12, color: t.textMuted }}>
-        How much demand is willing to pay what on one route, against the Free capacity we have there. Prices and quantities are <b style={{ color: basisColor(t, 'route') }}>RouteWise</b> — the
-        circuit we sell — set against the Free capacity of the segment or route it rides. Each block is a deal: as wide as its weighted quantity, as tall as the
-        target (or win) price the customer gave. Highest price first — where our Free capacity line cuts the stairs is the price that clears it.
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <select aria-label="Route type" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setKey('') }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           {(['city_pair', 'country_pair', 'subregion_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
         </select>
@@ -726,6 +720,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
         <select aria-label="Up to quarter" value={quarter} onChange={e => setQuarter(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           <option value="">All quarters</option>{quarterOptions(16).map(q => <option key={q} value={q}>Up to {q}</option>)}
         </select>
+        <Hint text="How much demand is willing to pay what on one route, against the Free capacity we have there. Prices and quantities are RouteWise — the circuit we sell — set against the Free capacity of the segment or route it rides. Each block is a deal: as wide as its weighted quantity, as tall as the target (or win) price the customer gave. Highest price first — where our Free capacity line cuts the stairs is the price that clears it." />
       </div>
       {curve.error && <Message t={t} tone={t.red}>⚠ {curve.error}</Message>}
       {!chosen && <Message t={t}>No demand on any route yet.</Message>}

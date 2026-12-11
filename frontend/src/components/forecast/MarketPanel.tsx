@@ -21,6 +21,7 @@ import { useTheme } from '../../theme'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtGbps, uploadErrText } from './forecastUi'
+import { Hint } from './Hint'
 import { useFetch } from './useFetch'
 import { PricePanel } from './PricePanel'
 import { ImportTable } from './ImportTable'
@@ -75,13 +76,13 @@ function Upload({ t, status, onChanged }: { t: T; status: MarketStatus; onChange
   )
 }
 
-// One headline number with a caption.
-function Tile({ t, label, value, sub }: { t: T; label: string; value: string; sub: string }) {
+// One headline number. `info` is what it means, behind an icon in the label row; `sub` is a short data caption.
+function Tile({ t, label, value, sub, info }: { t: T; label: string; value: string; sub?: string; info: string }) {
   return (
     <div style={{ flex: '1 1 200px', padding: '10px 12px', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
-      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: t.textFaint }}>{label}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: t.textFaint }}>{label}<Hint text={info} /></div>
       <div style={{ fontSize: 20, fontWeight: 800, color: t.text }}>{value}</div>
-      <div style={{ fontSize: 11.5, color: t.textMuted }}>{sub}</div>
+      {sub && <div style={{ fontSize: 11.5, color: t.textMuted }}>{sub}</div>}
     </div>
   )
 }
@@ -171,22 +172,19 @@ export function MarketPanel({ t, phone, f }: { t: T; phone: boolean; f: Filters 
               <input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} /> Only pairs where we have demand
             </label>
             {share.loading && <span>updating…</span>}
+            <Hint text="Our demand is sales — growth — so it is set against the market’s growth, not its size: ours is the NEW lit demand landing in the chosen years (probability-weighted Gbps, the end-to-end circuit once, across the bands and slice you have on; dark fibre and spectrum are not in the market figure), the market’s is the Gbps it added over the same years. A total market share — our in-service capacity against everything the market has in use, at a point in time — is not shown yet: it needs our consumed capacity by sub-region pair, and the segment-level capacity records cannot give that. East Asia includes South-East Asia in this data, so Hong Kong–Singapore, Japan–Singapore and Japan–Korea are all “East Asia ↔ East Asia”." />
           </div>
           {share.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {share.error}</div>}
           {share.data && (
             <>
               <div style={{ display: 'flex', gap: 10, flexWrap: phone ? 'wrap' : 'nowrap' }}>
-                <Tile t={t} label="Our new lit demand" value={fmtGbps(share.data.totals.ours_new_gbps)} sub={`landing in ${period}, on ${share.data.totals.pairs} sub-region pairs the market also grew on`} />
-                <Tile t={t} label="Market growth, same pairs" value={fmtGbps(share.data.totals.market_growth_gbps)} sub={`TeleGeography used capacity added in ${period}`} />
-                <Tile t={t} label="Our share of new growth" value={pct(share.data.totals.share)} sub="ours ÷ the market’s growth, on those pairs" />
+                <Tile t={t} label="Our new lit demand" value={fmtGbps(share.data.totals.ours_new_gbps)} sub={`${period} · ${share.data.totals.pairs} sub-region pairs`} info={`Our new lit demand landing in ${period}, on the ${share.data.totals.pairs} sub-region pairs the market also grew on.`} />
+                <Tile t={t} label="Market growth, same pairs" value={fmtGbps(share.data.totals.market_growth_gbps)} info={`TeleGeography used capacity added in ${period}.`} />
+                <Tile t={t} label="Our share of new growth" value={pct(share.data.totals.share)} info="Ours ÷ the market’s growth, on those pairs." />
               </div>
               <ShareTable t={t} rows={rows} from={from} to={to} />
               <div style={{ fontSize: 11.5, color: t.textFaint, lineHeight: 1.55 }}>
-                Our demand is sales — growth — so it is set against the market’s <b>growth</b>, not its size: ours is the NEW lit demand landing in {period} (probability-weighted Gbps,
-                the end-to-end circuit once, across the bands and slice you have on; dark fibre and spectrum are not in the market figure), the market’s is the Gbps it added over the same years.
-                A <b>total</b> market share — our in-service capacity against everything the market has in use, at a point in time — is not shown yet: it needs our consumed capacity by
-                sub-region pair, and the segment-level capacity records cannot give that. Circuits that stay inside one country ({fmtGbps(share.data.domestic_left_out_gbps)}) are left out, as TeleGeography
-                excludes domestic. East Asia includes South-East Asia in this data, so Hong Kong–Singapore, Japan–Singapore and Japan–Korea are all “East Asia ↔ East Asia”.
+                Circuits that stay inside one country ({fmtGbps(share.data.domestic_left_out_gbps)}) are left out, as TeleGeography excludes domestic.
                 {share.data.unassigned_countries.length > 0 && ` Countries with no sub-region: ${share.data.unassigned_countries.join(', ')}.`}
                 {uncertain.length > 0 && ` TeleGeography’s country lists are not in the file, so these placements are our reading: ${uncertain.join('; ')}.`}
                 {' '}© TeleGeography.

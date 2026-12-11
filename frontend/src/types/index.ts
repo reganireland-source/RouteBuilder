@@ -1596,6 +1596,8 @@ export interface ForecastSettings {
   projection_high?: number
   /** Show Annual Sales Value (12 x market MRC) beside RouteWise capacity. Off hides it everywhere. */
   show_asv?: boolean
+  /** A solution with no route and a city at an end is assumed to have one backhaul leg there, to our primary PoP (BR-97). On by default. */
+  assume_fuzzy_backhaul?: boolean
 }
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
@@ -1803,7 +1805,7 @@ export type DemandBand = 'firm' | 'likely' | 'speculative' | 'won' | 'watchlist'
 /** gbps / fp / eq_* / unconv_* / asv* / unpriced_gbps are RouteWise (asv* are USD a year, the rest of the money lives in `Asv.tsx`) (the end-to-end circuit, counted once — what we SELL); sw_* are SegmentWise
  *  (every segment the circuit uses, summed — what we BUILD and PLAN). See the spec §30. */
 export type DemandMetric = 'gbps' | 'fp' | 'eq_gbps' | 'eq_fp' | 'unconv_gbps' | 'unconv_fp' | 'asv' | 'asv_est' | 'asv_thin' | 'unpriced_gbps'
-  | 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
+  | 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp' | 'sw_fuzzy_gbps'
 export type SegmentMetric = 'sw_gbps' | 'sw_fp' | 'sw_eq_gbps' | 'sw_eq_fp'
 /** SegmentWise at the end of the window, by medium. */
 export type SegmentSplit = Record<'wet' | 'terrestrial', Record<SegmentMetric, number>>

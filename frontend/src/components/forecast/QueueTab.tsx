@@ -36,6 +36,7 @@ import { useNarrow } from './narrow'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { OpportunityEditor } from './OpportunityEditor'
+import { Hint } from './Hint'
 import { asvTitle, enrichmentColor, errText, fmtAsv, fmtDemand, pct, plural, titleCase } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
@@ -44,6 +45,9 @@ type Ctx = Parameters<typeof OpportunityEditor>[0]['ctx']
 type Mode = 'queue' | 'workload'
 
 // The filter buttons above the list. Their counts come from the server (r.counts).
+// What the queue is for. It sits behind a hint beside the queue's title.
+const QUEUE_INTRO = "The aim is every opportunity verified by a solution architect. Verifying confirms an automatic reading is right — it becomes RouteBuilder's own data, and a weekly CRM import never overwrites it."
+
 const STATE_FILTERS: { id: 'all' | QueueState; label: string }[] = [
   { id: 'all', label: 'Everything left' }, { id: 'ready', label: 'Ready to verify' },
   { id: 'needs_completing', label: 'Needs completing' }, { id: 'not_started', label: 'Not started' },
@@ -248,34 +252,29 @@ function bulkNotice(done: number, skipped: number): string {
   return skipped ? base + ' ' + skipped + ' could not be confirmed as they stand and were left alone.' : base
 }
 
-// The intro line, plus (for Forecasting and InfraDev NDA only) the switch between the queue and the
-// workload table, and a dropdown to look at somebody else's queue.
+// For Forecasting and InfraDev NDA only: the switch between the queue and the workload table, and a
+// dropdown to look at somebody else's queue. Everyone else has no header.
 function Header({ t, seesAll, mode, onMode, architect, onArchitect, workload }: {
   t: T; seesAll: boolean; mode: Mode; onMode: (m: Mode) => void; architect: string; onArchitect: (a: string) => void; workload: WorkloadResult | null
 }) {
   const names = (workload?.architects ?? []).filter(a => a.architect).map(a => a.architect as string)
+  if (!seesAll) return null
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontSize: 12.5, color: t.text }}>
-        The aim is every opportunity <b>verified</b> by a solution architect. Verifying confirms an automatic reading is right — it becomes RouteBuilder's own data, and a weekly CRM import never overwrites it.
-      </div>
-      {seesAll && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {(['queue', 'workload'] as const).map(m => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}
-              style={{ padding: '5px 14px', borderRadius: 16, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${mode === m ? t.blue : t.border}`, background: mode === m ? t.blue + '22' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>
-              {m === 'queue' ? 'Queue' : 'Everyone’s workload'}
-            </button>
-          ))}
-          {mode === 'queue' && (
-            <select aria-label="Whose queue" value={architect} onChange={e => onArchitect(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-              <option value="me">My queue</option>
-              <option value="unassigned">Unassigned deals</option>
-              {names.map(n => <option key={n} value={n}>{titleCase(n)}</option>)}
-            </select>
-          )}
-        </div>
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {(['queue', 'workload'] as const).map(m => (
+        <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}
+          style={{ padding: '5px 14px', borderRadius: 16, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${mode === m ? t.blue : t.border}`, background: mode === m ? t.blue + '22' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>
+          {m === 'queue' ? 'Queue' : 'Everyone’s workload'}
+        </button>
+      ))}
+      {mode === 'queue' && (
+        <select aria-label="Whose queue" value={architect} onChange={e => onArchitect(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
+          <option value="me">My queue</option>
+          <option value="unassigned">Unassigned deals</option>
+          {names.map(n => <option key={n} value={n}>{titleCase(n)}</option>)}
+        </select>
       )}
+      {mode === 'workload' && <Hint text={QUEUE_INTRO} />}
     </div>
   )
 }
@@ -292,7 +291,7 @@ function Progress({ t, who, r, state, onState, onVerifyReady }: {
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 15, fontWeight: 800, color: t.text }}>{who} queue</span>
+        <span style={{ fontSize: 15, fontWeight: 800, color: t.text, display: 'inline-flex', alignItems: 'center', gap: 6 }}>{who} queue<Hint text={QUEUE_INTRO} /></span>
         <span style={{ fontSize: 12.5, color: t.textMuted }}>
           <b style={{ color: t.text }}>{p.verified}</b> of {p.open_deals} open deals verified{p.share !== null ? ` (${pct(share)})` : ''}
           {p.verified_last_7_days > 0 ? ` · ${p.verified_last_7_days} in the last 7 days` : ''}
@@ -420,8 +419,9 @@ function Workload({ t, w, onOpen }: { t: T; w: WorkloadResult | null; onOpen: (n
   const heads = ['Architect', 'Verified', 'Ready', 'Needs completing', 'Not started', 'Waiting demand', 'Urgent', 'Earliest close', 'Last 7 days']
   return (
     <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'auto' }}>
-      <div style={{ padding: '8px 12px', fontSize: 12, color: t.textMuted }}>
-        {w.totals.verified} of {w.totals.open_deals} open deals verified ({pct(w.totals.open_deals ? w.totals.verified / w.totals.open_deals : 0)}) · {w.totals.waiting} waiting on an architect. Click a row to open that queue.
+      <div style={{ padding: '8px 12px', fontSize: 12, color: t.textMuted, display: 'flex', alignItems: 'center', gap: 6 }}>
+        {w.totals.verified} of {w.totals.open_deals} open deals verified ({pct(w.totals.open_deals ? w.totals.verified / w.totals.open_deals : 0)}) · {w.totals.waiting} waiting on an architect.
+        <Hint text="Click a row to open that queue." />
       </div>
       <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 880 }}>
         <thead><tr>{heads.map((h, i) => <th key={h} style={{ ...cell, textAlign: i === 0 ? 'left' : 'right', color: t.textFaint, fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</th>)}</tr></thead>

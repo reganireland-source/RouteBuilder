@@ -32,6 +32,7 @@ import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { EndpointPicker } from './EndpointPicker'
 import { ROLE_LABEL, endpointLabel, errText } from './forecastUi'
 import { useAsv } from './Asv'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -74,13 +75,17 @@ export function SettingsTab({ viewer, settings, onSettings, nodes, sites, system
   )
 }
 
-// A titled block with an optional grey hint line under the title. All four blocks on the page use it.
-function Section({ t, title, hint, children }: { t: T; title: string; hint?: string; children: React.ReactNode }) {
+// A titled block. All four blocks on the page use it. `hint` is the explanation, behind a small icon beside the
+// title. `readOnly` is the one line that stays on the screen: the viewer cannot change these settings.
+function Section({ t, title, hint, readOnly, children }: { t: T; title: string; hint?: string; readOnly?: boolean; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div>
-        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: t.text }}>{title}</h3>
-        {hint && <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 2 }}>{hint}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: t.text }}>{title}</h3>
+          {hint && <Hint text={hint} />}
+        </div>
+        {readOnly && <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 2 }}>Only Forecasting Management can change these.</div>}
       </div>
       {children}
     </section>
@@ -112,6 +117,8 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const [currency, setCurrency] = useState(s.currency)
   const [stale, setStale] = useState(s.stale_days ?? 45)
   const [routes, setRoutes] = useState(s.auto_enrich_routes ?? true)
+  // Assume a backhaul leg for a city-level solution with no route (BR-97). On by default.
+  const [fuzzy, setFuzzy] = useState(s.assume_fuzzy_backhaul ?? true)
   // Show ASV (Annual Sales Value) beside the capacity. Switching it off hides it everywhere, for example in a demo.
   const [showAsv, setShowAsv] = useState(s.show_asv ?? true)
   // The Projection settings: how many Monte Carlo runs, the chance a winning deal slips a quarter or two,
@@ -137,7 +144,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
     try {
       const saved = await api.saveForecastSettings({
         ...s, band_firm: firm / 100, band_likely: likely / 100, horizon_quarters: horizon,
-        currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, show_asv: showAsv, won_stages: list(won), lost_stages: list(lost),
+        currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, assume_fuzzy_backhaul: fuzzy, show_asv: showAsv, won_stages: list(won), lost_stages: list(lost),
         projection_runs: pRuns, projection_slip: pSlip / 100, projection_low: pLow / 100, projection_high: pHigh / 100,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
@@ -149,7 +156,8 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const ro = !canEdit
   return (
     <>
-      <Section t={t} title="Forecast" hint={ro ? 'Only Forecasting Management can change these.' : undefined}>
+      <Section t={t} title="Forecast" readOnly={ro}
+        hint='Bands apply to P(opportunity) × P(solution); below "likely" is speculative. A manual signal nobody has touched for the stale period is flagged for a look (7–365 days).'>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
           <Labelled t={t} label="Firm at or above %"><NumberInput disabled={ro} value={firm} min={1} max={100} decimals={1} hint onChange={n => setFirm(n ?? firm)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Likely at or above %"><NumberInput disabled={ro} value={likely} min={0} max={99} decimals={1} hint onChange={n => setLikely(n ?? likely)} style={inputStyle(t)} /></Labelled>
@@ -157,27 +165,31 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <Labelled t={t} label="Signal is stale after (days)"><NumberInput disabled={ro} value={stale} min={7} max={365} integer hint onChange={n => setStale(n ?? stale)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Price currency"><input disabled={ro} value={currency} maxLength={3} onChange={e => setCurrency(e.target.value)} style={inputStyle(t)} /></Labelled>
         </div>
-        <div style={{ fontSize: 11.5, color: t.textMuted }}>Bands apply to P(opportunity) × P(solution); below "likely" is speculative. A manual signal nobody has touched for the stale period is flagged for a look (7–365 days).</div>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
           <input type="checkbox" disabled={ro} checked={routes} onChange={e => setRoutes(e.target.checked)} />
           Auto-enrichment also finds routes for high-confidence readings (so they count on segments and systems)
         </label>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
+          <input type="checkbox" disabled={ro} checked={fuzzy} onChange={e => setFuzzy(e.target.checked)} />
+          Assume a backhaul leg for a solution with no route and a city at an end (to the city's primary PoP)
+          <Hint text="Where a solution is only known down to a city, the circuit still has to get from the customer to our site there, so SegmentWise counts one terrestrial leg to the city's primary PoP (or a secondary PoP or our landing station) at each city-level end. RouteWise is not affected. The legs are labelled as assumed backhaul, and switching this off shows only real routed demand." />
+        </label>
       </Section>
-      <Section t={t} title="ASV" hint={ro ? 'Only Forecasting Management can change these.' : 'Annual Sales Value, a rough view of capacity against revenue.'}>
+      <Section t={t} title="ASV" readOnly={ro}
+        hint="Annual Sales Value, a rough view of capacity against revenue. ASV is 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell. It shows only to Forecasting and InfraDev NDA, and only once a price file has been loaded on the Market tab (Analytics). Switch it off to hide it everywhere.">
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
           <input type="checkbox" disabled={ro} checked={showAsv} onChange={e => setShowAsv(e.target.checked)} />
           Show ASV beside RouteWise capacity
         </label>
-        <div style={{ fontSize: 11.5, color: t.textMuted }}>ASV is 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell. It shows only to Forecasting and InfraDev NDA, and only once a price file has been loaded on the Market tab (Analytics). Switch it off to hide it everywhere.</div>
       </Section>
-      <Section t={t} title="Projection" hint={ro ? 'Only Forecasting Management can change these.' : 'The overlay on the Analytics bars.'}>
+      <Section t={t} title="Projection" readOnly={ro}
+        hint="The overlay on the Analytics bars. Each simulated outcome wins or loses every deal as a whole (its probability), then each of its solutions on that solution's probability; a winning deal slips one or two quarters later with the chance above (a won deal never slips). The line is the average outcome; the band runs from the low to the high percentile (10 and 90 means 8 outcomes in 10 fall inside). More outcomes is steadier, slower (200–10,000).">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
           <Labelled t={t} label="A winning deal slips %"><NumberInput disabled={ro} value={pSlip} min={0} max={100} integer hint onChange={n => setPSlip(n ?? pSlip)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Band: low percentile"><NumberInput disabled={ro} value={pLow} min={1} max={49} integer hint onChange={n => setPLow(n ?? pLow)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Band: high percentile"><NumberInput disabled={ro} value={pHigh} min={51} max={99} integer hint onChange={n => setPHigh(n ?? pHigh)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Simulated outcomes"><NumberInput disabled={ro} value={pRuns} min={200} max={10000} integer hint onChange={n => setPRuns(n ?? pRuns)} style={inputStyle(t)} /></Labelled>
         </div>
-        <div style={{ fontSize: 11.5, color: t.textMuted }}>Each simulated outcome wins or loses every deal as a whole (its probability), then each of its solutions on that solution's probability; a winning deal slips one or two quarters later with the chance above (a won deal never slips). The line is the average outcome; the band runs from the low to the high percentile (10 and 90 means 8 outcomes in 10 fall inside). More outcomes is steadier, slower (200–10,000).</div>
       </Section>
       <Section t={t} title="CRM stages" hint="Comma-separated. A stage containing one of these words is won or lost; anything else is open.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>

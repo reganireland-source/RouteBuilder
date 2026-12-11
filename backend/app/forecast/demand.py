@@ -70,7 +70,7 @@ from typing import Iterable, Optional
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
 from . import markets, places, subregions
-from .local_loops import LOOP_SYSTEM, is_loop, loop_ends
+from .local_loops import FUZZY_SYSTEM, LOOP_SYSTEM, fuzzy_id, is_fuzzy, is_loop, loop_ends, primary_site
 
 # firm / likely / speculative come from probability (see band_of). "won" and "watchlist" are not
 # probability bands: they are separate buckets so they never mix into the firm numbers (BR-14,
@@ -85,8 +85,11 @@ BANDS = ("firm", "likely", "speculative", "won", "watchlist")
 ROUTE_METRICS = ("gbps", "fp", "eq_gbps", "eq_fp", "unconv_gbps", "unconv_fp", "asv", "asv_est", "asv_thin", "unpriced_gbps")
 # Same four ideas but SegmentWise: summed over every segment the circuit uses.
 SEG_METRICS = ("sw_gbps", "sw_fp", "sw_eq_gbps", "sw_eq_fp")
-METRICS = (*ROUTE_METRICS, *SEG_METRICS)
 ASV_METRICS = ("asv", "asv_est", "asv_thin", "unpriced_gbps")
+# SegmentWise capacity that comes from ASSUMED ("fuzzy") backhaul legs (BR-97), already inside the sw_* totals: the part of the numbers that is an
+# assumption (a leg in a city where a solution has no route yet), so it can be shown and checked.
+FUZZY_METRICS = ("sw_fuzzy_gbps",)
+METRICS = (*ROUTE_METRICS, *SEG_METRICS, *FUZZY_METRICS)
 # wet = undersea, terrestrial = on land (and assumed local loops). They are kept apart so we can say
 # "200G wet + 200G terrestrial" for the same circuit.
 SEG_KINDS = ("wet", "terrestrial")
@@ -142,6 +145,15 @@ class Network:
     capacity: dict          # segment id → SegmentCapacity
     # Built the first time market_for() is called, then kept on this object.
     _markets: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
+    # Where each city's fuzzy backhaul goes (BR-97), worked out once per city on this network.
+    _fuzzy_sites: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def fuzzy_site(self, city: Optional[str], country: Optional[str]):
+        """Our primary site in a city, the end of an assumed backhaul leg (local_loops.primary_site), or None."""
+        key = ((city or "").strip().lower(), (country or "").strip().upper())
+        if key not in self._fuzzy_sites:
+            self._fuzzy_sites[key] = primary_site(self.nodes.values(), city, country)
+        return self._fuzzy_sites[key]
 
     def market_for(self, city: Optional[str], country: Optional[str], lat: Optional[float] = None, lng: Optional[float] = None) -> str:
         """The market of a city named in a deal or on a Target Site (forecast/markets.py): the market of the nodes in that city, else the city."""
@@ -306,6 +318,23 @@ def _quantity_text(sol) -> str:
 #   4. Build the Service.
 # Only verified and high-confidence solutions are used (BR-18), and `logic.summary` has already done
 # the probability maths, so here we only read its figures.
+# The assumed backhaul of a solution with no route (BR-97). Where an end is only a CITY (no PoP, no route on the map), the circuit still has to
+# get from the customer to our site in that city, so we assume one terrestrial leg there, to the city's primary PoP. Every city-level end gets
+# its own leg (city to city = two), a PoP end gets none, a Target Site end gets none (we are not there). With no site of ours in the city the
+# end gets no leg. Returns the path list a Service carries: one "fuzzy" path holding the legs, or nothing.
+def _fuzzy_paths(a: Optional["End"], z: Optional["End"], net: "Network") -> list:
+    legs = []
+    for e in (a, z):
+        if e is None or not e.key.startswith("city:"):
+            continue
+        # End.city holds the MARKET of the end (Greater Tokyo), so the city itself is read back from the key ("city:Tokyo|JP").
+        city = e.key[len("city:"):].split("|")[0]
+        site = net.fuzzy_site(city, e.country)
+        if site is not None:
+            legs.append((fuzzy_id(site.id, city, e.country), FUZZY_SYSTEM, "offnet_resell"))
+    return [("fuzzy", legs)] if legs else []
+
+
 # Prices one demand line (BR-96). Only a lit lease with a size and two different countries can be priced. The ASV is 12 x the monthly price of
 # ONE circuit of this solution's size x the number of circuits, and the number of circuits is the line's weighted Gbps over the size (so it is
 # already weighted by probability and by the option's share, exactly like the capacity). Returns (asv, asv_est, asv_thin, unpriced_gbps):
@@ -369,6 +398,9 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
             entries = [(c, s_sum["options"][c.circuit_id]) for c in options] or [(None, s_sum)]
             for c, fig in entries:
                 paths = []
+                # No route yet: assume a backhaul leg at each end that is only a city (BR-97), unless the Settings switch is off.
+                if c is None and getattr(settings, "assume_fuzzy_backhaul", True):
+                    paths = _fuzzy_paths(a, z, net)
                 if c is not None:
                     paths.append(("primary", _path(c.route_snapshot, net)))
                     if sol.protected and c.protect_route_snapshot:
@@ -404,7 +436,7 @@ def services(projects: Iterable[Project], net: Network, settings: ForecastSettin
                     target_cables=sorted(set(target)),
                     summary_text=f"{_quantity_text(sol)} · {quarter}" + (" · auto" if sol.enrichment == "auto_high" else ""),
                     provisional=sol.enrichment == "auto_high", commercial=sol.commercial,
-                    loops=sorted({sid for _, segs in paths for sid, _, _ in segs if is_loop(sid)}),
+                    loops=sorted({sid for _, segs in paths for sid, _, _ in segs if is_loop(sid) and not is_fuzzy(sid)}),
                     price_basis="one_off" if sol.commercial == "iru" else "monthly",
                     asv=asv, asv_est=asv_est, asv_thin=asv_thin, unpriced_gbps=unpriced,
                 ))
@@ -471,6 +503,8 @@ class Record:
             "unconv_fp": 0.0 if d else f,
             # getattr with a 0 default: a Service always has these, but the tests build lightweight stand-ins that predate them.
             **{m: getattr(self.svc, m, 0.0) for m in ASV_METRICS},
+            # SegmentWise capacity that sits on assumed (fuzzy) legs: already in sw_*, shown apart so the assumption is visible.
+            "sw_fuzzy_gbps": g * sum(1 for sid in self.segs if is_fuzzy(sid)),
             **{m: sp["wet"][m] + sp["terrestrial"][m] for m in SEG_METRICS},
         }
 
@@ -488,6 +522,8 @@ def service_record(s: Service, net: Network, key: str = "", label: str = "") -> 
 # An assumed local loop is not a real segment, so its name is made from its two ends.
 def loop_label(sid: str) -> str:
     a, b = loop_ends(sid)
+    if is_fuzzy(sid):
+        return f"Fuzzy backhaul · {b.split('|')[0]} → {a}"          # a fuzzy leg: the city, and our site it goes to
     return f"Assumed local loop {a} → {b}"
 
 
@@ -523,7 +559,7 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                     if sys_id not in seen:
                         seen.append(sys_id)
                         sy = net.systems.get(sys_id)
-                        sy_label = "Assumed local loops" if sys_id == LOOP_SYSTEM else (sy.name if sy else sys_id)
+                        sy_label = {LOOP_SYSTEM: "Assumed local loops", FUZZY_SYSTEM: "Fuzzy backhaul"}.get(sys_id) or (sy.name if sy else sys_id)
                         mine = tuple(x for x, y, _ in segs if y == sys_id)
                         out.append(Record(sys_id, sy_label, s,
                                           net.system_design_t(sys_id) or net.design_t(sid), mine, net))
@@ -717,7 +753,8 @@ EXPOSURE_KINDS = ("locked", "locked_single", "fungible", "fungible_late")
 
 
 def _systems_of(svc: Service) -> set:
-    return {sys_id for _, segs in svc.paths for _, sys_id, _ in segs}
+    # An assumed backhaul leg is not a cable anyone could build or lose, so it is not an "exposure".
+    return {sys_id for _, segs in svc.paths for _, sys_id, _ in segs if sys_id != FUZZY_SYSTEM}
 
 
 def _late(svc: Service, ready: dict) -> bool:

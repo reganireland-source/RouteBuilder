@@ -24,6 +24,7 @@ import { BasisLine } from './basis'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtSegTotal, fmtTotal } from './forecastUi'
+import { Hint } from './Hint'
 import type { UnitMode } from './forecastUi'
 import { useFetch } from './useFetch'
 
@@ -179,16 +180,13 @@ export function CablesPanel({ f }: { f: Filters }) {
   const rows = data.cables.filter(c => type === 'all' || c.type === type)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 12, color: t.textMuted }}>
-        Each cable with the demand that runs over it. <b>Locked</b> demand has no other option: if the cable is not built, or not ours, it has nowhere to go.
-        <b> Fungible</b> demand has another option to move to. A cable that is only a fallback but not ready in time is flagged late.
-      </div>
       <TypeCards t={t} data={data} unit={f.unit} />
-      <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+      <div role="tablist" style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
         {([['all', 'All cables'], ['available', 'Available'], ['prospective', 'Prospective'], ['nda', 'InfraDev NDA']] as ['all' | CableType, string][]).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={type === id} onClick={() => setType(id)}
             style={{ padding: '4px 12px', borderRadius: 14, border: `1px solid ${type === id ? t.blue : t.border}`, background: type === id ? t.blue + '22' : 'transparent', color: type === id ? t.blue : t.textMuted, fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>{label}</button>
         ))}
+        <Hint text="Each cable with the demand that runs over it. Locked demand has no other option: if the cable is not built, or not ours, it has nowhere to go. Fungible demand has another option to move to. A cable that is only a fallback but not ready in time is flagged late." style={{ marginLeft: 4 }} />
       </div>
       <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
         {rows.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint, padding: 14 }}>No demand runs over a cable of this kind in this window.</div>}

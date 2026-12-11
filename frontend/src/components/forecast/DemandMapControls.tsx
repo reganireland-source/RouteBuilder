@@ -20,6 +20,7 @@ import type { MapLayerState } from './useDemandMapLayer'
 import { DEAL_COLOR } from './useDemandMapLayer'
 import { cableLabels, fmtGbps, plural, titleCase } from './forecastUi'
 import { useFetch } from './useFetch'
+import { Hint } from './Hint'
 import { SegmentPicker } from './SegmentPicker'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
@@ -34,6 +35,13 @@ const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used',
 const swatchWidth = (color: string, round: boolean): number => {
   if (round) return 9
   return color.startsWith('linear-gradient') ? 48 : 14
+}
+
+// The explanation of what the card is drawing right now. It sits behind a hint beside the title. The mode's
+// note is shown for Serviceability and for a segment grain, the grain's own note for the pair grains of Demand.
+function mapNote(mode: MapMode, grain: MapGrain): string {
+  if (mode === 'serviceability' || grain === 'segment') return MODE_NOTE[mode]
+  return mode === 'demand' ? GRAIN_NOTE[grain] : ''
 }
 
 /** What a picked cable can be carried across to: where, and the cable it belongs to. */
@@ -96,6 +104,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   const q = state.quarters[state.qi]
   // Only so the count in the title reads right: segments are cables, the other grains are pairs.
   const lineWord = state.grain === 'segment' ? 'cables' : 'pairs'
+  const note = mapNote(mode, grain)
   // One legend entry: a small coloured mark and its label.
   const swatch = (color: string, label: string, round = false) => (
     <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: t.textMuted }}>
@@ -125,6 +134,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <b style={{ fontSize: 13 }}>{MODE_TITLE[mode]}</b>
+        {note && <Hint text={note} style={{ alignSelf: 'center' }} />}
         <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
       </div>
       <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
@@ -133,7 +143,6 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
             style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
         ))}
       </div>
-      {(mode === 'serviceability' || grain === 'segment') && <div style={{ fontSize: 11, color: t.textFaint }}>{MODE_NOTE[mode]}</div>}
       {mode === 'demand' && (
         <div role="group" aria-label="Group demand by" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
           Lines show
@@ -142,7 +151,6 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
           ))}
         </div>
       )}
-      {mode === 'demand' && grain !== 'segment' && <div style={{ fontSize: 11, color: t.textFaint }}>{GRAIN_NOTE[grain]}</div>}
       {mode === 'demand' && grain === 'subregion_pair' && (
         <div role="group" aria-label="Market overlay" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, color: t.textMuted }}>
           TeleGeography market

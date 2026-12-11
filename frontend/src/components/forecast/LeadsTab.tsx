@@ -35,10 +35,18 @@ import { SliceBar } from './SliceBar'
 import { EMPTY_FILTERS, dealQuery, fmtDemand, pct, plural } from './forecastUi'
 import { leadLabel, useLeadCatalogue } from './leadCatalogue'
 import { useFetch } from './useFetch'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 // The three views behind the tab strip.
 type View = 'signals' | 'intel' | 'classes'
+
+// What each view is. It sits behind a hint beside the tab strip.
+const VIEW_INTRO: Record<View, string> = {
+  signals: 'Manual entries are the demand you know about before it is in the CRM. Each is classified by what is driving it and how sure we are it is real. Weak and rumour-grade ones sit on the watchlist: visible here, left out of the firm forecast. RouteBuilder keeps them permanently.',
+  intel: "Market intel is what you know that is not yet a deal with a quantity: a competitor's move, a cable forming, a data-centre opening, a rule change. It appears beside deals for the same customer, city or Target Site, and can raise a demand signal. Never counted in the forecast on its own. RouteBuilder keeps it permanently.",
+  classes: 'A B2B infrastructure sale takes 12–36 months, and most demand is visible long before it is in the CRM. An entry made by hand says what is driving it (below), how sure we are it is real, and when, with a decision date and a need-by date that each say how certain they are. The probability is always yours; the typical range is a guide. Intel-only kinds are market knowledge and do not carry a probability.',
+}
 
 // Just the tab strip and whichever view is chosen. `onOpenDeal` is passed down so a stale signal,
 // or one raised from intel, can open its deal page.
@@ -55,14 +63,17 @@ export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div role="tablist" aria-label="Leads and intel" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {views.map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
-              style={{ padding: '5px 12px', borderRadius: 16, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-                border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted }}>
-              {label}
-            </button>
-          ))}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div role="tablist" aria-label="Leads and intel" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {views.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
+                style={{ padding: '5px 12px', borderRadius: 16, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+                  border: `1px solid ${view === id ? t.blue : t.border}`, background: view === id ? t.blue + '22' : 'transparent', color: view === id ? t.blue : t.textMuted }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <Hint text={VIEW_INTRO[view]} />
         </div>
         {view === 'signals' && <Signals t={t} viewer={viewer} onShowDeals={onShowDeals} onOpenDeal={onOpenDeal} />}
         {view === 'intel' && <IntelPanel cat={cat} viewer={viewer} onSpawned={onOpenDeal} />}
@@ -76,12 +87,11 @@ export function LeadsTab({ viewer, onShowDeals, onOpenDeal }: {
 
 function Card(p: { t: T; label: string; value: string; sub?: React.ReactNode; tone?: string }) { return <Kpi {...p} /> }
 
-// A titled block with an optional one-line hint, used all over this page.
-function Section({ t, title, hint, children }: { t: T; title: string; hint?: React.ReactNode; children: React.ReactNode }) {
+// A titled block with an optional hint behind an icon beside the title, used all over this page.
+function Section({ t, title, hint, children }: { t: T; title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{title}</div>
-      {hint && <div style={{ fontSize: 11.5, color: t.textMuted }}>{hint}</div>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{title}{hint && <Hint text={hint} />}</div>
       {children}
     </section>
   )
@@ -101,11 +111,6 @@ function Signals({ t, viewer, onShowDeals, onOpenDeal }: { t: T; viewer: Forecas
   const open = (patch: Partial<DealFilters>) => onShowDeals({ ...slice, source: ['pre_opportunity'], status: ['open'], ...patch })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontSize: 12.5, color: t.text }}>
-        Manual entries are the demand you know about <b>before</b> it is in the CRM. Each is classified by what is driving it and how sure we are it is real.
-        Weak and rumour-grade ones sit on the <b>watchlist</b>: visible here, left out of the firm forecast.
-        <span style={{ color: t.green }}> ✎ RouteBuilder · kept permanently.</span>
-      </div>
       <SliceBar t={t} slice={slice} onChange={p => setSlice(prev => ({ ...prev, ...p }))} people={seesAll} onShow={() => open({})} />
       {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
       {!data && !error && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
@@ -203,8 +208,7 @@ function Conversion({ t, data }: { t: T; data: LeadAnalytics }) {
   const th: React.CSSProperties = { textAlign: 'right', padding: '4px 8px', fontSize: 11, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}`, whiteSpace: 'nowrap' }
   return (
     <Section t={t} title="How signals of each kind have turned out"
-      hint={<>Of the signals that have been <b>decided</b> (reached the CRM and been won or lost, or retired or lost without becoming a deal). Fewer than {min} decided
-        signals is too few to mean much — those rows are marked <i>few</i> and are not offered as probability guidance.</>}>
+      hint={`Of the signals that have been decided (reached the CRM and been won or lost, or retired or lost without becoming a deal). Fewer than ${min} decided signals is too few to mean much — those rows are marked few and are not offered as probability guidance.`}>
       {rows.length === 0 ? <div style={{ fontSize: 12, color: t.textFaint }}>No history yet: nothing classified has been decided.</div> : (
         <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 640, fontSize: 12, color: t.text }}>
@@ -251,11 +255,6 @@ function Classes({ t }: { t: T }) {
   const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', fontSize: 11, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: `1px solid ${t.border}` }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontSize: 12.5, color: t.text }}>
-        A B2B infrastructure sale takes 12–36 months, and most demand is visible long before it is in the CRM. An entry made by hand says <b>what is driving it</b> (below),
-        <b> how sure we are</b> it is real, and <b>when</b>, with a decision date and a need-by date that each say how certain they are. The probability is always yours;
-        the typical range is a guide. Intel-only kinds are market knowledge and do not carry a probability.
-      </div>
       {cat.families.map(f => (
         <Section key={f.code} t={t} title={f.label} hint={f.description}>
           <div style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflowX: 'auto' }}>

@@ -14,6 +14,7 @@ import { useTheme } from '../../theme'
 import { useAsv } from './Asv'
 import { errText, uploadErrText } from './forecastUi'
 import { ImportTable } from './ImportTable'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -40,10 +41,11 @@ export function PricePanel({ t }: { t: T }) {
   return (
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
       <div style={{ flex: '1 1 320px', fontSize: 12.5, color: t.textMuted }}>
-        <b style={{ color: t.text }}>Wavelength prices</b> (for ASV, Annual Sales Value).{' '}
+        <b style={{ color: t.text }}>Wavelength prices</b>{' '}
+        <Hint text="These prices feed ASV, Annual Sales Value. The file is licensed, so it is kept in this application only, never in the repository, and only Forecasting and InfraDev NDA see ASV. The prices are read as USD per month per circuit. It changes rarely, so this is an occasional upload." />{' '}
         {loaded
           ? <>{status?.source} · {status?.prices?.toLocaleString()} prices for {status?.country_pairs?.toLocaleString()} country pairs · newest quarter {status?.latest_quarter} · {status?.unit} · loaded by {status?.uploaded_by} on {status?.uploaded_at?.slice(0, 10)}</>
-          : <>No price file is loaded, so ASV is not shown. Upload TeleGeography’s <b>Wavelengths, Statistical Summary</b> workbook (.xlsx). It is licensed, so it is kept in this application only, never in the repository, and only Forecasting and InfraDev NDA see ASV. The prices are read as USD per month per circuit. It changes rarely, so this is an occasional upload.</>}
+          : <>No price file is loaded, so ASV is not shown. Upload TeleGeography’s <b>Wavelengths, Statistical Summary</b> workbook (.xlsx).</>}
         {loaded && unmatched.length > 0 && <div style={{ marginTop: 3, fontSize: 11.5, color: t.textFaint }}>{unmatched.length} country names in the file did not match one of ours and were skipped: {unmatched.slice(0, 8).join(', ')}{unmatched.length > 8 ? ' …' : ''}</div>}
       </div>
       <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void send(f) }} />

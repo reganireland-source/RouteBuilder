@@ -26,6 +26,7 @@ import { ProbabilitySlider } from './ProbabilitySlider'
 import { leadLabel, typeOf } from './leadCatalogue'
 import { errText, parsePercent, plural } from './forecastUi'
 import { useFetch } from './useFetch'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -84,11 +85,6 @@ export function IntelPanel({ cat, viewer, onSpawned }: {
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 12.5, color: t.text }}>
-        <b>Market intel</b> is what you know that is not yet a deal with a quantity: a competitor's move, a cable forming, a data-centre opening, a rule change.
-        It appears beside deals for the same customer, city or Target Site, and can raise a demand signal. Never counted in the forecast on its own.
-        <span style={{ color: t.green }}> ✎ RouteBuilder · kept permanently.</span>
-      </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input type="search" value={q} onChange={e => setQ(e.target.value)} aria-label="Search intel" placeholder="Search title, customer, competitor, source…" style={{ ...inputStyle(t), flex: 1, minWidth: 180 }} />
         <select aria-label="Driver" value={family} onChange={e => setFamily(e.target.value)} style={sel}>
@@ -144,6 +140,12 @@ export function IntelPanel({ cat, viewer, onSpawned }: {
   )
 }
 
+// What the chosen kind of intel is, and what it needs, as one sentence or two for the hint beside the form title.
+function typeHint(ty: { label: string; description: string; requires: string[] }): string {
+  const needs = ty.requires.length ? ' Needs: ' + ty.requires.map(r => r.replace(/_/g, ' ')).join(', ') + '.' : ''
+  return `${ty.label}. ${ty.description}${needs}`
+}
+
 /** The kind of demand signal that best follows from a piece of intel. */
 // Pick a starting type for the new signal: the same type as the intel if it is also a demand type,
 // else 'whitespace' (the account-team hunch or white-space target type), else the first one. It is only a
@@ -185,7 +187,6 @@ function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
   const sel = { ...inputStyle(t), textTransform: 'none', fontWeight: 400 } as const
   return (
     <div style={{ marginTop: 8, padding: 10, borderRadius: 8, border: `1px solid ${t.border}`, background: t.bgDeep, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ fontSize: 12, color: t.textMuted }}>The signal inherits this intel's evidence and source, links back to it, and starts on the watchlist if the kind of signal is weak. Add a route and quantity once you open it.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
         <Labelled t={t} label="Signal name *"><input value={name} onChange={e => setName(e.target.value)} style={sel} /></Labelled>
         <Labelled t={t} label="What kind of signal">
@@ -206,6 +207,7 @@ function SpawnForm({ t, cat, intel, onCancel, onSpawned }: {
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="button" disabled={busy || !name.trim()} onClick={() => void go()} style={iconBtn(t, t.green)}>{busy ? 'Raising…' : 'Raise signal'}</button>
         <button type="button" onClick={onCancel} style={iconBtn(t)}>Cancel</button>
+        <Hint text="The signal inherits this intel's evidence and source, links back to it, and starts on the watchlist if the kind of signal is weak. Add a route and quantity once you open it." style={{ alignSelf: 'center' }} />
       </div>
     </div>
   )
@@ -257,7 +259,10 @@ function IntelForm({ t, cat, viewer, initial, onCancel, onSaved }: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 820 }}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: t.text }}>{initial ? 'Edit market intel' : 'New market intel'}</div>
+      <div style={{ fontSize: 15, fontWeight: 700, color: t.text, display: 'flex', alignItems: 'center', gap: 6 }}>
+        {initial ? 'Edit market intel' : 'New market intel'}
+        {ty && <Hint text={typeHint(ty)} />}
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
         <Labelled t={t} label="Headline *"><input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Rival cuts SIN–HKG 100G pricing" style={sel} /></Labelled>
         <Labelled t={t} label="What kind of intel">
@@ -291,7 +296,6 @@ function IntelForm({ t, cat, viewer, initial, onCancel, onSaved }: {
           </select>
         </Labelled>
       </div>
-      {ty && <div style={{ fontSize: 11.5, color: t.textMuted }}><b style={{ color: t.text }}>{ty.label}.</b> {ty.description}{ty.requires.length ? ` Needs: ${ty.requires.map(r => r.replace(/_/g, ' ')).join(', ')}.` : ''}</div>}
       <Labelled t={t} label="Detail"><textarea value={summary} onChange={e => setSummary(e.target.value)} rows={3} style={{ ...sel, resize: 'vertical' }} /></Labelled>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Places it touches (city and 2-letter country)</span>

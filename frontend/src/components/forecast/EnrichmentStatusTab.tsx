@@ -28,6 +28,7 @@ import { Kpi } from './Kpi'
 import { CODE_FONT } from './SegmentChain'
 import { ENRICHMENT, PIPE, PIPE_ORDER, enrichmentColor, errText, pipeColor } from './forecastUi'
 import { useEnrichmentStatus } from './useEnrichmentStatus'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 
@@ -53,6 +54,9 @@ const SCOPE_HINT: Record<EnrichScope, string> = {
   all_unverified: 'every opportunity an architect has not verified — it reads them again, replacing earlier automatic readings',
   ids: 'the chosen opportunities',
 }
+
+// What the page is for. It sits behind a hint beside the first heading.
+const INTRO = 'Importing brings the CRM data in as it is. Auto-enrichment then works through it — reading each opportunity, assigning solutions and confidence levels — most valuable first (ASV × urgency × probability). It can take a long while: it saves as it goes and you can pause or stop it.'
 
 // Two tiny formatters used all over the page: numbers with thousands separators, and "1 opportunity" / "2 opportunities".
 const n = (v: number): string => v.toLocaleString()
@@ -93,8 +97,8 @@ export function etaMs(run: EnrichRun, readAt: number): number | null {
 }
 
 // Small helpers for the look of the page: a section heading and a bordered box (a labelled <section>).
-function Heading({ t, children }: { t: T; children: React.ReactNode }) {
-  return <h2 style={{ margin: 0, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{children}</h2>
+function Heading({ t, hint, children }: { t: T; hint?: string; children: React.ReactNode }) {
+  return <h2 style={{ margin: 0, fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em', display: 'flex', alignItems: 'center', gap: 6 }}>{children}{hint && <Hint text={hint} />}</h2>
 }
 
 function Panel({ t, label, children }: { t: T; label: string; children: React.ReactNode }) {
@@ -127,10 +131,6 @@ export function EnrichmentStatusTab({ viewer, onOpenDeal, onPending }: {
   return (
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 1000 }}>
-        <div style={{ fontSize: 12.5, color: t.text }}>
-          Importing brings the CRM data in as it is. Auto-enrichment then works through it — reading each opportunity, assigning solutions and confidence
-          levels — most valuable first (ASV × urgency × probability). It can take a long while: it saves as it goes and you can pause or stop it.
-        </div>
         {error && (
           <div role="alert" style={{ fontSize: 12, color: t.red, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <span>⚠ {error}</span>
@@ -169,11 +169,11 @@ function StatusBody({ t, data, at, onChanged, onOpenDeal }: { t: T; data: Enrich
 function Tiles({ t, c }: { t: T; c: EnrichmentStatus['counts'] }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-      <Kpi t={t} label="Pending" value={n(c.pending)} tone={t.orange} sub="waiting for auto-enrichment" />
-      <Kpi t={t} label="Done" value={n(c.done)} tone={t.blue} sub="read by auto-enrichment" />
-      <Kpi t={t} label="Skipped" value={n(c.skipped)} tone={t.textFaint} sub="need no reading (closed, not counted)" />
-      <Kpi t={t} label="Failed" value={n(c.failed)} tone={c.failed > 0 ? t.red : t.textFaint} sub="could not be read — run them again" />
-      <Kpi t={t} label="Verified" value={n(c.verified)} tone={t.green} sub="checked by an architect — never changed" />
+      <Kpi t={t} label="Pending" value={n(c.pending)} tone={t.orange} info="Waiting for auto-enrichment." />
+      <Kpi t={t} label="Done" value={n(c.done)} tone={t.blue} info="Read by auto-enrichment." />
+      <Kpi t={t} label="Skipped" value={n(c.skipped)} tone={t.textFaint} info="Need no reading (closed, not counted)." />
+      <Kpi t={t} label="Failed" value={n(c.failed)} tone={c.failed > 0 ? t.red : t.textFaint} info="Could not be read — run them again." />
+      <Kpi t={t} label="Verified" value={n(c.verified)} tone={t.green} info="Checked by an architect — never changed." />
     </div>
   )
 }
@@ -185,7 +185,7 @@ function StageBars({ t, byStage }: { t: T; byStage: EnrichmentStatus['by_stage']
   const top = Math.max(1, ...rows.map(r => r.p + r.d))
   return (
     <Panel t={t} label="Enrichment by pipe stage">
-      <Heading t={t}>By pipe stage</Heading>
+      <Heading t={t} hint={INTRO}>By pipe stage</Heading>
       {rows.map(r => <StageBar key={r.s} t={t} stage={r.s} pending={r.p} done={r.d} top={top} />)}
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 11.5, color: t.textMuted }}>
         <span><Swatch color={t.orange} /> Pending</span>

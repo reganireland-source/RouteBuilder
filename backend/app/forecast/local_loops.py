@@ -17,6 +17,8 @@
 # `loop_ends` and `LOOP_SYSTEM` to recognise a loop later and label it "Assumed local loops" (BR-69).
 # The one idea: a loop is made up fresh for each search. Nothing is saved, so there is nothing to clean up or go stale.
 # ─────────────────────────────────────────────────────────────────────────────
+from typing import Optional
+
 from ..models import CableSegment, Node, Ownership, SegmentType
 from .logic import haversine_km
 
@@ -30,15 +32,34 @@ LEASED = {"integrated_lit_lease", "offnet_resell", "leasable"}
 OUR_SITE_TYPES = {"landing_station", "primary_pop", "secondary_pop"}
 
 
+# FUZZY BACKHAUL (BR-97). A solution that is only known down to a CITY at one end (no PoP, no route) still needs a leg from the customer
+# to our site in that city, so we assume one: a virtual terrestrial leg from the city to the city's primary PoP. It is made up when the
+# demand lines are built, never stored and never owned. It reuses everything above (a virtual terrestrial leg that real-segment code must
+# skip), so it counts as a "loop" for is_loop() but has its own id prefix, its own made-up system and its own label.
+FUZZY_PREFIX = "FUZZY:"
+FUZZY_SYSTEM = "FUZZY_BACKHAUL"
+
+
 # Demand code uses this to skip loops where it should only look at real cable (see segment_use). Loops are not real segments.
+# A fuzzy backhaul leg is the same kind of thing, so it is a "loop" here too.
 def is_loop(segment_id: str) -> bool:
-    return str(segment_id).startswith(LOOP_PREFIX)
+    return str(segment_id).startswith((LOOP_PREFIX, FUZZY_PREFIX))
+
+
+def is_fuzzy(segment_id: str) -> bool:
+    return str(segment_id).startswith(FUZZY_PREFIX)
+
+
+def fuzzy_id(site_id: str, city: str, country: str) -> str:
+    """'FUZZY:SYD2>Sydney|AU': the leg from the city to our primary site there."""
+    return f"{FUZZY_PREFIX}{site_id}>{city}|{country}"
 
 
 def loop_ends(segment_id: str) -> tuple[str, str]:
-    """('JAK1', 'JKT2') from 'LOOP:JAK1>JKT2'."""
-    # Cut off the prefix, then split on the first ">". The left part is the partner landing, the right part is our site.
-    a, _, b = str(segment_id)[len(LOOP_PREFIX):].partition(">")
+    """('JAK1', 'JKT2') from 'LOOP:JAK1>JKT2'. For a fuzzy leg: (our site, 'city|country'), so the first part is always a node id."""
+    # Cut off the prefix, then split on the first ">". For a loop the left part is the partner landing and the right part is our site.
+    sid = str(segment_id)
+    a, _, b = sid[len(FUZZY_PREFIX if is_fuzzy(sid) else LOOP_PREFIX):].partition(">")
     return a, b
 
 
@@ -98,3 +119,28 @@ def assumed_loops(nodes: list[Node], segments: list[CableSegment]) -> list[Cable
                 start_node_id=n.id, end_node_id=site.id, type=SegmentType.terrestrial, length_km=km, reliability=0.999, cost_weight=20.0,     # dear on purpose: a real backhaul always beats an assumed one,
                 ownership=Ownership.offnet_resell, latency=round(km * 0.005, 3)))
     return out
+
+
+# Which site of ours a city-level end is assumed to back-haul to (BR-97): the city's primary PoP; failing that a secondary PoP; failing that
+# our cable landing station. If there are several of the best kind, the first by code, so the answer never changes between runs. A node that
+# is not ours, or is hidden behind an NDA, is never chosen (the same city must give every viewer the same answer). None when we have no
+# such site in the city: the solution then stays without a leg ("no presence", as before).
+_PREFERENCE = {"primary_pop": 0, "secondary_pop": 1, "landing_station": 2}
+
+
+def primary_site(nodes, city: Optional[str], country: Optional[str]) -> Optional[Node]:
+    c = (city or "").strip().lower()
+    k = (country or "").strip().upper()
+    if not c:
+        return None
+    best: Optional[tuple[int, str]] = None
+    found: Optional[Node] = None
+    for n in nodes:
+        rank = _PREFERENCE.get(_type(n))
+        if rank is None or getattr(n, "confidential", False) or not is_ours(n):
+            continue
+        if (n.city or "").strip().lower() != c or (k and (n.country or "").strip().upper() != k):
+            continue
+        if best is None or (rank, n.id) < best:
+            best, found = (rank, n.id), n
+    return found

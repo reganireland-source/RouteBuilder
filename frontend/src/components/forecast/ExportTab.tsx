@@ -16,9 +16,13 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle } from '../fullViewChrome'
 import { CODE_FONT } from './SegmentChain'
 import { errText, quarterOptions } from './forecastUi'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
 type Format = 'xlsx' | 'csv'
+
+// What the page is for, and what the numbers count. It sits behind a hint beside the line on what this viewer gets.
+const INTRO = 'One file with everything. The summary tabs add demand up at each level; the raw tabs hold every deal, solution, circuit option and demand line, so anything a summary says can be re-cut in a pivot. Demand is weighted by probability and counts verified and high-confidence solutions.'
 
 // The tabs in the workbook, with the one-line description shown on the page. These are only text
 // for the user. The real tabs are built on the server (GET /forecast/export/master, BR-58),
@@ -85,9 +89,9 @@ export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 24px' }}>
       <div style={{ maxWidth: 1000, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <p style={{ margin: 0, fontSize: 13, color: t.textMuted, maxWidth: 760 }}>
-          One file with everything. The summary tabs add demand up at each level; the raw tabs hold every deal, solution, circuit option and demand line,
-          so anything a summary says can be re-cut in a pivot. {accessNote(viewer)}
+        <p style={{ margin: 0, fontSize: 13, color: t.textMuted, maxWidth: 760, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {accessNote(viewer)}
+          <Hint text={INTRO} />
         </p>
 
         <section aria-label="Export options" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -121,20 +125,20 @@ export function ExportTab({ viewer }: { viewer: ForecastViewer }) {
         </section>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14 }}>
-          <TabList t={t} title="Summary tabs" hint="demand added up at each level" items={SUMMARY} />
-          <TabList t={t} title="Raw data tabs" hint="every row, ready to pivot" items={RAW} />
+          <TabList t={t} title="Summary tabs" hint="Demand added up at each level." items={SUMMARY} />
+          <TabList t={t} title="Raw data tabs" hint="Every row, ready to pivot." items={RAW} />
         </div>
       </div>
     </div>
   )
 }
 
-// The line next to the button. An error wins, then the result of the last download, and before
-// the first download a reminder of what is counted in the numbers (BR-18).
+// The line next to the button. An error wins, then the result of the last download. Before the first
+// download it is empty.
 function statusText(s: { done?: string; error?: string }): string {
   if (s.error) return `⚠ ${s.error}`
   if (s.done) return `✓ Downloaded ${s.done}`
-  return 'Demand is weighted by probability and counts verified and high-confidence solutions.'
+  return ''
 }
 
 // Small upper-case caption style, used for the group labels.
@@ -164,7 +168,10 @@ function Quarter({ t, label, value, onChange, options, blank }: { t: T; label: s
 function TabList({ t, title, hint, items }: { t: T; title: string; hint: string; items: [string, string][] }) {
   return (
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: '10px 14px' }}>
-      <h2 style={{ margin: '0 0 6px', fontSize: 13, fontWeight: 700, color: t.text }}>{title} <span style={{ fontWeight: 400, color: t.textFaint }}>· {hint}</span></h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 6px' }}>
+        <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: t.text }}>{title}</h2>
+        <Hint text={hint} />
+      </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
         {items.map(([name, what]) => (
           <div key={name}>

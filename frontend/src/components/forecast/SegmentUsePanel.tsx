@@ -20,6 +20,7 @@ import { useTheme } from '../../theme'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
+import { Hint } from './Hint'
 import { useFetch } from './useFetch'
 import { SegmentPicker } from './SegmentPicker'
 import { segmentRows } from '../../utils/segmentSearch'
@@ -158,7 +159,7 @@ function AffinityTable({ t, rows, fmt, focus, onFocus }: { t: T; rows: AffinityP
   return (
     <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
       <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 820, width: '100%' }}>
-        <thead><tr><th style={th}>Segments used together</th><th style={{ ...th, textAlign: 'right' }}>Shared demand</th><th style={th}>Each one’s share</th><th style={th}>Relation</th><th style={th}>Why — the circuits behind it</th></tr></thead>
+        <thead><tr><th style={th}>Segments used together</th><th style={{ ...th, textAlign: 'right' }}>Shared demand</th><th style={th}>Each one’s share <Hint text="That much of each segment’s demand is stranded if the other one is not there." /></th><th style={th}>Relation</th><th style={th}>Why — the circuits behind it</th></tr></thead>
         <tbody>
           {rows.map(r => {
             const together = Math.max(r.share_a, r.share_b) >= 0.5
@@ -175,7 +176,6 @@ function AffinityTable({ t, rows, fmt, focus, onFocus }: { t: T; rows: AffinityP
                 <td style={{ ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><b>{fmt(r.shared)}</b><div style={{ color: t.textFaint, fontSize: 11 }}>{r.deals} deal{r.deals === 1 ? '' : 's'}</div></td>
                 <td style={td}>
                   <div>{pct(r.share_a)} of {r.a.name}</div><div>{pct(r.share_b)} of {r.b.name}</div>
-                  <div style={{ color: t.textFaint, fontSize: 11 }}>that much is stranded if the other is not there</div>
                 </td>
                 <td style={td}><RelationChip t={t} r={r.relation} /></td>
                 <td style={td}>{r.why.map(w => <div key={w.label}>{w.label} <span style={{ color: t.textFaint }}>{fmt(w.value)}</span></div>)}</td>
@@ -205,8 +205,9 @@ function Affinity({ t, f, segment, fmt, onFocus }: { t: T; f: Filters; segment: 
         <button type="button" aria-pressed={scope === 'this'} onClick={() => setScope('this')} style={chip(scope === 'this')}>This segment’s partners</button>
         <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')} style={chip(scope === 'all')}>Every pair</button>
         <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center', marginLeft: 8 }}>
-          <input type="checkbox" checked={wet} onChange={e => setWet(e.target.checked)} /> Wet segments only (backhaul is mostly in series by construction)
+          <input type="checkbox" checked={wet} onChange={e => setWet(e.target.checked)} /> Wet segments only
         </label>
+        <Hint text="Backhaul is mostly in series by construction, so it would drown out the interesting pairs." />
       </div>
       {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
       {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
@@ -232,15 +233,11 @@ export function SegmentUsePanel({ t, f, focus, onFocus, nodes, segments, systems
   const head: React.CSSProperties = { margin: '8px 0 0', fontSize: 14, fontWeight: 800, color: t.text }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 12, color: t.textMuted, maxWidth: 900 }}>
-        SegmentWise demand on a segment is everything that runs over it — but not all of it is demand <i>for</i> it. See how much is the segment’s own end-to-end demand, how much is
-        onward demand that starts at one of its ends, and how much only passes through; and which segments the same circuits use together, so they are planned together.
-      </div>
       <SegmentPicker t={t} nodes={nodes} segments={segments} systems={systems} rows={rows} selected={segment} fmt={fmt} onPick={id => onFocus(id)} />
       {segs.error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {segs.error}</div>}
       {segment ? (
         <>
-          <h3 style={head}>How this segment is consumed</h3>
+          <h3 style={head}>How this segment is consumed <Hint text="SegmentWise demand on a segment is everything that runs over it — but not all of it is demand for it. See how much is the segment’s own end-to-end demand, how much is onward demand that starts at one of its ends, and how much only passes through; and which segments the same circuits use together, so they are planned together." /></h3>
           <Consumption t={t} f={f} segment={segment} fmt={fmt} />
           <h3 style={head}>Segment affinity — consumed together</h3>
           <Affinity t={t} f={f} segment={segment} fmt={fmt} onFocus={id => onFocus(id)} />

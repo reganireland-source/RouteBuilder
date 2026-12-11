@@ -33,8 +33,12 @@ import { iconBtn, scrollerStyle } from '../fullViewChrome'
 import { FeasibilityPreview, JobProgress } from './FeasibilityPreview'
 import { OwnershipNote } from './OwnershipNote'
 import { errText, pct } from './forecastUi'
+import { Hint } from './Hint'
 
 type T = ReturnType<typeof useTheme>
+
+// What the page is for. It sits behind a hint beside the file picker.
+const INTRO = "Upload this week's CRM export — the whole open pipeline, one row per opportunity or per line item. The CRM is the source of truth for everything it supplies: those fields are read-only in RouteBuilder and are replaced by every import. What people add in RouteBuilder is stored separately and kept permanently. An opportunity missing from the file leaves the forecast as \"absent\" (its enrichment is kept) and returns if it reappears. Applying imports the data as it is and is quick; the opportunities that need reading are then queued for Auto-enrichment, which works through them separately."
 
 /** A first import can have thousands of rows: show the first ROW_CAP, say how many more. */
 const ROW_CAP = 150
@@ -156,17 +160,10 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
   }
 
   return (
-    // Page order: intro text, ownership note, file picker, preview, apply and cancel, job progress,
+    // Page order: ownership note, file picker (with the intro hint), preview, apply and cancel, job progress,
     // result, history.
     <div style={scrollerStyle(phone)}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1000 }}>
-        <div style={{ fontSize: 12.5, color: t.text }}>
-          Upload this week's CRM export — the whole open pipeline, one row per opportunity or per line item. <b>The CRM is the source of truth
-          for everything it supplies: those fields are read-only in RouteBuilder and are replaced by every import.</b> What people add in
-          RouteBuilder is stored separately and kept permanently. An opportunity missing from the file leaves the forecast as "absent"
-          (its enrichment is kept) and returns if it reappears. Applying imports the data as it is and is quick; the opportunities that need reading
-          are then queued for <b>Auto-enrichment</b>, which works through them separately.
-        </div>
         <OwnershipNote />
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: t.text }}>
           <span style={{ ...iconBtn(t, t.blue), display: 'inline-block' }}>Choose CSV or XLSX…</span>
@@ -175,6 +172,7 @@ export function ImportTab({ viewer, onCodesOpen, onPending, onReviewCodes, onEnr
             // button. That is why the input has no look of its own.
             onChange={e => void choose(e.target.files?.[0] ?? null)} />
           <span style={{ color: t.textFaint }}>{file ? file.name : 'No file chosen'}</span>
+          <Hint text={INTRO} />
         </label>
         {busy && <div style={{ fontSize: 12, color: t.textFaint }}>Working…</div>}
         {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}

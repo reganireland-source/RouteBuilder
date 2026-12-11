@@ -1032,6 +1032,7 @@ class ForecastSettings(BaseModel):
     projection_low: float = Field(default=0.10, gt=0, lt=0.5)    # the lower edge of the band (a percentile)
     projection_high: float = Field(default=0.90, gt=0.5, lt=1)   # the upper edge
     show_asv: bool = True                                      # show Annual Sales Value (12 x market MRC) beside RouteWise capacity; off hides it everywhere
+    assume_fuzzy_backhaul: bool = True                         # a solution with no route and a city at an end is assumed to have one backhaul leg there, to our primary PoP (BR-97)
 
     @model_validator(mode="after")
     def _bands_ordered(self):
