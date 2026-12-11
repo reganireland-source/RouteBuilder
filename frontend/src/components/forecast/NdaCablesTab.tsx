@@ -18,6 +18,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, scrollerStyle } from '../fullViewChrome'
 import { errText } from './forecastUi'
 import { useFetch } from './useFetch'
+import { codeLabel } from '../../utils/nodeLabel'
 
 // The wizard is big and only needed when someone clicks New or Edit, so it is loaded on demand.
 const CableWizard = lazy(() => import('../cablewizard/CableWizard').then(m => ({ default: m.CableWizard })))
@@ -56,7 +57,7 @@ function MakeUp({ t, system, data, onFlag }: { t: T; system: CableSystem; data: 
         {nodes.map(n => (
           <label key={n.id} style={{ display: 'flex', gap: 6, alignItems: 'center' }} title="Flag the landing confidential so it is hidden from everyone without InfraDev NDA">
             <input type="checkbox" checked={!!n.confidential} onChange={e => onFlag(n, e.target.checked)} />
-            <code style={{ fontSize: 11, color: t.text }}>{n.id}</code> {n.name}{n.city ? ` · ${n.city}` : ''}
+            <code style={{ fontSize: 11, color: t.text }}>{codeLabel(n.id, n.name)}</code>{n.city ? ` · ${n.city}` : ''}
             {!n.confidential && <span style={{ color: t.yellow }}>visible to all</span>}
             {sharedWith(n.id) > 0 && <span style={{ color: t.orange }} title="Flagging hides this landing from everyone else, including for those cables">also serves {sharedWith(n.id)} other cable{sharedWith(n.id) === 1 ? '' : 's'}</span>}
           </label>

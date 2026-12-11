@@ -449,7 +449,7 @@ def test_pop_filter_and_facet_cover_where_circuits_terminate(client):
 
     facet = {f["value"]: f for f in _deals(client, INFRADEV, facets="true")["facets"]["pop"]}
     assert facet[first]["count"] == 2 and facet[last]["count"] == 2
-    assert facet[first]["label"].startswith(f"{first} · ")                        # "ID · name"
+    assert facet[first]["label"].startswith(f"{first} - ")                        # "ID - name"
     assert set(facet) == {first, last}
 
     # An NDA deal the viewer may not see in full never matches a PoP and is not counted in the picker.
@@ -572,7 +572,7 @@ def test_pop_route_filter_and_facet_cover_every_node_on_the_route(client):
 
     facet = {f["value"]: f for f in _deals(client, INFRADEV, facets="true")["facets"]["pop_route"]}
     assert facet[mid]["count"] == 2 and facet[mid2]["count"] == 1 and bu not in facet
-    assert facet[mid]["label"].startswith(f"{mid} · ")                          # "ID · name"
+    assert facet[mid]["label"].startswith(f"{mid} - ")                          # "ID - name"
     assert {f["value"] for f in _deals(client, INFRADEV, facets="true")["facets"]["pop"]} == {first, last}   # unchanged
 
     # An NDA deal the viewer may not see in full never matches a route PoP and is not counted in the picker.

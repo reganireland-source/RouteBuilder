@@ -70,17 +70,17 @@ export function quarterOptions(count = 16, from = new Date()): string[] {
 // An end point can be set at three levels: a city, a Target Site (a place we might build to) or a PoP
 // (a node we already have). Each level has its own label. If the id is unknown we show the raw id rather
 // than hide it, so a broken reference is visible.
-/** "SIN2 · Singapore", "TGT-SG-SIN-001 · Equinix SG3", "Tokyo (city)". */
+/** "SIN2 - Singapore", "TGT-SG-SIN-001 - Equinix SG3", "Tokyo (city)". */
 export function endpointLabel(ep: ForecastEndpoint | null | undefined,
   nodesById: Record<string, CableNode>, sitesById: Record<string, TargetSite>): string {
   if (!ep) return 'Not set'
   if (ep.level === 'city') return `${ep.city ?? '?'} (city)`
   if (ep.level === 'target_site') {
     const site = ep.target_site_id ? sitesById[ep.target_site_id] : undefined
-    return site ? `${site.id} · ${site.name}` : (ep.target_site_id ?? '?')
+    return site ? codeLabel(site.id, site.name) : (ep.target_site_id ?? '?')
   }
   const node = ep.node_id ? nodesById[ep.node_id] : undefined
-  return node ? `${node.id} · ${node.name}` : (ep.node_id ?? '?')
+  return node ? codeLabel(node.id, node.name) : (ep.node_id ?? '?')
 }
 
 // Only adds a name when it differs from the last one, so a route that uses the same cable on three
@@ -489,6 +489,7 @@ export function plural(n: number, word: string): string {
 
 // (This import sits here, next to the thing that uses it, instead of with the others at the top.)
 import type { DealFilters } from '../../types'
+import { codeLabel } from '../../utils/nodeLabel'
 
 // The "nothing selected" filter state. Lists are empty arrays, the tri-state ones are empty strings
 // ('' = don't care, 'yes', 'no'). activeFilterCount() relies on empty meaning "not set".
@@ -501,12 +502,12 @@ export const EMPTY_FILTERS: DealFilters = {
 // Careful: this is a module-level map, shared by every component, not React state. Changing it does
 // not re-render anything. It is filled by rememberPops() when the filter bar gets its facets, and read
 // later by popLabel(), so a PoP chip can still show a name when the list it came from isn't loaded.
-/** "SGCH · Singapore Changi" for a PoP's node id, as the facets and the PoP suggestions name them (the bare id until one is known). */
+/** "SGCH - Singapore Changi" for a PoP's node id, as the facets and the PoP suggestions name them (the bare id until one is known). */
 export const popLabels = new Map<string, string>()
 
 /** Remember the readable name of every PoP the filter bar has been told about, so a PoP chip can show id and name. */
 export function rememberPops(facet: { value: string; label?: string }[] | undefined, refs: { id: string; name: string }[] | undefined): void {
-  for (const n of refs ?? []) popLabels.set(n.id, `${n.id} · ${n.name}`)
+  for (const n of refs ?? []) popLabels.set(n.id, codeLabel(n.id, n.name))
   for (const f of facet ?? []) if (f.label) popLabels.set(f.value, f.label)
 }
 

@@ -14,6 +14,7 @@ import { useTheme } from '../../theme'
 import { iconBtn, inputStyle, scrollerStyle } from '../fullViewChrome'
 import { TargetSiteForm } from './TargetSiteForm'
 import { errText } from './forecastUi'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
 
@@ -94,7 +95,7 @@ function PromoteSite({ t, nodes, site, onPromote }: { t: T; nodes: CableNode[]; 
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <select value={nodeId} onChange={e => setNodeId(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto', maxWidth: 240 }} aria-label="PoP this site became">
         <option value="">PoP it became (create it in Reference Data first)…</option>
-        {near.map(n => <option key={n.id} value={n.id}>{n.id} · {n.name}</option>)}
+        {near.map(n => <option key={n.id} value={n.id}>{codeLabel(n.id, n.name)}</option>)}
       </select>
       <button type="button" disabled={!nodeId} onClick={() => onPromote(nodeId)} style={{ ...iconBtn(t, nodeId ? t.green : undefined), opacity: nodeId ? 1 : 0.5 }}>Promote</button>
       <button type="button" onClick={() => setOpen(false)} style={iconBtn(t)}>Cancel</button>

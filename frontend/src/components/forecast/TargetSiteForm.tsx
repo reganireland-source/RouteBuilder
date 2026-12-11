@@ -18,6 +18,7 @@ import type { TargetSite, TargetSiteCheck, TargetSiteInput } from '../../types'
 import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { errText } from './forecastUi'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
 
@@ -149,12 +150,12 @@ function CheckResult({ t, check, onPickExisting }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 }}>
       {check.nearest_on_net && (
         <div style={{ color: t.textMuted }}>
-          Nearest on-net PoP: <b style={{ color: t.text }}>{check.nearest_on_net.node_id}</b> · {check.nearest_on_net.name} — {check.nearest_on_net.distance_km} km away
+          Nearest on-net PoP: <b style={{ color: t.text }}>{codeLabel(check.nearest_on_net.node_id, check.nearest_on_net.name)}</b> — {check.nearest_on_net.distance_km} km away
         </div>
       )}
       {check.duplicates.map(dup => (
         <div key={dup.site.id} style={{ display: 'flex', alignItems: 'center', gap: 8, color: t.orange, flexWrap: 'wrap' }}>
-          <span>⚠ Possible duplicate: <b>{dup.site.id}</b> · {dup.site.name} ({dup.reason})</span>
+          <span>⚠ Possible duplicate: <b>{codeLabel(dup.site.id, dup.site.name)}</b> ({dup.reason})</span>
           {onPickExisting && (
             <button type="button" onClick={() => onPickExisting(dup.site)} style={{ ...iconBtn(t, t.blue), padding: '3px 8px', fontSize: 11 }}>
               Use this one

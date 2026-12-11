@@ -69,7 +69,7 @@ from typing import Iterable, Optional
 
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
-from . import markets, subregions
+from . import markets, places, subregions
 from .local_loops import LOOP_SYSTEM, is_loop, loop_ends
 
 # firm / likely / speculative come from probability (see band_of). "won" and "watchlist" are not
@@ -185,7 +185,7 @@ def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
         return None
     if ep.level == "pop":
         n = net.nodes.get(ep.node_id)
-        return End(f"pop:{ep.node_id}", f"{ep.node_id} · {n.name}" if n else str(ep.node_id),
+        return End(f"pop:{ep.node_id}", places.node_label(ep.node_id, n.name) if n else str(ep.node_id),
                    markets.market_of(n) if n else "?", n.country if n else "?", None)
     if ep.level == "target_site":
         s = net.sites.get(ep.target_site_id)
@@ -193,9 +193,9 @@ def resolve_end(ep: Optional[ForecastEndpoint], net: Network) -> Optional[End]:
             return End(f"site:{ep.target_site_id}", str(ep.target_site_id), "?", "?", ep.target_site_id)
         if s.promoted_to_node_id:            # BR-12: demand follows the site to its PoP
             n = net.nodes.get(s.promoted_to_node_id)
-            return End(f"pop:{s.promoted_to_node_id}", f"{s.promoted_to_node_id} · {n.name if n else s.name}",
+            return End(f"pop:{s.promoted_to_node_id}", places.node_label(s.promoted_to_node_id, n.name if n else s.name),
                        net.market_for(s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country, None)
-        return End(f"site:{s.id}", f"{s.id} · {s.name}", net.market_for(s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country, s.id)
+        return End(f"site:{s.id}", places.node_label(s.id, s.name), net.market_for(s.city, s.country, getattr(s, "lat", None), getattr(s, "lng", None)), s.country, s.id)
     return End(f"city:{ep.city}|{ep.country}", f"{ep.city} (city)", net.market_for(ep.city, ep.country), ep.country or "?", None)
 
 
@@ -549,12 +549,12 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
         elif group_by == "pop":
             for nid in s.ends:
                 node = net.nodes.get(nid)
-                out.append(service_record(s, net, "pop:" + nid, node.name if node else nid))
+                out.append(service_record(s, net, "pop:" + nid, places.node_label(nid, node.name) if node else nid))
         # Every PoP the circuit touches, ending or passing through.
         elif group_by == "pop_route":
             for nid in s.route_nodes:
                 node = net.nodes.get(nid)
-                out.append(service_record(s, net, "pop:" + nid, node.name if node else nid))
+                out.append(service_record(s, net, "pop:" + nid, places.node_label(nid, node.name) if node else nid))
         elif group_by == "reason":
             out.append(service_record(s, net, s.reason, s.reason))
         elif group_by in ATTRIBUTE_GROUPINGS:

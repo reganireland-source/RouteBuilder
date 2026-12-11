@@ -100,7 +100,7 @@ def test_a_total_in_the_title_and_an_each_size_in_the_description_make_one_solut
     assert [p["bandwidth_gbps"] for p in props] == [1200.0, 1200.0, 1200.0]
     assert [p["systems_hint"] for p in props] == [["BIFROST"], ["ECHO"], ["SEAUS"]]
     assert all(p["a_end"]["endpoint"] and p["z_end"]["endpoint"] and p["z_end"]["endpoint"]["level"] == "pop" for p in props)
-    assert all(p["z_end"]["label"].split(" · ")[0].endswith("1") for p in props)        # a US landing station for each, not a bare country
+    assert all(p["z_end"]["label"].split(" - ")[0].endswith("1") for p in props)        # a US landing station for each, not a bare country
 
 
 def test_capital_US_is_the_united_states_but_us_and_sea_us_are_not():

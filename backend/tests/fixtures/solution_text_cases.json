@@ -451,7 +451,7 @@
   "expect": {
    "proposals": [
     {
-     "a": "SGCH · Changi C2C CLS, Singapore",
+     "a": "SGCH - Changi C2C CLS, Singapore",
      "a_conf": "exact",
      "z": "Tokyo (city)",
      "z_conf": "exact",
@@ -487,7 +487,7 @@
   "expect": {
    "proposals": [
     {
-     "a": "SGCH · Changi C2C CLS, Singapore",
+     "a": "SGCH - Changi C2C CLS, Singapore",
      "a_conf": "exact",
      "z": "Tokyo (city)",
      "z_conf": "exact",
@@ -518,7 +518,7 @@
   "expect": {
    "proposals": [
     {
-     "a": "SGCH · Changi C2C CLS, Singapore",
+     "a": "SGCH - Changi C2C CLS, Singapore",
      "a_conf": "exact",
      "z": "Tokyo (city)",
      "z_conf": "exact",
@@ -1066,9 +1066,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "TUAS · SMW3 (2) CLS, Singapore",
+     "a": "TUAS - SMW3 (2) CLS, Singapore",
      "a_conf": "exact",
-     "z": "LAX1 · Los Angeles",
+     "z": "LAX1 - Los Angeles",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": null,
@@ -1098,9 +1098,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "TUAS · SMW3 (2) CLS, Singapore",
+     "a": "TUAS - SMW3 (2) CLS, Singapore",
      "a_conf": "exact",
-     "z": "LAX1 · Los Angeles",
+     "z": "LAX1 - Los Angeles",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": null,
@@ -1158,9 +1158,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "JAK1 · Jakarta",
+     "a": "JAK1 - Jakarta",
      "a_conf": "exact",
-     "z": "GUM1 · Guam",
+     "z": "GUM1 - Guam",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": null,
@@ -1191,7 +1191,7 @@
     {
      "a": "Tokyo (city)",
      "a_conf": "exact",
-     "z": "SGCH · Changi C2C CLS, Singapore",
+     "z": "SGCH - Changi C2C CLS, Singapore",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": null,
@@ -1218,9 +1218,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "SGCH · Changi C2C CLS, Singapore",
+     "a": "SGCH - Changi C2C CLS, Singapore",
      "a_conf": "exact",
-     "z": "MJLS · Maruyama Cable Landing Station",
+     "z": "MJLS - Maruyama Cable Landing Station",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": null,
@@ -1250,9 +1250,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "PUCC · Busan C2C CLS",
+     "a": "PUCC - Busan C2C CLS",
      "a_conf": "exact",
-     "z": "JSOM · Shima CLS (C2C, Arteria)",
+     "z": "JSOM - Shima CLS (C2C, Arteria)",
      "z_conf": "exact",
      "service_type": "fibre",
      "bandwidth_gbps": null,
@@ -1306,9 +1306,9 @@
   "expect": {
    "proposals": [
     {
-     "a": "TUAS · SMW3 (2) CLS, Singapore",
+     "a": "TUAS - SMW3 (2) CLS, Singapore",
      "a_conf": "exact",
-     "z": "LAX1 · Los Angeles",
+     "z": "LAX1 - Los Angeles",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": 1200.0,
@@ -1333,7 +1333,7 @@
     {
      "a": "Singapore (city)",
      "a_conf": "exact",
-     "z": "SFO1 · San Francisco",
+     "z": "SFO1 - San Francisco",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": 1200.0,
@@ -1358,7 +1358,7 @@
     {
      "a": "Singapore (city)",
      "a_conf": "exact",
-     "z": "HAW1 · Hawaii",
+     "z": "HAW1 - Hawaii",
      "z_conf": "exact",
      "service_type": "lit",
      "bandwidth_gbps": 1200.0,

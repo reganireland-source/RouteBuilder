@@ -56,6 +56,17 @@ _DISPLAY = {
 }
 
 
+# How a PoP, landing station or Target Site is named wherever RouteForecaster shows it: its code first, then its name, "PER1 - Perth". The
+# codes are what people say out loud ("the PER1 handoff"), so they lead. A node hidden behind an NDA has an opaque id ("nda-3fa9...") that
+# means nothing to the reader, so it keeps just its generic name ("NDA landing"). With no name we show the code alone.
+def node_label(node_id: str | None, name: str | None) -> str:
+    code = (node_id or "").strip()
+    label = (name or "").strip()
+    if not code or code.startswith("nda-"):
+        return label or code
+    return f"{code} - {label}" if label and label != code else code
+
+
 def country_name(code: str | None) -> str:
     """'AU' -> 'Australia' for display; anything that is not a known two-letter code is returned as it was."""
     c = (code or "").strip()

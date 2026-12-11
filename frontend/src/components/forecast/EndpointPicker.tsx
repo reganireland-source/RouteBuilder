@@ -17,6 +17,7 @@ import { useTheme } from '../../theme'
 import { inputStyle, iconBtn } from '../fullViewChrome'
 import { cityList, endpointLabel } from './forecastUi'
 import { TargetSiteForm } from './TargetSiteForm'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
 type Level = ForecastEndpoint['level']
@@ -41,7 +42,7 @@ function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[
   const has = (...parts: (string | null | undefined)[]) => !query || parts.some(p => (p ?? '').toLowerCase().includes(query))
   if (level === 'pop') {
     const pops: Hit[] = nodes.filter(n => has(n.id, n.name, n.city)).slice(0, MAX_HITS)
-      .map(n => ({ key: n.id, label: `${n.id} · ${n.name}`, sub: [n.city, n.country].filter(Boolean).join(', '),
+      .map(n => ({ key: n.id, label: codeLabel(n.id, n.name), sub: [n.city, n.country].filter(Boolean).join(', '),
         value: { level: 'pop', node_id: n.id, city: n.city ?? null, country: n.country } }))
     // A search that names a city with several PoPs also offers the city as a whole ("any of them").
     const cities = query ? cityList(nodes).filter(c => c.city.toLowerCase().includes(query) && popCount(nodes, c) > 1).slice(0, 2) : []
@@ -50,7 +51,7 @@ function hitsFor(level: Level, q: string, nodes: CableNode[], sites: TargetSite[
   }
   if (level === 'target_site') {
     return sites.filter(s => has(s.id, s.name, s.facility, s.city, s.operator)).slice(0, MAX_HITS)
-      .map(s => ({ key: s.id, label: `${s.id} · ${s.name}`, sub: [s.operator, s.city, s.country].filter(Boolean).join(', '),
+      .map(s => ({ key: s.id, label: codeLabel(s.id, s.name), sub: [s.operator, s.city, s.country].filter(Boolean).join(', '),
         value: { level: 'target_site', target_site_id: s.id, city: s.city, country: s.country } }))
   }
   return cityList(nodes).filter(c => has(c.city, c.country)).slice(0, MAX_HITS)

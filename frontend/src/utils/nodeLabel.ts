@@ -21,3 +21,22 @@ export function nodeLabel(node: Pick<CableNode, 'id' | 'name'> | undefined | nul
 export function nodeLabelById(id: string, nodesById: Record<string, Pick<CableNode, 'id' | 'name'>>): string {
   return nodeLabel(nodesById[id], id)
 }
+
+/**
+ * `codeLabel` is the same "CODE - Name" for places where you hold the id and name as plain strings (a PoP, landing station or Target Site
+ * from the API) and not a node object. It matches `node_label` in the backend (forecast/places.py), so a label reads the same whether the
+ * server or the browser wrote it. A node hidden behind an NDA has an opaque id ("nda-3fa9...") that means nothing to a reader, so it keeps
+ * just its generic name ("NDA landing"). With no name, the code stands alone.
+ */
+export function codeLabel(id: string | null | undefined, name: string | null | undefined): string {
+  const code = (id ?? '').trim()
+  const label = (name ?? '').trim()
+  if (!code || code.startsWith('nda-')) return label || code
+  return label && label !== code ? `${code} - ${label}` : code
+}
+
+/** The name part of a label: "PER1 - Perth" -> "Perth". A label with no code in front of it (a city, "Tokyo (city)") comes back whole. */
+export function labelName(label: string): string {
+  const i = label.indexOf(' - ')
+  return i >= 0 ? label.slice(i + 3) : label
+}

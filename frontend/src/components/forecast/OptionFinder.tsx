@@ -49,6 +49,7 @@ import { SearchBar, SearchShell } from './SearchShell'
 import { endStages, endpointLabel, nodeSystemsOf } from './forecastUi'
 import { useFinderSearch } from './useFinderSearch'
 import type { Run } from './useFinderSearch'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
 
@@ -318,7 +319,7 @@ function NodeSelect({ t, label, value, options, onChange }: {
     <label style={labelStyle(t)}>{label}
       <select value={value} onChange={e => onChange(e.target.value)} style={inputStyle(t)}>
         {options.length === 0 && <option value="">No node for this end point</option>}
-        {options.map(n => <option key={n.id} value={n.id}>{n.id} · {n.name}{n.type === 'landing_station' ? ' (CLS)' : ''}</option>)}
+        {options.map(n => <option key={n.id} value={n.id}>{codeLabel(n.id, n.name)}{n.type === 'landing_station' ? ' (CLS)' : ''}</option>)}
       </select>
     </label>
   )

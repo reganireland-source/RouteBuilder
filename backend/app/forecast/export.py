@@ -432,7 +432,7 @@ def routing_text(r, net: demand.Network) -> str:
             if verb == "avoid" and len(group) > 1:
                 parts.append(f"avoid {key} ({len(group)} PoPs)")
             else:
-                parts.append(f"{verb} {group[0]}" + (f" {n.name}" if n else ""))
+                parts.append(f"{verb} {places.node_label(group[0], n.name) if n else group[0]}")
 
     nodes(r.must_include_nodes, "via")
     nodes(r.must_avoid_nodes, "avoid")

@@ -40,6 +40,7 @@ import type {
   AliasRule, CableNode, CableSegment, CableSystem, ForecastEndpoint, ParsedSolution, ReadChip, RouteConstraints, TargetSite, WizardConfidence,
 } from '../types'
 import { NO_ROUTING } from '../types'
+import { codeLabel, labelName } from './nodeLabel'
 
 // The word lists from textLexicon.ts as Sets, so lookups are quick. Shorter names are used below.
 const STOP = new Set<string>(STOPWORDS)
@@ -206,7 +207,7 @@ export class Gazetteer {
   // Every node by id and by name. A node is a PoP.
   private addNodes(nodes: CableNode[]): void {
     for (const n of nodes) {
-      const label = `${n.id} · ${n.name}`
+      const label = codeLabel(n.id, n.name)
       this.add(n.id, { endpoint: popEnd(n.id), label, confidence: 'exact', priority: 1 })
       this.add(n.name, { endpoint: popEnd(n.id), label, confidence: 'exact', priority: 4 })
     }
@@ -217,7 +218,7 @@ export class Gazetteer {
   private addSites(sites: TargetSite[]): void {
     for (const s of sites) {
       if (s.promoted_to_node_id) continue
-      const label = `${s.id} · ${s.name}`
+      const label = codeLabel(s.id, s.name)
       for (const phrase of [s.id, s.name, ...(s.facility ? [s.facility] : [])]) this.add(phrase, { endpoint: siteEnd(s.id), label, confidence: 'exact', priority: 2 })
     }
   }
@@ -274,16 +275,16 @@ export class Gazetteer {
     }
   }
 
-  // The text shown for a taught alias: "id · name" for a PoP or a Target Site, "City (city)" for a
+  // The text shown for a taught alias: "id - name" for a PoP or a Target Site, "City (city)" for a
   // city.
   private labelOf(ep: ForecastEndpoint, nodes: CableNode[], sites: TargetSite[]): string {
     if (ep.level === 'pop') {
       const n = nodes.find(x => x.id === ep.node_id)
-      return n ? `${ep.node_id} · ${n.name}` : String(ep.node_id)
+      return n ? codeLabel(ep.node_id, n.name) : String(ep.node_id)
     }
     if (ep.level === 'target_site') {
       const s = sites.find(x => x.id === ep.target_site_id)
-      return s ? `${ep.target_site_id} · ${s.name}` : String(ep.target_site_id)
+      return s ? codeLabel(ep.target_site_id, s.name) : String(ep.target_site_id)
     }
     return `${ep.city} (city)`
   }
@@ -702,8 +703,8 @@ const fmtGbps = (x: number): string => (x >= 1000 ? `${g(x / 1000)}T` : `${g(x)}
 // A spectrum fraction as it is written in a solution name.
 const FRACTION_LABEL: Record<number, string> = { 0.25: '¼', 0.5: '½', 0.75: '¾', 1: 'Full', 0.125: '⅛' }
 const fractionLabel = (f: number | null): string => FRACTION_LABEL[f ?? 0] ?? `${Math.round((f ?? 0) * 100)}%`
-// "SYEQ · Singapore" gives "Singapore", "Tokyo (city)" gives "Tokyo". Used for solution names.
-const shortLabel = (label: string | null): string => (label ? label.split(' · ').slice(-1)[0].replace(' (city)', '') : '?')
+// "SYEQ - Singapore" gives "Singapore", "Tokyo (city)" gives "Tokyo". Used for solution names.
+const shortLabel = (label: string | null): string => (label ? labelName(label).replace(' (city)', '') : '?')
 
 // One end of a proposal in the shape the API uses. A missing end has no endpoint and confidence
 // 'missing'.
@@ -760,7 +761,7 @@ function landEnds(gaz: Gazetteer, reading: Reading): Mention[] {
     if (!hit) continue
     const msg = countryMessage(c.code)
     reading.unresolved = reading.unresolved.filter(u => u !== msg)
-    out.push({ start: c.start, m: { start: c.start, end: c.end, place: { endpoint: popEnd(hit.node.id), label: `${hit.node.id} · ${hit.node.name}`, confidence: 'exact', priority: 1, short: hit.node.city ?? countryName(c.code) }, text: c.text } })
+    out.push({ start: c.start, m: { start: c.start, end: c.end, place: { endpoint: popEnd(hit.node.id), label: codeLabel(hit.node.id, hit.node.name), confidence: 'exact', priority: 1, short: hit.node.city ?? countryName(c.code) }, text: c.text } })
     chips.push({ start: c.start, chip: landingChip(gaz, countryName(c.code), hit.node, hit.count, named) })
   }
   const landed = out.map(({ start, m }) => {
@@ -768,7 +769,7 @@ function landEnds(gaz: Gazetteer, reading: Reading): Mention[] {
     const hit = ep.level === 'city' ? gaz.landing(ep.city ?? null, ep.country ?? null, named) : null
     if (!hit) return { start, m }
     chips.push({ start, chip: landingChip(gaz, ep.city ?? '', hit.node, hit.count, named) })
-    return { start, m: { ...m, place: { endpoint: popEnd(hit.node.id), label: `${hit.node.id} · ${hit.node.name}`, confidence: m.place.confidence, priority: 1, short: ep.city ?? undefined } } }
+    return { start, m: { ...m, place: { endpoint: popEnd(hit.node.id), label: codeLabel(hit.node.id, hit.node.name), confidence: m.place.confidence, priority: 1, short: ep.city ?? undefined } } }
   })
   reading.chips.push(...chips.sort((a, b) => a.start - b.start).map(c => c.chip))
   return landed.sort((a, b) => a.start - b.start).map(x => x.m)

@@ -270,3 +270,8 @@ Every quantity, price, percentage and count is a **`NumberInput`** (`frontend/sr
 ## ASV (Annual Sales Value)
 
 A quiet second line, `≈ $12.4M ASV · P10–P90 $6.1M–$19.6M · 12% estimated · 4% thin · 40 G not priced`, under the RouteWise capacity on the Dashboard tiles (the range is on the main tile), on each Analytics group row and the selected group's header, on the Analytics totals strip, and on the Pyramid's RouteWise tiers. It never appears beside SegmentWise. Forecasting / InfraDev NDA only, and only when the Settings switch is on and a price file is loaded. The price file is uploaded on the Analytics **Market** tab, above the capacity upload (`PricePanel`); the Master Export gets four ASV columns when the viewer can see ASV. Rules: BR-96.
+
+
+## Naming PoPs and nodes
+
+A PoP, landing station or Target Site is always shown **code first, then name**: `PER1 - Perth`. The codes are what people say out loud, so they lead, in lists, pickers, chips, tooltips and the export's text alike. One helper in each language writes it (`node_label` in `forecast/places.py`, `codeLabel` in `frontend/src/utils/nodeLabel.ts`), so the server and the browser agree. A node hidden behind an NDA has an opaque id, so it keeps its generic name (`NDA landing`). Where only a city is meant (a city pair, a pyramid tier) the city is shown as before.

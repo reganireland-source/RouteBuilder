@@ -36,6 +36,7 @@ import { segmentRows as segRows } from '../../utils/segmentSearch'
 import type { DemandRow } from '../../utils/segmentSearch'
 import { consumedByLines, fadeBackground, focusLines, usedWithLines } from './segmentUseLayer'
 import { useFetch } from './useFetch'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type T = ReturnType<typeof useTheme>
 
@@ -80,10 +81,10 @@ export function endpointPlace(ep: ForecastEndpoint | null, nodes: CableNode[], n
   { lat: number; lng: number; label: string; key: string } | null {
   if (!ep) return null
   if (ep.level === 'pop' && ep.node_id && nodesById[ep.node_id]) {
-    const n = nodesById[ep.node_id]; return { lat: n.lat, lng: n.lng, label: n.city ?? n.name, key: n.id }
+    const n = nodesById[ep.node_id]; return { lat: n.lat, lng: n.lng, label: codeLabel(n.id, n.city ?? n.name), key: n.id }
   }
   if (ep.level === 'target_site' && ep.target_site_id && sitesById[ep.target_site_id]) {
-    const s = sitesById[ep.target_site_id]; return { lat: s.lat, lng: s.lng, label: s.name, key: s.id }
+    const s = sitesById[ep.target_site_id]; return { lat: s.lat, lng: s.lng, label: codeLabel(s.id, s.name), key: s.id }
   }
   if (ep.level === 'city' && ep.city) {
     const here = nodes.filter(n => (n.city ?? '').toLowerCase() === ep.city!.toLowerCase() && (!ep.country || n.country === ep.country))

@@ -12,6 +12,7 @@
 import type { CableNode, CableSystem, RouteConstraints } from '../../types'
 import { NO_ROUTING } from '../../types'
 import { useTheme } from '../../theme'
+import { codeLabel } from '../../utils/nodeLabel'
 
 // Lookups that turn stored ids into names. The chips only hold ids, so whoever draws them must
 // pass these in. segmentNames is optional, and an id with no name is shown as the id.
@@ -56,7 +57,7 @@ function nodeChips(ids: string[], lk: ChipLookups, polarity: 'include' | 'avoid'
   }
   for (const id of single) {
     const n = lk.nodesById[id]
-    const where = n ? `${n.city ?? n.name} (${id})` : id
+    const where = n ? codeLabel(id, n.city ?? n.name) : id
     out.push({ key: `${key}:${id}`, polarity, text: `${verb} ${where}`, remove: r => ({ ...r, [key]: without(r[key], [id]) }) })
   }
   return out

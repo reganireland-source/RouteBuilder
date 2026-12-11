@@ -59,6 +59,7 @@ from ..data_loader import load_nodes, load_segments, load_systems, load_target_s
 from ..models import ForecastEndpoint, Project
 from .local_loops import LOOP_SYSTEM
 from . import lead_taxonomy as lead
+from . import places
 from .places import country_name, country_text
 from . import logic, markets, redaction, subregions
 from .access import Viewer
@@ -328,9 +329,9 @@ def _route_pop_ids(n: Project) -> list[str]:
 
 
 def pop_label(node_id: str) -> str:
-    """"SGCH · Singapore Changi" — a node id with its name, as the demand views label a PoP."""
+    """"SGCH - Singapore Changi" — a node id with its name, as the demand views label a PoP."""
     node = _reference()["nodes"].get(node_id)
-    return f"{node_id} · {node.name}" if node is not None and node.name else node_id
+    return places.node_label(node_id, node.name) if node is not None and node.name else node_id
 
 
 # Builds four big lower-case strings per deal (place, cable, route, spec). Each is de-duplicated and

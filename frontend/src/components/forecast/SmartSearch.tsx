@@ -33,6 +33,7 @@ import { inputStyle } from '../fullViewChrome'
 import { cableLabels, plural, popLabels, titleCase } from './forecastUi'
 import { SearchRefsContext } from './searchRefs'
 import type { SearchRefs } from './searchRefs'
+import { codeLabel } from '../../utils/nodeLabel'
 
 type Facets = Record<FacetDim, FacetValue[]> | null
 
@@ -150,11 +151,11 @@ function fromPops(refs: SearchRefs, text: string, picked: string[], facet: Facet
   const counts = new Map((facet ?? []).map(f => [f.value, f.count]))
   return [...byName, ...byId].slice(0, PER_GROUP).map(p => {
     // Remember the readable name so the PoP chip can show the id and the name, not only the code.
-    popLabels.set(p.id, `${p.id} · ${p.name}`)
+    popLabels.set(p.id, codeLabel(p.id, p.name))
     const where = [...new Set([p.city, countryName(p.country) ?? p.country].filter(Boolean))].join(', ')
     const deals = counts.get(p.id) ?? 0
     const dealText = deals > 0 ? plural(deals, 'deal') : ''
-    return { key: `pop:${p.id}`, badge: p.kind, label: p.name, sub: [p.id, where, dealText].filter(Boolean).join(' · '), apply: { pop: [...picked, p.id] } }
+    return { key: `pop:${p.id}`, badge: p.kind, label: codeLabel(p.id, p.name), sub: [where, dealText].filter(Boolean).join(' · '), apply: { pop: [...picked, p.id] } }
   })
 }
 

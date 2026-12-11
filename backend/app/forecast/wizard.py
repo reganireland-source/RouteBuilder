@@ -45,6 +45,7 @@ from typing import Optional
 
 from ..models import AliasRule, CableSegment, CableSystem, ForecastEndpoint, Node, Project, RouteConstraints, TargetSite
 from .logic import haversine_km
+from . import places
 from .places import country_name, country_phrases
 
 # Little words that never count as a place on their own. A one-word phrase that is a stopword is
@@ -223,18 +224,18 @@ class Gazetteer:
         # point is level 'pop'.
         for n in nodes:
             ep = ForecastEndpoint(level="pop", node_id=n.id)
-            add(n.id, Place(ep, f"{n.id} · {n.name}", "exact", 1))
-            add(n.name, Place(ep, f"{n.id} · {n.name}", "exact", 4))
+            add(n.id, Place(ep, places.node_label(n.id, n.name), "exact", 1))
+            add(n.name, Place(ep, places.node_label(n.id, n.name), "exact", 4))
         # Step 3: Target Sites, by id, name and facility. A site that has been promoted to a node is
         # skipped, the node covers it.
         for s in live_sites:
             if s.promoted_to_node_id:
                 continue
             ep = ForecastEndpoint(level="target_site", target_site_id=s.id)
-            add(s.id, Place(ep, f"{s.id} · {s.name}", "exact", 2))
-            add(s.name, Place(ep, f"{s.id} · {s.name}", "exact", 2))
+            add(s.id, Place(ep, places.node_label(s.id, s.name), "exact", 2))
+            add(s.name, Place(ep, places.node_label(s.id, s.name), "exact", 2))
             if s.facility:
-                add(s.facility, Place(ep, f"{s.id} · {s.name}", "exact", 2))
+                add(s.facility, Place(ep, places.node_label(s.id, s.name), "exact", 2))
         # Step 4: cities. The first node of a city makes the city entry. We need a country as well,
         # see the note inside.
         for n in nodes:
@@ -283,10 +284,10 @@ class Gazetteer:
     def _label(ep: ForecastEndpoint, nodes: list[Node], sites: list[TargetSite]) -> str:
         if ep.level == "pop":
             n = next((x for x in nodes if x.id == ep.node_id), None)
-            return f"{ep.node_id} · {n.name}" if n else str(ep.node_id)
+            return places.node_label(ep.node_id, n.name) if n else str(ep.node_id)
         if ep.level == "target_site":
             s = next((x for x in sites if x.id == ep.target_site_id), None)
-            return f"{ep.target_site_id} · {s.name}" if s else str(ep.target_site_id)
+            return places.node_label(ep.target_site_id, s.name) if s else str(ep.target_site_id)
         return f"{ep.city} (city)"
 
     # Reads text that is only places and cables, with no via/avoid wording. The CRM's A-end and
@@ -760,12 +761,12 @@ def _ep_dict(m: Optional[Mention]) -> dict:
             "confidence": m.place.confidence, "matched": m.text}
 
 
-# The short form of a label for a solution name: "SYEQ · Singapore" gives "Singapore", "Tokyo
+# The short form of a label for a solution name: "SYEQ - Singapore" gives "Singapore", "Tokyo
 # (city)" gives "Tokyo".
 def _short(label: Optional[str]) -> str:
     if not label:
         return "?"
-    return label.split(" · ")[-1].replace(" (city)", "")
+    return label.split(" - ", 1)[-1].replace(" (city)", "")
 
 
 # Builds one proposal dict from an A end, a Z end and what was read. This dict is the shape that
@@ -923,7 +924,7 @@ def _land_ends(gaz: "Gazetteer", reading: Reading) -> list[Mention]:
             continue
         reading.unresolved = [u for u in reading.unresolved if u != _country_message(code)]
         ep = ForecastEndpoint(level="pop", node_id=node.id)
-        out.append((start, Mention(start, end, Place(ep, f"{node.id} · {node.name}", "exact", 1, node.city or country_name(code)), text)))
+        out.append((start, Mention(start, end, Place(ep, places.node_label(node.id, node.name), "exact", 1, node.city or country_name(code)), text)))
         chips.append((start, _landing_chip(gaz, country_name(code), node, n, named)))
     # Then every city end that has a named cable landing in it becomes that landing station (a PoP).
     # Others stay as they are.
@@ -932,7 +933,7 @@ def _land_ends(gaz: "Gazetteer", reading: Reading) -> list[Mention]:
         ep = m.place.endpoint
         node, n = gaz.landing(ep.city, ep.country, named) if ep.level == "city" else (None, 0)
         if node is not None:
-            m = Mention(m.start, m.end, Place(ForecastEndpoint(level="pop", node_id=node.id), f"{node.id} · {node.name}", m.place.confidence, 1, ep.city), m.text)
+            m = Mention(m.start, m.end, Place(ForecastEndpoint(level="pop", node_id=node.id), places.node_label(node.id, node.name), m.place.confidence, 1, ep.city), m.text)
             chips.append((start, _landing_chip(gaz, ep.city or "", node, n, named)))
         landed.append((start, m))
     # Put the chips in reading order so they line up with the ends on screen.

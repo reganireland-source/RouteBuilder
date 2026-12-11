@@ -30,6 +30,7 @@ import { CODE_FONT } from './SegmentChain'
 import { TargetSiteForm } from './TargetSiteForm'
 import { useFetch } from './useFetch'
 import { errText } from './forecastUi'
+import { codeLabel } from '../../utils/nodeLabel'
 
 // The theme object type, so the helper components below can take `t` as a prop.
 type T = ReturnType<typeof useTheme>
@@ -239,14 +240,14 @@ function statusColor(t: T, s: UnmappedCodeStatus): string {
 function nodeText(id: string | null | undefined, nodesById: Record<string, CableNode>): string {
   if (!id) return 'a node'
   const n = nodesById[id]
-  return n ? `${n.id} · ${n.name}` : id
+  return n ? codeLabel(n.id, n.name) : id
 }
 
 // Same for a Target Site. A resolution stores only the id, so the name has to be looked up here.
 function siteText(id: string | null | undefined, sitesById: Record<string, TargetSite>): string {
   if (!id) return 'a Target Site'
   const s = sitesById[id]
-  return s ? `${s.id} · ${s.name}` : id
+  return s ? codeLabel(s.id, s.name) : id
 }
 
 /** "Mapped to node SIN2 · Singapore", "Target Site TGT-SG-… · Equinix SG3", "Marked as an error". */
@@ -475,7 +476,7 @@ function MapPanel({ t, code, nodes, busy, error, run, onCancel }: PanelProps & {
           style={{ ...inputStyle(t), textTransform: 'none', fontWeight: 400, letterSpacing: 0 }} />
       </FieldLabel>
       <NodeHits t={t} text={text} hits={hits} picked={picked} onPick={setPicked} total={nodes.length} />
-      {picked && <div style={{ fontSize: 12, color: t.text }}>Map <span style={{ fontFamily: CODE_FONT, fontWeight: 700 }}>{code}</span> to <b>{picked.id}</b> · {picked.name}{picked.city ? `, ${picked.city}` : ''}</div>}
+      {picked && <div style={{ fontSize: 12, color: t.text }}>Map <span style={{ fontFamily: CODE_FONT, fontWeight: 700 }}>{code}</span> to <b>{codeLabel(picked.id, picked.name)}</b>{picked.city ? `, ${picked.city}` : ''}</div>}
       <NoteField t={t} value={note} onChange={setNote} />
     </PanelFrame>
   )
