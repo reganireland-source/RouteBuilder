@@ -310,7 +310,8 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
   // data, so only Forecasting and InfraDev NDA get them (the server enforces it too, BR-09).
   const options = (Object.keys(GROUP_LABEL) as DemandGrouping[]).filter(g => g !== 'reason' && (seesAll || !['customer', 'owner', 'architect'].includes(g)))
 
-  // The end of a row's small text: its ASV, when this person may see it and there is some.
+  // A row's ASV for its small text, when this person may see it and there is some. It goes before the SegmentWise figure, because the row is
+  // narrow and the end of the line is what gets cut off.
   const asvTail = (g: DemandGroup) => (asvVisible && g.total.asv > 0 ? ' · ≈ ' + fmtUsd(g.total.asv) + ' ASV' : '')
   // How long a group's bar is, from 0 to 1. In "separate" mode a group with no lit demand is sized by
   // its fibre pairs instead, so fibre-only groups don't show an empty bar.
@@ -340,7 +341,7 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
           {data && groups.length === 0 && <Message t={t}>No counted demand in this window. Verify deals, load simulated demand in Settings, or widen the filters.</Message>}
           {groups.map(g => (
             <RankBar key={g.key} t={t} label={g.label} selected={g.key === current?.key} onClick={() => { setPicked(g.key); setQIndex(null) }}
-              value={primary(g)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'} · ${other(g)}${asvTail(g)}`}
+              value={primary(g)} sub={`${g.deals} deal${g.deals === 1 ? '' : 's'}${asvTail(g)} · ${other(g)}`}
               share={rankShare(g)}
               color={basisColor(t, basis)}
               badge={groupBy === 'segment' && (g.excess_gbps ?? []).some(x => x > 0) ? 'FULL' : undefined} />
