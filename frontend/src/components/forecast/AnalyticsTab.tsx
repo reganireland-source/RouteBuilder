@@ -326,8 +326,8 @@ function DemandPanel({ t, phone, f, seesAll, onCoverage, onOpenDeal, onSegmentUs
 
   return (
     <div style={{ display: 'flex', gap: 10, flexDirection: 'column' }}>
-    {data && <BasisStrip t={t} view={data} unit={f.unit} />}
-    {data && <AsvLine t={t} asv={data.overall.asv} est={data.overall.asv_est} thin={data.overall.asv_thin} unpricedGbps={data.overall.unpriced_gbps} style={{ display: 'block' }} />}
+    {data && <BasisStrip t={t} view={data} unit={f.unit}
+      routeExtra={<AsvLine t={t} asv={data.overall.asv} est={data.overall.asv_est} thin={data.overall.asv_thin} unpricedGbps={data.overall.unpriced_gbps} style={{ display: 'block', fontSize: 15 }} />} />}
     <div style={{ display: 'flex', gap: 14, flexDirection: phone ? 'column' : 'row', alignItems: 'flex-start' }}>
       <div style={{ width: phone ? '100%' : 330, flexShrink: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
         <div style={{ padding: 8, borderBottom: `1px solid ${t.border}`, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
