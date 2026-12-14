@@ -336,6 +336,18 @@ export interface CurvePoint { price: number; quantity: number; cumulative: numbe
 // `cumulative` filled in. This component does not sort them.
 // Quantities are weighted (capacity x probability), the same as everywhere else. `supply` is null when
 // we do not know the free capacity, and then no supply line is drawn.
+// The price below which `share` of the quantity sits (a quantity-weighted percentile): sort by price, add up the quantity, stop at the share.
+function weightedPercentile(points: CurvePoint[], share: number): number {
+  const total = points.reduce((sum, p) => sum + p.quantity, 0)
+  if (total <= 0) return 0
+  let run = 0
+  for (const p of [...points].sort((a, b) => a.price - b.price)) {
+    run += p.quantity
+    if (run >= total * share) return p.price
+  }
+  return 0
+}
+
 /** Demand curve as a staircase: deals ordered by price, highest first; each
  *  deal is a block as wide as its (weighted) quantity and as tall as its
  *  price. The area under the stairs to the left of the supply line is the
@@ -360,9 +372,18 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
   // One huge deal can dwarf everything else; cut the axis at 4× Free capacity.
   const cut = supply != null && supply > 0 && totalQty > supply * 4
   const xMax = niceMax(cut ? supply * 4 : Math.max(totalQty, supply ?? 0)).top
-  const yAxis = niceMax(Math.max(...points.map(p => p.price), 0))
+  // The price axis is fitted to each route. It follows where most of the demand is, not the single highest price: a handful of narrow, very
+  // expensive blocks (a 1G circuit priced per 100G, say) would otherwise stretch the axis and squash everything else flat. So the top of the axis
+  // is the quantity-weighted 95th percentile price of the deals that are on screen, with a little headroom. Blocks above it run off the top (a ▲
+  // marks them, hovering gives the real price) and a note says so. When the highest price is not far above that, the axis just fits the highest.
+  const onScreen = points.filter(p => p.cumulative - p.quantity < xMax)
+  const topPrice = Math.max(...onScreen.map(p => p.price), 0)
+  const bulkPrice = weightedPercentile(onScreen, 0.95)
+  const squash = topPrice > bulkPrice * 2.5 && bulkPrice > 0
+  const yAxis = niceMax(squash ? bulkPrice * 1.1 : topPrice)
+  const clipped = squash ? onScreen.filter(p => p.price > yAxis.top) : []
   const x = (v: number) => m.l + Math.min(1, v / xMax) * iw
-  const y = (v: number) => m.t + ih - (v / yAxis.top) * ih
+  const y = (v: number) => m.t + ih - (Math.min(v, yAxis.top) / yAxis.top) * ih
   const xTicks = [0, 1, 2, 3, 4].map(i => (xMax / 4) * i)
   // The deal at which demand first reaches our free capacity. Its price is the "clearing price": deals
   // paying less than that would not be served. Null when demand never reaches supply, or supply is unknown.
@@ -394,6 +415,7 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
             <g key={i}>
               <rect x={x0} y={y(p.price)} width={Math.max(1, x1 - x0)} height={Math.max(0, y(0) - y(p.price))} fill={p.color} stroke={t.bgCard} strokeWidth={1}
                 opacity={hover == null || hover === i ? 1 : 0.55} />
+              {p.price > yAxis.top && <path d={`M${(x0 + x1) / 2 - 3} ${m.t - 1} l3 -5 l3 5 z`} fill={t.text} pointerEvents="none" />}
               <rect x={x0} y={m.t} width={Math.max(1, x1 - x0)} height={ih} fill="transparent" onMouseEnter={() => setHover(i)} />
             </g>
           )
@@ -417,6 +439,7 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
           <div>{points[hover].bandLabel} · {formatPrice(points[hover].price)} · {formatQty(points[hover].quantity)} weighted</div>
         </div>
       )}
+      {clipped.length > 0 && <div style={{ fontSize: 11.5, color: t.textFaint, marginTop: 4 }}>Price axis fitted to the bulk of the demand: {clipped.length === 1 ? '1 deal is' : `${clipped.length} deals are`} priced above {formatPrice(yAxis.top)} (up to {formatPrice(topPrice)}) and run off the top, marked ▲. Hover one for its price.</div>}
       {cut && <div style={{ fontSize: 11.5, color: t.textFaint, marginTop: 4 }}>Axis cut at 4× Free capacity so smaller deals stay visible; total demand on this route is {formatQty(totalQty)}.</div>}
       {clearing && (
         <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 4 }}>
