@@ -24,6 +24,25 @@ const PATHS: Record<string, React.ReactNode> = {
   import: <><path d="M8 11V2.5M4.8 5.5 8 2.3l3.2 3.2" /><path d="M2.5 10.5v3h11v-3" /></>,
   // Unmapped Node Codes: angle brackets round a dot — a code that points at nothing yet.
   codes: <><path d="M5.5 3 2.5 8l3 5M10.5 3l3 5-3 5" /><circle cx="8" cy="8" r="1" /></>,
+  // Dashboard sections and panels
+  // PoP / facility: a building with windows and a door.
+  facility: <><rect x="3" y="2" width="10" height="12.5" rx="1" /><path d="M6 5h1M9 5h1M6 8h1M9 8h1" /><path d="M7 14.5v-3h2v3" /></>,
+  // Handoff: a circuit arriving at a box (the customer's handoff).
+  handoff: <><path d="M1.5 8H8M5.3 5.2 8.1 8l-2.8 2.8" /><rect x="9" y="4" width="5.5" height="8" rx="1" /></>,
+  // Transiting: a line running straight through a PoP.
+  transit: <><circle cx="8" cy="8" r="2.4" /><path d="M1.5 8h4.1M10.4 8h4.1M12.8 5.8 14.5 8l-1.7 2.2" /></>,
+  // Network demand: three linked nodes.
+  network: <><circle cx="3.5" cy="12" r="1.6" /><circle cx="12.5" cy="12" r="1.6" /><circle cx="8" cy="3.8" r="1.6" /><path d="M5 11.9h6M4.3 10.5 7.2 5.2M11.7 10.5 8.8 5.2" /></>,
+  // A segment: one hop between two landings.
+  segment: <><circle cx="3" cy="8" r="1.6" /><circle cx="13" cy="8" r="1.6" /><path d="M4.6 8h6.8" /></>,
+  // Aggregate demand: stacked layers, getting wider.
+  aggregate: <><path d="M8 2.2 14 5 8 7.8 2 5z" /><path d="m2 8 6 2.8L14 8M2 11l6 2.8 6-2.8" /></>,
+  // Country pair: a flag.
+  flag: <><path d="M3.5 14V2.5" /><path d="M3.5 3h8l-1.8 2.7 1.8 2.8h-8" /></>,
+  // City pair: a skyline.
+  city: <><path d="M1.5 14h13" /><rect x="2.5" y="7" width="3.5" height="7" /><rect x="7" y="3" width="3.5" height="11" /><rect x="11.4" y="9" width="2.4" height="5" /></>,
+  // Customers: two people.
+  customers: <><circle cx="6" cy="5.2" r="2.2" /><path d="M1.8 13.5c0-2.4 1.9-4 4.2-4s4.2 1.6 4.2 4" /><circle cx="11.4" cy="6" r="1.7" /><path d="M11.6 9.6c1.7 0 2.9 1.2 2.9 3.2" /></>,
   // Analytics views
   demandbars: <><rect x="2.5" y="9" width="3" height="5" rx=".6" /><rect x="6.5" y="5" width="3" height="9" rx=".6" /><path d="M6.5 9h3" /><rect x="10.5" y="2" width="3" height="12" rx=".6" /><path d="M10.5 6h3M10.5 10h3" /></>,
   // Terrestrial: a road running away, with its dashed centre line.

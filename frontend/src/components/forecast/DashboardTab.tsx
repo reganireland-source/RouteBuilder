@@ -42,6 +42,7 @@ import { useFetch } from './useFetch'
 import { AsvLine, useAsvKey, useAsvVisible } from './Asv'
 import type { DealSearch, EnrichmentLevel } from '../../types'
 import { Hint } from './Hint'
+import { NavIcon } from './NavIcon'
 
 type T = ReturnType<typeof useTheme>
 // The three confidence bands in display order (firm, likely, speculative). Won and watchlist are
@@ -64,7 +65,8 @@ interface Data {
   fp: boolean; metric: 'eq_gbps' | 'eq_fp'; fmt: (v: number) => string; seesAll: boolean
   reasons: ReturnType<typeof useFetch<DemandView>>; cables: ReturnType<typeof useFetch<DemandView>>; pairs: ReturnType<typeof useFetch<DemandView>>; pops: ReturnType<typeof useFetch<DemandView>>
   routePops: ReturnType<typeof useFetch<DemandView>>
-  customers: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
+  countryPairs: ReturnType<typeof useFetch<DemandView>>; subregionPairs: ReturnType<typeof useFetch<DemandView>>; segments: ReturnType<typeof useFetch<DemandView>>
+  customers: ReturnType<typeof useFetch<DemandView>>; customerSegments: ReturnType<typeof useFetch<DemandView>>; verticals: ReturnType<typeof useFetch<DemandView>>; unmet: ReturnType<typeof useFetch<UnmetView>>; exposure: ReturnType<typeof useFetch<CableExposure>>
   pipeline: ReturnType<typeof useFetch<PipelineResult>>; leads: ReturnType<typeof useFetch<LeadAnalytics>>; deals: ReturnType<typeof useFetch<DealSearch>>
   unmetTotal: number; unmetSegmentTotal: number; bands: DemandBand[]
   // The Projection (Monte Carlo) for ASV over everything in the slice, for the P10 to P90 range on the RouteWise tile. Null unless ASV is shown.
@@ -91,11 +93,18 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const reasons = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'reason', limit: 20 })), key)
   const cables = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'system', limit: 8 })), key)
   const pairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'city_pair', limit: 8 })), key)
+  // The other levels of aggregate demand, and the segments (network demand).
+  const countryPairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'country_pair', limit: 8 })), key)
+  const subregionPairs = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'subregion_pair', limit: 8 })), key)
+  const segments = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'segment', limit: 8 })), key)
   // Handoff traffic: the 'pop' grouping counts a service at each node it terminates at (the first and last node of its route).
   const pops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop', limit: 8 })), key)
   // Transiting plus handoff traffic: the 'pop_route' grouping counts it at every PoP on its route, primary and protect.
   const routePops = useFetch<DemandView>(() => api.getDemand(demandQuery(dv, { group_by: 'pop_route', limit: 8 })), key)
   const customers = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer', limit: 8 })) : null, key)
+  // Who is asking, at three levels: the customer, the sales segment it sits in and its industry.
+  const customerSegments = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'customer_segment', limit: 8 })) : null, key)
+  const verticals = useFetch<DemandView>(seesAll ? () => api.getDemand(demandQuery(dv, { group_by: 'vertical', limit: 8 })) : null, key)
   const unmet = useFetch<UnmetView>(() => api.getUnmet(demandQuery(dv, {})), key)
   const projAsv = useFetch<DemandProjection>(asvVisible ? () => api.getProjection(demandQuery(dv, { group_by: 'reason', metrics: 'asv' })) : null, key)
   const exposure = useFetch<CableExposure>(() => api.getCableExposure(demandQuery(dv, {})), key)
@@ -110,7 +119,7 @@ function useDashboardData(viewer: ForecastViewer, dv: DemandViewFilters): Data {
   const unmetTotal = unmetOf(metric)
   const unmetSegmentTotal = unmetOf(swMetric(metric))
   const fmt = (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  return { fp, metric, fmt, seesAll, reasons, cables, pairs, pops, routePops, customers, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands, projAsv }
+  return { fp, metric, fmt, seesAll, reasons, cables, pairs, countryPairs, subregionPairs, segments, pops, routePops, customers, customerSegments, verticals, unmet, exposure, pipeline, leads, deals, unmetTotal, unmetSegmentTotal, bands: dv.bands, projAsv }
 }
 
 // The pages the dashboard can jump to when a tile or link is clicked.
@@ -162,16 +171,29 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
           <div style={{ flex: '2 1 560px', minWidth: 0 }}><OverTime t={t} d={d} dv={dv} /></div>
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Health t={t} d={d} onOpen={open} /></div>
         </div>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <Top t={t} grow="3 1 360px" title="Handoff Traffic" hint="The PoP where the circuit is handed off to the customer — the customer demand signal; click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('pop')} onMore={() => onGo('analytics')} />
-          <Top t={t} grow="2 1 300px" title="Transiting plus Handoff traffic" hint="Every PoP circuits end at or pass through — floor space, total traffic, capacity and operations; click to slice" view={d.routePops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('popRoute')} onMore={() => onGo('analytics')} />
-        </div>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <Top t={t} title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
-          <Top t={t} title="Top city pairs" hint="Routes customers ask for" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
-          {d.seesAll && <Top t={t} title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />}
+        {/* The ranked lists, in four sections: where circuits land (PoP / facility), what carries them (network), how they add up
+            (aggregate, from the big region pairs down to cities) and who asks (customers). */}
+        <Group t={t} icon="facility" title="PoP & facility demand" hint="Where circuits are handed off and where they pass through: the demand on our buildings, floor space and equipment">
+          <Top t={t} icon="handoff" grow="3 1 360px" title="Handoff Traffic" hint="The PoP where the circuit is handed off to the customer — the customer demand signal; click to slice" view={d.pops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('pop')} onMore={() => onGo('analytics')} />
+          <Top t={t} icon="transit" grow="2 1 300px" title="Transiting plus Handoff traffic" hint="Every PoP circuits end at or pass through — floor space, total traffic, capacity and operations; click to slice" view={d.routePops.data} metric={d.metric} fmt={d.fmt} onPick={slicePopBy('popRoute')} onMore={() => onGo('analytics')} />
+        </Group>
+        <Group t={t} icon="network" title="Network demand" hint="What carries the circuits: the cable systems and the segments they are built from, and what we cannot serve today">
+          <Top t={t} icon="cables" title="Top cables" hint="Cable systems used by the most demand (RouteWise: circuits using the cable)" view={d.cables.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} icon="segment" title="Top segments" hint="The segments carrying the most demand (every segment a circuit uses is counted, so this is SegmentWise by nature)" view={d.segments.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <div style={{ flex: '1 1 300px', minWidth: 0 }}><Unmet t={t} d={d} onGo={onGo} /></div>
-        </div>
+        </Group>
+        <Group t={t} icon="aggregate" title="Aggregate demand" hint="The same demand added up by where it runs, from sub-regions down to cities">
+          <Top t={t} icon="market" title="Top sub-region pairs" hint="TeleGeography's 13 sub-regions: the broadest view of where demand runs" view={d.subregionPairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} icon="flag" title="Top country pairs" hint="Country to country: the level the TeleGeography prices (and ASV) work at" view={d.countryPairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} icon="city" title="Top city pairs" hint="Routes customers ask for (a city is its market, so Greater Tokyo is one)" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+        </Group>
+        {d.seesAll && (
+          <Group t={t} icon="customers" title="Customers" hint="Who is asking, by customer, by sales segment and by industry">
+            <Top t={t} icon="customers" title="Top customers" hint="Who is asking" view={d.customers.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+            <Top t={t} icon="aggregate" title="Top customer segments" hint="How the business is organised to sell: Global Accounts, Enterprise, Wholesale and so on" view={d.customerSegments.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+            <Top t={t} icon="facility" title="Top verticals" hint="The customer's industry" view={d.verticals.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          </Group>
+        )}
       </div>
     </div>
   )
@@ -324,7 +346,7 @@ function Health({ t, d, onOpen }: { t: T; d: Data; onOpen: (p: Partial<DealFilte
 function Unmet({ t, d, onGo }: { t: T; d: Data; onGo: Go }) {
   const by = d.unmet.data?.by_reason
   return (
-    <Panel t={t} title="Unmet demand by reason" hint="What we cannot serve today" action={<button type="button" onClick={() => onGo('map')} style={linkBtn(t)}>See on the map</button>}>
+    <Panel t={t} icon="unmet" title="Unmet demand by reason" hint="What we cannot serve today" action={<button type="button" onClick={() => onGo('map')} style={linkBtn(t)}>See on the map</button>}>
       {!by && <Empty t={t} loading text="" />}
       {by && REASON_ORDER.filter(r => r !== 'serviceable' && by[r]).map(r => {
         const v = by[r].total[d.metric] ?? 0
@@ -353,10 +375,26 @@ function Action({ t, n, label, onClick }: { t: T; n: number; label: string; onCl
   )
 }
 
-function Panel({ t, title, hint, action, children }: { t: T; title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode }) {
+// A section of the dashboard: a small icon and a title, with the section's panels in a row below. The title is bigger than a panel's,
+// so it reads as the heading of everything under it.
+function Group({ t, icon, title, hint, children }: { t: T; icon: string; title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderBottom: `1px solid ${t.border}`, paddingBottom: 5 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: 6, background: t.blue + '22', color: t.blue }}><NavIcon id={icon} size={15} /></span>
+        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: t.text }}>{title}</h3>
+        <Hint text={hint} />
+      </div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>{children}</div>
+    </div>
+  )
+}
+
+function Panel({ t, title, hint, action, icon, children }: { t: T; title: string; hint?: string; action?: React.ReactNode; icon?: string; children: React.ReactNode }) {
   return (
     <section style={{ border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: '10px 12px' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 6 }}>
+        {icon && <span style={{ color: t.textFaint, display: 'inline-flex' }}><NavIcon id={icon} size={14} /></span>}
         <span style={{ fontSize: 11, fontWeight: 700, color: t.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>{title}</span>
         {hint && <Hint text={hint} />}
         <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>{action}</span>
@@ -369,8 +407,8 @@ function Panel({ t, title, hint, action, children }: { t: T; title: string; hint
 // A ranked list of the biggest groups (cables, city pairs, PoPs, customers). We add the cumulative
 // value at the end of the horizon, skip 'won' (a won deal is not forecast demand, BR-14), drop
 // zeros, sort biggest first and show the top 8. The bar length is relative to the biggest row.
-function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, grow = '1 1 300px' }: {
-  t: T; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void
+function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, icon, grow = '1 1 300px' }: {
+  t: T; icon?: string; title: string; hint: string; view: DemandView | null; metric: DemandMetric; fmt: (v: number) => string; onMore: () => void
   /** Which groups belong in this list (default: all). */
   keep?: (g: DemandGroup) => boolean
   /** Makes each row clickable. */
@@ -385,7 +423,7 @@ function Top({ t, title, hint, view, metric, fmt, onMore, keep, onPick, grow = '
   const max = Math.max(...rows.map(r => r.v), 1e-9)
   return (
     <div style={{ flex: grow, minWidth: 0 }}>
-      <Panel t={t} title={title} hint={hint} action={<button type="button" onClick={onMore} style={linkBtn(t)}>More in Analytics</button>}>
+      <Panel t={t} icon={icon} title={title} hint={hint} action={<button type="button" onClick={onMore} style={linkBtn(t)}>More in Analytics</button>}>
         {!view && <Empty t={t} loading text="" />}
         {view && rows.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: 8 }}>Nothing counted yet.</div>}
         {rows.map(({ g, v }) => <RankBar key={g.key} t={t} label={g.label} onClick={onPick && (() => onPick(g))} value={fmt(v)} share={v / max} color={basisColor(t, 'route')} sub={`${plural(g.deals, 'deal')} · RouteWise; SegmentWise ${fmt(at(g, swMetric(metric)))}`} />)}
