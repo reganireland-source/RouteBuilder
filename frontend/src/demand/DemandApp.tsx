@@ -130,7 +130,7 @@ export function DemandApp() {
     <ThemeContext.Provider value={theme}>
       {error && <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20000, padding: 8, background: theme.red, color: '#fff', fontSize: 12 }}>⚠ Could not load the network: {error}</div>}
       {ready
-        ? <DemandShell nodes={nodes} segments={segments} systems={systems} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={page => { setGuidePage(page); setGuideOpen(true) }} onOpenRefData={openRefData} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
+        ? <DemandShell nodes={nodes} segments={segments} systems={systems} onNetOwnership={config?.on_net_ownership} renderMap={renderMap} themeButton={themeButton} onViewRoute={onViewRoute} onAddToSolution={onAddToSolution} onOpenGuide={page => { setGuidePage(page); setGuideOpen(true) }} onOpenRefData={openRefData} onNetworkChanged={load} mapsProvider={config?.maps_provider} />
         : <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.bgBase, color: theme.textFaint, fontSize: 13 }}>Loading RouteForecaster…</div>}
       {refDataOpen && config && (
         <Suspense fallback={null}>

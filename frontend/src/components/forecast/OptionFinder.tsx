@@ -73,7 +73,7 @@ const DIVERSITY: { id: DiversityType; label: string }[] = [
 // Sites, and `canNda` (shows the InfraDev NDA tab). `onAdd` saves one option on the deal and
 // returns when done. `onFullSelect` is only passed in RouteForecaster, where it hands the solution
 // over to RouteBuilder.
-export function OptionFinder({ solution, nodes, segments = [], canNda = false, connected, sites, systemsById, segmentNames, onAdd, onCancel, onFullSelect }: {
+export function OptionFinder({ solution, nodes, segments = [], canNda = false, connected, sites, systemsById, onNetSet, segmentNames, onAdd, onCancel, onFullSelect }: {
   solution: ForecastSolution
   nodes: CableNode[]
   /** The network's segments: which cable systems land where (so a named system picks its landing station), and what the search log crawls. */
@@ -84,6 +84,8 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
   connected: Set<string>
   sites: TargetSite[]
   systemsById: Record<string, CableSystem>
+  /** Ownership types that count as on-net, for the ownership badge on each option. */
+  onNetSet?: Set<string>
   /** Segment id → full name, for the tooltip on a segment code. */
   segmentNames?: Record<string, string>
   onAdd: (option: ForecastOptionInput) => Promise<void>
@@ -193,7 +195,7 @@ export function OptionFinder({ solution, nodes, segments = [], canNda = false, c
       {shown && shown.length > 0 && <div style={{ fontSize: 11, color: t.textFaint }}>Each option runs over different wet segments. Routes that only change the terrestrial backhaul around the same wet route are shown once.</div>}
       {shown && shown.length === 0 && <NoRoute t={t} tab={tab} protectedSolution={solution.protected} constrained={hasRouting(routing, lookups)} />}
       {shown?.map((c, i) => (
-        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} tab={tab} systemsById={systemsById} segmentNames={segmentNames} busy={adding} showPair={!choose && pairCount > 1}
+        <ResultRow key={sameRoute(c)} t={t} n={i + 1} c={c} tab={tab} systemsById={systemsById} onNetSet={onNetSet} segmentNames={segmentNames} busy={adding} showPair={!choose && pairCount > 1}
           ticked={!!picked[sameRoute(c)]} onTick={() => toggle(c)} onAdd={() => void addList([{ c, tab }], null)} />
       ))}
       <FinderTray t={t} picked={pickedList} shares={shares} manual={!!pct} busy={adding}

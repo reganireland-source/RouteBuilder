@@ -46,6 +46,7 @@
  * ============================================================================
  */
 import { createContext, useContext, useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { MarginBadge, NetBadge, classifyRoute, computeRouteMargin } from './RouteBadges'
 import { createPortal } from 'react-dom'
 import type { Route, CableNode, CableSegment, CableSystem, RouteSegmentDetail, SegmentCapacity, SegmentOutage, PinnedRoute, Project, ProjectCircuit, EndpointConfig, SolutionNote } from '../types'
 import {
@@ -110,24 +111,6 @@ function useIsMobile(): boolean {
     return () => window.removeEventListener('resize', handler)
   }, [])
   return mobile
-}
-
-/** Result classes for classifyRoute(): fully on our own network, fully off
- *  it, or a blend of both. */
-type NetClass = 'on_net' | 'off_net' | 'mixed'
-
-/** Classify a route as On-Net / Off-Net / Mixed by what fraction of its wet
- *  (submarine) distance runs over ownership types configured as On-Net. Returns
- *  the class plus the on-net percentage (used for the badge and ownership sort). */
-function classifyRoute(route: Route, onNetOwnership: Set<string>): { type: NetClass; onNetPct: number } {
-  const wetSegs = route.segments.filter(s => s.type === 'wet')
-  if (wetSegs.length === 0) return { type: 'on_net', onNetPct: 100 }
-  const totalKm  = wetSegs.reduce((sum, s) => sum + s.length_km, 0)
-  const onNetKm  = wetSegs.filter(s => onNetOwnership.has(s.ownership)).reduce((sum, s) => sum + s.length_km, 0)
-  const pct = totalKm > 0 ? Math.round((onNetKm / totalKm) * 100) : 0
-  if (pct === 100) return { type: 'on_net',  onNetPct: 100 }
-  if (pct === 0)   return { type: 'off_net', onNetPct: 0 }
-  return { type: 'mixed', onNetPct: pct }
 }
 
 // ── Cable lifecycle (RFS / EOL) ─────────────────────────────────────────────
@@ -409,22 +392,6 @@ const SORT_OPTIONS: { key: SortKey; icon: string; label: string; dir: 'asc' | 'd
   { key: 'capacity',     icon: '◈',  label: 'Capacity',  dir: 'desc' },
   { key: 'ownership',    icon: '◉',  label: 'Own',       dir: 'desc' },
 ]
-
-/** Distance-weighted average of the per-system margin across a route's wet
- *  segments — the route's overall commercial "margin" score (null if unknown). */
-function computeRouteMargin(route: Route, systemsById: Record<string, CableSystem>): number | null {
-  const wetSegs = route.segments.filter(s => s.type === 'wet')
-  if (wetSegs.length === 0) return null
-  let totalKm = 0, weightedSum = 0
-  for (const s of wetSegs) {
-    const margin = systemsById[s.system_id]?.margin
-    if (margin == null) continue
-    totalKm += s.length_km
-    weightedSum += s.length_km * margin
-  }
-  if (totalKm === 0) return null
-  return weightedSum / totalKm
-}
 
 /** True if any of the route's hops has a live outage entry in `outagesById`
  *  (drives the red "UNDER REPAIR" badge and the outage push-down sort). */
@@ -1626,26 +1593,6 @@ function RouteCard({ route, selected, onSelect, nodesById, capacityById, outages
   )
 }
 
-/** Small pill showing the route's weighted-average margin score, coloured
- *  green (>=7.5), orange (>=4.5) or red (below). Renders nothing when margin
- *  data is unavailable for the route's systems. */
-function MarginBadge({ margin }: { margin: number | null }) {
-  const t = useTheme()
-  if (margin == null) return null
-  const color = margin >= 7.5 ? t.green : margin >= 4.5 ? t.orange : t.red
-  return (
-    <span style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 3,
-      letterSpacing: '0.04em', whiteSpace: 'nowrap', textTransform: 'uppercase',
-      background: color + '22',
-      color,
-      border: `1px solid ${color + '55'}`,
-    }}>
-      Margin {margin.toFixed(1)}
-    </span>
-  )
-}
-
 /** Hover text for one hop's pill. The undated cases say why there is no date
  *  rather than printing the word "unknown" into a sentence, because a missing
  *  quarter is a data gap the user may be able to get fixed. */
@@ -1709,27 +1656,6 @@ function RouteLifecycleBadge({ lifecycle }: { lifecycle: RouteLifecycle }) {
       }}
     >
       {isEol ? `⛔ ${lifecycle.label}` : lifecycle.label}
-    </span>
-  )
-}
-
-/** ON-NET / OFF-NET / MIXED n% pill for a route, derived via classifyRoute().
- *  Green for fully on-net, red for fully off-net, orange with the on-net
- *  percentage for anything in between. */
-function NetBadge({ route, onNetSet }: { route: Route; onNetSet: Set<string> }) {
-  const t = useTheme()
-  const { type, onNetPct } = classifyRoute(route, onNetSet)
-  const badgeColor = type === 'on_net' ? t.green : type === 'off_net' ? t.red : t.orange
-  const label = type === 'on_net' ? 'ON-NET' : type === 'off_net' ? 'OFF-NET' : `MIXED ${onNetPct}%`
-  return (
-    <span style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 3,
-      letterSpacing: '0.04em', whiteSpace: 'nowrap',
-      background: badgeColor + '22',
-      color: badgeColor,
-      border: `1px solid ${badgeColor + '55'}`,
-    }}>
-      {label}
     </span>
   )
 }

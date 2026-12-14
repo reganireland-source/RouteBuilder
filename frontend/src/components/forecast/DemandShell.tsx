@@ -221,10 +221,12 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
 //   focusDeal   a deal id that the Deals page should open as soon as it appears
 //   dealFilters filters to start the Deals list with (null means its own defaults)
 //   openDeal    the deal being looked at, so the Map can draw it
-export function DemandShell({ nodes, segments, systems, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onOpenRefData, onNetworkChanged, mapsProvider }: {
+export function DemandShell({ nodes, segments, systems, onNetOwnership, renderMap, themeButton, onViewRoute, onAddToSolution, onOpenGuide, onOpenRefData, onNetworkChanged, mapsProvider }: {
   nodes: CableNode[]
   segments: CableSegment[]
   systems: CableSystem[]
+  /** Ownership types that count as on-net (from the Config): the ownership badge on a circuit option needs them. */
+  onNetOwnership?: string[]
   /** Which basemap the Maps health dot checks (the app config's maps_provider). */
   mapsProvider?: 'osm' | 'google'
   /** The shared map component, drawing the given demand layer (supplied by the page that mounts the shell). */
@@ -296,7 +298,8 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     nodesById: Object.fromEntries(nodes.map(n => [n.id, n])),
     sitesById: Object.fromEntries(sites.map(s => [s.id, s])),
     systemsById: Object.fromEntries(systems.map(s => [s.id, s])),
-  }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency, viewer])
+    onNetSet: new Set(onNetOwnership ?? []),
+  }), [nodes, segments, sites, systems, onNetOwnership, onSiteCreated, settings?.currency, viewer])
 
   // The network (nodes, segments, cable systems) is read once, when the app starts, and the server leaves InfraDev NDA cables out of it for
   // anyone without NDA access. So if this person gets NDA access after that (admin mode unlocked, or "view as" switched to InfraDev NDA) the

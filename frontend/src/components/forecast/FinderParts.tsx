@@ -16,6 +16,7 @@ import { SegmentChain } from './SegmentChain'
 import { plural, routeSegmentIds, routeSystems, routeUsesAssumedLoop } from './forecastUi'
 import { TAB_ORDER, sameRoute } from './finderSearch'
 import type { Candidate, FinderTab } from './finderSearch'
+import { OptionBadges } from './OptionBadges'
 
 type T = ReturnType<typeof useTheme>
 
@@ -69,8 +70,8 @@ const chipStyle = (color: string): React.CSSProperties => ({ fontSize: 11, fontW
 // one straight away.
 // `showPair` is on when the list mixes several end pairs, so each row says which pair it belongs
 // to.
-export function ResultRow({ t, n, c, tab, systemsById, segmentNames, busy, showPair, ticked, onTick, onAdd }: {
-  t: T; n: number; c: Candidate; tab: FinderTab; systemsById: Record<string, CableSystem>; segmentNames?: Record<string, string>; busy: boolean; showPair: boolean
+export function ResultRow({ t, n, c, tab, systemsById, onNetSet, segmentNames, busy, showPair, ticked, onTick, onAdd }: {
+  t: T; n: number; c: Candidate; tab: FinderTab; systemsById: Record<string, CableSystem>; onNetSet?: Set<string>; segmentNames?: Record<string, string>; busy: boolean; showPair: boolean
   ticked: boolean; onTick: () => void; onAdd: () => void
 }) {
   // An assumed loop means the route lands at a leased cable's partner landing station, so the last
@@ -87,6 +88,7 @@ export function ResultRow({ t, n, c, tab, systemsById, segmentNames, busy, showP
           {showPair && <>{c.pair} · </>}
           {Math.round(c.primary.total_length_km).toLocaleString()} km · {c.primary.total_latency.toFixed(1)} ms
           {c.protect && <> · protect path {Math.round(c.protect.total_length_km).toLocaleString()} km</>}
+          <span style={{ marginLeft: 8 }}><OptionBadges route={c.primary} systemsById={systemsById} onNetSet={onNetSet} /></span>
         </div>
         {c.protect && <SegmentChain t={t} ids={routeSegmentIds(c.protect)} names={segmentNames} protect />}
       </div>

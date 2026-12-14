@@ -34,6 +34,7 @@ import { SaveStatus, useAutosave } from './useAutosave'
 import { NumberInput } from '../NumberInput'
 import { EndpointPicker } from './EndpointPicker'
 import { OptionFinder } from './OptionFinder'
+import { OptionBadges } from './OptionBadges'
 import type { FullSelectTarget } from './OptionFinder'
 import {
   COMMERCIAL_HINT, COMMERCIAL_LABEL, ENRICHMENT, SPECTRUM_FRACTIONS, enrichmentColor, endpointLabel, errText, fmtDemand, fmtGbps, fmtMoney, pct, quarterOptions, routeSystems,
@@ -73,6 +74,8 @@ interface Ctx {
   nodesById: Record<string, CableNode>
   sitesById: Record<string, TargetSite>
   systemsById: Record<string, CableSystem>
+  /** Ownership types that count as on-net (from the Config), for the ownership badge on a route. */
+  onNetSet?: Set<string>
   onSiteCreated: (s: TargetSite) => void
   currency: string
 }
@@ -186,7 +189,7 @@ export function SolutionCard({ opp, solution, index = 0, openFinder = false, ctx
           <button type="button" onClick={() => setFinding(true)} style={{ ...iconBtn(t, t.blue), alignSelf: 'flex-start' }}>+ Add circuit option</button>
         )}
         {finding && (
-          <OptionFinder solution={solution} nodes={ctx.nodes} segments={ctx.segments} canNda={ctx.canNda} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById} segmentNames={ctx.segmentNames}
+          <OptionFinder solution={solution} nodes={ctx.nodes} segments={ctx.segments} canNda={ctx.canNda} connected={ctx.connected} sites={ctx.sites} systemsById={ctx.systemsById} onNetSet={ctx.onNetSet} segmentNames={ctx.segmentNames}
             onCancel={() => setFinding(false)} onAdd={onAddOption}
             onFullSelect={onFullSelect ? target => onFullSelect(solution, target) : undefined} />
         )}
@@ -263,6 +266,7 @@ function OptionRow({ t, c, solution, color, pattern, ctx, editable, share, weigh
           {Math.round(route.total_length_km).toLocaleString()} km{solution.protected && protect ? ' · with protect path' : ''}
           {(routeUsesTargetCable(route) || routeUsesTargetCable(protect)) && <span style={{ color: t.orange }}> · uses a Prospective Cable</span>}
           {(routeUsesAssumedLoop(route) || routeUsesAssumedLoop(protect)) && <span style={{ color: t.yellow }} title="A leased cable's landing is not ours: a local loop to our site in that city is assumed, not owned"> · assumes a local loop</span>}
+          <span style={{ marginLeft: 8 }}><OptionBadges route={route} systemsById={ctx.systemsById} onNetSet={ctx.onNetSet} /></span>
         </div>
         {error && <div style={{ color: t.red, fontSize: 11 }}>⚠ {error}</div>}
       </div>
