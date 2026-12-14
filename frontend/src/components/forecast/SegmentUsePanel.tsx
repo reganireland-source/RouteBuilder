@@ -25,6 +25,8 @@ import type { DemandViewFilters as Filters } from './demandView'
 import { fmtFp, fmtGbps } from './forecastUi'
 import { Hint } from './Hint'
 import { NavIcon } from './NavIcon'
+import { AffinityList, Badge, RELATION_META } from './AffinityParts'
+import { Tooltip } from '../Tooltip'
 import { useFetch } from './useFetch'
 import { SegmentPicker } from './SegmentPicker'
 import { segmentRows } from '../../utils/segmentSearch'
@@ -96,7 +98,7 @@ function PairTable({ t, rows, fmt }: { t: T; rows: SegmentUseRow[]; fmt: (v: num
           {rows.slice(0, 40).map(r => (
             <tr key={r.label}>
               <td style={td}><b>{r.label}</b></td>
-              <td style={td}><span style={{ color: classColor(t, r.class), fontWeight: 700 }}>{CLASS_LABEL[r.class]}</span></td>
+              <td style={td}><Badge tone={classColor(t, r.class)} label={CLASS_LABEL[r.class]} tip={`${CLASS_LABEL[r.class]}: ${CLASS_HELP[r.class]}`} /></td>
               <td style={td}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <span aria-hidden style={{ display: 'inline-block', height: 8, width: 90, background: t.border, borderRadius: 4, overflow: 'hidden' }}>
@@ -145,53 +147,6 @@ function Consumption({ t, f, segment, fmt }: { t: T; f: Filters; segment: string
   )
 }
 
-// How two segments relate. In series: next to each other on one path. Protect pair: one is a
-// primary and the other its diverse path. Same routes: used by the same circuits but not adjacent.
-function RelationChip({ t, r }: { t: T; r: AffinityPair['relation'] }) {
-  const color = { 'in series': t.blue, 'protect pair': t.pink, 'same routes': t.orange }[r]
-  const text = { 'in series': 'in series — adjacent on one path', 'protect pair': 'protect pair — primary and its diverse path', 'same routes': 'same routes — not adjacent' }[r]
-  return <span style={{ color, fontWeight: 700, fontSize: 11.5 }}>{text}</span>
-}
-
-// Segments consumed together. `share_a` is the share of segment A's demand that also uses B, so it
-// is also what would be stranded if B were not there. If either share is half or more we flag "plan
-// together" (BR-94), so capacity is not stranded by planning them apart.
-function AffinityTable({ t, rows, fmt, focus, onFocus }: { t: T; rows: AffinityPair[]; fmt: (v: number) => string; focus: string; onFocus: (id: string) => void }) {
-  const th: React.CSSProperties = { textAlign: 'left', padding: '4px 8px', color: t.textFaint, borderBottom: `1px solid ${t.border}`, fontWeight: 700, whiteSpace: 'nowrap' }
-  const td: React.CSSProperties = { padding: '5px 8px', borderBottom: `1px solid ${t.border}`, color: t.text, verticalAlign: 'top' }
-  const link: React.CSSProperties = { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: 12, textAlign: 'left' }
-  return (
-    <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
-      <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 820, width: '100%' }}>
-        <thead><tr><th style={th}>Segments used together</th><th style={{ ...th, textAlign: 'right' }}>Shared demand</th><th style={th}>Each one’s share <Hint text="That much of each segment’s demand is stranded if the other one is not there." /></th><th style={th}>Relation</th><th style={th}>Why — the circuits behind it</th></tr></thead>
-        <tbody>
-          {rows.map(r => {
-            const together = Math.max(r.share_a, r.share_b) >= 0.5
-            return (
-              <tr key={`${r.a.id}|${r.b.id}`}>
-                <td style={td}>
-                  {[r.a, r.b].map((sg, i) => (
-                    <div key={sg.id}>{i === 1 && <span style={{ color: t.textFaint }}>+ </span>}
-                      <button type="button" onClick={() => onFocus(sg.id)} style={{ ...link, color: sg.id === focus ? t.text : t.blue }} title="Show how this segment is consumed">{sg.name}</button>
-                      <span style={{ color: t.textFaint }}> · {sg.system}</span></div>
-                  ))}
-                  {together && <div style={{ color: t.orange, fontWeight: 700, fontSize: 11 }}>plan together</div>}
-                </td>
-                <td style={{ ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><b>{fmt(r.shared)}</b><div style={{ color: t.textFaint, fontSize: 11 }}>{r.deals} deal{r.deals === 1 ? '' : 's'}</div></td>
-                <td style={td}>
-                  <div>{pct(r.share_a)} of {r.a.name}</div><div>{pct(r.share_b)} of {r.b.name}</div>
-                </td>
-                <td style={td}><RelationChip t={t} r={r.relation} /></td>
-                <td style={td}>{r.why.map(w => <div key={w.label}>{w.label} <span style={{ color: t.textFaint }}>{fmt(w.value)}</span></div>)}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
 // The bottom half. Wet segments only by default, because backhaul is mostly in series by
 // construction and would drown out the interesting pairs. `min_share: 0.1` hides pairs that share
 // less than 10% of their demand, and we ask for the 30 largest.
@@ -212,7 +167,7 @@ function Affinity({ t, f, segment, fmt, onFocus, onRank }: { t: T; f: Filters; s
       {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
       {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
       {data && data.pairs.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No segment shares at least 10% of its demand with this one.</div>}
-      {data && data.pairs.length > 0 && <AffinityTable t={t} rows={data.pairs} fmt={fmt} focus={segment} onFocus={onFocus} />}
+      {data && data.pairs.length > 0 && <AffinityList t={t} rows={data.pairs} fmt={fmt} focus={segment} onPick={onFocus} />}
       {data && data.count > data.pairs.length && <div style={{ fontSize: 11.5, color: t.textFaint }}>The {data.pairs.length} largest of {data.count} pairs.</div>}
     </div>
   )
@@ -222,9 +177,7 @@ function Affinity({ t, f, segment, fmt, onFocus, onRank }: { t: T; f: Filters; s
 // by the demand the pair SHARES (the big ones to plan together first) or by how TIGHTLY TIED the two are (the Jaccard score: a small pair that
 // always travels together outranks a big pair that overlaps by half). The bar is the measure being ranked. A relation filter picks out, say,
 // only "same routes" pairs: segments that are NOT next to each other yet carry the same circuits, which are the surprises.
-const RELATIONS: { id: AffinityPair['relation'] | 'all'; label: string }[] = [
-  { id: 'all', label: 'All' }, { id: 'in series', label: 'In series' }, { id: 'same routes', label: 'Same routes' }, { id: 'protect pair', label: 'Protect pairs' },
-]
+const RELATION_IDS: (AffinityPair['relation'])[] = ['in series', 'same routes', 'protect pair']
 const RANK_SHOWN = 25
 function AffinityRank({ t, f, fmt, onInterrogate }: { t: T; f: Filters; fmt: (v: number) => string; onInterrogate: (id: string) => void }) {
   const [sort, setSort] = useState<'shared' | 'tied'>('shared')
@@ -235,10 +188,6 @@ function AffinityRank({ t, f, fmt, onInterrogate }: { t: T; f: Filters; fmt: (v:
     [sort, wet, metric, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const chip = (on: boolean): React.CSSProperties => ({ padding: '3px 10px', borderRadius: 14, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${on ? t.blue : t.border}`, background: on ? t.blue + '22' : 'transparent', color: on ? t.blue : t.textMuted })
   const rows = (data?.pairs ?? []).filter(r => relation === 'all' || r.relation === relation).slice(0, RANK_SHOWN)
-  // The bar is the measure being ranked, scaled to the top row.
-  const score = (r: AffinityPair) => (sort === 'tied' ? r.jaccard : r.shared)
-  const top = Math.max(...rows.map(score), 1e-9)
-  const link: React.CSSProperties = { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: 12.5, textAlign: 'left', color: t.blue }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 11.5, color: t.textMuted }}>
@@ -247,8 +196,19 @@ function AffinityRank({ t, f, fmt, onInterrogate }: { t: T; f: Filters; fmt: (v:
         <button type="button" aria-pressed={sort === 'tied'} onClick={() => setSort('tied')} style={chip(sort === 'tied')}>How tightly tied</button>
         <Hint text="Shared demand puts the biggest overlaps first. How tightly tied scores how alike the two segments' demand is (shared demand over the demand of either), so a small pair that always travels together outranks a big pair that only half overlaps." />
         <span style={{ marginLeft: 10 }}>Relation</span>
-        {RELATIONS.map(r => <button key={r.id} type="button" aria-pressed={relation === r.id} onClick={() => setRelation(r.id)} style={chip(relation === r.id)}>{r.label}</button>)}
-        <Hint text="In series: next to each other on one path. Same routes: carry the same circuits but are not adjacent, the surprising ones. Protect pairs: a primary and its diverse path." />
+        <button type="button" aria-pressed={relation === 'all'} onClick={() => setRelation('all')} style={chip(relation === 'all')}>All</button>
+        {RELATION_IDS.map(r => {
+          const m = RELATION_META[r]; const tone = m.tone(t)
+          return (
+            <Tooltip key={r} label={m.tip} delay={250}>
+              <button type="button" aria-pressed={relation === r} onClick={() => setRelation(r)}
+                style={{ ...chip(false), display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: relation === r ? tone : t.border, background: relation === r ? tone + '22' : 'transparent', color: relation === r ? tone : t.textMuted }}>
+                <NavIcon id={m.icon} size={12} />{m.label}
+              </button>
+            </Tooltip>
+          )
+        })}
+        <Hint text="The kind of link. Hover each one for what it means." />
         <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center', marginLeft: 10 }}>
           <input type="checkbox" checked={wet} onChange={e => setWet(e.target.checked)} /> Wet segments only
         </label>
@@ -256,36 +216,7 @@ function AffinityRank({ t, f, fmt, onInterrogate }: { t: T; f: Filters; fmt: (v:
       {error && <div style={{ fontSize: 12.5, color: t.red }}>⚠ {error}</div>}
       {loading && !data && <div style={{ fontSize: 12.5, color: t.textFaint }}>Loading…</div>}
       {data && rows.length === 0 && <div style={{ fontSize: 12.5, color: t.textFaint }}>No pair of segments shares at least 10% of its demand{relation === 'all' ? '' : ' with that relation'}.</div>}
-      {rows.length > 0 && (
-        <ol style={{ listStyle: 'none', margin: 0, padding: 0, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, overflow: 'hidden' }}>
-          {rows.map((r, i) => {
-            const together = Math.max(r.share_a, r.share_b) >= 0.5
-            return (
-              <li key={`${r.a.id}|${r.b.id}`} style={{ display: 'grid', gridTemplateColumns: '28px minmax(220px, 3fr) minmax(140px, 2fr) 110px minmax(150px, 1.4fr)', gap: 12, alignItems: 'center', padding: '7px 12px', borderTop: i ? `1px solid ${t.border}` : 'none', fontSize: 12 }}>
-                <span style={{ color: t.textFaint, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{i + 1}</span>
-                <span>
-                  {[r.a, r.b].map((sg, k) => (
-                    <div key={sg.id}>{k === 1 && <span style={{ color: t.textFaint }}>+ </span>}
-                      <button type="button" onClick={() => onInterrogate(sg.id)} style={link} title="Interrogate this segment: how it is consumed and what goes with it">{sg.name}</button>
-                      <span style={{ color: t.textFaint }}> · {sg.system}</span></div>
-                  ))}
-                </span>
-                <span title={sort === 'tied' ? 'How tightly tied' : 'Shared demand'} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <span aria-hidden style={{ display: 'block', height: 8, background: t.border, borderRadius: 4, overflow: 'hidden' }}>
-                    <span style={{ display: 'block', height: '100%', width: `${(score(r) / top) * 100}%`, background: t.blue }} />
-                  </span>
-                  <span style={{ color: t.textMuted, fontSize: 11 }}>{pct(r.jaccard)} alike · {r.deals} deal{r.deals === 1 ? '' : 's'}</span>
-                </span>
-                <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><b>{fmt(r.shared)}</b><div style={{ color: t.textFaint, fontSize: 11 }}>shared</div></span>
-                <span>
-                  <RelationChip t={t} r={r.relation} />
-                  {together && <div style={{ color: t.orange, fontWeight: 700, fontSize: 11 }}>plan together · {pct(Math.max(r.share_a, r.share_b))} of one</div>}
-                </span>
-              </li>
-            )
-          })}
-        </ol>
-      )}
+      {rows.length > 0 && <AffinityList t={t} rows={rows} fmt={fmt} onPick={onInterrogate} rank={sort} />}
       {data && data.count > rows.length && <div style={{ fontSize: 11.5, color: t.textFaint }}>The top {rows.length} of {data.count} pairs. Click a segment to interrogate it.</div>}
     </div>
   )
