@@ -2446,6 +2446,12 @@ export interface Estimate { length_km: number; latency: number; cost_weight: num
 
 /** The TeleGeography wavelength price file behind ASV (backend forecast/prices.py). Anyone signed in gets `enabled` and `visible`;
  *  only Forecasting / InfraDev NDA get the rest. */
+/** What "Fill target prices" did: counts only, never deal detail. */
+export interface FillTargetPricesResult {
+  filled: number; replaced: number; kept: number; no_price: number; nda_skipped: number
+  higher: number; around: number; lower: number; deals: number; currency: string
+}
+
 export interface PriceStatus {
   enabled: boolean
   /** ASV shows for this viewer: allowed, switched on in Settings, and a price file is loaded. */

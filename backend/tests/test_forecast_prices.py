@@ -285,3 +285,68 @@ def test_a_long_file_shows_only_the_first_lines_and_a_few_skipped_ones():
     rep = prices.parse("tg.xlsx", _workbook(rows))[0].import_report
     assert rep["read"] == 230 and len(rep["rows"]) == prices.SAMPLE_ROWS + prices.SAMPLE_SKIPPED
     assert [r[-1] for r in rep["rows"]].count("unknown country") == prices.SAMPLE_SKIPPED
+
+
+# ── Filling target prices around the market price (forecast/price_fill.py) ───
+
+def _fill(client, headers, **q):
+    return client.post("/api/forecast/prices/target-prices", headers=headers, params=q)
+
+
+def _targets():
+    return {p.id: p.solutions[0].target_price for p in data_loader.load_projects()}
+
+
+def test_target_prices_are_spread_above_level_and_below_the_market_price(client):
+    _upload(client, INFRADEV)
+    # Sydney (AU) to Osaka (JP), 100G: the market price is 32,000 a month per circuit.
+    data_loader.upsert_projects([_deal(f"f{i}", "SYD1", "OSA1", name=f"Deal {i}") for i in range(60)])
+    r = _fill(client, FORECASTING)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["filled"] == 60 and out["deals"] == 60 and out["kept"] == 0
+    assert out["higher"] > 5 and out["around"] > 5 and out["lower"] > 5 and out["higher"] + out["around"] + out["lower"] == 60
+    t = _targets().values()
+    assert any(v > 32000 * 1.04 for v in t) and any(32000 * 0.96 < v < 32000 * 1.04 for v in t) and any(v < 32000 * 0.91 for v in t)
+    assert all(32000 * 0.75 - 10 <= v <= 32000 * 1.2 + 10 for v in t)
+
+
+def test_filling_twice_gives_the_same_prices_and_keeps_prices_already_set_unless_asked(client):
+    _upload(client, INFRADEV)
+    data_loader.upsert_projects([_deal(f"g{i}", "SYD1", "OSA1") for i in range(10)])
+    _fill(client, INFRADEV)
+    first = _targets()
+    again = _fill(client, INFRADEV).json()
+    assert again["filled"] == 0 and again["kept"] == 10 and _targets() == first
+    assert _fill(client, INFRADEV, replace="true").json()["replaced"] == 10 and _targets() == first      # same hash, same prices
+
+
+def test_only_lit_leases_between_two_countries_with_a_price_are_filled(client):
+    _upload(client, INFRADEV)
+    data_loader.upsert_projects([
+        _deal("ok", "SYD1", "OSA1"), _deal("iru", "SYD1", "OSA1", commercial="iru"), _deal("dark", "SYD1", "OSA1", service="fibre"),
+        _deal("home", "SYD1", "SYD1"),
+    ])
+    out = _fill(client, INFRADEV).json()
+    t = _targets()
+    assert out["filled"] == 1 and t["ok"] is not None
+    assert t["iru"] is None and t["dark"] is None and t["home"] is None
+
+
+def test_the_filled_prices_show_up_on_the_price_curve_and_do_not_change_demand_or_asv(client):
+    _upload(client, INFRADEV)
+    data_loader.upsert_projects([_deal(f"c{i}", "SYD1", "OSA1", name=f"Deal {i}") for i in range(12)])
+    before = _overall(client, INFRADEV)
+    _fill(client, INFRADEV)
+    # a target price is only a price signal: the forecast (Gbps, weighted circuits) and ASV (which uses the market price) stay as they were
+    assert _overall(client, INFRADEV) == before
+    r = client.get("/api/forecast/price-curve", headers=INFRADEV, params={"group_by": "country_pair", "key": "AU|JP", "unit": "lit"})
+    pts = r.json()["points"]
+    assert len(pts) == 12 and [p["price"] for p in pts] == sorted((p["price"] for p in pts), reverse=True)
+    assert max(p["price"] for p in pts) > 320 and min(p["price"] for p in pts) < 290          # per Gbps: market is 32,000 / 100G = 320
+
+
+def test_filling_needs_a_price_file_and_a_forecasting_role(client):
+    assert _fill(client, INFRADEV).status_code == 409
+    _upload(client, INFRADEV)
+    assert _fill(client, SALES_A).status_code == 403

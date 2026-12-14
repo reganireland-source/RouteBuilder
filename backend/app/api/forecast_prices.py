@@ -5,6 +5,7 @@
 #                             else just gets `visible: false`. The details are for Forecasting / InfraDev NDA only.
 #   POST   /forecast/prices   upload the TeleGeography wavelength price workbook (replaces what is loaded)
 #   DELETE /forecast/prices   remove it
+#   POST   /forecast/prices/target-prices   fill target prices on deals from the loaded price book (forecast/price_fill.py)
 #
 # The data is licensed (© TeleGeography): it is never in the repository and only Forecasting / InfraDev NDA load or see it.
 # ──────────────────────────────────────────────────────────────────
@@ -16,8 +17,11 @@
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from ..data_loader import delete_forecast_doc, load_forecast_docs, upsert_forecast_doc
-from ..forecast import prices
+from ..data_loader import (
+    delete_forecast_doc, load_capacity, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems, load_target_sites,
+    upsert_forecast_doc, upsert_projects,
+)
+from ..forecast import demand, price_fill, prices
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from ..models import PriceData, PriceHistory
 from .forecast import _audit, _now
@@ -93,3 +97,33 @@ def remove_prices(request: Request):
         delete_forecast_doc(HISTORY_TABLE, DOC_ID)
         _audit(viewer, "price_data", DOC_ID, [("prices", len(before.rows), 0)])
     return _status(viewer, None)
+
+
+@router.post("/prices/target-prices")
+# Gives deals a target price (monthly MRC per circuit) around the TeleGeography price, so the price graph for a country pair has points
+# to draw: about a third above the market, a third about level and a third below (forecast/price_fill.py).
+# Steps:
+#   1. Forecasting or InfraDev NDA only, and a price file must be loaded.
+#   2. Build the demand lines over the whole, un-cloaked network and every deal. They are used only to find each solution's two countries.
+#   3. Price each lit lease between two different countries. By default a price already set is kept; replace=true overwrites it.
+#      An NDA deal is touched only by InfraDev NDA, so Forecasting cannot change what it cannot see.
+#   4. Save the changed deals in one write and write an audit line per solution. Only counts go back, never deal detail.
+def fill_target_prices(request: Request, replace: bool = False):
+    viewer: Viewer = viewer_from_request(request)
+    require_identity(viewer)
+    _require_all(viewer)
+    pd = load_prices()
+    book = prices.book_for(pd)
+    if book is None:
+        raise HTTPException(status_code=409, detail="Upload the TeleGeography price file first: the target prices are set around its prices.")
+    settings = get_settings()
+    net = demand.Network(nodes={n.id: n for n in load_nodes()}, segments={s.id: s for s in load_segments()}, systems={s.id: s for s in load_systems()},
+                         sites={s.id: s for s in load_target_sites()}, capacity={c.segment_id: c for c in load_capacity()})
+    projects = load_projects()
+    lines = demand.services(projects, net, settings, include_won=True, include_watchlist=True)
+    changed, counts = price_fill.fill(projects, lines, book, replace=replace, include_nda=viewer.sees_nda)
+    before = {(p.id, sol.solution_id): sol.target_price for p in projects for sol in p.solutions}
+    for p in changed:
+        _audit(viewer, "solution", p.id, [(f"target_price {sol.solution_id}", before.get((p.id, sol.solution_id)), sol.target_price) for sol in p.solutions])
+    upsert_projects(changed)
+    return {**counts, "deals": len(changed), "currency": settings.currency}
