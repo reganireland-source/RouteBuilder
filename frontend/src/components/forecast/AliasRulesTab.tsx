@@ -74,16 +74,17 @@ function AliasRules({ t, viewer, nodes, sites, systems }: {
   const ready = pattern.trim() && (kind === 'ignore' || (kind === 'endpoint' && endpoint) || (kind === 'system' && systemId))
   return (
     <Section t={t} title="What the CRM wording means" hint="Teach the Enrichment Wizard what your CRM's wording means. Taught matches count as high confidence.">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {rules.length === 0 && <div style={{ fontSize: 12, color: t.textFaint }}>No rules yet.</div>}
-        {rules.map(r => (
-          <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: t.text, flexWrap: 'wrap' }}>
-            <code style={{ color: t.blue }}>“{r.pattern}”</code>
-            <span style={{ color: t.textMuted }}>→ {aliasTarget(r, nodesById, sitesById)}</span>
+      <div style={{ display: 'flex', flexDirection: 'column', border: `1px solid ${t.border}`, borderRadius: 8, overflow: 'hidden' }}>
+        {rules.length === 0 && <div style={{ fontSize: 12, color: t.textFaint, padding: '8px 10px' }}>No rules yet.</div>}
+        {rules.map((r, i) => (
+          // One row per rule: the words, what they mean, who taught it, and Delete right beside them (not at the far edge of the page).
+          <div key={r.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 1fr) minmax(160px, 2fr) minmax(90px, 1fr) 64px', gap: 10, alignItems: 'center', padding: '5px 10px', fontSize: 12, color: t.text, borderTop: i ? `1px solid ${t.border}` : 'none' }}>
+            <code style={{ color: t.blue, overflowWrap: 'anywhere' }}>“{r.pattern}”</code>
+            <span style={{ color: t.textMuted, overflowWrap: 'anywhere' }}>→ {aliasTarget(r, nodesById, sitesById)}</span>
             <span style={{ color: t.textFaint, fontSize: 11 }}>{r.created_by}</span>
-            {(seesAll || r.created_by === viewer.user) && (
-              <button type="button" onClick={() => void remove(r.id)} style={{ ...iconBtn(t), padding: '2px 8px', marginLeft: 'auto' }}>Delete</button>
-            )}
+            {(seesAll || r.created_by === viewer.user)
+              ? <button type="button" onClick={() => void remove(r.id)} style={{ ...iconBtn(t), padding: '2px 8px' }}>Delete</button>
+              : <span />}
           </div>
         ))}
       </div>

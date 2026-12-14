@@ -10,7 +10,6 @@
 // an upload or a removal we ask the shell to load it again, so every screen follows.
 import { useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { FillTargetPricesResult } from '../../types'
 import { useTheme } from '../../theme'
 import { useAsv } from './Asv'
 import { errText, uploadErrText } from './forecastUi'
@@ -36,15 +35,6 @@ export function PricePanel({ t }: { t: T }) {
     setBusy(true); setError(null)
     try { await api.deletePrices(); refresh() } catch (e) { setError(errText(e)) } finally { setBusy(false) }
   }
-  // Fill target prices: gives deals a monthly target price around the market price, so the price graph has points to draw. Counts come back, not deals.
-  const [replace, setReplace] = useState(false)
-  const [filled, setFilled] = useState<FillTargetPricesResult | null>(null)
-  async function fillPrices() {
-    const what = replace ? 'This replaces target prices that are already set, on every deal with a clear country pair.' : 'This sets a target price on every deal with a clear country pair that has none yet.'
-    if (!window.confirm(`${what} Prices are set around the TeleGeography price: some above, some level, some below. Forecast demand does not change. Continue?`)) return
-    setBusy(true); setError(null); setFilled(null)
-    try { setFilled(await api.fillTargetPrices(replace)) } catch (e) { setError(errText(e)) } finally { setBusy(false) }
-  }
   const btn: React.CSSProperties = { padding: '5px 12px', borderRadius: 14, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${t.blue}88`, background: t.blue + '1f', color: t.blue }
   const loaded = !!status?.loaded
   const unmatched = status?.unmatched ?? []
@@ -61,16 +51,6 @@ export function PricePanel({ t }: { t: T }) {
       <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void send(f) }} />
       <button type="button" disabled={busy} onClick={() => input.current?.click()} style={btn}>{loaded ? 'Replace file' : 'Upload file'}</button>
       {loaded && <button type="button" disabled={busy} onClick={() => void remove()} style={{ ...btn, border: `1px solid ${t.border}`, background: 'none', color: t.textMuted }}>Remove</button>}
-      {loaded && (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <button type="button" disabled={busy} onClick={() => void fillPrices()} style={{ ...btn, border: `1px solid ${t.border}`, background: 'none', color: t.textMuted }}>Fill target prices</button>
-          <label style={{ fontSize: 11.5, color: t.textFaint, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> replace those already set
-          </label>
-          <Hint text="Sets each deal's target price (monthly MRC per circuit) around the TeleGeography price for its country pair: about a third a little above it, a third about level and a third below. It is for getting the price graph going; real target prices come from the customer. Only lit leases between two different countries with a price are filled. Forecast demand and ASV do not change." />
-        </span>
-      )}
-      {filled && <div style={{ flexBasis: '100%', fontSize: 12, color: t.textMuted }}>Set {(filled.filled + filled.replaced).toLocaleString()} target prices on {filled.deals.toLocaleString()} deals ({filled.higher} above, {filled.around} level, {filled.lower} below the market); {filled.kept.toLocaleString()} kept as they were, {filled.no_price.toLocaleString()} had no market price{filled.nda_skipped > 0 ? `, ${filled.nda_skipped} NDA left alone` : ''}.</div>}
       {error && <div style={{ flexBasis: '100%', fontSize: 12, color: t.red }}>⚠ {error}</div>}
       {loaded && <ImportTable t={t} report={status?.import_report} open={fresh} />}
     </div>

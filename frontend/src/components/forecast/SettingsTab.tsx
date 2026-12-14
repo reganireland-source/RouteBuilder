@@ -22,7 +22,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { NumberInput } from '../NumberInput'
 import type {
-  SampleDataStatus, ForecastRole, ForecastRoleRecord, ForecastSettings, ForecastViewer,
+  SampleDataStatus, FillTargetPricesResult, ForecastRole, ForecastRoleRecord, ForecastSettings, ForecastViewer,
 } from '../../types'
 import { useTheme } from '../../theme'
 import { useNarrow } from './narrow'
@@ -302,6 +302,18 @@ function SampleData({ t }: { t: T }) {
     try { await api.removeSampleData(); setSt(await api.getSampleData()) } catch (e) { setError(errText(e)) }
   }
 
+  // Fill target prices: gives deals a monthly target price around the TeleGeography price, so the price graph has points to draw. It sits here
+  // because it is only a way to try the features out. Counts come back, never deal detail.
+  const [replace, setReplace] = useState(false)
+  const [filling, setFilling] = useState(false)
+  const [filled, setFilled] = useState<FillTargetPricesResult | null>(null)
+  async function fillPrices() {
+    const what = replace ? 'This replaces target prices that are already set, on every deal with a clear country pair.' : 'This sets a target price on every deal with a clear country pair that has none yet.'
+    if (!window.confirm(`${what} Prices are set around the TeleGeography price: some above, some level, some below. Forecast demand does not change. Continue?`)) return
+    setFilling(true); setError(null); setFilled(null)
+    try { setFilled(await api.fillTargetPrices(replace)) } catch (e) { setError(errText(e)) } finally { setFilling(false) }
+  }
+
   const levels = st?.by_enrichment ?? {}
   return (
     <Section t={t} title="Simulated demand" hint="Fictional customers and deals so you can try every feature. The CRM opportunities arrive through the real weekly import (read-only, replaced each week); the manual pre-opportunities (classified by driver and evidence, some on the watchlist), their earlier history (converted, retired, lost), market intel, verification and notes are RouteBuilder enrichment (kept). Demo set: ~65 deals. At scale: 3,000 deals, 100 sellers, 50 architects, 11 verticals, 6 segments. Everything is tagged and removed in one click.">
@@ -329,6 +341,14 @@ function SampleData({ t }: { t: T }) {
           <button type="button" onClick={() => void api.downloadSampleSnapshot(2)} style={iconBtn(t)} title="Changed probabilities, won/lost, dropped and new deals, one automatic merge">Download next week's snapshot (week 2)</button>
         </>}
       </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" disabled={filling || running} onClick={() => void fillPrices()} style={iconBtn(t, t.blue)}>Fill target prices</button>
+        <label style={{ fontSize: 11.5, color: t.textFaint, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> replace those already set
+        </label>
+        <Hint text="Sets each deal's target price (monthly MRC per circuit) around the TeleGeography price for its country pair: about a third a little above it, a third about level and a third below. It is for getting the price graph going; real target prices come from the customer. Needs the TeleGeography price file (Analytics → Market). Only lit leases between two different countries with a price are filled. Forecast demand and ASV do not change." />
+      </div>
+      {filled && <div style={{ fontSize: 12, color: t.textMuted }}>Set {(filled.filled + filled.replaced).toLocaleString()} target prices on {filled.deals.toLocaleString()} deals ({filled.higher} above, {filled.around} level, {filled.lower} below the market); {filled.kept.toLocaleString()} kept as they were, {filled.no_price.toLocaleString()} had no market price{filled.nda_skipped > 0 ? `, ${filled.nda_skipped} NDA left alone` : ''}.</div>}
       {st?.loaded && <div style={{ fontSize: 11.5, color: t.textFaint }}>Try the week-2 file under CRM import to see changed, absent, new and merged deals. Sales owners to type as your name: priya nair, daniel kwok, mei lin chen, tom walker, ana silva, kenji sato.</div>}
     </Section>
   )

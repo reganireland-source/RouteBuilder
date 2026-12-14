@@ -746,17 +746,19 @@ def _add_sites(note: list[str]) -> dict[str, TargetSite]:
 
 # Adds the teaching rules from ALIAS_RULES. A "pop" rule is only added when that PoP exists in the
 # loaded network. The city rule is always Australia (it is only used for Perth).
+# The rule's id comes from its words, so loading the sample data a second time replaces the rule instead of adding a copy of it.
 def _add_aliases(nodes) -> None:
     ids = {n.id for n in nodes}
     for pattern, kind, target in ALIAS_RULES:
+        rid = PREFIX + hashlib.sha1(pattern.lower().encode()).hexdigest()[:8]
         if kind == "pop" and target in ids:
-            rule = AliasRule(id=PREFIX + uuid.uuid4().hex[:8], pattern=pattern, kind="endpoint",
+            rule = AliasRule(id=rid, pattern=pattern, kind="endpoint",
                              endpoint=ForecastEndpoint(level="pop", node_id=target), created_by=SEED_USER)
         elif kind == "city":
-            rule = AliasRule(id=PREFIX + uuid.uuid4().hex[:8], pattern=pattern, kind="endpoint",
+            rule = AliasRule(id=rid, pattern=pattern, kind="endpoint",
                              endpoint=ForecastEndpoint(level="city", city=target, country="AU"), created_by=SEED_USER)
         elif kind is None:
-            rule = AliasRule(id=PREFIX + uuid.uuid4().hex[:8], pattern=pattern, kind="ignore", created_by=SEED_USER)
+            rule = AliasRule(id=rid, pattern=pattern, kind="ignore", created_by=SEED_USER)
         else:
             continue
         upsert_forecast_doc("forecast_alias_rules", rule)
