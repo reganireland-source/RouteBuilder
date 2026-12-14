@@ -68,13 +68,14 @@ const CableWizard = lazy(() => import('../cablewizard/CableWizard').then(m => ({
 const EnrichmentStatusTab = lazy(() => import('./EnrichmentStatusTab').then(m => ({ default: m.EnrichmentStatusTab })))
 const UnmappedCodesTab = lazy(() => import('./UnmappedCodesTab').then(m => ({ default: m.UnmappedCodesTab })))
 const SettingsTab = lazy(() => import('./SettingsTab').then(m => ({ default: m.SettingsTab })))
+const AliasRulesTab = lazy(() => import('./AliasRulesTab').then(m => ({ default: m.AliasRulesTab })))
 
 // The theme object type, for the helper components below.
 type T = ReturnType<typeof useTheme>
 // Every page in the app. The value is also what goes in the URL hash (#deals).
-export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'enrichment' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'codes' | 'settings'
+export type Page = 'dashboard' | 'map' | 'analytics' | 'deals' | 'queue' | 'enrichment' | 'pipeline' | 'linked' | 'leads' | 'sites' | 'nda' | 'cables' | 'export' | 'import' | 'codes' | 'alias' | 'settings'
 // The same list as a runtime array, so we can check a hash from the URL is a real page.
-const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'enrichment', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'codes', 'settings']
+const PAGES: Page[] = ['dashboard', 'map', 'analytics', 'deals', 'queue', 'enrichment', 'pipeline', 'linked', 'leads', 'sites', 'nda', 'cables', 'export', 'import', 'codes', 'alias', 'settings']
 // localStorage key for the name typed in admin-key mode (where there is no real sign-in).
 const NAME_KEY = 'rb.forecastUser'
 /** sessionStorage key for where you were, saved when you leave for RouteBuilder to look at a circuit. */
@@ -208,6 +209,7 @@ function navFor(seesAll: boolean, seesNda: boolean, queueCount: number | null, s
     { title: 'Admin', items: [
       { id: 'import', label: 'CRM import', show: seesAll },
       { id: 'codes', label: 'Unmapped Node Codes', show: seesAll, badge: codesOpen },
+      { id: 'alias', label: 'Alias rules', show: true },
       { id: 'settings', label: 'Settings', show: true },
     ] },
   ]
@@ -393,7 +395,7 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
 // The heading text per page. It's also what screen readers announce when the page changes.
 const PAGE_TITLE: Record<Page, string> = {
   dashboard: 'Dashboard', map: 'Demand map', analytics: 'Analytics', deals: 'Deals', queue: 'Enrichment queue', enrichment: 'Auto-enrichment', pipeline: 'Pipeline',
-  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', codes: 'Unmapped Node Codes', settings: 'Settings',
+  linked: 'Linked deals', leads: 'Signals & intel', sites: 'Target Sites', nda: 'InfraDev NDA Cables', cables: 'Cable wizard', export: 'Master export', import: 'CRM import', codes: 'Unmapped Node Codes', alias: 'Alias rules', settings: 'Settings',
 }
 // The usual "visually hidden but still read aloud" style.
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
@@ -602,6 +604,7 @@ function PageBody(p: {
     case 'export': return <ExportTab key={key} viewer={viewer} />
     case 'import': return <ImportTab key={key} viewer={viewer} onCodesOpen={p.setCodesOpen} onReviewCodes={() => p.go('codes')} onEnrichment={() => p.go('enrichment')} onPending={p.setPendingEnrich} />
     case 'codes': return <UnmappedCodesTab key={key} viewer={viewer} nodes={p.nodes} sites={p.sites} onSites={p.setSites} onOpenDeal={p.goDeal} onCount={p.setCodesOpen} onEnrichment={() => p.go('enrichment')} />
-    default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} nodes={p.nodes} sites={p.sites} systems={p.systems} />
+    case 'alias': return <AliasRulesTab key={key} viewer={viewer} nodes={p.nodes} sites={p.sites} systems={p.systems} />
+    default: return <SettingsTab key={key} viewer={viewer} settings={p.settings} onSettings={p.setSettings} />
   }
 }

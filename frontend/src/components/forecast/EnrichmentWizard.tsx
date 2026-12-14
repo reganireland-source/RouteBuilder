@@ -149,7 +149,7 @@ export function EnrichmentWizard({ opp, ctx, onApplied, onClose }: {
       // After the apply worked, store an alias rule for each end point the person fixed AND ticked
       // "Remember". The rule maps the text the server matched (p.a_end.matched) to the end point
       // they chose, so the next deal with the same wording reads correctly. The rules are listed
-      // under Settings, Alias rules. These calls run one after another after the solutions are
+      // on the Alias rules page. These calls run one after another after the solutions are
       // saved, so if one fails the solutions are already in.
       // Teach: corrected end points that came from a piece of text.
       for (const { d, p } of chosen) {
@@ -179,7 +179,7 @@ export function EnrichmentWizard({ opp, ctx, onApplied, onClose }: {
       {!proposals && !error && <div style={{ fontSize: 12, color: t.textFaint }}>Reading the CRM text and searching routes…</div>}
       {proposals && proposals.length === 0 && (
         <div style={{ fontSize: 12, color: t.textMuted }}>
-          No end points recognised in this opportunity's text. Add solutions by hand — and if the CRM uses a name we do not know, teach it under Settings → Alias rules.
+          No end points recognised in this opportunity's text. Add solutions by hand — and if the CRM uses a name we do not know, teach it on the Alias rules page.
         </div>
       )}
       {proposals?.map((p, i) => (
