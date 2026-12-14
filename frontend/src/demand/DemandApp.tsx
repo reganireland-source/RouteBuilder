@@ -121,7 +121,7 @@ export function DemandApp() {
   const renderMap = useCallback((layer: DemandLayerData | null, view: MapView) => (
     <NetworkMap nodes={nodes} segments={segments} selectedRoutes={[]} capacity={capacity} pinnedRoutes={[]} selectedSystems={[]}
       livingWorld={false} mapsProvider={config?.maps_provider} mapStyle={mapStyle} onMapStyleChange={setMapStyle} demandLayer={layer}
-      hideNonActive={view.hideNetwork} fitBounds={view.fitBounds} />
+      hideNonActive={view.hideNetwork} hideNonActiveSegments={view.hideSegments} fitBounds={view.fitBounds} />
   ), [nodes, segments, capacity, config?.maps_provider, mapStyle])
 
   // No point showing the shell until there is a network to work with.

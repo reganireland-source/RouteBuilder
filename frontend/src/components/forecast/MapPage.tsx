@@ -23,7 +23,7 @@ import { useFetch } from './useFetch'
 import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
 
 /** How the shared map should be framed and cleared for the demand layer. */
-export interface MapView { hideNetwork: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
+export interface MapView { hideNetwork: boolean; hideSegments?: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
 
 // Turns a deal id into a small positive number. The map re-zooms when this key changes, so the
 // same deal gives the same key and we don't zoom again unless something real has changed.
@@ -97,7 +97,9 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const bounds = layer?.deal ? dealBounds(layer.deal) : null
   // A new deal (or "Zoom to deal") bumps the key, which is what makes the map move.
   const fitBounds = bounds && deal ? { bounds, key: hashKey(deal.id) * 100 + zoomN } : undefined
-  const view: MapView = { hideNetwork: !!dealName && hideNetwork, fitBounds }
+  // Segment use mode hides the core map's own cable lines (the nodes stay): only the segment you are looking at and the ones it is used with should stand out.
+  // The other segments that carry demand are still there, drawn almost invisible by the demand layer, so they can be clicked.
+  const view: MapView = { hideNetwork: !!dealName && hideNetwork, hideSegments: mode === 'segmentuse', fitBounds }
   // Looks up a segment's name and cable system for the carry-over buttons. Falls back to the id
   // when a segment is not in the list we hold.
   const describe = (key: string) => {

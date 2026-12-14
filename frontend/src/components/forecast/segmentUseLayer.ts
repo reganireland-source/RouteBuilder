@@ -43,9 +43,10 @@ export function segmentPaths(seg: CableSegment | undefined, nodesById: Record<st
 }
 
 /** Every other segment, faded: the map to click on. */
-// In this mode every other segment is drawn pale and thin, so there is something to click on without taking attention from the focus.
+// In this mode every other segment is drawn almost invisible (a hairline at 8% opacity), so there is still something to click on but nothing takes
+// attention from the focus. The wider hit area is left to the map, so a click still lands on a faint line.
 export function fadeBackground(t: T, lines: DemandLine[]): DemandLine[] {
-  return lines.map(l => ({ ...l, color: t.textFaint, weight: Math.max(2, l.weight * 0.3), opacity: 0.35, label: l.label, detail: 'Click to see how this segment is consumed' }))
+  return lines.map(l => ({ ...l, color: t.textFaint, weight: 1.5, opacity: 0.08, label: l.label, detail: 'Click to see how this segment is consumed' }))
 }
 
 /** The focus segment: a bold line with a halo, on top of everything. */
