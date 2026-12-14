@@ -138,9 +138,12 @@ class Filters:
         NDA detail is: an NDA deal never matches a restricted filter."""
         if not self.sliced:
             return None
-        # The same search code the Deals page uses, so a slice here is exactly a list of deals there. Without a forecasting role the slice is
-        # limited to the deals the viewer may see (their own), so a search or a seller filter cannot be used to measure other people's pipeline.
-        res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=self.viewer.sees_all)
+        # The same search code the Deals page uses, so a slice here is exactly a list of deals there. A filter that names no person (a pair, a
+        # cable, a place...) covers every deal, like the unsliced charts do. A search, owner, architect, stage, commit or customer filter would
+        # let a seller measure someone else's pipeline, so for a viewer without a forecasting role it counts only the deals they may see (their own).
+        d = self.deal
+        names_people = bool(d.q or d.owner or d.architect or d.stage or d.commit or d.customer)
+        res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=self.viewer.sees_all or not names_people)
         return {p.id for p, _, _ in res["matched"]}
 
     # The demand lines for this request. The expensive build is cached (_services_cached). The

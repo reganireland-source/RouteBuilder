@@ -367,9 +367,9 @@ def test_customer_and_place_are_real_filters_with_a_customer_facet(client):
     assert ids(place=["Nowhere", "Auckland"]) == [deal["id"]]                      # any of them
     facet = {f["value"]: f["count"] for f in _deals(client)["facets"]["customer"]}
     assert facet == {"Plain customer": 1, "Other Co": 1}
-    # a seller cannot slice the aggregates by customer (it would expose other people's pipeline per customer)
+    # a seller can slice the aggregates by customer, but it counts only their own deals (it must not expose other people's pipeline per customer)
     r = client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "reason", "customer": "Plain customer"})
-    assert r.status_code == 403
+    assert r.status_code == 200 and r.json()["deals"] == 0
 
 
 # ── City pair and country pair filters ───────────────────────────────────────
