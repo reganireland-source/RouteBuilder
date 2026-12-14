@@ -1859,7 +1859,7 @@ export interface AffinityPair {
   relation: 'in series' | 'protect pair' | 'same routes'
   why: { label: string; value: number }[]
 }
-export interface SegmentAffinity { metric: string; wet_only: boolean; segment: string | null; pairs: AffinityPair[]; count: number }
+export interface SegmentAffinity { metric: string; wet_only: boolean; segment: string | null; sort?: "shared" | "tied"; pairs: AffinityPair[]; count: number }
 
 /** The TeleGeography market data (backend forecast/market.py): what is loaded, and our lit demand beside its used capacity per sub-region pair. */
 /** What an upload did with the file, shown as the import table (backend `import_report`): the steps, the counts, and how the first lines were read. */

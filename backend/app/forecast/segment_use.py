@@ -149,7 +149,7 @@ def consumption(svcs: Iterable[Service], net: Network, quarters: list[str], segm
 # Answers "which segments have to be planned together?". Used to avoid stranding capacity when one
 # of a pair is built, leased or retired (BR-94).
 def affinity(svcs: Iterable[Service], net: Network, quarters: list[str], metric: str = "eq_gbps", wet_only: bool = True,
-             segment: Optional[str] = None, min_share: float = 0.1, limit: int = 40) -> dict:
+             segment: Optional[str] = None, min_share: float = 0.1, limit: int = 40, sort: str = "shared") -> dict:
     """Which segments are consumed together. A circuit's demand counts once for each distinct segment it uses and once for each pair of them.
     A pair's `share_a` is the part of A's demand that also uses B: the demand that is stranded on A if B is not there."""
     # Step 1: the tallies. `total[seg]` is the demand on one segment. `co[(x, y)]` is the demand of circuits that use both.
@@ -220,6 +220,9 @@ def affinity(svcs: Iterable[Service], net: Network, quarters: list[str], metric:
                      "why": [{"label": k, "value": v} for k, v in why[(x, y)].most_common(3)]})
     # Step 4: sort and cut. With a segment chosen, the pairs that strand most of THAT segment's demand come first.
     # Without one, the biggest shared demand comes first. `count` is how many pairs there were before the `limit` cut.
-    key = (lambda r: -(r["share_a"] if r["a"]["id"] == segment else r["share_b"] if r["b"]["id"] == segment else 0)) if segment else (lambda r: -r["shared"])
+    # With no segment the whole network is ranked, by the demand a pair shares (`sort="shared"`, the default) or by how tightly tied the two are
+    # (`sort="tied"`: the Jaccard score, so a small pair that always travels together outranks a big pair that only half overlaps).
+    key = (lambda r: -(r["share_a"] if r["a"]["id"] == segment else r["share_b"] if r["b"]["id"] == segment else 0)) if segment else (
+        (lambda r: (-r["jaccard"], -r["shared"])) if sort == "tied" else (lambda r: -r["shared"]))
     rows.sort(key=key)
-    return {"metric": metric, "quarters": quarters, "wet_only": wet_only, "segment": segment, "pairs": rows[:limit], "count": len(rows)}
+    return {"metric": metric, "quarters": quarters, "wet_only": wet_only, "segment": segment, "sort": sort, "pairs": rows[:limit], "count": len(rows)}

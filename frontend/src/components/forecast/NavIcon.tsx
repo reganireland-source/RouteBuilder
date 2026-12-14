@@ -50,6 +50,8 @@ const PATHS: Record<string, React.ReactNode> = {
   pyramid: <><path d="M8 2 14.5 14h-13z" /><path d="M5.6 6.5h4.8M3.7 10.2h8.6" /></>,
   // Segment use: one segment between two landings, with the circuits that use it arcing over.
   segmentuse: <><circle cx="3" cy="11.5" r="1.4" /><circle cx="13" cy="11.5" r="1.4" /><path d="M4.4 11.5h7.2" /><path d="M3 10C3 3.5 13 3.5 13 10" /><path d="M8 5.4v3" /></>,
+  // Segment affinity: three segments linked by their shared demand, the nearest two bound tightest.
+  affinity: <><circle cx="3" cy="12" r="1.5" /><circle cx="8" cy="4" r="1.5" /><circle cx="13" cy="12" r="1.5" /><path d="M4 10.6 7 5.5" strokeWidth="2.6" /><path d="M4.5 12h7M9 5.5l3 5.1" strokeDasharray="1.6 1.6" /></>,
   // Unmet demand: demand bars running past a dashed capacity line.
   unmet: <><path d="M1.5 8h13" strokeDasharray="2 1.6" /><rect x="3" y="2.5" width="4" height="11.5" rx=".8" /><rect x="9.5" y="10" width="4" height="4" rx=".8" /></>,
   price: <><path d="M2.5 2.5h5.2l6 6-5.2 5.2-6-6z" /><circle cx="5.4" cy="5.4" r="1" /></>,

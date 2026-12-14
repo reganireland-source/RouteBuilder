@@ -85,6 +85,16 @@ def test_a_primary_and_protect_pair_is_a_protect_pair_and_a_segment_filter_narro
     assert all("SG-HK" in (r["a"]["id"], r["b"]["id"]) for r in only["pairs"]) and only["count"] == 3
 
 
+def test_every_pair_is_ranked_by_shared_demand_or_by_how_tightly_tied():
+    # A big pair that half overlaps (100G shared out of 200G on SG-PH), and a small pair that always travels together (5G, 5G).
+    svcs = [_svc(SG, JP, 100, ["SG-PH", "PH-JP"], deal="a"), _svc(SG, PH, 100, ["SG-PH"], deal="b"), _svc(SG, JP, 5, ["SG-HK", "HK-JP"], deal="c")]
+    by_demand = segment_use.affinity(svcs, _net(), [Q], min_share=0.0)
+    by_tie = segment_use.affinity(svcs, _net(), [Q], min_share=0.0, sort="tied")
+    first = lambda out: {out["pairs"][0]["a"]["id"], out["pairs"][0]["b"]["id"]}      # noqa: E731
+    assert first(by_demand) == {"SG-PH", "PH-JP"} and by_demand["sort"] == "shared"
+    assert first(by_tie) == {"SG-HK", "HK-JP"} and by_tie["pairs"][0]["jaccard"] == pytest.approx(1.0) and by_tie["sort"] == "tied"
+
+
 def test_demand_beyond_the_window_is_not_counted():
     late = _svc(SG, PH, 30, ["SG-PH"])
     late.quarter = "2030-Q1"
@@ -100,6 +110,8 @@ def test_the_endpoints_return_the_consumption_and_the_affinity_and_reject_bad_in
     assert client.get("/api/forecast/demand/segment-use", headers=INFRADEV, params={"segment_id": seg, "metric": "x"}).status_code == 422
     a = client.get("/api/forecast/demand/segment-affinity", headers=SALES_A)
     assert a.status_code == 200 and {"pairs", "count", "wet_only"} <= set(a.json())
+    assert client.get("/api/forecast/demand/segment-affinity", headers=SALES_A, params={"sort": "tied"}).status_code == 200
+    assert client.get("/api/forecast/demand/segment-affinity", headers=SALES_A, params={"sort": "nonsense"}).status_code == 422
 
 
 def test_a_crm_segment_filter_is_a_deal_filter_and_does_not_get_mistaken_for_the_segment(client):
