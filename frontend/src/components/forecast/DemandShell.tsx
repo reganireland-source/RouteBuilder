@@ -296,6 +296,21 @@ export function DemandShell({ nodes, segments, systems, renderMap, themeButton, 
     systemsById: Object.fromEntries(systems.map(s => [s.id, s])),
   }), [nodes, segments, sites, systems, onSiteCreated, settings?.currency, viewer])
 
+  // The network (nodes, segments, cable systems) is read once, when the app starts, and the server leaves InfraDev NDA cables out of it for
+  // anyone without NDA access. So if this person gets NDA access after that (admin mode unlocked, or "view as" switched to InfraDev NDA) the
+  // lists here would still be missing those cables: LEGO showed in the charts but could not be picked in the slicer. Read the network again
+  // whenever NDA access turns on or off. The ref remembers the last answer so that it only happens on a change.
+  const seesNdaNow = viewer ? viewer.roles.includes('infradev_nda') : null
+  const lastSeesNda = useRef<boolean | null>(null)
+  const reloadNetwork = useRef(onNetworkChanged)
+  useEffect(() => { reloadNetwork.current = onNetworkChanged }, [onNetworkChanged])
+  useEffect(() => {
+    if (seesNdaNow === null) return
+    // First answer: reload only if it is a yes, because the app may have read the network before NDA access was unlocked.
+    if (lastSeesNda.current !== seesNdaNow && (lastSeesNda.current !== null || seesNdaNow)) reloadNetwork.current?.()
+    lastSeesNda.current = seesNdaNow
+  }, [seesNdaNow])
+
   // What the smart search can suggest besides the deals' own values: cables and places from the network.
   const searchRefs = useMemo<SearchRefs>(() => ({
     systems: systems.map(s => ({ id: s.id, name: s.name })),
