@@ -67,7 +67,9 @@ def test_slicing_uses_the_same_filters_as_the_deal_list(client):
 def test_people_breakdowns_nda_and_permissions(client):
     _import(client, _rows())
     assert client.get("/api/forecast/pipeline", headers=SALES_A, params={"group_by": "owner"}).status_code == 403
-    assert client.get("/api/forecast/pipeline", headers=SALES_A, params={"q": "bank"}).status_code == 403
+    # a search works for a seller but counts only their own deals (Sam Sales owns none of these)
+    r = client.get("/api/forecast/pipeline", headers=SALES_A, params={"q": "bank"})
+    assert r.status_code == 200 and r.json()["totals"]["deals"] == 0
     assert client.get("/api/forecast/pipeline", headers=SALES_A, params={"group_by": "segment"}).status_code == 200   # aggregates are open
     # counts include the NDA deal for everyone; its seller/segment is hidden from Forecasting
     assert _pipe(client, headers=FORECASTING)["totals"]["deals"] == _pipe(client)["totals"]["deals"]

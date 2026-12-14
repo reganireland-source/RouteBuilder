@@ -203,7 +203,7 @@ def test_export_honours_filters_and_the_window(client):
     head = [c.value for c in next(wb["Segment Demand"].iter_rows(min_row=2, max_row=2))]
     assert [h for h in head if str(h).startswith("RouteWise cum.")] == ["RouteWise cum. 2027-Q2", "RouteWise cum. 2027-Q3"]
     assert client.get("/api/forecast/export/master", headers=INFRADEV, params={"from": "nonsense"}).status_code == 422
-    assert client.get("/api/forecast/export/master", headers=SALES_A, params={"customer": "x"}).status_code == 403
+    assert client.get("/api/forecast/export/master", headers=SALES_A, params={"customer": "x"}).status_code == 200      # counts only their own deals
 
 
 def test_the_export_is_audited(client):
