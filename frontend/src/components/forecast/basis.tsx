@@ -67,8 +67,8 @@ export function BasisLine({ t, totals, split, unit, style }: { t: T; totals: Tot
 
 /** The headline pair: the whole forecast in both bases, with the wet / terrestrial split and what is not routed yet. */
 // The headline pair at the top of a view: the whole forecast in both bases.
-export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: UnitMode }) {
-  const card = (b: Basis, value: string, sub: string) => (
+export function BasisStrip({ t, view, unit, routeExtra }: { t: T; view: DemandView; unit: UnitMode; routeExtra?: React.ReactNode }) {
+  const card = (b: Basis, value: string, sub: string, extra?: React.ReactNode) => (
     <div style={{ flex: '1 1 260px', minWidth: 0, padding: '8px 12px', borderRadius: 8, background: t.bgCard, border: `1px solid ${basisColor(t, b)}77` }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
         <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, background: basisColor(t, b), display: 'inline-block' }} />
@@ -78,6 +78,7 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
       </div>
       <div style={{ fontSize: 22, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
       {sub && <div style={{ fontSize: 11, color: t.textFaint }}>{sub}</div>}
+      {extra}
     </div>
   )
   const o = view.overall
@@ -87,7 +88,7 @@ export function BasisStrip({ t, view, unit }: { t: T; view: DemandView; unit: Un
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {card('route', fmtTotal(o, unit), '')}
+        {card('route', fmtTotal(o, unit), '', routeExtra)}
         {card('segment', fmtSegTotal(o, unit), splitText(view.overall_split, unit) + (unrouted ? ` · excludes ${fmtTotal(unrouted, unit)} not routed yet` : ''))}
       </div>
     </div>
