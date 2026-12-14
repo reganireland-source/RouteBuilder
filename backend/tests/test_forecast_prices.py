@@ -350,3 +350,14 @@ def test_filling_needs_a_price_file_and_a_forecasting_role(client):
     assert _fill(client, INFRADEV).status_code == 409
     _upload(client, INFRADEV)
     assert _fill(client, SALES_A).status_code == 403
+
+
+# ── City pairs and country pairs say which sub-region pair they sit under (for the grouped route picker on the Price tab) ──
+
+def test_city_and_country_pairs_come_back_with_their_subregion_pair_as_parent(client):
+    data_loader.upsert_projects([_deal("p1", "SYD1", "OSA1")])                                           # Sydney (AU) to Osaka (JP)
+    for group_by in ("city_pair", "country_pair"):
+        r = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": group_by, "from": "2027-Q1", "to": "2027-Q4"})
+        assert r.status_code == 200 and [g["parent"] for g in r.json()["groups"]] == ["East Asia ↔ Oceania"], group_by
+    cable = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "system", "from": "2027-Q1", "to": "2027-Q4"})
+    assert all(g["parent"] == "" for g in cable.json()["groups"])

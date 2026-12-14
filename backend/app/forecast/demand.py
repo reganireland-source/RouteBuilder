@@ -483,6 +483,9 @@ class Record:
     design_t: Optional[float]
     segs: tuple = ()
     net: Optional[Network] = None
+    # The group this one sits under, for a list that should be shown grouped: a city pair or country pair sits under its sub-region pair
+    # ("East Asia ↔ Oceania"). Empty for groupings with no parent.
+    parent: str = ""
     _split: Optional[dict] = field(default=None, repr=False, compare=False)
 
     # Computed once per record and kept in `_split`. The loop adds the service's demand ONCE PER
@@ -530,9 +533,14 @@ def all_segments(s: Service) -> tuple:
     return tuple(sid for _, segs in s.paths for sid, _, _ in segs)
 
 
-def service_record(s: Service, net: Network, key: str = "", label: str = "") -> Record:
+def service_record(s: Service, net: Network, key: str = "", label: str = "", parent: str = "") -> Record:
     """The whole service as one record: RouteWise at its own design capacity, SegmentWise over every segment it uses."""
-    return Record(key, label, s, s.design_t, all_segments(s), net)
+    return Record(key, label, s, s.design_t, all_segments(s), net, parent)
+
+
+# The sub-region pair a service runs between, as a label ("East Asia ↔ Oceania"), for grouping city pairs and country pairs under it.
+def _subregion_label(s: Service) -> str:
+    return _pair(subregions.subregion_of(s.a.country if s.a else None), subregions.subregion_of(s.z.country if s.z else None))[1]
 
 
 # An assumed local loop is not a real segment, so its name is made from its two ends.
@@ -594,13 +602,13 @@ def records(svcs: list[Service], group_by: str, net: Network, attr_of=None) -> l
                     out.append(Record(cc, places.country_name(cc) if cc != "?" else "Unknown country", s, None, tuple(sids), net))
         elif group_by == "city_pair":
             key, label = _pair(s.a.city if s.a else "?", s.z.city if s.z else "?")
-            out.append(service_record(s, net, key, label))
+            out.append(service_record(s, net, key, label, _subregion_label(s)))
         elif group_by == "subregion_pair":
             key, label = _pair(subregions.subregion_of(s.a.country if s.a else None), subregions.subregion_of(s.z.country if s.z else None))
             out.append(service_record(s, net, key, label))
         elif group_by == "country_pair":
             key, label = _pair(s.a.country if s.a else "?", s.z.country if s.z else "?")
-            out.append(service_record(s, net, key, label))
+            out.append(service_record(s, net, key, label, _subregion_label(s)))
         # Site: once at each end. If both ends have the same key, the second is skipped so the
         # service is not counted twice there.
         elif group_by == "site":
@@ -648,7 +656,7 @@ def aggregate(recs: list[Record], quarters: list[str]) -> dict[str, dict]:
     first, last = q_index(quarters[0]), q_index(quarters[-1])
     groups: dict[str, dict] = {}
     for r in recs:
-        g = groups.setdefault(r.key, {"key": r.key, "label": r.label, "new": _zero(len(quarters)),
+        g = groups.setdefault(r.key, {"key": r.key, "label": r.label, "parent": r.parent, "new": _zero(len(quarters)),
                                       "carried_in": {m: {b: 0.0 for b in BANDS} for m in METRICS},
                                       "segment_split": {k: _seg_zero() for k in SEG_KINDS},
                                       "deals": set()})

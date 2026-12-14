@@ -1815,6 +1815,8 @@ export type DemandSeries = Record<DemandMetric, Record<DemandBand, number[]>>
 export interface DemandGroup {
   key: string
   label: string
+  /** The group this one is listed under: a city pair or country pair carries its sub-region pair ("East Asia ↔ Oceania"). Empty for the other groupings. */
+  parent?: string
   deals: number
   total: Record<DemandMetric, number>
   carried_in: Record<DemandMetric, Record<DemandBand, number>>

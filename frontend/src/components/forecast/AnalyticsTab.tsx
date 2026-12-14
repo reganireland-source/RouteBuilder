@@ -56,6 +56,7 @@ import { CablesPanel } from './CablesPanel'
 import { PyramidPanel } from './PyramidPanel'
 import { MarketPanel } from './MarketPanel'
 import { SegmentUsePanel } from './SegmentUsePanel'
+import { RoutePicker } from './RoutePicker'
 import { FilterPanel, ViewPanel } from './AnalyticsChrome'
 import type { ViewTab } from './AnalyticsChrome'
 import { SliceBar } from './SliceBar'
@@ -717,9 +718,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
         <select aria-label="Route type" value={groupBy} onChange={e => { setGroupBy(e.target.value as DemandGrouping); setKey('') }} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           {(['city_pair', 'country_pair', 'subregion_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
         </select>
-        <select aria-label="Route" value={chosen} onChange={e => setKey(e.target.value)} style={{ ...inputStyle(t), flex: '1 1 240px' }}>
-          {options.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
-        </select>
+        <RoutePicker t={t} options={options} selected={chosen} noun={`${GROUP_LABEL[groupBy].toLowerCase()}s`} onPick={setKey} />
         <select aria-label="Price per" value={unit} onChange={e => setUnit(e.target.value as typeof unit)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           <option value="gbps">All, per Gbps</option><option value="fp">All, per fibre pair</option><option value="lit">Lit only, per Gbps</option><option value="fibre">Fibre / spectrum only, per FP</option>
         </select>
