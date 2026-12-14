@@ -184,7 +184,7 @@ export function DashboardTab({ viewer, dv, setDv, onShowDeals, onGo }: {
         </Group>
         <Group t={t} icon="aggregate" title="Aggregate demand" hint="The same demand added up by where it runs, from sub-regions down to cities">
           <Top t={t} icon="market" title="Top sub-region pairs" hint="TeleGeography's 13 sub-regions: the broadest view of where demand runs" view={d.subregionPairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
-          <Top t={t} icon="flag" title="Top country pairs" hint="Country to country: the level the TeleGeography prices (and ASV) work at" view={d.countryPairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
+          <Top t={t} icon="flag" title="Top country pairs" hint="Country to country: the level the TeleGeography prices (and the forecast circuit ASV) work at" view={d.countryPairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
           <Top t={t} icon="city" title="Top city pairs" hint="Routes customers ask for (a city is its market, so Greater Tokyo is one)" view={d.pairs.data} metric={d.metric} fmt={d.fmt} onMore={() => onGo('analytics')} />
         </Group>
         {d.seesAll && (

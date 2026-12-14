@@ -84,7 +84,7 @@ function cursorOf(b: Laid, zoomable: boolean): string {
 // `asv` is this block's ASV, shown small and muted after the capacity. It adds text inside the same line, never width.
 function Block({ t, b, color, fmt, asv, selected, zoomable, onClick }: { t: T; b: Laid; color: string; fmt: (v: number) => string; asv?: number; selected: boolean; zoomable: boolean; onClick: () => void }) {
   const showAsv = asv != null && asv > 0
-  const asvTip = showAsv ? ' · ≈ ' + fmtUsd(asv) + ' ASV' : ''
+  const asvTip = showAsv ? ' · ≈ ' + fmtUsd(asv) + ' forecast circuit ASV' : ''
   return (
     <button type="button" disabled={!b.selectable} onClick={onClick} aria-pressed={selected}
       title={`${b.label} · ${fmt(b.value)}${asvTip}${zoomable ? ' · click again to zoom in' : ''}`}

@@ -56,7 +56,7 @@ const SCOPE_HINT: Record<EnrichScope, string> = {
 }
 
 // What the page is for. It sits behind a hint beside the first heading.
-const INTRO = 'Importing brings the CRM data in as it is. Auto-enrichment then works through it — reading each opportunity, assigning solutions and confidence levels — most valuable first (ASV × urgency × probability). It can take a long while: it saves as it goes and you can pause or stop it.'
+const INTRO = 'Importing brings the CRM data in as it is. Auto-enrichment then works through it — reading each opportunity, assigning solutions and confidence levels — most valuable first (CRM ASV × urgency × probability). It can take a long while: it saves as it goes and you can pause or stop it.'
 
 // Two tiny formatters used all over the page: numbers with thousands separators, and "1 opportunity" / "2 opportunities".
 const n = (v: number): string => v.toLocaleString()
@@ -385,11 +385,11 @@ function StartForm({ t, c, onStarted }: { t: T; c: EnrichmentStatus['counts']; o
           </select>
         </label>
         <label style={label}>
-          Only the top N by ASV (optional)
+          Only the top N by CRM ASV (optional)
           <NumberInput value={limit.value} min={1} integer allowEmpty hint placeholder="all" onChange={n => setTop(n === null ? '' : String(n))} style={field} />
         </label>
         <label style={label}>
-          Minimum ASV (optional)
+          Minimum CRM ASV (optional)
           <NumberInput value={floor.value} min={0} decimals={2} allowEmpty hint placeholder="any" onChange={n => setMinAsv(n === null ? '' : String(n))} style={field} />
         </label>
       </div>

@@ -31,7 +31,7 @@ export function PricePanel({ t }: { t: T }) {
     try { await api.uploadPrices(file); setFresh(true); refresh() } catch (e) { setError(uploadErrText(e)) } finally { setBusy(false); if (input.current) input.current.value = '' }
   }
   async function remove() {
-    if (!window.confirm('Remove the TeleGeography price data from this application? ASV will disappear until a file is loaded again.')) return
+    if (!window.confirm('Remove the TeleGeography price data from this application? The forecast circuit ASV will disappear until a file is loaded again.')) return
     setBusy(true); setError(null)
     try { await api.deletePrices(); refresh() } catch (e) { setError(errText(e)) } finally { setBusy(false) }
   }
@@ -42,10 +42,10 @@ export function PricePanel({ t }: { t: T }) {
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
       <div style={{ flex: '1 1 320px', fontSize: 12.5, color: t.textMuted }}>
         <b style={{ color: t.text }}>Wavelength prices</b>{' '}
-        <Hint text="These prices feed ASV, Annual Sales Value. The file is licensed, so it is kept in this application only, never in the repository, and only Forecasting and InfraDev NDA see ASV. The prices are read as USD per month per circuit. It changes rarely, so this is an occasional upload." />{' '}
+        <Hint text="These prices feed the forecast circuit ASV (our own calculation, separate from the CRM's ASV). The file is licensed, so it is kept in this application only, never in the repository, and only Forecasting and InfraDev NDA see it. The prices are read as USD per month per circuit. It changes rarely, so this is an occasional upload." />{' '}
         {loaded
           ? <>{status?.source} · {status?.prices?.toLocaleString()} prices for {status?.country_pairs?.toLocaleString()} country pairs · newest quarter {status?.latest_quarter} · {status?.unit} · loaded by {status?.uploaded_by} on {status?.uploaded_at?.slice(0, 10)}</>
-          : <>No price file is loaded, so ASV is not shown. Upload TeleGeography’s <b>Wavelengths, Statistical Summary</b> workbook (.xlsx).</>}
+          : <>No price file is loaded, so the forecast circuit ASV is not shown. Upload TeleGeography’s <b>Wavelengths, Statistical Summary</b> workbook (.xlsx).</>}
         {loaded && unmatched.length > 0 && <div style={{ marginTop: 3, fontSize: 11.5, color: t.textFaint }}>{unmatched.length} country names in the file did not match one of ours and were skipped: {unmatched.slice(0, 8).join(', ')}{unmatched.length > 8 ? ' …' : ''}</div>}
       </div>
       <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void send(f) }} />

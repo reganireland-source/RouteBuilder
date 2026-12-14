@@ -346,6 +346,27 @@ def test_the_filled_prices_show_up_on_the_price_curve_and_do_not_change_demand_o
     assert max(p["price"] for p in pts) > 320 and min(p["price"] for p in pts) < 290          # per Gbps: market is 32,000 / 100G = 320
 
 
+def test_the_fill_prices_a_solution_that_does_not_count_yet_and_never_touches_the_crm_asv(client):
+    _upload(client, INFRADEV)
+    deal = _deal("u1", "SYD1", "OSA1")
+    deal.solutions[0].enrichment = "auto_low"                                     # not counted in the forecast, but its two ends are clear
+    deal.asv = 123456.0                                                           # the CRM's own Annual Sales Value
+    deal.asv_currency = "USD"
+    data_loader.upsert_projects([deal])
+    out = _fill(client, INFRADEV).json()
+    assert out["filled"] == 1 and _targets()["u1"] is not None
+    kept = next(p for p in data_loader.load_projects() if p.id == "u1")
+    assert kept.asv == 123456.0 and kept.asv_currency == "USD"                    # the CRM ASV and the Forecast Circuit ASV are never mixed
+
+
+def test_the_fill_is_refused_when_settings_are_not_in_usd(client):
+    _upload(client, INFRADEV)
+    s = client.get("/api/forecast/settings", headers=INFRADEV).json()
+    client.put("/api/forecast/settings", headers=FORECASTING, json={**s, "currency": "EUR"})
+    r = _fill(client, INFRADEV)
+    assert r.status_code == 409 and "USD" in r.json()["detail"]
+
+
 def test_filling_needs_a_price_file_and_a_forecasting_role(client):
     assert _fill(client, INFRADEV).status_code == 409
     _upload(client, INFRADEV)

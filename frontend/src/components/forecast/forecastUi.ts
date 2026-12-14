@@ -419,7 +419,7 @@ export function fmtAsv(v: number | null | undefined): string {
 /** The tooltip for an ASV figure: the exact amount and its currency. */
 export function asvTitle(d: { asv?: number | null; asv_currency?: string | null }): string {
   if (d.asv == null) return 'No ASV in the CRM'
-  return `Annual Sales Value ${Math.round(d.asv).toLocaleString()}${d.asv_currency ? ' ' + d.asv_currency : ''}`
+  return `CRM ASV (Annual Sales Value from the CRM, never changed here) ${Math.round(d.asv).toLocaleString()}${d.asv_currency ? ' ' + d.asv_currency : ''}`
 }
 
 // ── The three-stage pipe (docs/routeforecaster/feasibility-import.md §1) ────

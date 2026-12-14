@@ -45,7 +45,7 @@ export function fmtUsd(v: number): string {
   return `${sign}$${Number(n.toFixed(digits))}${suffix}`
 }
 
-const EXPLAIN = 'Annual Sales Value: 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell '
+const EXPLAIN = 'Forecast circuit ASV, our own calculation and never mixed with the CRM’s ASV on a deal: 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell '
   + '(weighted by probability). A rough view of capacity against revenue, not a quote. Lit leases only.'
 
 /** The quiet second line: "≈ $12.4M ASV". Hover it for "P10–P90 $6.1M–$19.6M · 12% estimated · 4% thin · 40 G not priced" and what ASV is.
@@ -66,7 +66,7 @@ export function AsvLine({ t, asv, est = 0, thin = 0, unpricedGbps = 0, low, high
   return (
     <Tooltip label={[...notes, EXPLAIN].join(' · ')} delay={250}>
       <span tabIndex={0} style={{ fontSize: 11.5, color: t.textMuted, fontVariantNumeric: 'tabular-nums', cursor: 'help', ...style }}>
-        ≈ <b style={{ fontWeight: 600, color: t.text }}>{fmtUsd(asv)}</b> ASV
+        ≈ <b style={{ fontWeight: 600, color: t.text }}>{fmtUsd(asv)}</b> forecast circuit ASV
       </span>
     </Tooltip>
   )

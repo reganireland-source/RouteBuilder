@@ -167,11 +167,11 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <Hint text="Where a solution is only known down to a city, the circuit still has to get from the customer to our site there, so SegmentWise counts one terrestrial leg to the city's primary PoP (or a secondary PoP or our landing station) at each city-level end. RouteWise is not affected. The legs are labelled as assumed backhaul, and switching this off shows only real routed demand." />
         </label>
       </Section>
-      <Section t={t} title="ASV" readOnly={ro}
-        hint="Annual Sales Value, a rough view of capacity against revenue. ASV is 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell. It shows only to Forecasting and InfraDev NDA, and only once a price file has been loaded on the Market tab (Analytics). Switch it off to hide it everywhere.">
+      <Section t={t} title="Forecast circuit ASV" readOnly={ro}
+        hint="Forecast circuit ASV: a rough view of capacity against revenue that we calculate ourselves. It is 12 x the TeleGeography monthly price for the country pair and circuit size, for the circuits we expect to sell. It shows only to Forecasting and InfraDev NDA, and only once a price file has been loaded on the Market tab (Analytics). Switch it off to hide it everywhere. It is never mixed with the CRM's own ASV on a deal, which is shown as CRM ASV and is never changed here.">
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: t.text }}>
           <input type="checkbox" disabled={ro} checked={showAsv} onChange={e => setShowAsv(e.target.checked)} />
-          Show ASV beside RouteWise capacity
+          Show forecast circuit ASV beside RouteWise capacity
         </label>
       </Section>
       <Section t={t} title="Projection" readOnly={ro}

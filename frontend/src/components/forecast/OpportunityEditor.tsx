@@ -626,7 +626,7 @@ function CrmSection({ t, opp }: { t: T; opp: ForecastOpportunity }) {
         <Fact t={t} label="Close quarter" value={opp.close_quarter} />
         <Fact t={t} label="Status" value={opp.status} />
         <Fact t={t} label="CRM opportunity ID" value={opp.opportunity_id} />
-        {asv && <Fact t={t} label="Annual sales value (ASV)" value={asv} />}
+        {asv && <Fact t={t} label="CRM ASV (Annual Sales Value)" value={asv} />}
         <Fact t={t} label="Order type" value={crmColumn(opp, 'order type')} />
         <Fact t={t} label="Product" value={crmColumn(opp, 'products', 'product')} />
         <Fact t={t} label="Key deal" value={keyDeal(opp)} />

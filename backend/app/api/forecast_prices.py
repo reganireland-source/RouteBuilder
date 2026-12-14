@@ -104,7 +104,7 @@ def remove_prices(request: Request):
 # to draw: about a third above the market, a third about level and a third below (forecast/price_fill.py).
 # Steps:
 #   1. Forecasting or InfraDev NDA only, and a price file must be loaded.
-#   2. Build the demand lines over the whole, un-cloaked network and every deal. They are used only to find each solution's two countries.
+#   2. Build the whole, un-cloaked network and read each solution's two countries from its own end points (counted or not).
 #   3. Price each lit lease between two different countries. By default a price already set is kept; replace=true overwrites it.
 #      An NDA deal is touched only by InfraDev NDA, so Forecasting cannot change what it cannot see.
 #   4. Save the changed deals in one write and write an audit line per solution. Only counts go back, never deal detail.
@@ -117,11 +117,14 @@ def fill_target_prices(request: Request, replace: bool = False):
     if book is None:
         raise HTTPException(status_code=409, detail="Upload the TeleGeography price file first: the target prices are set around its prices.")
     settings = get_settings()
+    # The TeleGeography prices are in US dollars, so target prices made from them are too. A deployment set to another currency is refused rather
+    # than given dollar figures labelled as something else.
+    if settings.currency.upper() != "USD":
+        raise HTTPException(status_code=409, detail=f"Target prices are filled in USD (the TeleGeography currency) but the currency in Settings is {settings.currency}.")
     net = demand.Network(nodes={n.id: n for n in load_nodes()}, segments={s.id: s for s in load_segments()}, systems={s.id: s for s in load_systems()},
                          sites={s.id: s for s in load_target_sites()}, capacity={c.segment_id: c for c in load_capacity()})
     projects = load_projects()
-    lines = demand.services(projects, net, settings, include_won=True, include_watchlist=True)
-    changed, counts = price_fill.fill(projects, lines, book, replace=replace, include_nda=viewer.sees_nda)
+    changed, counts = price_fill.fill(projects, net, book, replace=replace, include_nda=viewer.sees_nda)
     before = {(p.id, sol.solution_id): sol.target_price for p in projects for sol in p.solutions}
     for p in changed:
         _audit(viewer, "solution", p.id, [(f"target_price {sol.solution_id}", before.get((p.id, sol.solution_id)), sol.target_price) for sol in p.solutions])

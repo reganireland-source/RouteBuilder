@@ -107,7 +107,7 @@ class Inputs:
 
 # The ASV columns, next to RouteWise capacity wherever it is written: heading, then the demand metric that feeds it (prices.py,
 # BR-96). They are added only when Inputs.show_asv is on, and never to SegmentWise. With it off the workbook has no trace of ASV.
-ASV_COLS = [("ASV (USD/yr)", "asv"), ("ASV estimated (USD/yr)", "asv_est"), ("ASV thin (USD/yr)", "asv_thin"), ("Not priced (Gbps)", "unpriced_gbps")]
+ASV_COLS = [("Forecast circuit ASV (USD/yr)", "asv"), ("Forecast circuit ASV estimated (USD/yr)", "asv_est"), ("Forecast circuit ASV thin (USD/yr)", "asv_thin"), ("Not priced (Gbps)", "unpriced_gbps")]
 
 
 def _asv_heads(i: "Inputs") -> list[str]:
@@ -332,7 +332,7 @@ def _overview(i: Inputs, net: demand.Network, projects: list[Project]) -> Sheet:
                    title="SegmentWise · new demand by quarter (Gbps eq)", note="The same new demand counted on every segment it uses.")
 
     # ASV by quarter, only when it is shown: the running total at the end of each quarter, like the capacity block above.
-    asv_cumulative = Block(qcols, [qrow(k, "cumulative", "asv") for k in range(len(qs))], title="RouteWise · cumulative ASV by quarter (USD/yr)",
+    asv_cumulative = Block(qcols, [qrow(k, "cumulative", "asv") for k in range(len(qs))], title="RouteWise · cumulative forecast circuit ASV by quarter (USD/yr)",
                            note="Annual Sales Value of the demand counted so far, at the end of each quarter. A rough view, not a quote.") if i.show_asv else None
 
     # Serviceability table. Every reason gets a row even when it is empty, so the table has the
@@ -659,9 +659,9 @@ def _guide(i: Inputs, sheets: list[Sheet]) -> Sheet:
         ["Country tab", "A service counts once for each end's country (twice if the ends are in different countries)."],
         ["PoP tab", "'Terminating' = where the primary route starts and ends; 'Transited' = passes through. Unrouted services count only at ends that are PoPs."],
         ["Assumed backhaul", "A solution with no route and a city at an end is assumed to have one terrestrial backhaul leg there, to the city's primary PoP, so its SegmentWise (terrestrial) includes a leg at each city-level end. They are listed on Demand Lines ('Assumed backhaul (no route)') and can be switched off in Settings. RouteWise is not affected."],
-        *([["ASV (USD/yr)", "Annual Sales Value: 12 × the TeleGeography monthly price for the country pair and circuit size, for lit leases only (an IRU, dark fibre, spectrum "
+        *([["Forecast circuit ASV (USD/yr)", "Our own Annual Sales Value for the forecast circuits, not the CRM's ASV (the two are never mixed; the CRM's figure is not changed here). It is 12 × the TeleGeography monthly price for the country pair and circuit size, for lit leases only (an IRU, dark fibre, spectrum "
             "and circuits inside one country are not priced), weighted by probability like the capacity. A rough view of what the capacity is worth, not a quote. "
-            "'ASV estimated' is the part resting on an older, split or region-average price, 'ASV thin' the part resting on fewer than 3 quotes, and 'Not priced (Gbps)' "
+            "'Forecast circuit ASV estimated' is the part resting on an older, split or region-average price, 'Forecast circuit ASV thin' the part resting on fewer than 3 quotes, and 'Not priced (Gbps)' "
             "is the lit capacity that could not be priced. SegmentWise has no ASV."]] if i.show_asv else []),
         ["Counted demand", "Solutions that are verified, or read automatically with high confidence. Others appear in the Solutions tab with the reason they are not counted."],
     ], title="How to read the numbers")

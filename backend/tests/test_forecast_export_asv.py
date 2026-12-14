@@ -18,7 +18,7 @@ from tests.test_forecast_phase1 import FORECASTING, INFRADEV, SALES_A, client  #
 from tests.test_forecast_prices import _deal, _upload
 
 WINDOW = {"from": "2027-Q1", "to": "2027-Q4"}
-ASV_HEADS = ["ASV (USD/yr)", "ASV estimated (USD/yr)", "ASV thin (USD/yr)", "Not priced (Gbps)"]
+ASV_HEADS = ["Forecast circuit ASV (USD/yr)", "Forecast circuit ASV estimated (USD/yr)", "Forecast circuit ASV thin (USD/yr)", "Not priced (Gbps)"]
 
 
 def _book(client, headers):
@@ -58,27 +58,27 @@ def test_infradev_gets_asv_columns_with_the_right_numbers(client):
     wb = _book(client, INFRADEV)
 
     pair = next(r for r in _table(wb["Country Pair Demand"]) if r["Country A"] == "Australia" or r["Pair"].startswith("AU"))
-    assert pair["ASV (USD/yr)"] == pytest.approx(12 * 32000 * 2 + 12 * 64000)         # the 2 x 100G, and the 200G split
-    assert pair["ASV estimated (USD/yr)"] == pytest.approx(12 * 64000)                  # only the split is an estimate
-    assert pair["ASV thin (USD/yr)"] == 0
+    assert pair["Forecast circuit ASV (USD/yr)"] == pytest.approx(12 * 32000 * 2 + 12 * 64000)         # the 2 x 100G, and the 200G split
+    assert pair["Forecast circuit ASV estimated (USD/yr)"] == pytest.approx(12 * 64000)                  # only the split is an estimate
+    assert pair["Forecast circuit ASV thin (USD/yr)"] == 0
     assert pair["Not priced (Gbps)"] == pytest.approx(100.0)                            # the IRU
     # next to RouteWise capacity, before any SegmentWise column
     heads = list(pair)
-    assert heads.index("ASV (USD/yr)") > heads.index("RouteWise total (FP eq)") and heads.index("Not priced (Gbps)") < heads.index("SegmentWise total (Gbps eq)")
+    assert heads.index("Forecast circuit ASV (USD/yr)") > heads.index("RouteWise total (FP eq)") and heads.index("Not priced (Gbps)") < heads.index("SegmentWise total (Gbps eq)")
 
     # the Overview headline and the PoP tab (RouteWise only) carry it too, and agree with the demand view
     # (the Overview stacks several blocks, so read its rows by their first cell; the last filled cell of a headline row is its Total)
     head = {r[0]: [c for c in r if c is not None][-1] for r in wb["Overview"].iter_rows(values_only=True) if r and isinstance(r[0], str)}
-    assert head["RouteWise · ASV (USD/yr)"] == pytest.approx(pair["ASV (USD/yr)"])
+    assert head["RouteWise · Forecast circuit ASV (USD/yr)"] == pytest.approx(pair["Forecast circuit ASV (USD/yr)"])
     assert head["RouteWise · Not priced (Gbps)"] == pytest.approx(100.0)
     assert all(h in _table(wb["PoP Demand"])[0] for h in ASV_HEADS)
     view = client.get("/api/forecast/demand", headers=INFRADEV, params={"group_by": "reason", **WINDOW}).json()["overall"]
-    assert view["asv"] == pytest.approx(pair["ASV (USD/yr)"])
+    assert view["asv"] == pytest.approx(pair["Forecast circuit ASV (USD/yr)"])
 
     # the raw feed: one line each, ASV of the line, and the lines add up to the summary
     lines = _table(wb["Demand Lines"])
-    assert sum(r["ASV (USD/yr)"] for r in lines) == pytest.approx(pair["ASV (USD/yr)"])
-    assert {r["ASV (USD/yr)"] for r in lines} == {12 * 32000 * 2, 0, 12 * 64000}
+    assert sum(r["Forecast circuit ASV (USD/yr)"] for r in lines) == pytest.approx(pair["Forecast circuit ASV (USD/yr)"])
+    assert {r["Forecast circuit ASV (USD/yr)"] for r in lines} == {12 * 32000 * 2, 0, 12 * 64000}
     # SegmentWise never gets ASV, and the Read me explains it
     assert not any("ASV" in h and "SegmentWise" in h for h in _headers(wb) if len(h) < 60)       # headings, not the Read me prose
     text = "\n".join(str(c) for row in wb["Read me"].iter_rows(values_only=True) for c in row if c)

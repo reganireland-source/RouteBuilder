@@ -685,30 +685,32 @@ function MapPanel({ t, f, nodes, segments }: { t: T; f: Filters; nodes: CableNod
 // The Price tab: for one route, who would pay what, against the Free capacity there. Each deal with a
 // target (or win) price is one block of the staircase, ordered highest price first. Where the Free line
 // cuts the stairs is the price that clears our capacity. Quantities are RouteWise (the circuit we sell).
-// The units here ('lit', 'fibre') are the price units, which differ from the demand unit choice above.
+// Every price here is normalised to the same thing: USD per 100G per month. A deal's target price is per circuit, so it is divided by the
+// circuit's size and multiplied by 100. A 10G or 1G circuit therefore shows a very large number: it is the price of 100G at that circuit's
+// rate, which is the point of putting every size on one scale. Fibre and spectrum are converted with the fibre pair's design capacity. Only
+// monthly (lease) prices are drawn; one-off (IRU) prices cannot be put per month, so they are counted in a note instead.
+const PRICE_PER_G = 100
 function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: string; seesAll: boolean }) {
   const [groupBy, setGroupBy] = useState<DemandGrouping>('city_pair')
   // `key` is the route you picked. Empty means "the richest one", worked out below.
   const [key, setKey] = useState('')
-  const [unit, setUnit] = useState<'gbps' | 'fp' | 'lit' | 'fibre'>('gbps')
-  // monthly = lease prices, one_off = IRU prices. Deals are only compared on the same price basis.
-  const [basis, setBasis] = useState<'monthly' | 'one_off'>('monthly')
+  // The curve is always asked for per Gbps (everything converted to capacity) and monthly; the screen scales the price to 100G.
+  const unit = 'gbps'
+  const basis = 'monthly'
   const [quarter, setQuarter] = useState('')
   // First fetch: the list of routes to choose from. Second fetch (curve): the price curve for the chosen one.
   const routes = useFetch<DemandView>(() => api.getDemand(query(f, { group_by: groupBy, limit: 200 })), [groupBy, f.from, f.to, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
   const options = routes.data?.groups ?? []
   // Keep your pick if it is still in the list (the filters may have removed it), else fall back.
-  const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options, unit)
+  const chosen = key && options.some(g => g.key === key) ? key : richestRoute(options)
   const curve = useFetch<PriceCurve>(chosen ? () => api.getPriceCurve(query(f, { group_by: groupBy, key: chosen, unit, basis, quarter })) : null,
     [chosen, groupBy, unit, basis, quarter, f.bands.join(), f.includeWon, f.includeWatchlist, f.serviceType, f.commercial, f.sliceKey])
-  const unitIsFp = unit === 'fp' || unit === 'fibre'
-  const fmtQty = (v: number) => (unitIsFp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
-  // The price is per Gbps for capacity units and per fibre pair for fibre units.
-  const per = unit === 'lit' || unit === 'gbps' ? 'per Gbps' : 'per fibre pair'
+  const fmtQty = (v: number) => fmtGbps(v)
+  const per = 'per 100G per month'
   const fmtP = (v: number) => fmtMoney(v, currency)
   // Colour each block by its confidence band, same colours as everywhere else.
   const points = (curve.data?.points ?? []).map(p => ({
-    price: p.price, quantity: p.quantity, cumulative: p.cumulative, color: bandColor(t, p.band),
+    price: p.price * PRICE_PER_G, quantity: p.quantity, cumulative: p.cumulative, color: bandColor(t, p.band),
     label: p.label, detail: p.lines, bandLabel: BAND_LABEL[p.band],
   }))
 
@@ -719,27 +721,21 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
           {(['city_pair', 'country_pair', 'subregion_pair', 'segment', 'system', 'pop', 'pop_route', ...(seesAll ? ['site' as const] : [])] as DemandGrouping[]).map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
         </select>
         <RoutePicker t={t} options={options} selected={chosen} noun={`${GROUP_LABEL[groupBy].toLowerCase()}s`} onPick={setKey} />
-        <select aria-label="Price per" value={unit} onChange={e => setUnit(e.target.value as typeof unit)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-          <option value="gbps">All, per Gbps</option><option value="fp">All, per fibre pair</option><option value="lit">Lit only, per Gbps</option><option value="fibre">Fibre / spectrum only, per FP</option>
-        </select>
-        <select aria-label="Price basis" value={basis} onChange={e => setBasis(e.target.value as typeof basis)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
-          <option value="monthly">Monthly prices (lease)</option><option value="one_off">One-off prices (IRU)</option>
-        </select>
         <select aria-label="Up to quarter" value={quarter} onChange={e => setQuarter(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           <option value="">All quarters</option>{quarterOptions(16).map(q => <option key={q} value={q}>Up to {q}</option>)}
         </select>
-        <Hint text="How much demand is willing to pay what on one route, against the Free capacity we have there. Prices and quantities are RouteWise — the circuit we sell — set against the Free capacity of the segment or route it rides. Each block is a deal: as wide as its weighted quantity, as tall as the target (or win) price the customer gave. Highest price first — where our Free capacity line cuts the stairs is the price that clears it." />
+        <Hint text="How much demand is willing to pay what on one route, against the Free capacity we have there. Every price is normalised to USD per 100G per month (a deal's customer target price is per circuit, divided by the circuit's size and multiplied by 100), so a 1G or 10G circuit shows a very large number. Quantities are RouteWise, the circuit we sell. Each block is one deal, highest price first; where the Free capacity line cuts the stairs is the price that clears our capacity. IRU (one-off) prices are not drawn." />
       </div>
       {curve.error && <Message t={t} tone={t.red}>⚠ {curve.error}</Message>}
       {!chosen && <Message t={t}>No demand on any route yet.</Message>}
       {curve.data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard, padding: 12 }}>
-          <div style={{ fontSize: 14, fontWeight: 800, color: t.text }}>{curve.data.label} <span style={{ fontWeight: 500, color: t.textFaint, fontSize: 12 }}>· price {per}, {basis === 'monthly' ? 'per month' : 'one-off'}, {currency}</span></div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: t.text }}>{curve.data.label} <span style={{ fontWeight: 500, color: t.textFaint, fontSize: 12 }}>· price {per}, {currency}</span></div>
           {points.length === 0
-            ? <Message t={t}>No deal on this route has a {basis === 'monthly' ? 'monthly' : 'one-off'} price in this unit. Add a customer target price on the solutions.</Message>
+            ? <Message t={t}>No deal on this route has a monthly customer target price. Add one on the solutions.</Message>
             : <PriceStaircase points={points} supply={curve.data.supply} formatQty={fmtQty} formatPrice={fmtP} />}
           <Legend t={t} items={(['firm', 'likely', 'speculative', 'won', 'watchlist'] as DemandBand[]).filter(b => points.some(p => p.bandLabel === BAND_LABEL[b])).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b) }))} />
-          <PriceNotes t={t} unpriced={curve.data.unpriced.count} ndaHidden={curve.data.nda_hidden} />
+          <PriceNotes t={t} unpriced={curve.data.unpriced.count} ndaHidden={curve.data.nda_hidden} oneOff={curve.data.other_basis ?? 0} />
           {points.length > 0 && <PriceTable t={t} points={points} per={per} fmtP={fmtP} fmtQty={fmtQty} />}
         </div>
       )}
@@ -747,24 +743,21 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
   )
 }
 
-/** The route with the most demand in the price unit — a sensible first pick. */
-// An empty list gives ''.
-function richestRoute(groups: DemandGroup[], unit: 'gbps' | 'fp' | 'lit' | 'fibre'): string {
-  const fibre = unit === 'fp' || unit === 'fibre'
+/** The route with the most demand: a sensible first pick. An empty list gives ''. */
+function richestRoute(groups: DemandGroup[]): string {
   let best = groups[0]
-  for (const g of groups) {
-    if ((fibre ? g.total.fp : g.total.gbps) > (fibre ? best.total.fp : best.total.gbps)) best = g
-  }
+  for (const g of groups) if (g.total.gbps > best.total.gbps) best = g
   return best?.key ?? ''
 }
 
-// Two honest footnotes: deals on this route with no price (left off the staircase), and NDA deals
-// whose price is deal detail and so hidden from this viewer.
-function PriceNotes({ t, unpriced, ndaHidden }: { t: T; unpriced: number; ndaHidden: number }) {
-  if (unpriced === 0 && ndaHidden === 0) return null
+// Honest footnotes: deals on this route with no price (left off the staircase), one-off (IRU) prices that cannot be shown per month, and NDA
+// deals whose price is deal detail and so hidden from this viewer.
+function PriceNotes({ t, unpriced, ndaHidden, oneOff }: { t: T; unpriced: number; ndaHidden: number; oneOff: number }) {
+  if (unpriced === 0 && ndaHidden === 0 && oneOff === 0) return null
   return (
     <div style={{ fontSize: 11.5, color: t.textFaint }}>
-      {unpriced > 0 && <>{plural(unpriced, 'deal')} on this route {unpriced === 1 ? 'has' : 'have'} no price in this unit. </>}
+      {unpriced > 0 && <>{plural(unpriced, 'deal')} on this route {unpriced === 1 ? 'has' : 'have'} no price. </>}
+      {oneOff > 0 && <>{plural(oneOff, 'one-off (IRU) price')} not drawn: they cannot be put per month. </>}
       {ndaHidden > 0 && <>{plural(ndaHidden, 'NDA deal')} not shown (price is deal detail).</>}
     </div>
   )

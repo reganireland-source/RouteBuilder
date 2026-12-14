@@ -355,7 +355,7 @@ function CompactRow({ t, d, a, narrow }: { t: T; d: DealRow; a: ListActions; nar
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: narrow ? 'wrap' : 'nowrap', paddingLeft: 16 }}>
         {!narrow && <Flags t={t} d={d} />}
         <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: t.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who || <span style={{ color: t.textFaint }}>no customer</span>}</span>
-        {d.asv != null && <span title={asvTitle(d)} style={{ fontSize: 11.5, fontWeight: 700, color: t.textMuted, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>ASV {fmtAsv(d.asv)}</span>}
+        {d.asv != null && <span title={asvTitle(d)} style={{ fontSize: 11.5, fontWeight: 700, color: t.textMuted, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>CRM ASV {fmtAsv(d.asv)}</span>}
         <ArchitectCell t={t} d={d} a={a} />
         <CloseCell t={t} d={d} a={a} />
         <ProbCell t={t} d={d} a={a} onOverride={() => setOverride(o => !o)} />
@@ -397,7 +397,7 @@ function TableRow({ t, d, a }: { t: T; d: DealRow; a: ListActions }) {
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><span style={MONO}>{d.code}</span>{d.headline ? ` · ${d.headline}` : ''}</span>
           </div>
         </div>
-        <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}{d.asv != null && <span title={asvTitle(d)} style={{ marginLeft: 6, fontWeight: 700 }}>ASV {fmtAsv(d.asv)}</span>}</div></div>
+        <div role="cell" style={cell}>{d.customer ?? '—'}<div style={sub}>{d.redacted ? '' : [d.segment, d.vertical].filter(Boolean).join(' · ')}{d.asv != null && <span title={asvTitle(d)} style={{ marginLeft: 6, fontWeight: 700 }}>CRM ASV {fmtAsv(d.asv)}</span>}</div></div>
         <div role="cell" style={cell}>{d.owner ? titleCase(d.owner) : '—'}<div><ArchitectCell t={t} d={d} a={a} flush /></div></div>
         <div role="cell" style={cell}>{d.stage ?? '—'}<div style={sub}>{d.commit_status ?? ''}</div></div>
         <div role="cell"><CloseCell t={t} d={d} a={a} flush /></div>

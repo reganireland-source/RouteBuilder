@@ -333,7 +333,7 @@ function presetStyle(t: T, on: boolean): React.CSSProperties {
 
 // The sort choices in the dropdown (server sort keys and their labels). Clicking a column header can
 // sort by something not in this list, which is why the dropdown then shows "Sorted by column".
-const SORTS: [string, string][] = [['updated', 'Recently changed'], ['asv', 'ASV (largest first)'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
+const SORTS: [string, string][] = [['updated', 'Recently changed'], ['asv', 'CRM ASV (largest first)'], ['name', 'Deal name'], ['customer', 'Customer'], ['close', 'Close quarter'], ['probability', 'Probability'], ['demand', 'Demand'], ['level', 'Enrichment']]
 // Sort keys that are words, so the first click should go A to Z. Everything else starts biggest first.
 const SORT_FIRST_ASC = new Set(['name', 'customer', 'owner', 'architect', 'stage', 'segment'])
 

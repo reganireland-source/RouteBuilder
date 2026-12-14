@@ -2,7 +2,7 @@
 # price_fill.py — fill in target prices from the TeleGeography price book, so the price graph has something to draw.
 #
 # Used from Settings ("Fill target prices"). It goes through every solution that has a clear country pair (an A end and a Z end in two
-# different countries), is a lit lease with a size, and has a TeleGeography price. It sets the solution's TARGET price, which is the
+# different countries, read from the solution's own end points), is a lit lease with a size, and has a TeleGeography price. It sets the solution's TARGET price, which is the
 # monthly price (MRC) of one circuit, the same unit as the price book.
 #
 # The prices are made to spread around the market price on purpose, so a price graph for a country pair has some deals above the
@@ -13,7 +13,7 @@ import hashlib
 from typing import Iterable, Optional
 
 from ..models import Project
-from . import prices
+from . import demand, prices
 
 # Where a price lands against the market price, as a multiple of it. Each group has a range, and the hash picks a spot in it.
 HIGHER = (1.05, 1.20)       # a third of them: a little above the market
@@ -35,24 +35,29 @@ def target_for(key: str, market_monthly: float) -> tuple[float, str]:
     return (round(price, -1) if price >= 100 else round(price, 2)), name
 
 
-def fill(projects: Iterable[Project], services: Iterable, book: prices.PriceBook, *, replace: bool, include_nda: bool) -> tuple[list[Project], dict]:
-    """Returns (the projects that changed, a count of what happened). `services` are the demand lines, used only to find each solution's
-    two countries, so a solution is priced if (and only if) the demand lines say it runs between two different countries."""
-    # One entry per solution: its two countries, from the first demand line.
-    pairs: dict[tuple[str, str], tuple[str, str]] = {}
-    for s in services:
-        if s.a is not None and s.z is not None and s.a.country and s.z.country and s.a.country != s.z.country:
-            pairs.setdefault((s.opp.id, s.solution_id), (s.a.country, s.z.country))
+# The two countries a solution runs between, from its own end points (not from the demand lines, which exist only for solutions that already
+# count, so an unverified solution with clear ends would be missed). None unless both ends resolve to a country and the countries differ.
+def country_pair(sol, net: demand.Network) -> Optional[tuple[str, str]]:
+    a, z = demand.resolve_end(sol.a_end, net), demand.resolve_end(sol.z_end, net)
+    if a is None or z is None or a.country in ("", "?") or z.country in ("", "?") or a.country == z.country:
+        return None
+    return a.country, z.country
+
+
+def fill(projects: Iterable[Project], net: demand.Network, book: prices.PriceBook, *, replace: bool, include_nda: bool) -> tuple[list[Project], dict]:
+    """Returns (the projects that changed, a count of what happened). Only the solution's `target_price` and `price_basis` are written: the
+    CRM's own figures on the deal (its ASV, probability, close date…) are never touched, and nothing here feeds the Forecast Circuit ASV."""
     counts = {"filled": 0, "replaced": 0, "kept": 0, "no_price": 0, "nda_skipped": 0, "higher": 0, "around": 0, "lower": 0}
     changed: list[Project] = []
     for p in projects:
-        if p.nda and not include_nda:
-            counts["nda_skipped"] += sum(1 for sol in p.solutions if (p.id, sol.solution_id) in pairs)
-            continue
         sols, touched = [], False
         for sol in p.solutions:
-            pair = pairs.get((p.id, sol.solution_id))
-            if pair is None or sol.service_type != "lit" or sol.commercial != "lease" or not sol.bandwidth_gbps:
+            pair = country_pair(sol, net) if (sol.service_type == "lit" and sol.commercial == "lease" and sol.bandwidth_gbps) else None
+            if pair is None:
+                sols.append(sol)
+                continue
+            if p.nda and not include_nda:
+                counts["nda_skipped"] += 1
                 sols.append(sol)
                 continue
             if sol.target_price is not None and not replace:

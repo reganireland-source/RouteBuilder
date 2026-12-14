@@ -743,7 +743,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     if quarter:
         qi = demand.q_index(quarter)
         recs = [r for r in recs if demand.q_index(r.svc.quarter) <= qi]
-    points, unpriced, hidden = [], {"count": 0, "eq_gbps": 0.0}, 0
+    points, unpriced, hidden, other_basis = [], {"count": 0, "eq_gbps": 0.0}, 0, 0
     # One point per solution: a solution's options are alternatives, so their
     # weighted quantities add up to the solution's demand on this route.
     by_solution: dict = {}
@@ -754,6 +754,9 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
         # All options of a solution share its price and service, so the first one stands for them.
         r = rs[0]
         if r.svc.price_basis != basis:
+            # A solution priced the other way (an IRU is paid once, a lease monthly) is not on this curve. We count them so the screen can say so.
+            if _unit_price(r.svc, "gbps", r.design_t)[0] is not None:
+                other_basis += 1
             continue
         if unit in ("lit", "fibre") and (r.svc.sol.service_type == "lit") != (unit == "lit"):
             continue
@@ -783,7 +786,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     label = recs[0].label if recs else key
     return {"group_by": group_by, "key": key, "label": label, "unit": unit, "basis": basis,
             "currency": settings.currency, "points": points, "unpriced": unpriced, "nda_hidden": hidden,
-            "supply": supply}
+            "other_basis": other_basis, "supply": supply}
 
 
 # ── Promotion (BR-12) ────────────────────────────────────────────────────────

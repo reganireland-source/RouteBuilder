@@ -58,7 +58,7 @@ const STATE_LEVEL: Record<QueueState, 'unenriched' | 'auto_low' | 'auto_high'> =
 // `asv` and `priority` are the server's own sort keys (ASV = Annual Sales Value from the CRM).
 // Priority is demand x urgency x (0.5 + probability), worked out in queue.py. When a deal has an ASV, the ASV
 // stands in for demand. "state" puts the quick ones first.
-const SORTS = [{ id: 'asv', label: 'ASV (largest first)' }, { id: 'priority', label: 'Priority' }, { id: 'close', label: 'Closing soonest' }, { id: 'demand', label: 'Largest demand' }, { id: 'state', label: 'Ready first' }]
+const SORTS = [{ id: 'asv', label: 'CRM ASV (largest first)' }, { id: 'priority', label: 'Priority' }, { id: 'close', label: 'Closing soonest' }, { id: 'demand', label: 'Largest demand' }, { id: 'state', label: 'Ready first' }]
 
 // `viewer` says who is looking, `ctx` is passed to the editor, `onOpenDeal` jumps to the Deals tab,
 // and `onCount` tells the parent how many deals are left in MY queue (for the badge on the tab).
@@ -373,7 +373,7 @@ function QueueCard({ t, item, active, unassigned, architects, onOpen, onChanged 
       <button type="button" onClick={onOpen} style={{ background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', textAlign: 'left', color: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 3 }}>
         <span style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
           <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: t.text }}>{item.nda ? '🔒 ' : ''}{item.name}</span>
-          {item.asv != null && <span title={asvTitle(item)} style={{ fontSize: 13, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>ASV {fmtAsv(item.asv)}</span>}
+          {item.asv != null && <span title={asvTitle(item)} style={{ fontSize: 13, fontWeight: 800, color: t.text, fontVariantNumeric: 'tabular-nums' }}>CRM ASV {fmtAsv(item.asv)}</span>}
           <span title="Priority: demand × urgency × probability" style={{ fontSize: 11, color: t.textFaint, fontVariantNumeric: 'tabular-nums' }}>#{Math.round(item.priority)}</span>
         </span>
         <span style={{ fontSize: 11.5, color: t.textMuted }}>{[item.customer, item.segment, item.vertical].filter(Boolean).join(' · ')}</span>

@@ -2034,7 +2034,9 @@ export interface PricePoint {
 
 export interface PriceCurve {
   group_by: DemandGrouping; key: string; label: string; unit: 'gbps' | 'fp' | 'lit' | 'fibre'; basis: 'monthly' | 'one_off'
-  currency: string; points: PricePoint[]; unpriced: { count: number; eq_gbps: number }; nda_hidden: number; supply: number | null
+  currency: string; points: PricePoint[]; unpriced: { count: number; eq_gbps: number }
+  /** How many solutions are priced the other way (one-off IRU prices) and so are not on this curve. */
+  other_basis?: number; nda_hidden: number; supply: number | null
 }
 
 export interface LinkedMemberView {
