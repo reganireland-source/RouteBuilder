@@ -117,10 +117,9 @@ class Filters:
         # _filters() switches this on after the object is built. Off by default, because the watchlist
         # is upside we show only when asked, never in the firm numbers (BR-36).
         self.include_watchlist = False
-        # Slicing by people, stage or free text would let a seller read other
-        # people's pipeline out of the totals.
-        if not self.viewer.sees_all and (deal.q or deal.owner or deal.architect or deal.stage or deal.commit or deal.customer):
-            raise HTTPException(status_code=403, detail="Slicing by seller, architect, stage or search text is for Forecasting Management.")
+        # Slicing by people, stage or free text would let a seller read other people's pipeline out of the totals ("how much is the lego deal
+        # worth?"). So when a seller slices like that, the slice counts only THEIR OWN deals (see allowed_ids): the filter works and nothing about
+        # anyone else's deals can be read from it. Forecasting and InfraDev NDA slice across every deal.
 
     @property
     # True when the person has narrowed to some set of deals. When it is False we skip the deal
@@ -139,8 +138,9 @@ class Filters:
         NDA detail is: an NDA deal never matches a restricted filter."""
         if not self.sliced:
             return None
-        # The same search code the Deals page uses, so a slice here is exactly a list of deals there.
-        res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=True)
+        # The same search code the Deals page uses, so a slice here is exactly a list of deals there. Without a forecasting role the slice is
+        # limited to the deals the viewer may see (their own), so a search or a seller filter cannot be used to measure other people's pipeline.
+        res = search.run(load_projects(), self.viewer, self.deal, facets=False, ignore_visibility=self.viewer.sees_all)
         return {p.id for p, _, _ in res["matched"]}
 
     # The demand lines for this request. The expensive build is cached (_services_cached). The

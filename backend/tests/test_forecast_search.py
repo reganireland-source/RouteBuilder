@@ -180,12 +180,17 @@ def test_nda_falls_in_its_own_bucket_unless_infradev(client):
     assert _demand(client, headers=FORECASTING)["overall"]["gbps"] == pytest.approx(_demand(client)["overall"]["gbps"])  # totals unchanged
 
 
-def test_sellers_cannot_slice_by_people_or_search_text(client):
+def test_a_sellers_slice_counts_only_their_own_deals_and_people_groupings_stay_closed(client):
     _import(client)
+    # grouping the demand BY seller is still closed to them: the labels would be other people's names
     assert client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "owner"}).status_code == 403
-    assert client.get("/api/forecast/demand", headers=SALES_A, params={"owner": "priya nair"}).status_code == 403
-    assert client.get("/api/forecast/demand", headers=SALES_A, params={"q": "meridian"}).status_code == 403
     assert client.get("/api/forecast/demand", headers=SALES_A, params={"group_by": "vertical"}).status_code == 200
+    # but a search or a seller filter works: it is applied to the seller's OWN deals, so nothing of anyone else's can be measured with it
+    for params in ({"q": "meridian"}, {"owner": "priya nair"}, {"stage": "Proposal"}):
+        r = client.get("/api/forecast/demand", headers=SALES_A, params=params)
+        assert r.status_code == 200, (params, r.text)
+        assert r.json()["overall"]["gbps"] == 0 and r.json()["deals"] == 0                     # Sam Sales owns none of the imported deals
+    assert _demand(client, q="meridian")["overall"]["gbps"] > 0                                 # a forecasting viewer slices across every deal
 
 
 # ── Bulk writes and scale ───────────────────────────────────────────────────

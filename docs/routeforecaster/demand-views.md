@@ -204,7 +204,7 @@ Every analytics endpoint takes the **same deal filters** as `GET /forecast/deals
 | `on_segment`, `on_system` | deals with a circuit option (primary or protect) over any of these segments / systems; used to carry a map selection across |
 | `customer`, `place` | real filters; `place` matches a city or country by name |
 
-Slicing by seller, architect, stage, commit status or search text, and the groupings `customer`, `owner`, `architect`, is for Forecasting Management and InfraDev NDA (403 otherwise), so a seller cannot read other people's pipeline out of totals (`Filters.__init__` in `backend/app/api/forecast_analytics.py`).
+The groupings `customer`, `owner` and `architect` are for Forecasting Management and InfraDev NDA (403 otherwise), because their labels are other people's names. Slicing by seller, architect, stage, commit status or search text is open to everyone, but for a seller the slice counts only THEIR OWN deals (`Filters.allowed_ids` in `backend/app/api/forecast_analytics.py`), so it cannot be used to read other people's pipeline out of the totals. It used to answer 403, which showed as an error banner on every page whenever a seller typed in the search box.
 
 ### 4.4 Design capacity and units (spec §21.1–21.2) **[Built]**
 
