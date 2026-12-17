@@ -242,16 +242,24 @@ def solve_case(name: str, options: list[Option], caps: dict, value: np.ndarray, 
 
 
 def by_pair(options: list[Option], sol: Solution, value: np.ndarray) -> dict:
+    """country pair -> {gbps, protected_gbps, value, routes}. `routes` is every route the allocation uses for the pair, most Gbps first: where the
+    circuits would run (the two markets and their end nodes), the segments in order, and for a protected circuit its second, diverse route."""
     out: dict = {}
     for j, o in enumerate(options):
         g = float(sol.x[j]) if j < len(sol.x) else 0.0
         if g <= EPS:
             continue
-        p = out.setdefault(o.pair, {"gbps": 0.0, "protected_gbps": 0.0, "value": 0.0})
+        p = out.setdefault(o.pair, {"gbps": 0.0, "protected_gbps": 0.0, "value": 0.0, "routes": []})
         p["gbps"] += g
         if o.protect:
             p["protected_gbps"] += g
         p["value"] += g * float(value[j])
+        r = o.route
+        p["routes"].append({"a_market": r.a_market, "z_market": r.z_market, "a_node": r.a_node, "z_node": r.z_node, "segs": list(r.segs), "km": r.km,
+                            "protect_segs": list(o.protect.segs) if o.protect else None, "protect_km": o.protect.km if o.protect else None,
+                            "gbps": g, "value": g * float(value[j])})
+    for p in out.values():
+        p["routes"].sort(key=lambda x: -x["gbps"])
     return out
 
 
@@ -323,8 +331,8 @@ def analyse(inp: Inputs) -> dict:
         if not pe and not de and pipe_g <= EPS:
             continue
         pairs.append({"pair": p, "value_per_gbps": inp.value_per_gbps[p], "region_pair": inp.region_of.get(p),
-                      "perfect": {"gbps": pe.get("gbps", 0.0), "protected_gbps": pe.get("protected_gbps", 0.0), "value": pe.get("value", 0.0)},
-                      "demand": {"gbps": de.get("gbps", 0.0), "protected_gbps": de.get("protected_gbps", 0.0), "value": de.get("value", 0.0)},
+                      "perfect": {"gbps": pe.get("gbps", 0.0), "protected_gbps": pe.get("protected_gbps", 0.0), "value": pe.get("value", 0.0), "routes": pe.get("routes", [])},
+                      "demand": {"gbps": de.get("gbps", 0.0), "protected_gbps": de.get("protected_gbps", 0.0), "value": de.get("value", 0.0), "routes": de.get("routes", [])},
                       "pipeline_gbps": pipe_g, "pipeline_protected_gbps": pipe["protected"],
                       "gap_gbps": pe.get("gbps", 0.0) - de.get("gbps", 0.0), "gap_value": pe.get("value", 0.0) - de.get("value", 0.0)})
     segments = []

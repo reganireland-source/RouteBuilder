@@ -141,6 +141,27 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
         a, b = p["pair"].split("|")
         p["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
         p["market_cap_gbps"] = (caps_market or {}).get(p["region_pair"]) if caps_market is not None else None
+    # The routes behind each pair: name every segment and cable, and the two ends, so the screen can show where the circuits would run.
+    def seg_info(sid: str) -> dict:
+        seg = net.segments.get(sid)
+        sy = net.systems.get(seg.system_id) if seg else None
+        return {"id": sid, "name": seg.name if seg else sid, "system": sy.name if sy else (seg.system_id if seg else ""),
+                "kind": str(getattr(seg.type, "value", seg.type)) if seg else None}
+
+    def node_label(nid: str) -> str:
+        n = net.nodes.get(nid)
+        return places.node_label(nid, n.name) if n else nid
+
+    for p in out["pairs"]:
+        for case in ("perfect", "demand"):
+            for r in p[case]["routes"][:12]:
+                r["segments"] = [seg_info(x) for x in r.pop("segs")]
+                r["protect_segments"] = [seg_info(x) for x in r["protect_segs"]] if r["protect_segs"] else None
+                r.pop("protect_segs", None)
+                wet = [x["system"] for x in r["segments"] + (r["protect_segments"] or []) if x["kind"] == "wet" and x["system"]]
+                r["systems"] = list(dict.fromkeys(wet))                        # the cables used, in order, each once
+                r["a_label"], r["z_label"] = node_label(r.pop("a_node")), node_label(r.pop("z_node"))
+            del p[case]["routes"][12:]
     for sg in out["segments"]:
         seg = net.segments.get(sg["id"])
         sy = net.systems.get(seg.system_id) if seg else None

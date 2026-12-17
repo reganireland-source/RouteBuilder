@@ -2519,7 +2519,15 @@ export interface PriceStatus {
 }
 
 /** Network Value (backend /forecast/network-value, BR-101): the best way to consume the capacity we hold, against the demand we have. USD a year, Gbps. */
-export interface NvCase { gbps: number; protected_gbps: number; value: number }
+export interface NvRouteSeg { id: string; name: string; system: string; kind: string | null }
+/** One route an allocation uses for a country pair: where the circuits run, the segments in order and the cables (wet systems) they are on. A protected circuit
+ *  also has `protect_segments`, its second, fully diverse route. */
+export interface NvRoute {
+  a_market: string; z_market: string; a_label: string; z_label: string
+  segments: NvRouteSeg[]; protect_segments: NvRouteSeg[] | null; systems: string[]
+  km: number; protect_km: number | null; gbps: number; value: number
+}
+export interface NvCase { gbps: number; protected_gbps: number; value: number; routes: NvRoute[] }
 export interface NvPair {
   pair: string; label: string; value_per_gbps: number; region_pair: string | null; market_cap_gbps?: number | null
   perfect: NvCase; demand: NvCase; pipeline_gbps: number; pipeline_protected_gbps: number

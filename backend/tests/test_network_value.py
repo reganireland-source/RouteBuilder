@@ -42,6 +42,14 @@ def test_one_long_circuit_beats_two_short_ones_only_when_it_pays_more_than_both_
     assert cheap["stranding"]["perfect"]["max_value"]["value"] == pytest.approx(400)
 
 
+def test_each_pair_lists_the_routes_the_allocation_uses_with_their_segments():
+    out = run(LINE, {"AB": 100, "BC": 100}, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, protection_multiplier=0)
+    routes = pair(out, "AA|CC")["perfect"]["routes"]
+    assert len(routes) == 1 and routes[0]["segs"] == ["AB", "BC"] and routes[0]["gbps"] == pytest.approx(100) and routes[0]["km"] == 200
+    assert (routes[0]["a_market"], routes[0]["z_market"]) == ("a", "c") and routes[0]["protect_segs"] is None
+    assert pair(out, "AA|CC")["demand"]["routes"] == []                                          # nothing in the pipeline, so no routes in the demand case
+
+
 def test_the_shadow_price_of_a_segment_is_what_one_more_gbps_there_would_earn():
     caps = {"AB": 100, "BC": 100}
     out = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 3}, protection_multiplier=0)
@@ -136,6 +144,10 @@ def test_the_real_network_gives_circuits_between_countries_and_a_gap_against_the
     pairs = {p["pair"]: p for p in out["pairs"]}
     assert all("|" in k and k.split("|")[0] != k.split("|")[1] for k in pairs)       # every pair is two different countries: no SG-SG
     aj = pairs["AU|JP"]
+    for case in ("perfect", "demand"):                                                           # every route says which cables and segments it uses, by name
+        for r in aj[case]["routes"]:
+            assert r["segments"] and all(x["name"] and x["system"] for x in r["segments"]) and r["gbps"] > 0 and r["a_label"] and r["z_label"]
+            assert all(x["kind"] == "wet" or x["kind"] == "terrestrial" for x in r["segments"]) and isinstance(r["systems"], list)
     assert aj["pipeline_gbps"] > 0 and aj["demand"]["gbps"] <= aj["pipeline_gbps"] + 1e-6           # the demand case never sells more than the pipeline
     assert out["stranding"]["perfect"]["max_value"]["value"] >= out["stranding"]["demand"]["max_value"]["value"] - 1e-6     # capacity-only can't earn less
     assert all(0 <= s["perfect"]["used"] <= s["capacity_gbps"] + 1e-6 for s in out["segments"])

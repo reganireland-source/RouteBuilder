@@ -13,7 +13,7 @@
 // map has its own Network value mode (DemandMapControls) that reads the same answer. Nothing is computed here: only sorted, filtered and drawn.
 import { useState } from 'react'
 import { api } from '../../api/client'
-import type { NetworkValue, NvPair, NvSegment, NvStranding } from '../../types'
+import type { NetworkValue, NvCase, NvPair, NvRoute, NvRouteSeg, NvSegment, NvStranding } from '../../types'
 import { useTheme } from '../../theme'
 import { demandQuery as query } from './demandView'
 import type { DemandViewFilters as Filters } from './demandView'
@@ -64,8 +64,64 @@ function Bar({ t, share, color }: { t: T; share: number; color: string }) {
 const head = (t: T): React.CSSProperties => ({ textAlign: 'right', padding: '5px 8px', fontSize: 11, fontWeight: 700, color: t.textFaint, borderBottom: `1px solid ${t.border}`, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' })
 const cell = (t: T): React.CSSProperties => ({ textAlign: 'right', padding: '5px 8px', fontSize: 12, color: t.text, borderBottom: `1px solid ${t.border}`, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' })
 
+// A route's segments in order, wet ones in the text colour and terrestrial backhaul fainter, joined by arrows.
+function SegmentChain({ t, segs }: { t: T; segs: NvRouteSeg[] }) {
+  return (
+    <span style={{ fontSize: 11.5, lineHeight: 1.6 }}>
+      {segs.map((s, i) => (
+        <span key={s.id + i}>
+          {i > 0 && <span style={{ color: t.textFaint }}> › </span>}
+          <span title={s.system} style={{ color: s.kind === 'wet' ? t.text : t.textFaint, fontWeight: s.kind === 'wet' ? 600 : 400 }}>{s.name}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
+
+// One route: where it runs, how much it carries and what it is worth, the cables it is on, the segments in order (and the diverse protect route).
+function RouteRow({ t, r }: { t: T; r: NvRoute }) {
+  return (
+    <div style={{ padding: '6px 0', borderTop: `1px solid ${t.border}` }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline', fontSize: 12.5 }}>
+        <b style={{ color: t.text }}>{r.a_label} → {r.z_label}</b>
+        <span style={{ fontWeight: 700 }}>{fmtGbps(r.gbps)}</span>
+        <span style={{ color: t.textMuted }}>{fmtUsd(r.value)}/yr · {Math.round(r.km).toLocaleString()} km</span>
+        {r.protect_segments && <span style={{ fontSize: 10.5, fontWeight: 700, color: t.pink, border: `1px solid ${t.pink}66`, borderRadius: 10, padding: '1px 7px' }}>PROTECTED</span>}
+      </div>
+      {r.systems.length > 0 && (
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', margin: '3px 0' }}>
+          {r.systems.map(x => <span key={x} style={{ fontSize: 10.5, fontWeight: 700, color: t.blue, background: t.blue + '1f', border: `1px solid ${t.blue}55`, borderRadius: 10, padding: '1px 8px' }}>{x}</span>)}
+        </div>
+      )}
+      <SegmentChain t={t} segs={r.segments} />
+      {r.protect_segments && <div style={{ marginTop: 2 }}><span style={{ fontSize: 11, color: t.textFaint }}>protect path ({Math.round(r.protect_km ?? 0).toLocaleString()} km): </span><SegmentChain t={t} segs={r.protect_segments} /></div>}
+    </div>
+  )
+}
+
+// The routes one case would use for a country pair.
+function CaseRoutes({ t, title, c, empty }: { t: T; title: string; c: NvCase; empty: string }) {
+  return (
+    <div style={{ flex: '1 1 420px', minWidth: 300 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>{title}</div>
+      {c.routes.length === 0 ? <div style={{ fontSize: 12, color: t.textFaint, padding: '4px 0' }}>{empty}</div> : c.routes.map((r, i) => <RouteRow key={i} t={t} r={r} />)}
+      {c.routes.length > 0 && c.gbps - c.routes.reduce((n, r) => n + r.gbps, 0) > 0.5 && <div style={{ fontSize: 11, color: t.textFaint }}>…and smaller routes making up the rest.</div>}
+    </div>
+  )
+}
+
 // Country pairs, biggest gap in money first: the top rows are where to drive more demand.
 function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: string }) {
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const toggle = (k: string) => setOpen(prev => {
+    const next = new Set(prev)
+    if (next.has(k)) {
+      next.delete(k)
+    } else {
+      next.add(k)
+    }
+    return next
+  })
   const rows = pairs.filter(p => !filter || p.label.toLowerCase().includes(filter)).sort((a, b) => b.gap_value - a.gap_value)
   const top = Math.max(...rows.map(r => r.gap_value), 1e-9)
   const h = head(t), c = cell(t)
@@ -73,22 +129,39 @@ function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: strin
     <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
       <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 880 }}>
         <thead><tr>
-          <th style={{ ...h, textAlign: 'left' }}>Country pair</th><th style={h}>Worth / Gbps</th><th style={h}>Perfect</th><th style={h}>Demand profile</th><th style={h}>Pipeline (weighted)</th>
+          <th style={{ ...h, textAlign: 'left' }}>Country pair <Hint text="Click a pair to see the optimal routes it would use, with their cables and segments, for the perfect case and the demand profile." /></th><th style={h}>Worth / Gbps</th><th style={h}>Perfect</th><th style={h}>Demand profile</th><th style={h}>Pipeline (weighted)</th>
           <th style={h}>Gap</th><th style={{ ...h, textAlign: 'left' }}>Gap in money</th>
         </tr></thead>
         <tbody>
           {rows.length === 0 && <tr><td colSpan={7} style={{ ...c, textAlign: 'left', color: t.textFaint }}>No country pair matches.</td></tr>}
-          {rows.map(p => (
-            <tr key={p.pair}>
-              <td style={{ ...c, textAlign: 'left', fontWeight: 700 }}>{p.label}</td>
-              <td style={c} title={per(p.value_per_gbps)}>{fmtUsd(p.value_per_gbps)}</td>
-              <td style={c}>{fmtGbps(p.perfect.gbps)}{p.perfect.protected_gbps > 0.5 && <span style={{ color: t.textFaint }}> ({fmtGbps(p.perfect.protected_gbps)} prot.)</span>}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.perfect.value)}/yr</div></td>
-              <td style={c}>{fmtGbps(p.demand.gbps)}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.demand.value)}/yr</div></td>
-              <td style={c}>{fmtGbps(p.pipeline_gbps)}</td>
-              <td style={{ ...c, fontWeight: 700, color: p.gap_gbps > 0.5 ? t.orange : t.textMuted }}>{p.gap_gbps > 0.5 ? '+' : ''}{fmtGbps(p.gap_gbps)}</td>
-              <td style={{ ...c, textAlign: 'left' }}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Bar t={t} share={p.gap_value / top} color={t.orange} />{fmtUsd(p.gap_value)}</span></td>
-            </tr>
-          ))}
+          {rows.map(p => {
+            const isOpen = open.has(p.pair)
+            const row = (
+              <tr key={p.pair} onClick={() => toggle(p.pair)} style={{ cursor: 'pointer', background: isOpen ? t.bgDeep : 'transparent' }}>
+                <td style={{ ...c, textAlign: 'left', fontWeight: 700 }}>
+                  <button type="button" aria-expanded={isOpen} aria-label={`Routes for ${p.label}`} onClick={e => { e.stopPropagation(); toggle(p.pair) }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: t.textFaint, fontSize: 11, padding: '0 6px 0 0', fontFamily: 'inherit' }}>{isOpen ? '▾' : '▸'}</button>{p.label}
+                </td>
+                <td style={c} title={per(p.value_per_gbps)}>{fmtUsd(p.value_per_gbps)}</td>
+                <td style={c}>{fmtGbps(p.perfect.gbps)}{p.perfect.protected_gbps > 0.5 && <span style={{ color: t.textFaint }}> ({fmtGbps(p.perfect.protected_gbps)} prot.)</span>}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.perfect.value)}/yr</div></td>
+                <td style={c}>{fmtGbps(p.demand.gbps)}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.demand.value)}/yr</div></td>
+                <td style={c}>{fmtGbps(p.pipeline_gbps)}</td>
+                <td style={{ ...c, fontWeight: 700, color: p.gap_gbps > 0.5 ? t.orange : t.textMuted }}>{p.gap_gbps > 0.5 ? '+' : ''}{fmtGbps(p.gap_gbps)}</td>
+                <td style={{ ...c, textAlign: 'left' }}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Bar t={t} share={p.gap_value / top} color={t.orange} />{fmtUsd(p.gap_value)}</span></td>
+              </tr>
+            )
+            if (!isOpen) return row
+            return [row, (
+              <tr key={p.pair + ':routes'}>
+                <td colSpan={7} style={{ padding: '4px 16px 12px 28px', background: t.bgDeep, borderBottom: `1px solid ${t.border}` }}>
+                  <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+                    <CaseRoutes t={t} title="Perfectly optimal routes" c={p.perfect} empty="No capacity is allocated to this pair in the perfect case." />
+                    <CaseRoutes t={t} title="Demand profile routes" c={p.demand} empty="No pipeline for this pair, so no routes are used." />
+                  </div>
+                </td>
+              </tr>
+            )]
+          })}
         </tbody>
       </table>
     </div>
