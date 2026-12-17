@@ -110,8 +110,15 @@ function CaseRoutes({ t, title, c, empty }: { t: T; title: string; c: NvCase; em
   )
 }
 
+// What a pair's price means in plain words: per Gbps a year, and the monthly circuit price it comes from and whether that is an estimate.
+function priceTip(p: NvPair, refGbps: number): string {
+  if (!p.price_monthly) return per(p.value_per_gbps)
+  const basis = p.price_estimated ? ', estimated from the region-pair average or an older / scaled price.' : '.'
+  return per(p.value_per_gbps) + '. The price file gives ' + Math.round(p.price_monthly).toLocaleString() + ' USD a month for one circuit of ' + refGbps + 'G' + basis
+}
+
 // Country pairs, biggest gap in money first: the top rows are where to drive more demand.
-function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: string }) {
+function PairsTable({ t, pairs, filter, refGbps }: { t: T; pairs: NvPair[]; filter: string; refGbps: number }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const toggle = (k: string) => setOpen(prev => {
     const next = new Set(prev)
@@ -142,7 +149,7 @@ function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: strin
                   <button type="button" aria-expanded={isOpen} aria-label={`Routes for ${p.label}`} onClick={e => { e.stopPropagation(); toggle(p.pair) }}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: t.textFaint, fontSize: 11, padding: '0 6px 0 0', fontFamily: 'inherit' }}>{isOpen ? '▾' : '▸'}</button>{p.label}
                 </td>
-                <td style={c} title={per(p.value_per_gbps)}>{fmtUsd(p.value_per_gbps)}{p.price_estimated && <div title="No latest price for this exact pair, so the region-pair average (or an older / scaled price) is used." style={{ fontSize: 10.5, color: t.textFaint }}>regional est.</div>}</td>
+                <td style={c} title={priceTip(p, refGbps)}>{fmtUsd(p.value_per_gbps)}{p.price_estimated && <div title="No latest price for this exact pair, so the region-pair average (or an older / scaled price) is used." style={{ fontSize: 10.5, color: t.textFaint }}>regional est.</div>}</td>
                 <td style={c}>{p.routes_available === 0 ? <span title="No on-net route joins these two countries within the longest-detour limit." style={{ color: t.textFaint }}>no route</span> : fmtGbps(p.perfect.gbps)}{p.perfect.protected_gbps > 0.5 && <span style={{ color: t.textFaint }}> ({fmtGbps(p.perfect.protected_gbps)} prot.)</span>}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.perfect.value)}/yr</div></td>
                 <td style={c}>{fmtGbps(p.demand.gbps)}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.demand.value)}/yr</div></td>
                 <td style={c}>{fmtGbps(p.pipeline_gbps)}</td>
@@ -175,11 +182,22 @@ function fillColor(t: T, share: number): string {
 }
 
 // The pipeline the allocation cannot use, pair by pair with the biggest first, so a large total can be traced to the pairs behind it.
-function UnpricedTable({ t, rows, total, filter }: { t: T; rows: NetworkValue['pipeline_unpriced']; total: number; filter: string }) {
+function UnpricedTable({ t, rows, total, filter, suspects, refGbps }: { t: T; rows: NetworkValue['pipeline_unpriced']; total: number; filter: string; suspects: NonNullable<NetworkValue['suspect_prices']>; refGbps: number }) {
   const shown = rows.filter(r => !filter || `${r.label} ${r.reason}`.toLowerCase().includes(filter))
   const top = Math.max(...shown.map(r => r.gbps), 1e-9)
   const h = head(t), c = cell(t)
   return (
+    <>
+      {suspects.length > 0 && (
+        <div style={{ border: `1px solid ${t.orange}66`, borderRadius: 8, background: t.bgCard, padding: '8px 12px', marginBottom: 10 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: t.orange, marginBottom: 4 }}>⚠ Prices that look wrong, so they are not used <Hint text="A country pair whose price per Gbps is far out of line with every other pair is treated as a mistake in the price data (or a bad region-pair average) and left out, so it cannot soak up capacity. Check these pairs in the price file." /></div>
+          {suspects.map(s => (
+            <div key={s.pair} style={{ fontSize: 12.5, color: t.text, padding: '2px 0' }}>
+              <b>{s.label}</b> · {Math.round(s.price_monthly).toLocaleString()} USD a month for one {refGbps}G circuit = {fmtUsd(s.value_per_gbps)} per Gbps a year{s.estimated ? ' (estimated from the region-pair average)' : ''}{s.pipeline_gbps > 0 ? ' · ' + fmtGbps(s.pipeline_gbps) + ' of pipeline' : ''}
+            </div>
+          ))}
+        </div>
+      )}
     <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
       <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 760 }}>
         <thead><tr>
@@ -200,6 +218,7 @@ function UnpricedTable({ t, rows, total, filter }: { t: T; rows: NetworkValue['p
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 
@@ -278,7 +297,7 @@ export function NetworkValuePanel({ f }: { f: Filters }) {
         <select aria-label="Capacity and pipeline up to" value={quarter} onChange={e => setQuarter(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           <option value="">Default horizon</option>{quarterOptions(12).map(x => <option key={x} value={x}>Up to {x}</option>)}
         </select>
-        {(['pairs', 'segments', 'stranding', 'unpriced'] as Show[]).map(s => <button key={s} type="button" aria-pressed={show === s} onClick={() => setShow(s)} style={chip(show === s)}>{{ pairs: 'Country pairs', segments: 'Segments', stranding: 'Is stranding better?', unpriced: `Left out (${shown?.pipeline_unpriced?.length ?? 0})` }[s]}</button>)}
+        {(['pairs', 'segments', 'stranding', 'unpriced'] as Show[]).map(s => <button key={s} type="button" aria-pressed={show === s} onClick={() => setShow(s)} style={chip(show === s)}>{{ pairs: 'Country pairs', segments: 'Segments', stranding: 'Is stranding better?', unpriced: `Left out (${(shown?.pipeline_unpriced?.length ?? 0) + (shown?.suspect_prices?.length ?? 0)})` }[s]}</button>)}
         {show === 'segments' && (['perfect', 'demand'] as CaseId[]).map(c => <button key={c} type="button" aria-pressed={which === c} onClick={() => setWhich(c)} style={chip(which === c)}>{CASE_LABEL[c]}</button>)}
         {(show === 'pairs' || show === 'segments' || show === 'unpriced') && <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter…" style={{ ...inputStyle(t), flex: '1 1 160px', maxWidth: 260 }} />}
         {show === 'segments' && <label style={{ fontSize: 12, color: t.textMuted, display: 'inline-flex', gap: 5, alignItems: 'center' }}><input type="checkbox" checked={onlyStranded} onChange={e => setOnlyStranded(e.target.checked)} /> Stranded only</label>}
@@ -290,9 +309,9 @@ export function NetworkValuePanel({ f }: { f: Filters }) {
       {shown?.ready && (
         <>
           <Headline t={t} d={shown} />
-          {shown.notes.map(n => <div key={n} style={{ fontSize: 11.5, color: t.orange }}>⚠ {n}{n.includes('cannot price or carry') && <> <button type="button" onClick={() => setShow('unpriced')} style={{ background: 'none', border: 'none', color: t.orange, textDecoration: 'underline', cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit', padding: 0 }}>See which pairs</button></>}</div>)}
-          {show === 'unpriced' && <UnpricedTable t={t} rows={shown.pipeline_unpriced ?? []} total={shown.pipeline_unpriced_gbps} filter={q} />}
-          {show === 'pairs' && <PairsTable t={t} pairs={shown.pairs} filter={q} />}
+          {shown.notes.map(n => <div key={n} style={{ fontSize: 11.5, color: t.orange }}>⚠ {n}{(n.includes('cannot price or carry') || n.includes('look wrong')) && <> <button type="button" onClick={() => setShow('unpriced')} style={{ background: 'none', border: 'none', color: t.orange, textDecoration: 'underline', cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit', padding: 0 }}>See which pairs</button></>}</div>)}
+          {show === 'unpriced' && <UnpricedTable t={t} rows={shown.pipeline_unpriced ?? []} total={shown.pipeline_unpriced_gbps} filter={q} suspects={shown.suspect_prices ?? []} refGbps={shown.params.reference_gbps} />}
+          {show === 'pairs' && <PairsTable t={t} pairs={shown.pairs} filter={q} refGbps={shown.params.reference_gbps} />}
           {show === 'segments' && <SegmentsTable t={t} segs={shown.segments} which={which} filter={q} onlyStranded={onlyStranded} />}
           {show === 'stranding' && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>

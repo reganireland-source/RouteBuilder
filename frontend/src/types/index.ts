@@ -1624,6 +1624,7 @@ export interface ForecastSettings {
   nv_protection_multiplier?: number
   nv_routes_per_pair?: number
   nv_max_detour?: number
+  nv_max_circuity?: number
 }
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
@@ -2531,6 +2532,8 @@ export interface NvCase { gbps: number; protected_gbps: number; value: number; r
 export interface NvPair {
   /** True when the price is an estimate: the region-pair average, an older quarter or a scaled size, not this pair's own latest quote. */
   price_estimated?: boolean
+  /** What the price file says one circuit of the reference size costs a month, USD. */
+  price_monthly?: number | null
   /** How many routes the pair could use (0 means no on-net route between its two countries within the detour limit). */
   routes_available?: number
   pair: string; label: string; value_per_gbps: number; region_pair: string | null; market_cap_gbps?: number | null
@@ -2555,7 +2558,16 @@ export interface NetworkValue {
   pipeline_unpriced_gbps: number
   /** The pipeline left out of the allocation, pair by pair, biggest first, with why. */
   pipeline_unpriced: { pair: string; label: string; gbps: number; reason: string }[]
+  /** Pairs whose price is so far out of line with the rest that it is treated as a mistake in the price file and left out. */
+  suspect_prices?: { pair: string; label: string; value_per_gbps: number; price_monthly: number; estimated: boolean; pipeline_gbps: number }[]
   notes: string[]
   currency?: string
   params: { market_share: number; reference_gbps: number; protection_multiplier: number; routes_per_pair: number; max_detour: number; market_loaded: boolean }
+}
+
+/** What POST /api/nodes/fill-countries returns: the two-letter codes it can work out by rule (and why), and the nodes it cannot. */
+export interface NodeCountryFill {
+  applied: boolean
+  fixes: { id: string; name: string; city: string; current: string; proposed: string; how: string }[]
+  unresolved: { id: string; name: string; city: string; current: string }[]
 }

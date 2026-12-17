@@ -34,6 +34,7 @@
 # `analyse`. Tested on tiny hand-worked networks in tests/test_network_value.py.
 # ──────────────────────────────────────────────────────────────────
 import itertools
+import math
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional
 
@@ -282,6 +283,31 @@ class Inputs:
     protection_multiplier: float = 1.4
     routes_per_pair: int = 3
     max_detour: float = 1.5
+    # Where each end node is (node id -> (lat, lng)). With it, a route must also be no more than `max_circuity` times the straight-line distance between
+    # its two ends (and never shorter than MIN_KM to measure against), which rules out silly circuits such as UK to Greece by way of Asia.
+    coords: dict = field(default_factory=dict)
+    max_circuity: float = 2.0
+
+
+MIN_KM = 300.0         # a circuit between two sites closer than this is measured against 300 km, so a short hop is not rejected for a small detour
+
+
+def _straight_km(a: tuple, b: tuple) -> float:
+    """Great-circle distance in km between two (lat, lng) points."""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742.0 * math.asin(math.sqrt(h))
+
+
+def _sensible(routes: list, inp: "Inputs") -> list:
+    """Drop routes that wander: longer than `max_circuity` times the straight line between their two ends. A route whose ends have no known
+    position is kept (nothing to measure against)."""
+    out = []
+    for r in routes:
+        a, b = inp.coords.get(r.a_node), inp.coords.get(r.z_node)
+        if a is None or b is None or r.km <= inp.max_circuity * max(_straight_km(a, b), MIN_KM):
+            out.append(r)
+    return out
 
 
 def _values(options: list[Option], inp: Inputs) -> np.ndarray:
@@ -297,9 +323,11 @@ def analyse(inp: Inputs) -> dict:
     """Solve the Perfect case and the Demand profile case and describe them. Everything is plain numbers and ids (the API adds names)."""
     gr = build_graph(inp.segments, inp.caps_gbps, inp.ends)
     priced = set(inp.value_per_gbps)
-    perfect_pairs = {p for p in priced if inp.market_caps is None or inp.market_caps.get(inp.region_of.get(p, ""), 0.0) > 0}
+    # In the Perfect case a pair is in play unless the market file says its sub-region pair is zero. A pair the file does not mention is in play
+    # too, but limited to its pipeline below.
+    perfect_pairs = {p for p in priced if inp.market_caps is None or inp.market_caps.get(inp.region_of.get(p, ""), 1.0) > 0}
     demand_pairs = {p for p in priced if inp.pipeline.get(p, {}).get("unprotected", 0) + inp.pipeline.get(p, {}).get("protected", 0) > EPS}
-    routes = candidate_routes(gr, perfect_pairs | demand_pairs, inp.routes_per_pair, inp.max_detour)
+    routes = _sensible(candidate_routes(gr, perfect_pairs | demand_pairs, inp.routes_per_pair, inp.max_detour), inp)
     opts = options_for(routes, protection=inp.protection_multiplier > 0)
     caps = gr.caps
     value = _values(opts, inp)
@@ -307,12 +335,22 @@ def analyse(inp: Inputs) -> dict:
     # Perfect: the only limit is the market (a cap per sub-region pair, shared by its country pairs, protected or not).
     p_idx = [j for j, o in enumerate(opts) if o.pair in perfect_pairs]
     p_opts = [opts[j] for j in p_idx]
+    # A pair whose sub-region pair the market file does not have is NOT left unlimited: with no figure for the market we only count what the
+    # pipeline already shows for the pair (so the Perfect case is never smaller there than the Demand profile, but is not invented either).
     groups: dict = {}
+    limits: dict = {}
     for n, o in enumerate(p_opts):
         g = inp.region_of.get(o.pair, "")
-        if inp.market_caps is not None and g in inp.market_caps:
+        if inp.market_caps is None:
+            continue
+        if g in inp.market_caps:
             groups.setdefault(g, []).append(n)
-    perfect = solve_case("perfect", p_opts, caps, value[p_idx], [(idx, inp.market_caps[g]) for g, idx in groups.items()])
+            limits[g] = inp.market_caps[g]
+        else:
+            key = "pair:" + o.pair
+            groups.setdefault(key, []).append(n)
+            limits[key] = inp.pipeline.get(o.pair, {}).get("unprotected", 0.0) + inp.pipeline.get(o.pair, {}).get("protected", 0.0)
+    perfect = solve_case("perfect", p_opts, caps, value[p_idx], [(idx, limits[g]) for g, idx in groups.items()])
 
     # Demand profile: the limit is the weighted pipeline of the country pair, protected and unprotected apart.
     d_idx = [j for j, o in enumerate(opts) if o.pair in demand_pairs]

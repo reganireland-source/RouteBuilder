@@ -1068,6 +1068,7 @@ class ForecastSettings(BaseModel):
     nv_reference_gbps: float = Field(default=100, gt=0)        # the circuit size a country pair's price is quoted at (USD a year per Gbps = 12 x monthly price / this)
     nv_protection_multiplier: float = Field(default=1.4, ge=0) # what a protected circuit is worth per Gbps compared with an unprotected one; it takes 2x the capacity. 0 turns protection off
     nv_routes_per_pair: int = Field(default=3, ge=1, le=6)     # how many best routes are tried between each pair of markets
+    nv_max_circuity: float = Field(default=2.0, ge=1, le=10)    # a route may be at most this many times the straight-line distance between its two ends (no UK to Greece by way of Asia)
     nv_max_detour: float = Field(default=1.5, ge=1, le=5)       # a route may be at most this many times as long as the shortest one between the same two markets
 
     @model_validator(mode="after")

@@ -226,3 +226,29 @@ def test_a_site_with_no_city_is_still_a_circuit_end_known_by_its_name():
     n = NS(id="auck", name="Auckland", type="landing_station", country="NZ", city="", on_net=None, confidential=False, lat=None, lng=None, market=None)
     net = NS(nodes={"auck": n}, market_for=lambda *a: "never used with a blank city")
     assert _end_nodes(net, {"auck"}) == {("Auckland", "NZ"): "auck"}
+
+
+# No silly circuits: a route far longer than the straight line between its ends (UK to Greece by way of Asia) is dropped, however well it pays.
+def test_a_route_much_longer_than_the_straight_line_between_its_ends_is_dropped():
+    segs = [seg("AB", "A", "B", km=9000)]
+    coords = {"A": (51.5, -0.1), "B": (37.9, 23.7)}                                  # London and Athens: about 2,400 km apart
+    far = run(segs, {"AB": 100}, {("a", "AA"): "A", ("b", "BB"): "B"}, {"AA|BB": 5}, protection_multiplier=0, coords=coords, max_circuity=2.0)
+    assert "AA|BB" not in {p["pair"] for p in far["pairs"]}
+    ok = run([seg("AB", "A", "B", km=3500)], {"AB": 100}, {("a", "AA"): "A", ("b", "BB"): "B"}, {"AA|BB": 5}, protection_multiplier=0, coords=coords, max_circuity=2.0)
+    assert pair(ok, "AA|BB")["perfect"]["gbps"] == pytest.approx(100)                # 3,500 km is under twice the straight line
+
+
+# A pair the market file has no figure for is not left unlimited in the Perfect case: it is limited to the pipeline already seen for it.
+def test_a_pair_with_no_market_figure_is_limited_to_its_pipeline_in_the_perfect_case():
+    out = run(LINE, {"AB": 100, "BC": 100}, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, protection_multiplier=0, market={"R": 1000.0},
+              region={"AA|BB": "R", "BB|CC": "R", "AA|CC": "OTHER"}, pipeline={"AA|CC": {"unprotected": 30.0, "protected": 0.0}})
+    assert pair(out, "AA|CC")["perfect"]["gbps"] == pytest.approx(30)                 # no figure for OTHER: only the 30 Gbps of pipeline
+
+
+# A price far out of line with the rest is a mistake in the price data: it is left out, and a pair of ordinary price is kept.
+def test_a_price_far_out_of_line_with_the_rest_is_flagged():
+    from app.api.forecast_network_value import _implausible_prices
+    value = {f"A{i}|B{i}": 4000.0 + i for i in range(10)}
+    value["UK|GR"] = 37_500_000.0
+    assert set(_implausible_prices(value, {}, 100)) == {"UK|GR"}
+    assert _implausible_prices({"X|Y": 9e9}, {}, 100) == {}                           # too few pairs to judge by

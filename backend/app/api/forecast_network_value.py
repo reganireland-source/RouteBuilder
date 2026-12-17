@@ -52,6 +52,18 @@ def _end_nodes(net: demand.Network, in_graph: set) -> dict:
     return {k: v[1] for k, v in best.items()}
 
 
+SUSPECT_TIMES = 25          # a pair whose price per Gbps is more than this many times the typical (median) pair is treated as a mistake in the price data
+
+
+def _implausible_prices(value: dict, monthly: dict, ref: float) -> dict:
+    """pair -> USD a year per Gbps for the pairs whose price is far out of line with the rest. Needs a handful of pairs to judge by."""
+    if len(value) < 8:
+        return {}
+    ordered = sorted(value.values())
+    median = ordered[len(ordered) // 2]
+    return {p: v for p, v in value.items() if v > SUSPECT_TIMES * median}
+
+
 def _missing_record_hint(net: demand.Network, no_record: list, countries: list) -> str:
     """When on-net segments touch a country but have no capacity record, say which cables: that is the usual reason an on-net cable seems not to count."""
     names = set()
@@ -101,7 +113,7 @@ def _pipeline(svcs: list, net: demand.Network, quarter: str) -> dict:
 
 def _market_caps(md: Optional[MarketData], share: float, year: int, region_pairs: set) -> tuple[Optional[dict], list]:
     """sub-region pair key -> Gbps the Perfect case may sell (a share of the market's used capacity at the end of `year`, or the nearest year before it).
-    None when no market file is loaded at all. A sub-region pair the file does not have is left out of the dict, which means uncapped."""
+    None when no market file is loaded at all. A sub-region pair the file does not have is left out of the dict; the Perfect case then limits those pairs to their pipeline."""
     if md is None or not md.rows:
         return None, ["No TeleGeography market file is loaded (Analytics → Market), so the Perfect case has no market limit: capacity goes to whichever pair pays most."]
     caps, missing = {}, []
@@ -114,7 +126,7 @@ def _market_caps(md: Optional[MarketData], share: float, year: int, region_pairs
     for g in sorted(region_pairs):
         if g not in caps:
             missing.append(g)
-    notes = [f"{len(missing)} sub-region pairs have no market figure in the file and are left uncapped in the Perfect case."] if missing else []
+    notes = [f"{len(missing)} sub-region pairs have no market figure in the file, so the Perfect case counts only the pipeline we already see for them."] if missing else []
     return caps, notes
 
 
@@ -165,28 +177,34 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     # 2. Value: USD a year per Gbps for every country pair we have a market at both ends of and a price for.
     ref = settings.nv_reference_gbps
     countries = sorted({c for _m, c in ends})
-    value, region_of, estimated = {}, {}, {}
+    value, region_of, estimated, monthly = {}, {}, {}, {}
     for i, a in enumerate(countries):
         for b in countries[i + 1:]:
             q = book.quote(a, b, ref)
             if q is not None and q.monthly > 0:
                 p = network_value.pair_key(a, b)
                 value[p] = 12.0 * q.monthly / ref
+                monthly[p] = q.monthly
                 estimated[p] = q.estimated            # a region-pair average (or an older / scaled price) rather than this pair's own latest quote
                 region_of[p] = market._pair_key(subregions.subregion_of(a), subregions.subregion_of(b))[0]
+    suspect = _implausible_prices(value, monthly, ref)
+    for p in suspect:
+        value.pop(p), region_of.pop(p, None)               # a price that cannot be right is left out, not sold at, and listed on the screen
     pipeline = _pipeline(svcs, net, quarter)
     year = int(quarter.split("-Q")[0])
     caps_market, notes = _market_caps(md, settings.nv_market_share, year, set(region_of.values()))
     notes = notes_early + notes
     inp = network_value.Inputs(segments=list(net.segments.values()), caps_gbps=caps, ends=ends, value_per_gbps=value, region_of=region_of, market_caps=caps_market,
                                pipeline=pipeline, protection_multiplier=settings.nv_protection_multiplier, routes_per_pair=settings.nv_routes_per_pair,
-                               max_detour=settings.nv_max_detour)
+                               max_detour=settings.nv_max_detour, coords={nid: (net.nodes[nid].lat, net.nodes[nid].lng) for nid in set(ends.values()) if nid in net.nodes},
+                               max_circuity=settings.nv_max_circuity)
     out = network_value.analyse(inp)
     # 3. Names for the screen.
     for p in out["pairs"]:
         a, b = p["pair"].split("|")
         p["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
         p["price_estimated"] = estimated.get(p["pair"], False)
+        p["price_monthly"] = monthly.get(p["pair"])           # what the price file says one circuit of the reference size costs a month
         p["market_cap_gbps"] = (caps_market or {}).get(p["region_pair"]) if caps_market is not None else None
     # The routes behind each pair: name every segment and cable, and the two ends, so the screen can show where the circuits would run.
     def seg_info(sid: str) -> dict:
@@ -223,11 +241,16 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
         u["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
         absent = [c for c in (a, b) if c not in have]
         u["reason"] = f"No on-net capacity reaches {' or '.join(places.country_name(c) for c in absent)}{_missing_record_hint(net, no_record, absent)}" if absent else "No price for this pair or for its region pair in the price file"
+    out["suspect_prices"] = [{"pair": p, "label": f"{places.country_name(p.split('|')[0])} ↔ {places.country_name(p.split('|')[1])}", "value_per_gbps": suspect[p],
+                              "price_monthly": monthly[p], "estimated": estimated.get(p, False), "pipeline_gbps": sum(pipeline.get(p, {}).values())} for p in sorted(suspect, key=lambda k: -suspect[k])]
+    if suspect:
+        notes.append(f"{len(suspect)} country pair prices look wrong (more than {SUSPECT_TIMES}x the typical pair), so they are left out: "
+                     + ", ".join(f"{s['label']} at {s['price_monthly']:,.0f} a month for {ref:g}G" for s in out["suspect_prices"][:4]) + ". Check the price file.")
     if out["pipeline_unpriced_gbps"] > 0:
         notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs we cannot price or carry (no TeleGeography price, or no on-net capacity reaching an end), so it is left out.")
     out.update({"ready": True, "quarter": quarter, "notes": notes, "currency": "USD",
                 "params": {"market_share": settings.nv_market_share, "reference_gbps": ref, "protection_multiplier": settings.nv_protection_multiplier,
-                           "routes_per_pair": settings.nv_routes_per_pair, "max_detour": settings.nv_max_detour, "market_loaded": caps_market is not None}})
+                           "routes_per_pair": settings.nv_routes_per_pair, "max_detour": settings.nv_max_detour, "max_circuity": settings.nv_max_circuity, "market_loaded": caps_market is not None}})
     if len(_cache) > 6:
         _cache.clear()
     _cache[key] = out

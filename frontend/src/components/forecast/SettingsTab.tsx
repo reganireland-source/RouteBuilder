@@ -123,6 +123,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   const [nvProt, setNvProt] = useState(s.nv_protection_multiplier ?? 1.4)
   const [nvRoutes, setNvRoutes] = useState(s.nv_routes_per_pair ?? 3)
   const [nvDetour, setNvDetour] = useState(s.nv_max_detour ?? 1.5)
+  const [nvCirc, setNvCirc] = useState(s.nv_max_circuity ?? 2)
   const [pSlip, setPSlip] = useState(Math.round((s.projection_slip ?? 0.25) * 100))
   const [pLow, setPLow] = useState(Math.round((s.projection_low ?? 0.1) * 100))
   const [pHigh, setPHigh] = useState(Math.round((s.projection_high ?? 0.9) * 100))
@@ -144,7 +145,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
       const saved = await api.saveForecastSettings({
         ...s, band_firm: firm / 100, band_likely: likely / 100, horizon_quarters: horizon,
         currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, assume_fuzzy_backhaul: fuzzy, show_asv: showAsv, won_stages: list(won), lost_stages: list(lost),
-        nv_market_share: nvShare / 100, nv_reference_gbps: nvRef, nv_protection_multiplier: nvProt, nv_routes_per_pair: nvRoutes, nv_max_detour: nvDetour,
+        nv_market_share: nvShare / 100, nv_reference_gbps: nvRef, nv_protection_multiplier: nvProt, nv_routes_per_pair: nvRoutes, nv_max_detour: nvDetour, nv_max_circuity: nvCirc,
         projection_runs: pRuns, projection_slip: pSlip / 100, projection_low: pLow / 100, projection_high: pHigh / 100,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
@@ -199,6 +200,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <Labelled t={t} label="Protection multiplier"><NumberInput disabled={ro} value={nvProt} min={0} decimals={2} hint onChange={n => setNvProt(n ?? nvProt)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Routes per pair"><NumberInput disabled={ro} value={nvRoutes} min={1} max={6} integer hint onChange={n => setNvRoutes(n ?? nvRoutes)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Longest detour (×)"><NumberInput disabled={ro} value={nvDetour} min={1} max={5} decimals={2} hint onChange={n => setNvDetour(n ?? nvDetour)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Longest wander (× straight line)"><NumberInput disabled={ro} value={nvCirc} min={1} max={10} decimals={2} hint onChange={n => setNvCirc(n ?? nvCirc)} style={inputStyle(t)} /></Labelled>
         </div>
       </Section>
       <Section t={t} title="CRM stages" hint="Comma-separated. A stage containing one of these words is won or lost; anything else is open.">

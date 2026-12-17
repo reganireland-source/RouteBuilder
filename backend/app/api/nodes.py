@@ -16,14 +16,15 @@
 #   POST   /api/nodes            — create a node.
 #   PUT    /api/nodes/{node_id}  — patch a node.
 #   DELETE /api/nodes/{node_id}  — delete a node.
+#   POST   /api/nodes/fill-countries?apply=false|true — find nodes without a two-letter country code and propose one (apply=true saves them).
 #   POST   /api/nodes/{node_id}/rename — change a node's code (id) and keep every link (preview first).
 # ─────────────────────────────────────────────────────────────────────────────
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from .. import nda, node_rename
+from .. import nda, node_countries, node_rename
 from ..forecast.access import viewer_from_request
 from ..models import Node, NodeUpdate
-from ..data_loader import load_nodes, save_nodes
+from ..data_loader import load_nodes, save_nodes, upsert_node
 from ..id_utils import merge_validated, normalize_id
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
@@ -65,6 +66,27 @@ def create_node(node: Node, request: Request):
     nodes.append(node)
     save_nodes(nodes)
     return node
+
+
+@router.post("/fill-countries")
+def fill_countries(request: Request, apply: bool = False):
+    """POST /api/nodes/fill-countries — fill the two-letter country code of nodes that lack one.
+
+    Params: apply (query, default false). False only PREVIEWS; true saves the proposed codes.
+    Response: {applied, fixes: [{id, name, city, current, proposed, how}], unresolved: [{id, name, city, current}]}. Rule-based (see
+    app/node_countries.py): a country written as a name, a lower-case code, the country of other nodes in the same city, or a country named
+    in the node's own name or city. Nodes it cannot work out are listed as unresolved.
+
+    Auth: a write, so the central guard needs the admin token (also for the preview). A confidential node is only looked at by someone with
+    InfraDev NDA, so nobody changes a node they cannot see.
+    """
+    nodes = nda.visible_nodes(load_nodes(), nda.sees_nda(request))
+    out = node_countries.suggest(nodes)
+    by_id = {n.id: n for n in nodes}
+    if apply:
+        for f in out["fixes"]:
+            upsert_node(by_id[f["id"]].model_copy(update={"country": f["proposed"]}))
+    return {"applied": bool(apply), **out}
 
 
 @router.put("/{node_id}", response_model=Node)

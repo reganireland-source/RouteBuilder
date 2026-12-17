@@ -49,6 +49,7 @@ import type { AppConfig, CableTypeKey, CableNode, CableSegment, CableSystem, Dis
 import { useTheme, type Theme } from '../theme'
 import { useAuth } from '../context/AuthContext'
 import { FutureBuildsPanel } from './FutureBuildsPanel'
+import { FillCountriesButton } from './FillCountriesButton'
 import { nodeLabelById } from '../utils/nodeLabel'
 import { SERVICE_IMPACT_LABEL, SERVICE_IMPACT_VALUES, impactColor, resolveImpact } from '../utils/outageImpact'
 /**
@@ -3131,6 +3132,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             {/* Outages has its own two type-specific "+ Add" buttons (Outage /
                 Planned Event) rendered inside OutagesTab itself — skip the
                 generic single button here to avoid a third, ambiguous one. */}
+            {isAdmin && tab === 'nodes' && <FillCountriesButton onChanged={onDataChange} />}
             {isAdmin && tab === 'systems' && (
               <button onClick={() => setWizard({})} style={{ ...actionBtn('add'), padding: '5px 12px', flexShrink: 0 }} title="Build a whole cable (landings, segments, rights) step by step">New cable wizard</button>
             )}
