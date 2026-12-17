@@ -346,6 +346,25 @@ export interface SegmentCapacity {
   reserved_capacity_t?: number
 }
 
+/** A scheduled capacity upgrade on one segment (Tbps): extra capacity that does not exist yet, part of which may be reserved. Kept apart from
+ *  SegmentCapacity because it comes from a different source. `timeframe` is a quarter (2027-Q3) or a month (2027-05); `status` is "due" once its
+ *  quarter has passed (it then stops adding supply and should be in the capacity file). Backend: app/future_builds.py. */
+export interface FutureBuild {
+  id: string
+  segment_id: string
+  build_capacity_t: number
+  reserved_capacity_t: number
+  timeframe: string
+  quarter: string
+  status: 'scheduled' | 'due'
+  /** Build less reserved: what the build adds that can be sold. */
+  sellable_t: number
+  updated_by?: string | null
+  updated_at?: string | null
+}
+export type FutureBuildInput = { segment_id: string; build_capacity_t: number; reserved_capacity_t: number; timeframe: string }
+export interface FutureBuildImportResult { added: number; updated: number; skipped: { line: number; reason: string }[]; skipped_count: number }
+
 /**
  * Which of the two outage record kinds a SegmentOutage/ParsedOutage row is:
  *  - 'outage': a CURRENT live fault on the network (the original/default kind

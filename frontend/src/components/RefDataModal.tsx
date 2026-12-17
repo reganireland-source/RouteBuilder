@@ -48,6 +48,7 @@ import { useState, useEffect, useRef, useId, lazy, Suspense } from 'react'
 import type { AppConfig, CableTypeKey, CableNode, CableSegment, CableSystem, DisallowedPair, AllowedPair, AllowedHandoffSegment, InterconnectRule, KmlPathInfo, NoteCategory, NoteSeverity, OnNet, SegmentCapacity, SegmentOutage, SolutionNote, VerificationStatus } from '../types'
 import { useTheme, type Theme } from '../theme'
 import { useAuth } from '../context/AuthContext'
+import { FutureBuildsPanel } from './FutureBuildsPanel'
 import { nodeLabelById } from '../utils/nodeLabel'
 import { SERVICE_IMPACT_LABEL, SERVICE_IMPACT_VALUES, impactColor, resolveImpact } from '../utils/outageImpact'
 /**
@@ -725,7 +726,7 @@ type DataTab = 'nodes' | 'segments' | 'systems' | 'capacity' | 'outages' | 'rule
 /** Every tab in the modal's tab bar: the six generic CRUD tabs plus the
  *  special-cased tabs that render their own bespoke panel/state (checks,
  *  config, coverage, bulk, tech, notes) instead of the shared CRUD state. */
-type Tab = DataTab | 'checks' | 'config' | 'coverage' | 'bulk' | 'tech' | 'notes'
+type Tab = DataTab | 'checks' | 'config' | 'coverage' | 'bulk' | 'tech' | 'notes' | 'builds'
 
 /** One data-integrity check's outcome, as returned by `api.getChecks()` and
  *  rendered on the Checks tab (grouped by severity: error/warning, plus the
@@ -3092,6 +3093,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
             { id: 'segments', label: 'Segments',   count: counts.segments },
             { id: 'systems',  label: 'Systems',    count: counts.systems },
             { id: 'capacity', label: 'Capacity',   count: counts.capacity },
+            { id: 'builds',   label: '🏗 Future builds', count: null },
             { id: 'coverage', label: '🟢 Coverage', count: null },
             { id: 'outages',  label: 'Outages',    count: counts.outages },
             { id: 'rules',    label: 'Rules',      count: counts.rules },
@@ -3118,7 +3120,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
         </div>
 
         {/* Filter + add bar — only for data tabs */}
-        {tab !== 'checks' && tab !== 'config' && tab !== 'coverage' && tab !== 'bulk' && tab !== 'tech' && tab !== 'notes' && (
+        {tab !== 'checks' && tab !== 'config' && tab !== 'coverage' && tab !== 'bulk' && tab !== 'tech' && tab !== 'notes' && tab !== 'builds' && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: isMobile ? '8px 12px' : '6px 20px', borderBottom: `1px solid ${t.border}`, flexShrink: 0, background: t.bgPanel }}>
             <input
               placeholder={`Filter ${tab}…`}
@@ -3146,6 +3148,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
           {tab === 'segments' && SegmentTab()}
           {tab === 'systems'  && SystemTab()}
           {tab === 'capacity' && CapacityTab()}
+          {tab === 'builds'   && <FutureBuildsPanel segments={segments} systems={systems} canEdit={isAdmin} onChanged={onDataChange} />}
           {tab === 'outages'  && OutagesTab()}
           {tab === 'rules'    && RulesTab()}
           {tab === 'checks'   && ChecksTab()}

@@ -53,6 +53,8 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CapacityBreakdown } from './CapacityBreakdown'
+import { useFutureBuilds } from '../context/FutureBuildsContext'
+import { formatTbps } from '../utils/capacity'
 import type {
   CableNode, CableSegment, CableSystem, SegmentCapacity, SegmentOutage,
   SolutionNote, NoteCategory, SegmentType, Ownership, RfsStatus, EolStatus, KmlPathInfo,
@@ -449,6 +451,7 @@ function SegmentBody({
   const capacityCard = (
     <Card key="capacity" t={t} title="Capacity" grow>
       <CapacityBlock t={t} cap={cap} />
+      <FutureBuildLines t={t} segmentId={segment.id} />
     </Card>
   )
   const lifecycleCard = (
@@ -735,6 +738,26 @@ function MetricsList({ t, segment }: { t: T; segment: CableSegment }) {
       <TextRow t={t} label="Latency" value={`${segment.latency} ms`} />
       <TextRow t={t} label="Availability" value={`${(segment.reliability * 100).toFixed(3)}%`} />
       <TextRow t={t} label="Cost weight" value={String(segment.cost_weight)} />
+    </div>
+  )
+}
+
+/** The segment's scheduled capacity upgrades, under the capacity: when, how much, how much of it is reserved. Nothing when there are none. A
+ *  build is not built yet, so none of it can be used; a "due" one is past its quarter and should be in the capacity file by now. */
+function FutureBuildLines({ t, segmentId }: { t: T; segmentId: string }) {
+  const builds = useFutureBuilds()[segmentId] ?? []
+  if (builds.length === 0) return null
+  return (
+    <div style={{ marginTop: 10, paddingTop: 8, borderTop: `1px dashed ${t.border}`, fontSize: 12, color: t.textMuted }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: t.textFaint, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Future builds</div>
+      {builds.map(b => (
+        <div key={b.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <b style={{ color: b.status === 'due' ? t.orange : t.text }}>{b.timeframe}</b>
+          <span>+{formatTbps(b.build_capacity_t)}</span>
+          {b.reserved_capacity_t > 0 && <span>{formatTbps(b.reserved_capacity_t)} reserved · {formatTbps(b.sellable_t)} sellable</span>}
+          {b.status === 'due' && <span style={{ color: t.orange }}>due: should be in the capacity file by now</span>}
+        </div>
+      ))}
     </div>
   )
 }

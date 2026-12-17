@@ -55,7 +55,8 @@ import { ThemeContext, darkTheme, duskTheme, lightTheme, type Theme, type ThemeM
 import { useHazards } from './hooks/useHazards'
 import { useKmlChopState } from './hooks/useKmlChopState'
 import { HazardProvider } from './context/HazardContext'
-import type { AppConfig, AppMode, AssetFilterMatch, CableNode, CableSegment, CableSystem, CountryHighlight, InterconnectRule, NlpSortMode, PinnedRoute, Project, Route, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SelectedSystem, Hazard, HazardAssetView, HazardOwnerView, KmlPathInfo, KmlPreviewLine, TrackedShip } from './types'
+import { FutureBuildsProvider } from './context/FutureBuildsContext'
+import type { FutureBuild, AppConfig, AppMode, AssetFilterMatch, CableNode, CableSegment, CableSystem, CountryHighlight, InterconnectRule, NlpSortMode, PinnedRoute, Project, Route, RouteRequest, RouteResponse, SegmentCapacity, SegmentOutage, SelectedSystem, Hazard, HazardAssetView, HazardOwnerView, KmlPathInfo, KmlPreviewLine, TrackedShip } from './types'
 import type { KmlChopMapLayerProps } from './components/KmlChopMapLayer'
 import { ProjectsModal } from './components/ProjectsModal'
 import { RouteManualLeft, RouteManualMiddle, computeCandidates, assembleRoute } from './components/RouteManual'
@@ -726,6 +727,7 @@ export default function App() {
   const [segments, setSegments]       = useState<CableSegment[]>([])
   const [systems, setSystems]         = useState<CableSystem[]>([])
   const [capacity, setCapacity]       = useState<SegmentCapacity[]>([])
+  const [futureBuilds, setFutureBuilds]   = useState<FutureBuild[]>([])      // scheduled capacity upgrades: a badge on segments and routes
   const [rules, setRules]             = useState<InterconnectRule[]>([])
   const [config, setConfig]           = useState<AppConfig>({ on_net_ownership: ['owned', 'consortium', 'iru'] })
 
@@ -1035,6 +1037,7 @@ export default function App() {
   useEffect(() => {
     Promise.all([api.getNodes(), api.getSegments(), api.getCapacity(), api.getSystems(), api.getRules(), api.getConfig(), api.getOutages()])
       .then(([n, s, c, sys, r, cfg, o]) => { setNodes(n); setSegments(s); setCapacity(c); setSystems(sys); setRules(r); setConfig(cfg); setOutages(o) })
+      .then(() => api.getFutureBuilds().then(setFutureBuilds).catch(() => setFutureBuilds([])))
       .catch(() => setError('Failed to load network data'))
     api.getProjects().then(setCachedProjects).catch(() => {})
     // Deliberately NOT part of the Promise.all above. If the KML store is
@@ -1459,6 +1462,7 @@ export default function App() {
   async function handleDataChange() {
     const [n, s, c, sys, r, cfg, o] = await Promise.all([api.getNodes(), api.getSegments(), api.getCapacity(), api.getSystems(), api.getRules(), api.getConfig(), api.getOutages()])
     setNodes(n); setSegments(s); setCapacity(c); setSystems(sys); setRules(r); setConfig(cfg); setOutages(o)
+    api.getFutureBuilds().then(setFutureBuilds).catch(() => setFutureBuilds([]))
     api.getKmlPaths().then(kr => setKmlPaths(kr.paths)).catch(() => {})
   }
 
@@ -1613,7 +1617,7 @@ export default function App() {
       <ThemeContext.Provider value={theme}>
       {addTarget && <AddToSolutionBar theme={theme} target={addTarget} ticked={selectedRoutes} response={response} systems={systems} onCancel={() => setAddTarget(null)} />}
       {!addTarget && demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
-       <HazardProvider hazards={hazardList}>
+       <FutureBuildsProvider builds={futureBuilds}><HazardProvider hazards={hazardList}>
         <MobileLayout
           nodes={nodes} segments={segments} systems={systems}
           capacity={capacity} outages={outages} rules={rules}
@@ -1861,7 +1865,7 @@ export default function App() {
           document.body
         )}
         {shipOverlays}
-       </HazardProvider>
+       </HazardProvider></FutureBuildsProvider>
       </ThemeContext.Provider>
     )
   }
@@ -1876,7 +1880,7 @@ export default function App() {
     <ThemeContext.Provider value={theme}>
       {addTarget && <AddToSolutionBar theme={theme} target={addTarget} ticked={selectedRoutes} response={response} systems={systems} onCancel={() => setAddTarget(null)} />}
       {!addTarget && demandReturn && <ReturnToDemand theme={theme} from={demandReturn} onDismiss={dismissDemandReturn} />}
-     <HazardProvider hazards={hazardList}>
+     <FutureBuildsProvider builds={futureBuilds}><HazardProvider hazards={hazardList}>
       <div style={{ display: 'flex', height: '100vh', background: theme.bgBase, color: theme.text, fontFamily: "'Inter', system-ui, sans-serif", overflow: 'hidden' }}>
 
         {/* Top-right control menu */}
@@ -2970,7 +2974,7 @@ export default function App() {
         </div>,
         document.body
       )}
-     </HazardProvider>
+     </HazardProvider></FutureBuildsProvider>
     </ThemeContext.Provider>
   )
 }

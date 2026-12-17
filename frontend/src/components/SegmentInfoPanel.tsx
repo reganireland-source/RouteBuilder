@@ -27,6 +27,7 @@ import type {
 import { useTheme } from '../theme'
 import { SegmentFullView } from './SegmentFullView'
 import { CapacityBar } from './CapacityBreakdown'
+import { SegmentBuildBadge } from './FutureBuildBadges'
 import { capacityParts, formatTbps } from '../utils/capacity'
 
 interface Props {
@@ -250,6 +251,7 @@ export function SegmentInfoPanel({
           ) : (
             <div style={{ fontSize: 12, color: t.textFaintest }}>No capacity record for this segment</div>
           )}
+          <div style={{ marginTop: 6 }}><SegmentBuildBadge segmentId={segment.id} /></div>
         </div>
 
         {fullView && (

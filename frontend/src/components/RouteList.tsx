@@ -47,6 +47,7 @@
  */
 import { createContext, useContext, useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { MarginBadge, NetBadge, classifyRoute, computeRouteMargin } from './RouteBadges'
+import { RouteBuildBadge, SegmentBuildBadge } from './FutureBuildBadges'
 import { createPortal } from 'react-dom'
 import type { Route, CableNode, CableSegment, CableSystem, RouteSegmentDetail, SegmentCapacity, SegmentOutage, PinnedRoute, Project, ProjectCircuit, EndpointConfig, SolutionNote } from '../types'
 import {
@@ -1315,6 +1316,7 @@ function PinnedRouteCard({ pinned, onUnpin, nodesById, capacityById, outagesById
             <span style={{ fontSize: 11, fontWeight: 400, color: t.textMuted }}>{wetSystems.join(' · ')}</span>
             <NetBadge route={route} onNetSet={onNetSet} />
             <MarginBadge margin={routeMargin} />
+            <RouteBuildBadge route={route} />
             {hasOutage && outageImpact && <OutageBadge repairDate={repairDateLabel} color={impactColor(outageImpact, t)} impactLabel={SERVICE_IMPACT_LABEL[outageImpact]} />}
             {hasPlanned && <PlannedEventBadge startDate={plannedStartLabel} />}
           {lifecycle && <RouteLifecycleBadge lifecycle={lifecycle} />}
@@ -1492,6 +1494,7 @@ function RouteCard({ route, selected, onSelect, nodesById, capacityById, outages
           <span style={{ fontSize: 11, fontWeight: 400, color: t.textMuted }}>{wetSystems.join(' · ')}</span>
           <NetBadge route={route} onNetSet={onNetSet} />
           <MarginBadge margin={routeMargin} />
+            <RouteBuildBadge route={route} />
           {hasOutage && outageImpact && <OutageBadge repairDate={repairDateLabel} color={impactColor(outageImpact, t)} impactLabel={SERVICE_IMPACT_LABEL[outageImpact]} />}
           {hasPlanned && <PlannedEventBadge startDate={plannedStartLabel} />}
           {lifecycle && <RouteLifecycleBadge lifecycle={lifecycle} />}
@@ -1936,9 +1939,10 @@ function SegmentBreakdownRows({ route, capacityById, outagesById, plannedById, o
               <div style={{ fontSize: 10, color: t.textMuted, marginTop: 2 }}>
                 Capacity: <span style={{ color: capPct! < 20 ? t.red : capPct! < 50 ? t.orange : t.green }}>
                   {cap.available_capacity_t}T
-                </span> / {cap.total_capacity_t}T ({capPct}% free)
+                </span> / {cap.total_capacity_t}T ({capPct}% free) <SegmentBuildBadge segmentId={seg.segment_id} />
               </div>
             )}
+            {!cap && <div style={{ marginTop: 2 }}><SegmentBuildBadge segmentId={seg.segment_id} /></div>}
           </div>
         )
       })}
