@@ -323,6 +323,9 @@ export const api = {
   addFutureBuild:     (b: FutureBuildInput) => post<FutureBuild>('/api/future-builds', b),
   changeFutureBuild:  (id: string, b: FutureBuildInput) => put<FutureBuild>(`/api/future-builds/${enc(id)}`, b),
   deleteFutureBuild:  (id: string) => delJson<{ deleted: string }>(`/api/future-builds/${enc(id)}`),
+  getSampleBuilds:    () => get<{ loaded: number }>('/api/future-builds/sample'),
+  loadSampleBuilds:   () => post<{ loaded: number }>('/api/future-builds/sample', {}),
+  removeSampleBuilds: () => delJson<{ loaded: number; removed: number }>('/api/future-builds/sample'),
   importFutureBuilds: (file: File) => uploadFile<FutureBuildImportResult>('/api/future-builds/import', file),
   searchRoutes: (req: RouteRequest) => post<RouteResponse>('/api/routes', req),
 

@@ -6,6 +6,8 @@
 #   POST   /future-builds           add a build (or replace the one for the same segment and timeframe)
 #   PUT    /future-builds/{id}      change a build; changing its segment or timeframe moves it
 #   DELETE /future-builds/{id}      remove a build
+#   GET / POST / DELETE /future-builds/sample   the simulated builds (forecast/sample_builds.py): how many are loaded, load (replacing the last
+#                                   set) or remove them. Separate from the simulated demand, which has its own buttons.
 #   POST   /future-builds/import    a CSV or XLSX file: Segment, Build Capacity, Amount Reserved, Timeframe. Merges by segment and
 #                                   timeframe: rows add or replace, rows not in the file are left alone.
 #
@@ -24,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import future_builds as fb
 from .. import nda
 from ..data_loader import delete_forecast_doc, load_forecast_docs, load_future_builds, load_segments, load_systems, upsert_forecast_doc, upsert_forecast_docs
+from ..forecast import sample_builds
 from ..forecast.access import Viewer, require_identity, viewer_from_request
 from ..models import FutureBuild
 from .forecast import _audit, _now
@@ -87,6 +90,44 @@ def list_future_builds(request: Request):
     allowed = nda.sees_nda(request) if request is not None else viewer.sees_nda
     visible = {s.id for s in nda.visible_segments(load_segments(), load_systems(), allowed)}
     return [_out(b) for b in load_future_builds() if b.segment_id in visible]
+
+
+SAMPLE_USER = "sample-data"                       # the tag on simulated builds, so removing them leaves real ones alone
+
+
+def _sample_ids() -> list[str]:
+    return [b.id for b in load_future_builds() if b.updated_by == SAMPLE_USER]
+
+
+@router.get("/future-builds/sample")
+def sample_builds_status(request: Request):
+    viewer = viewer_from_request(request)
+    require_identity(viewer)
+    return {"loaded": len(_sample_ids())}
+
+
+@router.post("/future-builds/sample", status_code=201)
+def load_sample_builds(request: Request):
+    """Load the simulated builds (owned / consortium / IRU wet segments, 200G to 2T, the next four quarters). Any earlier simulated set is replaced;
+    builds that were entered or uploaded are never touched."""
+    viewer = _writer(request)
+    for bid in _sample_ids():
+        delete_forecast_doc(TABLE, bid)
+    builds = sample_builds.simulated_builds(load_segments(), load_systems(), None, SAMPLE_USER)
+    upsert_forecast_docs(TABLE, builds)
+    _audit(viewer, "future_build_sample", "load", [("builds", 0, len(builds))])
+    return {"loaded": len(builds)}
+
+
+@router.delete("/future-builds/sample")
+def remove_sample_builds(request: Request):
+    viewer = _writer(request)
+    ids = _sample_ids()
+    for bid in ids:
+        delete_forecast_doc(TABLE, bid)
+    if ids:
+        _audit(viewer, "future_build_sample", "remove", [("builds", len(ids), 0)])
+    return {"loaded": 0, "removed": len(ids)}
 
 
 @router.post("/future-builds", status_code=201)

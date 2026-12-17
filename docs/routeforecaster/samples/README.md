@@ -9,4 +9,4 @@ the reference network in `backend/data`; nothing here is licensed or real.
 - **Columns:** the upload reads `Segment, Build Capacity, Amount Reserved, Timeframe` (capacity in Tbps). `Cable, Ownership, Route, Size` are only there so you can see which
   segment each row is; the upload ignores them. The segment ids must exist in the network you upload to.
 - **Regenerate it** (the dates are counted from today): `python3 backend/scripts/make_future_builds_csv.py docs/routeforecaster/samples/future_builds_simulated.csv`.
-- **The same rows are seeded** by *Settings → Simulated demand → Load simulated demand* and removed again by *Remove it all* (they are tagged `sample-data`).
+- **The same rows have their own buttons:** *Settings → Simulated future builds → Load / Reload / Remove simulated builds*. They are separate from *Simulated demand*: neither set of buttons touches the other, and builds you entered or uploaded yourself are never touched (simulated ones are tagged `sample-data`).

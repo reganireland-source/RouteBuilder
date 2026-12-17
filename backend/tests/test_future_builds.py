@@ -248,18 +248,31 @@ def test_the_simulated_builds_are_a_spread_over_owned_consortium_and_iru_wet_seg
     assert rows == sample_builds.simulated_builds(load_segments(), load_systems(), today)                               # repeatable
 
 
-def test_the_simulated_builds_load_and_clear_with_the_sample_data_and_are_valid_uploads(client):
+def test_the_simulated_builds_have_their_own_buttons_and_leave_real_builds_alone(client):
+    seg = _seg(client)
+    real = _post(client, FORECASTING, seg).json()
+    assert client.get("/api/future-builds/sample", headers=SALES_A).json() == {"loaded": 0}
+    assert client.post("/api/future-builds/sample", headers=SALES_A).status_code == 403
+    r = client.post("/api/future-builds/sample", headers=FORECASTING)
+    assert r.status_code == 201 and r.json()["loaded"] >= 20
+    assert client.get("/api/future-builds/sample", headers=SALES_A).json() == {"loaded": r.json()["loaded"]}
+    assert len(client.get("/api/future-builds").json()) == r.json()["loaded"] + 1
+    again = client.post("/api/future-builds/sample", headers=FORECASTING).json()                         # loading again replaces, it does not double up
+    assert again["loaded"] == r.json()["loaded"] and len(client.get("/api/future-builds").json()) == again["loaded"] + 1
+    assert client.delete("/api/future-builds/sample", headers=SALES_A).status_code == 403
+    gone = client.delete("/api/future-builds/sample", headers=FORECASTING).json()
+    assert gone["removed"] == again["loaded"] and [b["id"] for b in client.get("/api/future-builds").json()] == [real["id"]]    # the real one stays
+
+
+def test_the_simulated_demand_does_not_load_or_remove_builds_and_the_file_rows_upload_cleanly(client):
     from app import data_loader
     from app.data_loader import load_segments, load_systems
     from app.forecast import sample_builds, sample_data
-    sample_data._add_builds(date(2026, 12, 17))
-    stored = client.get("/api/future-builds", headers=SALES_A).json()
-    assert len(stored) >= 20 and {b["segment_id"] for b in stored} <= {s.id for s in load_segments()}
-    other = FutureBuild(id=fb.build_id("S9", "2028-Q1"), segment_id=next(iter({s.id for s in load_segments()})), build_capacity_t=1, timeframe="2028-Q1", updated_by="someone")
+    other = FutureBuild(id=fb.build_id("X", "2028-Q1"), segment_id=next(iter({s.id for s in load_segments()})), build_capacity_t=1, timeframe="2028-Q1", updated_by="sample-data")
     data_loader.upsert_forecast_doc("future_builds", other)
-    assert sample_data.clear().get("builds") == len(stored)
-    assert [b["id"] for b in client.get("/api/future-builds").json()] == [other.id]                                     # only the simulated ones went
-    # the same rows as a file (what scripts/make_future_builds_csv.py writes) upload cleanly
+    assert not hasattr(sample_data, "_add_builds")
+    assert "builds" not in sample_data.clear()                                                    # clearing the simulated demand leaves builds, even tagged ones
+    assert [b["id"] for b in client.get("/api/future-builds").json()] == [other.id]
     rows = sample_builds.simulated_builds(load_segments(), load_systems(), date(2026, 12, 17))
     content = _csv([f"{b.segment_id},{b.build_capacity_t},{b.reserved_capacity_t},{b.timeframe}" for b in rows])
     r = _upload(client, FORECASTING, content)

@@ -62,6 +62,7 @@ export function SettingsTab({ viewer, settings, onSettings }: {
         {settings && <SettingsForm t={t} key={JSON.stringify(settings)} s={settings} canEdit={canEdit} onSaved={onSettings} />}
         {canEdit && <Roles t={t} />}
         {viewer.roles.includes('infradev_nda') && <SampleData t={t} />}
+        {viewer.roles.includes('infradev_nda') && <SampleBuilds t={t} />}
       </div>
     </div>
   )
@@ -212,6 +213,31 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
 // Adds or removes one role from a list, without changing the original.
 function withRole(roles: ForecastRole[], role: ForecastRole, on: boolean): ForecastRole[] {
   return on ? [...roles, role] : roles.filter(x => x !== role)
+}
+
+// Simulated future builds (BR-100): a set of scheduled capacity upgrades to try the supply-over-time views with. It is separate from the simulated
+// demand above, with its own buttons: loading or removing one never touches the other. Real builds (typed in or uploaded) are never touched.
+// The set: owned / consortium / IRU wet segments, 200G to 2T, spread over the next four quarters. Loading again replaces the last set.
+function SampleBuilds({ t }: { t: T }) {
+  const [loaded, setLoaded] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { api.getSampleBuilds().then(r => setLoaded(r.loaded)).catch(e => setError(errText(e))) }, [])
+  async function run(job: () => Promise<{ loaded: number }>) {
+    setBusy(true); setError(null)
+    try { setLoaded((await job()).loaded) } catch (e) { setError(errText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Section t={t} title="Simulated future builds" hint="Scheduled capacity upgrades (Future Build Capacity) so you can try the supply-over-time views: owned, consortium and IRU wet segments on about twenty cables, 200G to 2T, spread over the next four quarters, some part-reserved. Separate from the simulated demand: its buttons never load or remove demand, and loading or removing builds never touches demand. Builds you entered or uploaded yourself are never touched.">
+      {loaded != null && loaded > 0 && <div style={{ fontSize: 12, color: t.text }}>Loaded: {loaded} simulated builds</div>}
+      {error && <div style={{ fontSize: 12, color: t.red }}>⚠ {error}</div>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!loaded && <button type="button" disabled={busy} onClick={() => void run(api.loadSampleBuilds)} style={iconBtn(t, t.green)}>Load simulated builds</button>}
+        {!!loaded && <button type="button" disabled={busy} onClick={() => void run(api.loadSampleBuilds)} style={iconBtn(t, t.blue)}>Reload simulated builds</button>}
+        {!!loaded && <button type="button" disabled={busy} onClick={() => void run(api.removeSampleBuilds)} style={iconBtn(t, t.red)}>Remove simulated builds</button>}
+      </div>
+    </Section>
+  )
 }
 
 // The in-app list of people and their roles. The server adds these to the roles that come from the

@@ -5,8 +5,8 @@
 # IRU on (never an NDA cable), a few per cable across about two dozen cables, sized from 200G to 2T (a mix, with plenty at each end), spaced over
 # the NEXT FOUR QUARTERS, some dated by month and some by quarter, and about half with part of the build reserved. It is deterministic: the same
 # network and the same date always give the same rows, so the file and the seeded data match.
-# Used by: sample_data.load (seeds them with updated_by "sample-data", so clear() removes them) and scripts/make_future_builds_csv.py
-# (writes the same rows as a CSV to upload through Reference Data → Future builds).
+# Used by: the "Simulated future builds" buttons in Settings (api/future_builds.py loads them tagged updated_by "sample-data" and removes them
+# again; they are separate from the simulated demand) and scripts/make_future_builds_csv.py (writes the same rows as a CSV to upload).
 # ──────────────────────────────────────────────────────────────────
 import random
 from datetime import date
