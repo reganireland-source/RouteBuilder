@@ -187,3 +187,16 @@ def test_an_nda_cable_never_appears_in_network_value_for_anyone_without_infradev
     _upload(client, INFRADEV)
     body = client.get(URL, headers=FORECASTING).text.lower()
     assert not any(secret in body for secret in SECRETS)
+
+
+# A country qualifies when on-net capacity reaches it. The site at the end need not be a PoP, nor flagged ours: here Australia is reached only at an
+# off-net extension site and the US only at a landing station, and both still get an end. A branching unit never does.
+def test_a_country_qualifies_by_on_net_reach_not_by_pop_status():
+    from app.api.forecast_network_value import _end_nodes
+    def node(i, typ, country, city, on_net=None):
+        return NS(id=i, type=typ, country=country, city=city, on_net=on_net, confidential=False, lat=None, lng=None)
+    nodes = {n.id: n for n in (node("au", "extension_pop", "AU", "Sydney", "off_net"), node("us", "landing_station", "US", "Los Angeles"),
+                               node("jp", "primary_pop", "JP", "Tokyo"), node("bu", "branching_unit", "JP", "Tokyo"), node("far", "primary_pop", "NZ", "Auckland"))}
+    net = NS(nodes=nodes, market_for=lambda city, country, lat, lng: city)
+    ends = _end_nodes(net, {"au", "us", "jp", "bu"})                       # NZ is not on the graph, so it gets no end
+    assert ends == {("Sydney", "AU"): "au", ("Los Angeles", "US"): "us", ("Tokyo", "JP"): "jp"}

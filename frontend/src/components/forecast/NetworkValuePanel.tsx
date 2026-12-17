@@ -187,7 +187,7 @@ function UnpricedTable({ t, rows, total, filter }: { t: T; rows: NetworkValue['p
           <th style={{ ...h, textAlign: 'left' }}>Share of what is left out</th><th style={{ ...h, textAlign: 'left' }}>Why it is left out</th>
         </tr></thead>
         <tbody>
-          {shown.length === 0 && <tr><td colSpan={5} style={{ ...c, textAlign: 'left', color: t.textFaint }}>{rows.length === 0 ? 'Nothing is left out: every pipeline pair has a price and an on-net PoP at both ends.' : 'No country pair matches.'}</td></tr>}
+          {shown.length === 0 && <tr><td colSpan={5} style={{ ...c, textAlign: 'left', color: t.textFaint }}>{rows.length === 0 ? 'Nothing is left out: every pipeline pair has a price and on-net capacity reaching both countries.' : 'No country pair matches.'}</td></tr>}
           {shown.map((r, i) => (
             <tr key={r.pair}>
               <td style={{ ...c, textAlign: 'left', color: t.textFaint }}>{i + 1}</td>

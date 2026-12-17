@@ -29,16 +29,22 @@ router = APIRouter(prefix="/forecast", tags=["forecast"])
 _cache: dict = {}
 
 
+# How much we like a node as the end of a circuit, best first. A PoP is best, then a landing station, then anything else on the network.
+_END_RANK = {"primary_pop": 0, "secondary_pop": 1, "extension_pop": 2, "landing_station": 3}
+
+
 def _end_nodes(net: demand.Network, in_graph: set) -> dict:
-    """(market, country) -> the node ends of circuits there: the market's primary site (a PoP, else a landing station) that is ours and on the graph."""
+    """(market, country) -> the node a circuit ends at there. A country qualifies if on-net capacity reaches it: any node on the graph (the end of
+    an on-net segment) counts, whatever its type or whether the site itself is flagged ours. Among the nodes of a market we prefer our own site, then
+    a PoP over a landing station over anything else. Branching units are never an end. Hidden (confidential) nodes are left out."""
     best: dict = {}
     for n in net.nodes.values():
-        rank = local_loops._PREFERENCE.get(local_loops._type(n))
-        if rank is None or not local_loops.is_ours(n) or getattr(n, "confidential", False) or n.id not in in_graph or not n.city or not n.country:
+        if n.id not in in_graph or getattr(n, "confidential", False) or not n.city or not n.country or local_loops._type(n) == "branching_unit":
             continue
         key = (net.market_for(n.city, n.country, getattr(n, "lat", None), getattr(n, "lng", None)), n.country.strip().upper())
-        if key not in best or (rank, n.id) < best[key][0]:
-            best[key] = ((rank, n.id), n.id)
+        rank = (0 if local_loops.is_ours(n) else 1, _END_RANK.get(local_loops._type(n), 4), n.id)
+        if key not in best or rank < best[key][0]:
+            best[key] = (rank, n.id)
     return {k: v[1] for k, v in best.items()}
 
 
@@ -171,15 +177,15 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
         sg["system"] = sy.name if sy else (seg.system_id if seg else "")
         sg["system_id"] = seg.system_id if seg else None
         sg["kind"] = str(getattr(seg.type, "value", seg.type)) if seg else None
-    # Why each left-out pair is left out: we have no on-net PoP in a country (it cannot be carried at all), or the price file has no price for the pair.
+    # Why each left-out pair is left out: no on-net capacity reaches a country (it cannot be carried at all), or the price file has no price for the pair.
     have = set(countries)
     for u in out["pipeline_unpriced"]:
         a, b = u["pair"].split("|")
         u["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
         absent = [places.country_name(c) for c in (a, b) if c not in have]
-        u["reason"] = f"No on-net PoP in {' or '.join(absent)}" if absent else "No price for this pair or for its region pair in the price file"
+        u["reason"] = f"No on-net capacity reaches {' or '.join(absent)}" if absent else "No price for this pair or for its region pair in the price file"
     if out["pipeline_unpriced_gbps"] > 0:
-        notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs we cannot price or carry (no TeleGeography price, or no on-net PoP at an end), so it is left out.")
+        notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs we cannot price or carry (no TeleGeography price, or no on-net capacity reaching an end), so it is left out.")
     out.update({"ready": True, "quarter": quarter, "notes": notes, "currency": "USD",
                 "params": {"market_share": settings.nv_market_share, "reference_gbps": ref, "protection_multiplier": settings.nv_protection_multiplier,
                            "routes_per_pair": settings.nv_routes_per_pair, "max_detour": settings.nv_max_detour, "market_loaded": caps_market is not None}})
