@@ -170,3 +170,59 @@ def test_builds_on_an_nda_cable_need_infradev_nda(client):
     assert client.get("/api/future-builds", headers=INFRADEV).json()[0]["segment_id"] == SEG1
     assert client.get("/api/future-builds", headers=FORECASTING).json() == []        # and it is left out of the list for everyone else
     assert client.get("/api/future-builds", headers=SALES_A).json() == []
+
+
+# ── In RouteForecaster: supply over time ────────────────────────────────────
+
+from tests.test_forecast_phase1 import _deal, _option, _solution          # noqa: E402
+from tests.test_forecast_phase2_4 import _a_route                          # noqa: E402
+
+WINDOW = "from=2099-Q1&to=2099-Q4"
+
+
+def _busy_segment(client):
+    """A real segment with a capacity record (Free 1 T), one scheduled build (+2 T, 0.5 T reserved, 2099-Q3) and a deal using it."""
+    seg, route = _a_route(client)
+    client.put(f"/api/capacity/{seg['id']}", headers=INFRADEV, json={"total_capacity_t": 2, "available_capacity_t": 1, "reserved_capacity_t": 0})
+    assert _post(client, FORECASTING, seg["id"], build_capacity_t=2, reserved_capacity_t=0.5, timeframe="2099-Q3").status_code == 201
+    deal = _deal(client, SALES_A)
+    sid, _ = _solution(client, SALES_A, deal["id"], bandwidth_gbps=20000, rfs_quarter="2099-Q1", target_price=100000)
+    assert _option(client, SALES_A, deal["id"], sid, route).status_code == 201
+    return seg["id"]
+
+
+def test_the_segment_supply_steps_up_when_a_build_lands_and_says_when_demand_runs_short(client):
+    seg = _busy_segment(client)
+    r = client.get(f"/api/forecast/demand/segment-supply?segment_id={seg}&{WINDOW}", headers=FORECASTING)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["quarters"] == ["2099-Q1", "2099-Q2", "2099-Q3", "2099-Q4"]
+    assert [round(x["supply_gbps"]) for x in out["supply"]] == [1000, 1000, 2500, 2500]               # Free 1 T, then +1.5 T sellable from the end of Q3
+    assert [round(x["reserved_build_gbps"]) for x in out["supply"]] == [0, 0, 500, 500]               # the reserved part is shown, not counted as supply
+    assert out["has_capacity"] and out["runs_short_from"] == "2099-Q1" and out["demand"]["total"][0] > 1000
+    assert out["builds"][0]["status"] == "scheduled" and round(out["builds"][0]["build_gbps"]) == 2000
+    assert client.get("/api/forecast/demand/segment-supply?segment_id=NOPE", headers=FORECASTING).status_code == 404
+
+
+def test_the_segment_grouping_carries_capacity_by_quarter_for_the_map(client):
+    seg = _busy_segment(client)
+    view = client.get(f"/api/forecast/demand?group_by=segment&{WINDOW}", headers=INFRADEV).json()
+    g = next(x for x in view["groups"] if x["key"] == seg)
+    assert [round(v) for v in g["free_gbps_by_quarter"]] == [1000, 1000, 2500, 2500] and round(g["free_gbps"]) == 1000     # today's Free is unchanged
+    assert g["builds"][0]["quarter"] == "2099-Q3"
+
+
+def test_the_price_chart_supply_follows_the_quarter(client):
+    seg = _busy_segment(client)
+    now = client.get(f"/api/forecast/price-curve?group_by=segment&key={seg}&unit=gbps", headers=INFRADEV).json()["supply"]
+    later = client.get(f"/api/forecast/price-curve?group_by=segment&key={seg}&unit=gbps&quarter=2099-Q3&{WINDOW}", headers=INFRADEV).json()["supply"]
+    assert round(now) == 1000 and round(later) == 2500
+
+
+def test_a_due_build_stops_adding_to_supply(client):
+    seg, _ = _a_route(client)
+    client.put(f"/api/capacity/{seg['id']}", headers=INFRADEV, json={"total_capacity_t": 2, "available_capacity_t": 1, "reserved_capacity_t": 0})
+    from app import data_loader
+    data_loader.upsert_forecast_doc("future_builds", FutureBuild(id="fb-old", segment_id=seg["id"], build_capacity_t=5, timeframe="2020-Q1"))     # long past
+    out = client.get(f"/api/forecast/demand/segment-supply?segment_id={seg['id']}&{WINDOW}", headers=FORECASTING).json()
+    assert [round(x["supply_gbps"]) for x in out["supply"]] == [1000] * 4 and out["builds"][0]["status"] == "due"

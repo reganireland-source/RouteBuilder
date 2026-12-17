@@ -183,6 +183,12 @@ class Cloak:
             return capacity
         return [c.model_copy(update={"segment_id": self.seg_id(c.segment_id)}) if _norm(c.segment_id) in self._seg else c for c in capacity]
 
+    def future_builds(self, builds: list) -> list:
+        """Scheduled capacity upgrades, with an NDA cable's segment ids made opaque like the capacity records they sit beside."""
+        if not self.active:
+            return builds
+        return [b.model_copy(update={"segment_id": self.seg_id(b.segment_id)}) if _norm(b.segment_id) in self._seg else b for b in builds]
+
     def sites(self, sites: list) -> list:
         if not self.active:
             return sites

@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable, Optional
 
+from .. import future_builds
 from ..models import ForecastEndpoint, ForecastSettings, ForecastSolution, Project
 from . import logic
 from . import markets, places, subregions
@@ -143,10 +144,21 @@ class Network:
     systems: dict
     sites: dict
     capacity: dict          # segment id → SegmentCapacity
+    # Scheduled capacity upgrades (Future Build Capacity, app/future_builds.py): segment id → its FutureBuilds. Kept apart from `capacity`.
+    builds: dict = field(default_factory=dict)
     # Built the first time market_for() is called, then kept on this object.
     _markets: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
     # Where each city's fuzzy backhaul goes (BR-97), worked out once per city on this network.
     _fuzzy_sites: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def free_t_at(self, sid: str, quarter: Optional[str] = None) -> Optional[float]:
+        """Capacity that could be sold on a segment by the END of `quarter` (Tbps): today's Free plus the sellable part of every scheduled build due by
+        then. With no quarter it is today's Free. None when the segment has neither a capacity record nor a build."""
+        cap, blds = self.capacity.get(sid), self.builds.get(sid, [])
+        if cap is None and not blds:
+            return None
+        base = cap.available_capacity_t if cap else 0.0
+        return base + (future_builds.added_by(blds, quarter)["sellable_t"] if quarter else 0.0)
 
     def fuzzy_site(self, city: Optional[str], country: Optional[str]):
         """Our primary site in a city, the end of an assumed backhaul leg (local_loops.primary_site), or None."""
@@ -697,8 +709,9 @@ def aggregate(recs: list[Record], quarters: list[str]) -> dict[str, dict]:
 # Used on the segment grouping only. Adds each segment's capacity numbers (Tbps in the data, so
 # x1000 to Gbps here) and the "owned but full" excess: how far the cumulative demand goes above the
 # Free capacity.
-def segment_extras(groups: dict[str, dict], net: Network) -> None:
-    """Free capacity, headroom and 'owned but full' excess per quarter."""
+def segment_extras(groups: dict[str, dict], net: Network, quarters: Optional[list[str]] = None) -> None:
+    """Free capacity, headroom and 'owned but full' excess per quarter. With `quarters`, also the capacity over time: today's Free plus the sellable
+    part of each scheduled build, per quarter (`free_gbps_by_quarter`), and the builds themselves (`builds`) for a badge or a tooltip."""
     for sid, g in groups.items():
         seg = net.segments.get(sid)
         cap = net.capacity.get(sid)
@@ -709,17 +722,25 @@ def segment_extras(groups: dict[str, dict], net: Network) -> None:
         g["free_gbps"] = cap.available_capacity_t * 1000 if cap else None
         g["reserved_gbps"] = cap.reserved_capacity_t * 1000 if cap else None
         g["total_gbps"] = cap.total_capacity_t * 1000 if cap else None
+        # Capacity over time (Future Build Capacity). A build is extra capacity that does not exist yet: it adds to what could be sold from the
+        # end of its quarter, less the part reserved. Due builds (their quarter has passed) no longer add anything.
+        blds = net.builds.get(sid, [])
+        by_q = [net.free_t_at(sid, q) for q in quarters] if quarters else []
+        g["free_gbps_by_quarter"] = [None if v is None else v * 1000 for v in by_q]
+        g["builds"] = [{"timeframe": b.timeframe, "quarter": future_builds.quarter_of(b.timeframe), "status": future_builds.status_of(b.timeframe),
+                        "build_gbps": b.build_capacity_t * 1000, "reserved_gbps": b.reserved_capacity_t * 1000} for b in blds]
         # Cumulative demand in each quarter, as Gbps, across every band EXCEPT won and watchlist.
         # Won deals must not change capacity (BR-14), and the watchlist is only upside.
         totals = [sum(g["cumulative"]["eq_gbps"][b][i] for b in BANDS if b not in ("won", "watchlist"))
                   for i in range(len(g["cumulative"]["eq_gbps"]["firm"]))]
         # No capacity record means we cannot say how full it is. A Prospective Cable (ownership
         # "target") is one we do not own yet. Both give no excess (0).
-        if cap is None or own == "target":
+        if (cap is None and not blds) or own == "target":
             g["excess_gbps"] = [0.0] * len(totals)
+        elif by_q:
+            g["excess_gbps"] = [max(0.0, t - (v or 0.0) * 1000) for t, v in zip(totals, by_q)]       # against the capacity there will be by then
         else:
-            free = cap.available_capacity_t * 1000
-            g["excess_gbps"] = [max(0.0, t - free) for t in totals]
+            g["excess_gbps"] = [max(0.0, t - cap.available_capacity_t * 1000) for t in totals]
 
 
 # ── Drill-down ───────────────────────────────────────────────────────────────

@@ -43,8 +43,9 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from .. import future_builds
 from ..data_loader import (
-    load_capacity, load_forecast_audit, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
+    load_capacity, load_future_builds, load_forecast_audit, load_forecast_docs, load_nodes, load_projects, load_segments, load_systems,
     load_target_sites, upsert_segment, upsert_target_site,
 )
 from ..forecast import cable_types, demand, logic, market, prices, projection, pyramid, redaction, search, segment_use, subregions
@@ -79,6 +80,7 @@ def _network(viewer: Optional[Viewer] = None) -> demand.Network:
         systems={s.id: s for s in systems},
         sites={s.id: s for s in sites},
         capacity={c.segment_id: c for c in capacity},
+        builds=future_builds.by_segment(redaction.cloak_for(viewer).future_builds(load_future_builds())),
     )
 
 
@@ -303,7 +305,7 @@ def demand_view(group_by: Grouping = "system", start: Optional[str] = Query(None
     svcs = f.services(net)
     groups = demand.aggregate(_records(f, group_by, net, svcs), quarters)
     if group_by == "segment":
-        demand.segment_extras(groups, net)
+        demand.segment_extras(groups, net, quarters)
     # `basis` picks which figures rank the groups. route is RouteWise (the circuit counted once, what
     # we sell). segment is SegmentWise (every segment it uses, what we build). Never mixed (BR-65).
     lead = ("sw_eq_gbps", "sw_fp") if basis == "segment" else ("eq_gbps", "fp")     # which basis ranks the groups
@@ -365,6 +367,40 @@ def demand_segment_use(segment_id: str, metric: str = "eq_gbps", start: Optional
     if out is None:
         raise HTTPException(status_code=404, detail="No such segment.")
     return out
+
+
+@router.get("/demand/segment-supply")
+def demand_segment_supply(segment_id: str, start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                          f: Filters = Depends(_filters)):
+    """Capacity against demand over time for ONE segment (Future Build Capacity). Per quarter: the cumulative demand on the segment by band (Gbps,
+    the same SegmentWise figure the map's Serviceability uses, never won or watchlist) and the supply: today's Free plus the sellable part of each
+    scheduled build due by the end of that quarter. `runs_short_from` is the first quarter demand goes above supply, or null. The segment's builds
+    (all of them, with whether each is scheduled or due) come back too. Gbps throughout; segment ids are the opaque ones a viewer sees."""
+    settings = get_settings()
+    try:
+        quarters = demand.window(start, end, settings.horizon_quarters)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    net = _network(f.viewer)
+    seg = net.segments.get(segment_id)
+    if seg is None:
+        raise HTTPException(status_code=404, detail="No such segment.")
+    recs = [r for r in _records(f, "segment", net, f.services(net)) if r.key == segment_id]
+    group = demand.aggregate(recs, quarters).get(segment_id)
+    bands = ("firm", "likely", "speculative")
+    by_band = {b: ([group["cumulative"]["eq_gbps"][b][i] for i in range(len(quarters))] if group else [0.0] * len(quarters)) for b in bands}
+    cap = net.capacity.get(segment_id)
+    blds = net.builds.get(segment_id, [])
+    series = future_builds.supply_series(cap.available_capacity_t if cap else None, blds, quarters)
+    supply = [{"quarter": x["quarter"], "free_gbps": x["free_t"] * 1000, "build_gbps": x["sellable_build_t"] * 1000, "reserved_build_gbps": x["reserved_build_t"] * 1000,
+               "supply_gbps": x["supply_t"] * 1000} for x in series]
+    demand_total = [sum(by_band[b][i] for b in bands) for i in range(len(quarters))]
+    short = next((quarters[i] for i, d in enumerate(demand_total) if d > supply[i]["supply_gbps"] + 1e-9), None) if (cap is not None or blds) else None
+    sy = net.systems.get(seg.system_id)
+    return {"segment": {"id": segment_id, "name": seg.name, "system": sy.name if sy else seg.system_id}, "quarters": quarters, "now": demand.current_quarter(),
+            "has_capacity": cap is not None, "demand": {**by_band, "total": demand_total}, "supply": supply, "runs_short_from": short,
+            "builds": [{"id": b.id, "timeframe": b.timeframe, "quarter": future_builds.quarter_of(b.timeframe), "status": future_builds.status_of(b.timeframe),
+                        "build_gbps": b.build_capacity_t * 1000, "reserved_gbps": b.reserved_capacity_t * 1000} for b in blds]}
 
 
 @router.get("/demand/segment-affinity")
@@ -581,7 +617,7 @@ def unmet_view(start: Optional[str] = Query(None, alias="from"), end: Optional[s
     svcs = f.services(net)
     by_reason = demand.aggregate(_records(f, "reason", net, svcs), quarters)
     seg = demand.aggregate(_records(f, "segment", net, svcs), quarters)
-    demand.segment_extras(seg, net)
+    demand.segment_extras(seg, net, quarters)
     # "Owned but full" (ALG-05): segments where the counted demand, as Gbps, goes above the free
     # capacity. excess_gbps is a list with one number per quarter. We keep a segment if it is above
     # zero in any quarter and note the first quarter it is.
@@ -696,17 +732,20 @@ def _unit_price(s: demand.Service, unit: str, design_t: Optional[float]) -> tupl
 # The free capacity on the route, drawn as the supply line against the demand curve. The units
 # are the curve's: available_capacity_t is Tbps, so x 1000 is Gbps, and for fibre pairs we divide
 # by the Gbps per pair.
-def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str) -> Optional[float]:
+def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str, quarter: Optional[str] = None) -> Optional[float]:
     """Free capacity on the route, in the curve's unit: a segment's own; a
     system's tightest segment; for city / country pairs the best routed
-    option's bottleneck (what we could actually carry end to end)."""
+    option's bottleneck (what we could actually carry end to end). With a
+    `quarter` it is the capacity there will be by the end of it: today's Free
+    plus the sellable part of every scheduled build due by then (Future Build
+    Capacity); with none it is today's Free."""
     to_unit = lambda free_g, d: free_g if unit in ("gbps", "lit") else (free_g / (d * 1000) if d else None)  # noqa: E731
     if group_by == "segment":
-        cap = net.capacity.get(key)
-        return to_unit(cap.available_capacity_t * 1000, net.design_t(key)) if cap else None
+        free = net.free_t_at(key, quarter)
+        return to_unit(free * 1000, net.design_t(key)) if free is not None else None
     if group_by == "system":
-        frees = [(net.capacity[sid].available_capacity_t * 1000, net.design_t(sid))
-                 for sid, seg in net.segments.items() if seg.system_id == key and sid in net.capacity]
+        frees = [(net.free_t_at(sid, quarter) * 1000, net.design_t(sid)) for sid, seg in net.segments.items()
+                 if seg.system_id == key and net.free_t_at(sid, quarter) is not None]
         if not frees:
             return None
         free, d = min(frees, key=lambda x: x[0])
@@ -717,7 +756,7 @@ def _supply(group_by: str, key: str, net: demand.Network, recs: list, unit: str)
     best = None
     for r in recs:
         path = next((segs for role, segs in r.svc.paths if role == "primary"), [])
-        frees = [net.capacity[sid].available_capacity_t * 1000 for sid, _, _ in path if sid in net.capacity]
+        frees = [net.free_t_at(sid, quarter) * 1000 for sid, _, _ in path if net.free_t_at(sid, quarter) is not None]
         if path and len(frees) == len(path):
             val = to_unit(min(frees), r.design_t)
             if val is not None and (best is None or val > best):
@@ -782,7 +821,7 @@ def price_curve(group_by: Grouping = "city_pair", key: str = Query(...),
     for pt in points:
         running += pt["quantity"]
         pt["cumulative"] = running
-    supply = _supply(group_by, key, net, recs, unit)
+    supply = _supply(group_by, key, net, recs, unit, quarter or None)
     label = recs[0].label if recs else key
     return {"group_by": group_by, "key": key, "label": label, "unit": unit, "basis": basis,
             "currency": settings.currency, "points": points, "unpriced": unpriced, "nda_hidden": hidden,
