@@ -1,0 +1,27 @@
+Segment,Build Capacity,Amount Reserved,Timeframe,Cable,Ownership,Route,Size
+C2C-S2B,2.0,0.2,2027-02,City to City,consortium,C2C BU Taiwan to Fangshan,2000G
+PC1S-GRB-SHM,2.0,0.0,2027-02,PC-1 South,iru,Grover Beach to Shima,2000G
+EAC-2A1,0.8,0.0,2027-03,East Asia Crossing,consortium,Singapore to Hong Kong,800G
+PC1N-HPT-AJI,0.4,0.0,2027-03,PC-1 North,iru,Mukilteo to Hitachinaka,400G
+BBG-CMB-MAA,1.0,0.1,2027-Q1,Bay of Bengal Gateway,consortium,Colombo to Chennai,1000G
+INDIGO_C-JAK-SIN,0.8,0.2,2027-Q1,Indigo Central,owned,Jakarta to Singapore,800G
+SMW3-DXB-LON,0.2,0.1,2027-Q1,SEA-ME-WE 3,consortium,Dubai to London,200G
+SCC-S-AKL-HAW,0.2,0.1,2027-05,Southern Cross Cable – South,consortium,Auckland to Honolulu,200G
+SXNEXT-LAX-HAW,2.0,0.0,2027-05,Southern Cross NEXT,consortium,Los Angeles to Honolulu,2000G
+PPC1-GUM-HAW,0.2,0.05,2027-06,PIPE Pacific Cable-1,iru,Hagåtña to Honolulu,200G
+SCC-N-HAW-SEA,2.0,0.2,2027-06,Southern Cross Cable – North,consortium,Honolulu to Seattle,2000G
+BBG-OMN-BOM,0.2,0.02,2027-Q2,Bay of Bengal Gateway,consortium,Barka to Mumbai,200G
+EAC-2B1,0.2,0.05,2027-Q2,East Asia Crossing,consortium,Taipei to Cavite,200G
+PROA-OSA-TIN,0.4,0.0,2027-Q2,Proa,iru,Osaka to San Jose Village,400G
+AAE1-KHI-MCT,0.4,0.2,2027-Q3,AAE-1,consortium,Karachi to Muscat,400G
+AAG-HKG-MNL,0.2,0.0,2027-Q3,Asia America Gateway,consortium,Hong Kong to Manila,200G
+APG-SIN-HKG,1.0,0.25,2027-Q3,Asia Pacific Gateway,consortium,Singapore to Hong Kong,1000G
+BALIKULA-VLI-FJI,1.0,0.5,2027-Q3,Balikula,iru,Port Vila to Suva,1000G
+C2C-S1,2.0,0.2,2027-Q3,City to City,consortium,Nasugbu to Hong Kong,2000G
+TABUA-LAX-HAW,0.2,0.02,2027-Q3,Tabua,iru,Los Angeles to Honolulu,200G
+AAG-HAW-LAX,2.0,0.0,2027-11,Asia America Gateway,consortium,Honolulu to Los Angeles,2000G
+BIFROST-GUM-CVD,0.8,0.0,2027-11,BiFrost,iru,Hagåtña to Davao,800G
+TOPAZ-SEA-TYO,2.0,0.0,2027-11,Topaz,consortium,Seattle to Maruyama,2000G
+AAE1-FUJ-JED,0.2,0.0,2027-Q4,AAE-1,consortium,Fujairah to Jeddah,200G
+INDIGO_W-SIN-BOM,0.2,0.02,2027-Q4,Indigo West,owned,Singapore to Mumbai,200G
+UNITY-CHK-WAD,2.0,0.0,2027-Q4,Unity,owned,Chikura to Wada,2000G

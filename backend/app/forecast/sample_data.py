@@ -44,14 +44,14 @@ from typing import Optional
 from ..data_loader import (
     delete_capacity_row, delete_forecast_doc, delete_projects, delete_segment_row, delete_system_row,
     delete_target_site_row, load_forecast_docs, load_nodes, load_projects, load_segments,
-    load_systems, load_target_sites, upsert_forecast_doc, upsert_projects, upsert_segment, upsert_system,
+    load_systems, load_target_sites, upsert_forecast_doc, upsert_forecast_docs, upsert_projects, upsert_segment, upsert_system,
     upsert_target_site,
 )
 from ..models import (
-    MarketIntel, AliasRule, CableSegment, CableSystem, CrmImportBatch, ForecastEndpoint, ForecastSolution, LinkedGroup,
+    FutureBuild, MarketIntel, AliasRule, CableSegment, CableSystem, CrmImportBatch, ForecastEndpoint, ForecastSolution, LinkedGroup,
     LinkedMember, Ownership, Project, ProjectCircuit, TargetSite,
 )
-from . import auto_enrich, logic
+from . import auto_enrich, logic, sample_builds
 from . import lead_taxonomy as lead
 from .logic import haversine_km
 from .access import Viewer
@@ -764,6 +764,12 @@ def _add_aliases(nodes) -> None:
         upsert_forecast_doc("forecast_alias_rules", rule)
 
 
+# Future Build Capacity: simulated scheduled upgrades on owned / consortium / IRU wet segments over the next four quarters (sample_builds.py).
+# Tagged updated_by "sample-data", so clear() takes them away again.
+def _add_builds(today: date) -> None:
+    upsert_forecast_docs("future_builds", sample_builds.simulated_builds(load_segments(), load_systems(), today, SEED_USER))
+
+
 # ── Manual pre-opportunities ─────────────────────────────────────────────────
 
 # Small helpers to write an end point of a hand-written solution.
@@ -1177,6 +1183,7 @@ def load(viewer: Viewer, run_import, today: Optional[date] = None, progress=None
     sites = _add_sites(notes)
     nodes = load_nodes()
     _add_aliases(nodes)
+    _add_builds(today)
     finder = auto_enrich.RouteFinder(nodes, {s.id: s for s in load_target_sites()}, load_segments(), load_systems(),
                                      cache=_ROUTE_CACHE)
 
@@ -1318,6 +1325,11 @@ def clear() -> dict:
             removed["systems"] += 1
         elif sy.design_capacity_per_fp_t == DESIGN_FP_T.get(sy.id, DESIGN_FP_DEFAULT_T):
             upsert_system(sy.model_copy(update={"design_capacity_per_fp_t": None}))
+    # Simulated future builds are tagged by who made them.
+    for b in load_forecast_docs("future_builds", FutureBuild):
+        if b.updated_by == SEED_USER:
+            delete_forecast_doc("future_builds", b.id)
+            removed["builds"] = removed.get("builds", 0) + 1
     # The remaining document tables: delete anything whose id starts with the prefix.
     for table, model, key in (("forecast_alias_rules", AliasRule, "alias_rules"), ("forecast_linked_groups", LinkedGroup, "groups"),
                               ("forecast_imports", CrmImportBatch, "imports"), ("forecast_intel", MarketIntel, "intel")):

@@ -226,3 +226,41 @@ def test_a_due_build_stops_adding_to_supply(client):
     data_loader.upsert_forecast_doc("future_builds", FutureBuild(id="fb-old", segment_id=seg["id"], build_capacity_t=5, timeframe="2020-Q1"))     # long past
     out = client.get(f"/api/forecast/demand/segment-supply?segment_id={seg['id']}&{WINDOW}", headers=FORECASTING).json()
     assert [round(x["supply_gbps"]) for x in out["supply"]] == [1000] * 4 and out["builds"][0]["status"] == "due"
+
+
+# ── Simulated builds (forecast/sample_builds.py) ─────────────────────────────
+
+def test_the_simulated_builds_are_a_spread_over_owned_consortium_and_iru_wet_segments_in_the_next_four_quarters():
+    from app.data_loader import load_segments, load_systems
+    from app.forecast import sample_builds
+    today = date(2026, 12, 17)
+    rows = sample_builds.simulated_builds(load_segments(), load_systems(), today)
+    segs = {s.id: s for s in load_segments()}
+    assert 20 <= len(rows) <= sample_builds.MAX_ROWS and len({b.id for b in rows}) == len(rows)
+    assert all(segs[b.segment_id].type == "wet" and str(getattr(segs[b.segment_id].ownership, "value", segs[b.segment_id].ownership)) in ("owned", "consortium", "iru") for b in rows)
+    assert {fb.quarter_of(b.timeframe) for b in rows} == {"2027-Q1", "2027-Q2", "2027-Q3", "2027-Q4"}                   # the next four quarters, all used
+    sizes = {b.build_capacity_t for b in rows}
+    assert 0.2 in sizes and 2.0 in sizes and min(sizes) >= 0.2 and max(sizes) <= 2.0                                    # 200G to 2T, both ends present
+    assert len({segs[b.segment_id].system_id for b in rows}) >= 15                                                      # across many cables
+    assert any(b.reserved_capacity_t > 0 for b in rows) and any(b.reserved_capacity_t == 0 for b in rows)
+    assert all(b.reserved_capacity_t <= b.build_capacity_t for b in rows)
+    assert any("-Q" not in b.timeframe for b in rows) and any("-Q" in b.timeframe for b in rows)                         # both months and quarters
+    assert rows == sample_builds.simulated_builds(load_segments(), load_systems(), today)                               # repeatable
+
+
+def test_the_simulated_builds_load_and_clear_with_the_sample_data_and_are_valid_uploads(client):
+    from app import data_loader
+    from app.data_loader import load_segments, load_systems
+    from app.forecast import sample_builds, sample_data
+    sample_data._add_builds(date(2026, 12, 17))
+    stored = client.get("/api/future-builds", headers=SALES_A).json()
+    assert len(stored) >= 20 and {b["segment_id"] for b in stored} <= {s.id for s in load_segments()}
+    other = FutureBuild(id=fb.build_id("S9", "2028-Q1"), segment_id=next(iter({s.id for s in load_segments()})), build_capacity_t=1, timeframe="2028-Q1", updated_by="someone")
+    data_loader.upsert_forecast_doc("future_builds", other)
+    assert sample_data.clear().get("builds") == len(stored)
+    assert [b["id"] for b in client.get("/api/future-builds").json()] == [other.id]                                     # only the simulated ones went
+    # the same rows as a file (what scripts/make_future_builds_csv.py writes) upload cleanly
+    rows = sample_builds.simulated_builds(load_segments(), load_systems(), date(2026, 12, 17))
+    content = _csv([f"{b.segment_id},{b.build_capacity_t},{b.reserved_capacity_t},{b.timeframe}" for b in rows])
+    r = _upload(client, FORECASTING, content)
+    assert r.json()["added"] == len(rows) and r.json()["skipped_count"] == 0
