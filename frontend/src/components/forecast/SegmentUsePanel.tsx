@@ -26,6 +26,7 @@ import { fmtFp, fmtGbps } from './forecastUi'
 import { Hint } from './Hint'
 import { NavIcon } from './NavIcon'
 import { AffinityList, Badge, RELATION_META } from './AffinityParts'
+import { SegmentSupplyChart, SegmentSupplyHint } from './SegmentSupply'
 import { Tooltip } from '../Tooltip'
 import { useFetch } from './useFetch'
 import { SegmentPicker } from './SegmentPicker'
@@ -266,6 +267,8 @@ export function SegmentUsePanel({ t, f, focus, onFocus, nodes, segments, systems
             <>
               <h3 style={head}>How this segment is consumed <Hint text="SegmentWise demand on a segment is everything that runs over it — but not all of it is demand for it. See how much is the segment’s own end-to-end demand, how much starts here and goes on past it, and how much only passes through, then who the circuits are between." /></h3>
               <Consumption t={t} f={f} segment={segment} fmt={fmt} />
+              <h3 style={head}>Capacity over time <SegmentSupplyHint /></h3>
+              <SegmentSupplyChart f={f} segment={segment} />
               <h3 style={head}>Segment affinity — consumed together</h3>
               <Affinity t={t} f={f} segment={segment} fmt={fmt} onFocus={id => onFocus(id)} onRank={() => setMode('rank')} />
             </>

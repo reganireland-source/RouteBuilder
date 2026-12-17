@@ -733,7 +733,7 @@ function PricePanel({ t, f, currency, seesAll }: { t: T; f: Filters; currency: s
           <div style={{ fontSize: 14, fontWeight: 800, color: t.text }}>{curve.data.label} <span style={{ fontWeight: 500, color: t.textFaint, fontSize: 12 }}>· price {per}, {currency}</span></div>
           {points.length === 0
             ? <Message t={t}>No deal on this route has a monthly customer target price. Add one on the solutions.</Message>
-            : <PriceStaircase points={points} supply={curve.data.supply} formatQty={fmtQty} formatPrice={fmtP} />}
+            : <PriceStaircase points={points} supply={curve.data.supply} formatQty={fmtQty} formatPrice={fmtP} supplyName={quarter ? `Free capacity by ${quarter} (with scheduled builds)` : 'Free capacity'} />}
           <Legend t={t} items={(['firm', 'likely', 'speculative', 'won', 'watchlist'] as DemandBand[]).filter(b => points.some(p => p.bandLabel === BAND_LABEL[b])).map(b => ({ key: b, label: BAND_LABEL[b], color: bandColor(t, b) }))} />
           <PriceNotes t={t} unpriced={curve.data.unpriced.count} ndaHidden={curve.data.nda_hidden} oneOff={curve.data.other_basis ?? 0} />
           {points.length > 0 && <PriceTable t={t} points={points} per={per} fmtP={fmtP} fmtQty={fmtQty} />}

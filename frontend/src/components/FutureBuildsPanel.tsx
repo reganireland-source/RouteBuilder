@@ -119,8 +119,13 @@ function ImportResult({ t, r }: { t: T; r: FutureBuildImportResult }) {
   )
 }
 
-export function FutureBuildsPanel({ segments, systems, canEdit, onChanged }: { segments: CableSegment[]; systems: CableSystem[]; canEdit: boolean; onChanged?: () => void }) {
+export function FutureBuildsPanel({ segments, systems, canEdit: adminUnlocked, onChanged }: { segments: CableSegment[]; systems: CableSystem[]; canEdit: boolean; onChanged?: () => void }) {
   const t = useTheme()
+  // Who may write: the server says Forecasting and InfraDev NDA (the roles RouteForecaster uses), so ask who this is, as well as the admin lock.
+  // Either way the server checks again; this only decides whether the controls are shown.
+  const [hasRole, setHasRole] = useState(false)
+  useEffect(() => { api.forecastMe().then(v => setHasRole(v.roles.includes('forecasting') || v.roles.includes('infradev_nda'))).catch(() => setHasRole(false)) }, [])
+  const canEdit = adminUnlocked || hasRole
   const [builds, setBuilds] = useState<FutureBuild[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<FutureBuildImportResult | null>(null)

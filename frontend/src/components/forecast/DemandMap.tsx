@@ -92,10 +92,10 @@ export function DemandMap({ view, sites, nodes, segments, unit }: {
   const fmt = (v: number) => (unit === 'fp' ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v))
 
   // The largest headroom or shortfall on screen. Serviceability thickness is scaled against it.
-  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, unit === 'fp') ?? 0)), 1e-9)
+  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, unit === 'fp', qi) ?? 0)), 1e-9)
   // The one place that decides how a line looks: demand mode (thickness and colour by amount) or
   // serviceability mode (colour by verdict against Free).
-  const lookOf = (g: DemandGroup, v: number) => (mode === 'demand' ? demandLook(t, v, max, fmt) : serviceLook(t, g, v, { fp: unit === 'fp', as: serviceAs, maxHead }))
+  const lookOf = (g: DemandGroup, v: number) => (mode === 'demand' ? demandLook(t, v, max, fmt) : serviceLook(t, g, v, { fp: unit === 'fp', as: serviceAs, maxHead, qi }))
   // A few notes on the drawing below:
   // The tile layer is keyed by its URL so the base map reloads when the theme changes.
   // Lines are drawn smallest first, so the thickest ones sit on top of the thin ones. A Prospective

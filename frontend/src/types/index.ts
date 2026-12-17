@@ -1847,6 +1847,10 @@ export interface DemandGroup {
   system_id?: string | null
   design_t?: number | null
   free_gbps?: number | null
+  /** Segment grouping: the capacity (Gbps) that could be sold by the end of each quarter, today's Free plus the sellable part of scheduled builds. */
+  free_gbps_by_quarter?: (number | null)[]
+  /** Segment grouping: this segment's scheduled capacity upgrades. */
+  builds?: { timeframe: string; quarter: string; status: 'scheduled' | 'due'; build_gbps: number; reserved_gbps: number }[]
   reserved_gbps?: number | null
   total_gbps?: number | null
   excess_gbps?: number[]
@@ -1858,6 +1862,19 @@ export interface DemandGroup {
  *  its ends, or passing through, and the end-to-end pairs that consume it at three levels. */
 export type SegmentUseClass = 'end_to_end' | 'one_end' | 'through'
 export interface SegmentUseRow { key: string; label: string; value: number; deals: number; class: SegmentUseClass; share: number }
+/** One segment's cumulative demand against its capacity over time (backend /forecast/demand/segment-supply), all in Gbps. `supply_gbps` is
+ *  today's Free plus the sellable part of each scheduled build due by the end of that quarter. */
+export interface SegmentSupply {
+  segment: { id: string; name: string; system: string }
+  quarters: string[]
+  now: string
+  has_capacity: boolean
+  demand: { firm: number[]; likely: number[]; speculative: number[]; total: number[] }
+  supply: { quarter: string; free_gbps: number; build_gbps: number; reserved_build_gbps: number; supply_gbps: number }[]
+  runs_short_from: string | null
+  builds: { id: string; timeframe: string; quarter: string; status: 'scheduled' | 'due'; build_gbps: number; reserved_gbps: number }[]
+}
+
 export interface SegmentUse {
   segment: { id: string; name: string; system_id: string; system: string; kind: 'wet' | 'terrestrial'; start: { node: string; place: string }; end: { node: string; place: string } }
   metric: string

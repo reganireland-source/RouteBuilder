@@ -149,12 +149,12 @@ function segmentLines(t: T, view: DemandView, qi: number, f: Fmt, look: Look, no
   const segById = Object.fromEntries(segments.map(s => [s.id, s]))
   const rows = view.groups.map(g => ({ g, v: valueAt(g, view.bands, metric, qi), seg: segById[g.key] })).filter(r => r.v > 1e-9 && r.seg)
   const max = Math.max(...rows.map(r => r.v), 1e-9)
-  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, f.fp) ?? 0)), 1e-9)
+  const maxHead = Math.max(...rows.map(r => Math.abs(headroomGbps(r.g, r.v, f.fp, qi) ?? 0)), 1e-9)
   const lines: DemandLine[] = []
   for (const { g, v, seg } of rows) {
     const a = nodesById[seg.start_node_id]; const b = nodesById[seg.end_node_id]
     if (!a || !b) continue
-    const l = look.mode === 'demand' ? demandLook(t, v, max, f.fmt) : serviceLook(t, g, v, { fp: f.fp, as: look.as, maxHead })
+    const l = look.mode === 'demand' ? demandLook(t, v, max, f.fmt) : serviceLook(t, g, v, { fp: f.fp, as: look.as, maxHead, qi })
     lines.push({
       id: g.key, paths: geoLines(a.lat, a.lng, b.lat, b.lng, seg.waypoints), weight: l.weight, color: l.color,
       dashed: g.ownership === 'target', label: g.label, detail: l.detail, onClick: onPick ? () => onPick(g.key) : undefined,

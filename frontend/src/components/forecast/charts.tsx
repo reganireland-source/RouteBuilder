@@ -273,10 +273,11 @@ export function StackedBars({ title, quarters, series, format, line, projection,
             </g>
           )}
           {line && lineVals.length > 0 && (
-            // The dashed reference line, labelled at its right-hand end.
+            // The dashed reference line, labelled at its right-hand end. It is drawn as steps, one level across each quarter, so a capacity that
+            // jumps when a build lands shows as a step (a flat line looks the same as before).
             <g pointerEvents="none">
               <polyline fill="none" stroke={line.color ?? t.text} strokeWidth={2} strokeDasharray="6 4"
-                points={quarters.map((_, i) => `${m.l + band * i + band / 2},${y(lineVals[i])}`).join(' ')} />
+                points={quarters.map((_, i) => `${m.l + band * i + 2},${y(lineVals[i])} ${m.l + band * (i + 1) - 2},${y(lineVals[i])}`).join(' ')} />
               <text x={width - m.r - 2} y={y(lineVals[n - 1]) - 5} fontSize={11} textAnchor="end" fill={t.text} fontWeight={700}>{line.label}</text>
             </g>
           )}
@@ -353,12 +354,14 @@ function weightedPercentile(points: CurvePoint[], share: number): number {
  *  price. The area under the stairs to the left of the supply line is the
  *  demand that can be served at that price; the dashed line is what we have
  *  free. Where the supply line cuts the stairs is the price that clears it. */
-export function PriceStaircase({ points, supply, formatQty, formatPrice, height = 260 }: {
+export function PriceStaircase({ points, supply, formatQty, formatPrice, height = 260, supplyName = 'Free capacity' }: {
   points: CurvePoint[]
   supply: number | null
   formatQty: (v: number) => string
   formatPrice: (v: number) => string
   height?: number
+  /** What the supply line is called: "Free capacity", or with a quarter chosen "Free capacity by 2027-Q3 (with scheduled builds)". */
+  supplyName?: string
 }) {
   const t = useTheme()
   const [ref, width] = useWidth()
@@ -424,7 +427,7 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
           // The supply line. Where it cuts the staircase is the price that clears our free capacity.
           <g pointerEvents="none">
             <line x1={x(supply)} x2={x(supply)} y1={m.t} y2={m.t + ih} stroke={t.text} strokeWidth={2} strokeDasharray="6 4" />
-            <text x={Math.min(x(supply) + 5, width - 90)} y={m.t + 11} fontSize={11} fontWeight={700} fill={t.text}>Free {formatQty(supply)}</text>
+            <text x={Math.min(x(supply) + 5, width - 90)} y={m.t + 11} fontSize={11} fontWeight={700} fill={t.text}>{supplyName === 'Free capacity' ? 'Free' : 'Supply'} {formatQty(supply)}</text>
           </g>
         )}
         <text x={m.l + iw / 2} y={height - 0} fontSize={11} textAnchor="middle" fill={t.textFaint}>cumulative demand, highest price first</text>
@@ -440,14 +443,14 @@ export function PriceStaircase({ points, supply, formatQty, formatPrice, height 
         </div>
       )}
       {clipped.length > 0 && <div style={{ fontSize: 11.5, color: t.textFaint, marginTop: 4 }}>Price axis fitted to the bulk of the demand: {clipped.length === 1 ? '1 deal is' : `${clipped.length} deals are`} priced above {formatPrice(yAxis.top)} (up to {formatPrice(topPrice)}) and run off the top, marked ▲. Hover one for its price.</div>}
-      {cut && <div style={{ fontSize: 11.5, color: t.textFaint, marginTop: 4 }}>Axis cut at 4× Free capacity so smaller deals stay visible; total demand on this route is {formatQty(totalQty)}.</div>}
+      {cut && <div style={{ fontSize: 11.5, color: t.textFaint, marginTop: 4 }}>Axis cut at 4× {supplyName.toLowerCase()} so smaller deals stay visible; total demand on this route is {formatQty(totalQty)}.</div>}
       {clearing && (
         <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 4 }}>
-          Our Free capacity ({formatQty(supply ?? 0)}) is used up by demand paying {formatPrice(clearing.price)} or more — below that price, demand is unserved.
+          Our {supplyName.toLowerCase()} ({formatQty(supply ?? 0)}) is used up by demand paying {formatPrice(clearing.price)} or more — below that price, demand is unserved.
         </div>
       )}
       {supply != null && !clearing && totalQty > 0 && (
-        <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 4 }}>All priced demand ({formatQty(totalQty)}) fits within Free capacity ({formatQty(supply)}).</div>
+        <div style={{ fontSize: 11.5, color: t.textMuted, marginTop: 4 }}>All priced demand ({formatQty(totalQty)}) fits within {supplyName.toLowerCase()} ({formatQty(supply)}).</div>
       )}
     </div>
   )

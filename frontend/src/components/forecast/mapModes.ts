@@ -87,11 +87,19 @@ export function demandLook(_t: T, v: number, max: number, fmt: (v: number) => st
   return { color: demandColor(share), weight: floor + span * Math.pow(share, 0.6), detail: `${fmt(v)} demand` }
 }
 
+/** Free capacity on a segment at a quarter, in Gbps: today's Free plus the sellable part of every scheduled build due by the end of that quarter
+ *  (Future Build Capacity). Without a quarter, or when the segment has no builds, it is today's Free. Null with no capacity record and no build. */
+export function freeAt(g: DemandGroup, qi?: number): number | null {
+  const later = qi != null ? g.free_gbps_by_quarter?.[qi] : undefined
+  return later ?? g.free_gbps ?? null
+}
+
 /** The headroom of a segment in Gbps, or null when it cannot be worked out (no capacity record, a Prospective Cable, no design capacity). */
-export function headroomGbps(g: DemandGroup, v: number, fp: boolean): number | null {
-  if (g.ownership === 'target' || g.free_gbps == null) return null
+export function headroomGbps(g: DemandGroup, v: number, fp: boolean, qi?: number): number | null {
+  const free = freeAt(g, qi)
+  if (g.ownership === 'target' || free == null) return null
   const d = demandGbps(g, v, fp)
-  return d === null ? null : g.free_gbps - d
+  return d === null ? null : free - d
 }
 
 /** Thickness of a serviceability line: how much headroom or shortfall (capacity view), or how full the segment is (percentage view). */
@@ -112,19 +120,23 @@ function verdictOf(spare: number, write: (gbps: number) => string): string {
 // Steps: 1) no capacity record or a Prospective Cable: grey. 2) fibre pairs but no design capacity:
 // grey, nothing to compare. 3) otherwise work out spare = Free minus demand, and how much of Free
 // is used, and pick the colour from that.
-export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; as: ServiceAs; maxHead: number }): LineLook {
-  if (g.ownership === 'target' || g.free_gbps == null) return { color: t.textFaint, weight: 3, detail: 'no capacity record, or a Prospective Cable' }
+export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; as: ServiceAs; maxHead: number; qi?: number }): LineLook {
+  const free = freeAt(g, o.qi)
+  if (g.ownership === 'target' || free == null) return { color: t.textFaint, weight: 3, detail: 'no capacity record, or a Prospective Cable' }
   const d = demandGbps(g, v, o.fp)
   if (d === null) return { color: t.textFaint, weight: 3, detail: 'no design capacity per fibre pair, so it cannot be compared with Free' }
   const write = writer(g, o.fp)
-  const spare = g.free_gbps - d
-  const used = g.free_gbps > 0 ? d / g.free_gbps : Number.POSITIVE_INFINITY
+  const spare = free - d
+  const used = free > 0 ? d / free : Number.POSITIVE_INFINITY
   let color = t.green
   if (used > SHORT_FROM) color = t.red
   else if (used > TIGHT_FROM) color = t.yellow
   const weight = serviceWeight(o.as, used, spare, o.maxHead)
   const head = o.as === 'pct' ? `${percent(used)} of Free used` : verdictOf(spare, write)
-  return { color, weight, detail: `${head} · ${write(d)} demand against Free ${write(g.free_gbps)}` }
+  // When a scheduled build is part of the capacity at this quarter, say so: Free now, and what the builds add by then.
+  const now = g.free_gbps ?? 0
+  const against = free - now > 1e-6 ? `${write(free)} by then (Free ${write(now)} now + ${write(free - now)} from scheduled builds)` : `Free ${write(free)}`
+  return { color, weight, detail: `${head} · ${write(d)} demand against ${against}` }
 }
 
 /** The legend of each mode: what the colours and thickness mean. */
