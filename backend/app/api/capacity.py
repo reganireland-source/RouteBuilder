@@ -18,13 +18,14 @@
 #   POST   /api/capacity                — create a capacity record for a segment.
 #   PUT    /api/capacity/{segment_id}   — patch an existing capacity record.
 #   DELETE /api/capacity/{segment_id}   — remove a capacity record.
+#   POST   /api/capacity/limit-free?system_id=&max_t=&apply= — cap the Free capacity of every segment of a cable at max_t (preview first).
 # ─────────────────────────────────────────────────────────────────────────────
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from .. import nda
 from pydantic import ValidationError
-from ..data_loader import load_capacity, load_segments, load_systems, save_capacity
+from ..data_loader import load_capacity, load_segments, load_systems, save_capacity, upsert_capacity
 from ..models import SegmentCapacity, SegmentCapacityUpdate
 
 router = APIRouter()
@@ -93,6 +94,39 @@ def create_capacity(entry: SegmentCapacity, request: Request = None):  # type: i
     capacity.append(entry)
     save_capacity(capacity)
     return entry
+
+
+@router.post("/capacity/limit-free")
+def limit_free(system_id: str, max_t: float, request: Request, apply: bool = False):
+    """POST /api/capacity/limit-free — cap the Free capacity of every segment of one cable.
+
+    Params (query): system_id (the cable), max_t (Tbps: 0.1 is 100G), apply (default false: only PREVIEW).
+    A segment whose Free is already at or under max_t is left alone, so Free ends up between 0 and max_t. Total and Reserved are not touched, so the
+    Free + Reserved <= Total rule still holds.
+    Response: {applied, system_id, max_t, changes: [{segment_id, name, free_t, new_free_t}], unchanged}. 404 for an unknown cable (and for a
+    confidential one to someone without InfraDev NDA).
+
+    Auth: a write, so the central guard needs the admin token (also for the preview).
+    """
+    if max_t < 0:
+        raise HTTPException(status_code=422, detail="The limit cannot be negative")
+    key = system_id.strip().upper()
+    hidden = {str(i).strip().upper() for i in nda.hidden_system_ids(load_systems())} if not nda.sees_nda(request) else set()
+    if not any(str(s.id).strip().upper() == key for s in load_systems()) or key in hidden:
+        raise HTTPException(status_code=404, detail=f"Cable '{system_id}' not found")
+    seg_ids = {str(s.id).strip().upper(): s for s in load_segments() if str(s.system_id).strip().upper() == key}
+    changes, unchanged = [], 0
+    for c in load_capacity():
+        seg = seg_ids.get(str(c.segment_id).strip().upper())
+        if seg is None:
+            continue
+        if c.available_capacity_t <= max_t + 1e-12:
+            unchanged += 1
+            continue
+        changes.append({"segment_id": c.segment_id, "name": seg.name, "free_t": c.available_capacity_t, "new_free_t": max_t})
+        if apply:
+            upsert_capacity(c.model_copy(update={"available_capacity_t": max_t}))
+    return {"applied": bool(apply), "system_id": system_id, "max_t": max_t, "changes": changes, "unchanged": unchanged}
 
 
 @router.put("/capacity/{segment_id}", response_model=SegmentCapacity)

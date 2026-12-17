@@ -50,6 +50,7 @@ import { useTheme, type Theme } from '../theme'
 import { useAuth } from '../context/AuthContext'
 import { FutureBuildsPanel } from './FutureBuildsPanel'
 import { FillCountriesButton } from './FillCountriesButton'
+import { LimitFreeButton } from './LimitFreeButton'
 import { nodeLabelById } from '../utils/nodeLabel'
 import { SERVICE_IMPACT_LABEL, SERVICE_IMPACT_VALUES, impactColor, resolveImpact } from '../utils/outageImpact'
 /**
@@ -3133,6 +3134,7 @@ export function RefDataModal({ nodes, segments, systems, capacity, outages, rule
                 Planned Event) rendered inside OutagesTab itself — skip the
                 generic single button here to avoid a third, ambiguous one. */}
             {isAdmin && tab === 'nodes' && <FillCountriesButton onChanged={onDataChange} />}
+            {isAdmin && tab === 'capacity' && <LimitFreeButton systems={systems} onChanged={onDataChange} />}
             {isAdmin && tab === 'systems' && (
               <button onClick={() => setWizard({})} style={{ ...actionBtn('add'), padding: '5px 12px', flexShrink: 0 }} title="Build a whole cable (landings, segments, rights) step by step">New cable wizard</button>
             )}

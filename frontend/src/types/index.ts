@@ -2571,3 +2571,12 @@ export interface NodeCountryFill {
   fixes: { id: string; name: string; city: string; current: string; proposed: string; how: string }[]
   unresolved: { id: string; name: string; city: string; current: string }[]
 }
+
+/** What POST /api/capacity/limit-free returns: the segments whose Free capacity is above the ceiling and what it becomes (Tbps). */
+export interface LimitFreeResult {
+  applied: boolean
+  system_id: string
+  max_t: number
+  changes: { segment_id: string; name: string; free_t: number; new_free_t: number }[]
+  unchanged: number
+}
