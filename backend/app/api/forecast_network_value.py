@@ -1,0 +1,159 @@
+# ──────────────────────────────────────────────────────────────────
+# forecast_network_value.py — Network Value (business-rules BR-101). Route prefix /api/forecast.
+#
+#   GET /forecast/network-value   the best way to consume the capacity we hold, against the demand we have: for each country pair what the Perfectly
+#                                 Optimal and Demand Profile allocations sell, the gap, and for each segment what is used, stranded and the shadow price.
+#
+# Forecasting and InfraDev NDA only (it uses the licensed TeleGeography prices and market file). This file gathers the inputs and shapes the answer; the
+# mathematics is in forecast/network_value.py. The inputs:
+#   capacity   Free now plus the sellable part of every scheduled build due by the chosen quarter (Future Build Capacity), on-net segments only
+#   value      the TeleGeography monthly price of a circuit of the reference size, as USD a year per Gbps, for each country pair
+#   market     a share (a setting) of TeleGeography's used capacity for the pair's sub-region pair, at the chosen quarter's year: the Perfect case's limit
+#   pipeline   the probability-weighted demand per country pair up to the chosen quarter, protected and unprotected apart, with the usual slice and bands
+# The answer is kept in memory per set of inputs, because solving takes a second or two and the screen asks again for every toggle.
+# ──────────────────────────────────────────────────────────────────
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from ..data_loader import (
+    load_capacity, load_forecast_docs, load_future_builds, load_nodes, load_projects, load_segments, load_systems, load_target_sites,
+)
+from ..forecast import demand, local_loops, market, network_value, places, prices, subregions
+from ..models import MarketData, PriceData
+from .forecast_analytics import Filters, _filters, _network
+from .forecast_crm import get_settings
+
+router = APIRouter(prefix="/forecast", tags=["forecast"])
+
+_cache: dict = {}
+
+
+def _end_nodes(net: demand.Network, in_graph: set) -> dict:
+    """(market, country) -> the node ends of circuits there: the market's primary site (a PoP, else a landing station) that is ours and on the graph."""
+    best: dict = {}
+    for n in net.nodes.values():
+        rank = local_loops._PREFERENCE.get(local_loops._type(n))
+        if rank is None or not local_loops.is_ours(n) or getattr(n, "confidential", False) or n.id not in in_graph or not n.city or not n.country:
+            continue
+        key = (net.market_for(n.city, n.country, getattr(n, "lat", None), getattr(n, "lng", None)), n.country.strip().upper())
+        if key not in best or (rank, n.id) < best[key][0]:
+            best[key] = ((rank, n.id), n.id)
+    return {k: v[1] for k, v in best.items()}
+
+
+def _pipeline(svcs: list, net: demand.Network, quarter: str) -> dict:
+    """Weighted Gbps per country pair up to `quarter`, protected and unprotected apart. Circuits inside one country, or with an end we cannot place, are
+    left out: a country pair needs two different countries."""
+    qi = demand.q_index(quarter)
+    out: dict = {}
+    for s in svcs:
+        a, z = (s.a.country if s.a else None), (s.z.country if s.z else None)
+        if not a or not z or a == z or "?" in (a, z):
+            continue
+        try:
+            if demand.q_index(s.quarter) > qi:
+                continue
+        except (ValueError, IndexError):
+            continue
+        g = demand.service_record(s, net).values()["eq_gbps"]
+        if g <= 0:
+            continue
+        p = out.setdefault(network_value.pair_key(a.upper(), z.upper()), {"unprotected": 0.0, "protected": 0.0})
+        p["protected" if s.sol.protected else "unprotected"] += g
+    return out
+
+
+def _market_caps(md: Optional[MarketData], share: float, year: int, region_pairs: set) -> tuple[Optional[dict], list]:
+    """sub-region pair key -> Gbps the Perfect case may sell (a share of the market's used capacity at the end of `year`, or the nearest year before it).
+    None when no market file is loaded at all. A sub-region pair the file does not have is left out of the dict, which means uncapped."""
+    if md is None or not md.rows:
+        return None, ["No TeleGeography market file is loaded (Analytics → Market), so the Perfect case has no market limit: capacity goes to whichever pair pays most."]
+    caps, missing = {}, []
+    for r in md.rows:
+        if r.network_type != "Total Used":
+            continue
+        years = sorted(int(y) for y in r.values if int(y) <= year)
+        if years:
+            caps[market._pair_key(r.sub1, r.sub2)[0]] = share * r.values[str(years[-1])]
+    for g in sorted(region_pairs):
+        if g not in caps:
+            missing.append(g)
+    notes = [f"{len(missing)} sub-region pairs have no market figure in the file and are left uncapped in the Perfect case."] if missing else []
+    return caps, notes
+
+
+@router.get("/network-value")
+def network_value_view(quarter: Optional[str] = Query(None, description="capacity and pipeline up to the end of this quarter, e.g. 2027-Q4"), f: Filters = Depends(_filters)):
+    if not f.viewer.sees_all:
+        raise HTTPException(status_code=403, detail="Network Value is for Forecasting Management and InfraDev NDA.")
+    settings = get_settings()
+    quarters = demand.window(None, None, settings.horizon_quarters)
+    try:
+        if quarter:
+            demand.q_index(quarter)
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail="Quarters look like 2027-Q3") from exc
+    quarter = quarter or quarters[-1]
+    price_docs = load_forecast_docs("forecast_price_data", PriceData)
+    book = prices.book_for(price_docs[0]) if price_docs else None
+    if book is None:
+        return {"ready": False, "needs": "prices", "message": "Load the TeleGeography wavelength price file (Analytics → Market) first: it sets what a Gbps is worth on each country pair."}
+    net = _network(f.viewer)
+    svcs = f.services(net)
+    md_docs = load_forecast_docs("forecast_market_data", MarketData)
+    md = md_docs[0] if md_docs else None
+    key = (id(load_capacity()), id(load_future_builds()), id(load_segments()), id(load_nodes()), id(load_systems()), id(load_projects()), id(load_target_sites()),
+           id(price_docs), id(md_docs), settings.model_dump_json(), f.viewer.sees_nda, repr(f.deal), tuple(sorted(f.bands)), tuple(sorted(f.service_types or ())), tuple(sorted(f.commercial or ())),
+           f.include_won, f.include_watchlist, tuple(f.assume_sites or ()), tuple(f.assume_cables or ()), quarter)
+    hit = _cache.get(key)
+    if hit is not None:
+        return hit
+    # 1. Capacity: on-net segments with a capacity figure.
+    caps = {}
+    for sid, seg in net.segments.items():
+        if str(getattr(seg.ownership, "value", seg.ownership)) in network_value.ON_NET:
+            free = net.free_t_at(sid, quarter)
+            if free is not None:
+                caps[sid] = free * 1000
+    in_graph = {n for s in net.segments.values() if s.id in caps for n in (s.start_node_id, s.end_node_id)}
+    ends = _end_nodes(net, in_graph)
+    # 2. Value: USD a year per Gbps for every country pair we have a market at both ends of and a price for.
+    ref = settings.nv_reference_gbps
+    countries = sorted({c for _m, c in ends})
+    value, region_of = {}, {}
+    for i, a in enumerate(countries):
+        for b in countries[i + 1:]:
+            q = book.quote(a, b, ref)
+            if q is not None and q.monthly > 0:
+                p = network_value.pair_key(a, b)
+                value[p] = 12.0 * q.monthly / ref
+                region_of[p] = market._pair_key(subregions.subregion_of(a), subregions.subregion_of(b))[0]
+    pipeline = _pipeline(svcs, net, quarter)
+    year = int(quarter.split("-Q")[0])
+    caps_market, notes = _market_caps(md, settings.nv_market_share, year, set(region_of.values()))
+    inp = network_value.Inputs(segments=list(net.segments.values()), caps_gbps=caps, ends=ends, value_per_gbps=value, region_of=region_of, market_caps=caps_market,
+                               pipeline=pipeline, protection_multiplier=settings.nv_protection_multiplier, routes_per_pair=settings.nv_routes_per_pair,
+                               max_detour=settings.nv_max_detour)
+    out = network_value.analyse(inp)
+    # 3. Names for the screen.
+    for p in out["pairs"]:
+        a, b = p["pair"].split("|")
+        p["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
+        p["market_cap_gbps"] = (caps_market or {}).get(p["region_pair"]) if caps_market is not None else None
+    for sg in out["segments"]:
+        seg = net.segments.get(sg["id"])
+        sy = net.systems.get(seg.system_id) if seg else None
+        sg["name"] = seg.name if seg else sg["id"]
+        sg["system"] = sy.name if sy else (seg.system_id if seg else "")
+        sg["system_id"] = seg.system_id if seg else None
+        sg["kind"] = str(getattr(seg.type, "value", seg.type)) if seg else None
+    if out["pipeline_unpriced_gbps"] > 0:
+        notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs with no TeleGeography price, so it is left out.")
+    out.update({"ready": True, "quarter": quarter, "notes": notes, "currency": "USD",
+                "params": {"market_share": settings.nv_market_share, "reference_gbps": ref, "protection_multiplier": settings.nv_protection_multiplier,
+                           "routes_per_pair": settings.nv_routes_per_pair, "max_detour": settings.nv_max_detour, "market_loaded": caps_market is not None}})
+    if len(_cache) > 6:
+        _cache.clear()
+    _cache[key] = out
+    return out

@@ -1063,6 +1063,12 @@ class ForecastSettings(BaseModel):
     projection_high: float = Field(default=0.90, gt=0.5, lt=1)   # the upper edge
     show_asv: bool = True                                      # show Annual Sales Value (12 x market MRC) beside RouteWise capacity; off hides it everywhere
     assume_fuzzy_backhaul: bool = True                         # a solution with no route and a city at an end is assumed to have one backhaul leg there, to our primary PoP (BR-97)
+    # Network Value (forecast/network_value.py, BR-101): the levers of the capacity optimiser.
+    nv_market_share: float = Field(default=0.10, gt=0, le=1)   # the share of TeleGeography's used capacity per sub-region pair that the Perfect case may sell
+    nv_reference_gbps: float = Field(default=100, gt=0)        # the circuit size a country pair's price is quoted at (USD a year per Gbps = 12 x monthly price / this)
+    nv_protection_multiplier: float = Field(default=1.4, ge=0) # what a protected circuit is worth per Gbps compared with an unprotected one; it takes 2x the capacity. 0 turns protection off
+    nv_routes_per_pair: int = Field(default=3, ge=1, le=6)     # how many best routes are tried between each pair of markets
+    nv_max_detour: float = Field(default=1.5, ge=1, le=5)       # a route may be at most this many times as long as the shortest one between the same two markets
 
     @model_validator(mode="after")
     def _bands_ordered(self):

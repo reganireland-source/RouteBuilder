@@ -107,3 +107,53 @@ def test_a_protected_circuit_needs_two_fully_diverse_routes_and_takes_capacity_o
     assert pair(out, "AA|CC")["perfect"]["gbps"] == pytest.approx(200) and pair(out, "AA|CC")["perfect"]["protected_gbps"] == pytest.approx(0)      # unprotected wins
     cheap = run(segs, {s.id: 100 for s in segs}, {("a", "AA"): "A", ("c", "CC"): "C"}, {"AA|CC": 1.0}, protection_multiplier=2.5, max_detour=3)
     assert cheap["stranding"]["perfect"]["max_value"]["value"] == pytest.approx(250)                         # at 2.5x, 100 protected earns 250 against 200 unprotected
+
+
+# ── The endpoint: real network, synthetic prices ─────────────────────────────
+
+from app import data_loader                                                         # noqa: E402
+from app.models import MarketData, MarketRow                                        # noqa: E402
+from tests.test_forecast_phase1 import FORECASTING, INFRADEV, SALES_A, client      # noqa: E402,F401
+from tests.test_forecast_prices import _deal, _upload                               # noqa: E402
+
+URL = "/api/forecast/network-value?quarter=2027-Q4"
+
+
+def test_only_forecasting_and_infradev_may_ask_and_it_needs_the_price_file_first(client):
+    assert client.get(URL, headers=SALES_A).status_code == 403
+    r = client.get(URL, headers=FORECASTING)
+    assert r.status_code == 200 and r.json()["ready"] is False and r.json()["needs"] == "prices"
+
+
+def test_the_real_network_gives_circuits_between_countries_and_a_gap_against_the_pipeline(client):
+    _upload(client, INFRADEV)                                                      # the synthetic TeleGeography prices
+    data_loader.upsert_projects([_deal("p1", "SYD1", "OSA1", qty=2)])              # a 2 x 100G deal Sydney (AU) to Osaka (JP)
+    r = client.get(URL, headers=FORECASTING)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["ready"] and out["routes_considered"] > 0 and out["options_considered"] >= out["routes_considered"]
+    assert any("No TeleGeography market file" in n for n in out["notes"])           # no market file loaded: the Perfect case is uncapped, and it says so
+    pairs = {p["pair"]: p for p in out["pairs"]}
+    assert all("|" in k and k.split("|")[0] != k.split("|")[1] for k in pairs)       # every pair is two different countries: no SG-SG
+    aj = pairs["AU|JP"]
+    assert aj["pipeline_gbps"] > 0 and aj["demand"]["gbps"] <= aj["pipeline_gbps"] + 1e-6           # the demand case never sells more than the pipeline
+    assert out["stranding"]["perfect"]["max_value"]["value"] >= out["stranding"]["demand"]["max_value"]["value"] - 1e-6     # capacity-only can't earn less
+    assert all(0 <= s["perfect"]["used"] <= s["capacity_gbps"] + 1e-6 for s in out["segments"])
+
+
+def test_a_market_limit_caps_the_perfect_case_and_the_settings_levers_change_the_answer(client):
+    _upload(client, INFRADEV)
+    data_loader.upsert_projects([_deal("p1", "SYD1", "OSA1", qty=2)])
+    md = MarketData(rows=[MarketRow(sub1="East Asia", sub2="Oceania", values={"2027": 100.0}), MarketRow(sub1="East Asia", sub2="East Asia", values={"2027": 100.0}),
+                          MarketRow(sub1="East Asia", sub2="South-East Asia", values={"2027": 100.0})])
+    data_loader.upsert_forecast_doc("forecast_market_data", md)
+    out = client.get(URL, headers=FORECASTING).json()
+    assert out["params"]["market_loaded"] is True
+    eao = sum(p["perfect"]["gbps"] for p in out["pairs"] if p["region_pair"] == "East Asia|Oceania")
+    assert eao <= 0.10 * 100.0 + 1e-6                                              # 10% of the 100 Gbps market for that sub-region pair
+    s = client.get("/api/forecast/settings", headers=INFRADEV).json()
+    client.put("/api/forecast/settings", headers=FORECASTING, json={**s, "nv_market_share": 0.5})
+    bigger = client.get(URL, headers=FORECASTING).json()
+    assert sum(p["perfect"]["gbps"] for p in bigger["pairs"] if p["region_pair"] == "East Asia|Oceania") > eao
+    client.put("/api/forecast/settings", headers=FORECASTING, json={**s, "nv_protection_multiplier": 0})
+    assert client.get(URL, headers=FORECASTING).json()["params"]["protection_multiplier"] == 0
