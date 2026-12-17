@@ -48,6 +48,31 @@ def _end_nodes(net: demand.Network, in_graph: set) -> dict:
     return {k: v[1] for k, v in best.items()}
 
 
+def _missing_record_hint(net: demand.Network, no_record: list, countries: list) -> str:
+    """When on-net segments touch a country but have no capacity record, say which cables: that is the usual reason an on-net cable seems not to count."""
+    names = set()
+    for seg in no_record:
+        for nid in (seg.start_node_id, seg.end_node_id):
+            n = net.nodes.get(nid)
+            if n is not None and (n.country or "").strip().upper() in countries:
+                sy = net.systems.get(seg.system_id)
+                names.add(sy.name if sy else seg.system_id)
+    return f" ({', '.join(sorted(names))} is on-net there but has no capacity record: add one in Ref data → Capacity)" if names else ""
+
+
+def _unusable_ends(net: demand.Network, in_graph: set) -> list:
+    """Sites on the on-net graph that can never be the end of a circuit because they have no city, no country, or a country that is not a 2-letter
+    code (deals and prices use codes). A cable can look on-net and still seem not to count when its end sites are like this."""
+    out = []
+    for nid in sorted(in_graph):
+        n = net.nodes.get(nid)
+        if n is None or getattr(n, "confidential", False) or local_loops._type(n) == "branching_unit":
+            continue
+        if not (n.city or "").strip() or len((n.country or "").strip()) != 2:
+            out.append(n.name or nid)
+    return sorted(out)
+
+
 def _pipeline(svcs: list, net: demand.Network, quarter: str) -> dict:
     """Weighted Gbps per country pair up to `quarter`, protected and unprotected apart. Circuits inside one country, or with an end we cannot place, are
     left out: a country pair needs two different countries."""
@@ -116,14 +141,23 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     if hit is not None:
         return hit
     # 1. Capacity: on-net segments with a capacity figure.
-    caps = {}
+    caps, no_record = {}, []
     for sid, seg in net.segments.items():
         if str(getattr(seg.ownership, "value", seg.ownership)) in network_value.ON_NET:
             free = net.free_t_at(sid, quarter)
             if free is not None:
                 caps[sid] = free * 1000
+            else:
+                no_record.append(seg)                  # on-net, but no capacity record and no scheduled build: it can carry nothing until it has one
     in_graph = {n for s in net.segments.values() if s.id in caps for n in (s.start_node_id, s.end_node_id)}
     ends = _end_nodes(net, in_graph)
+    notes_early = []
+    bad = _unusable_ends(net, in_graph)
+    if bad:
+        notes_early.append(f"{len(bad)} on-net sites cannot be circuit ends because they have no city, or no 2-letter country code: {', '.join(bad[:8])}{' …' if len(bad) > 8 else ''}. Fix them in Ref data → Nodes.")
+    if no_record:
+        names = sorted({(net.systems.get(s.system_id).name if net.systems.get(s.system_id) else s.system_id) for s in no_record})
+        notes_early.append(f"{len(no_record)} on-net segments have no capacity record, so they carry nothing: {', '.join(names[:8])}{' …' if len(names) > 8 else ''}. Add them in Ref data → Capacity.")
     # 2. Value: USD a year per Gbps for every country pair we have a market at both ends of and a price for.
     ref = settings.nv_reference_gbps
     countries = sorted({c for _m, c in ends})
@@ -139,6 +173,7 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     pipeline = _pipeline(svcs, net, quarter)
     year = int(quarter.split("-Q")[0])
     caps_market, notes = _market_caps(md, settings.nv_market_share, year, set(region_of.values()))
+    notes = notes_early + notes
     inp = network_value.Inputs(segments=list(net.segments.values()), caps_gbps=caps, ends=ends, value_per_gbps=value, region_of=region_of, market_caps=caps_market,
                                pipeline=pipeline, protection_multiplier=settings.nv_protection_multiplier, routes_per_pair=settings.nv_routes_per_pair,
                                max_detour=settings.nv_max_detour)
@@ -182,8 +217,8 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     for u in out["pipeline_unpriced"]:
         a, b = u["pair"].split("|")
         u["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
-        absent = [places.country_name(c) for c in (a, b) if c not in have]
-        u["reason"] = f"No on-net capacity reaches {' or '.join(absent)}" if absent else "No price for this pair or for its region pair in the price file"
+        absent = [c for c in (a, b) if c not in have]
+        u["reason"] = f"No on-net capacity reaches {' or '.join(places.country_name(c) for c in absent)}{_missing_record_hint(net, no_record, absent)}" if absent else "No price for this pair or for its region pair in the price file"
     if out["pipeline_unpriced_gbps"] > 0:
         notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs we cannot price or carry (no TeleGeography price, or no on-net capacity reaching an end), so it is left out.")
     out.update({"ready": True, "quarter": quarter, "notes": notes, "currency": "USD",

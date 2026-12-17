@@ -200,3 +200,21 @@ def test_a_country_qualifies_by_on_net_reach_not_by_pop_status():
     net = NS(nodes=nodes, market_for=lambda city, country, lat, lng: city)
     ends = _end_nodes(net, {"au", "us", "jp", "bu"})                       # NZ is not on the graph, so it gets no end
     assert ends == {("Sydney", "AU"): "au", ("Los Angeles", "US"): "us", ("Tokyo", "JP"): "jp"}
+
+
+# An on-net cable with no capacity record carries nothing, and the Left out reason names the cable and says what to add.
+def test_the_reason_names_an_on_net_cable_that_has_no_capacity_record():
+    from app.api.forecast_network_value import _missing_record_hint
+    net = NS(nodes={"a": NS(country="AU"), "b": NS(country="NZ")}, systems={"S": NS(name="Southern Cross NEXT")})
+    seg_ = NS(start_node_id="a", end_node_id="b", system_id="S")
+    assert "Southern Cross NEXT is on-net there but has no capacity record" in _missing_record_hint(net, [seg_], ["AU"])
+    assert _missing_record_hint(net, [seg_], ["US"]) == ""
+
+
+def test_sites_that_can_never_be_a_circuit_end_are_found():
+    from app.api.forecast_network_value import _unusable_ends
+    def node(i, name, city, country, typ="primary_pop"):
+        return NS(id=i, name=name, city=city, country=country, type=typ, confidential=False)
+    nodes = {n.id: n for n in (node("ok", "OK", "Sydney", "AU"), node("nocity", "NoCity", "", "AU"), node("longname", "LongName", "Perth", "Australia"),
+                               node("bu", "BU", "", "", "branching_unit"))}
+    assert _unusable_ends(NS(nodes=nodes), {"ok", "nocity", "longname", "bu"}) == ["LongName", "NoCity"]
