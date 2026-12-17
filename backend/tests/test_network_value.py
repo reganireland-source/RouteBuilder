@@ -153,6 +153,16 @@ def test_the_real_network_gives_circuits_between_countries_and_a_gap_against_the
     assert all(0 <= s["perfect"]["used"] <= s["capacity_gbps"] + 1e-6 for s in out["segments"])
 
 
+def test_pipeline_that_cannot_be_priced_or_carried_is_listed_pair_by_pair_with_the_reason(client):
+    _upload(client, INFRADEV)
+    data_loader.upsert_projects([_deal("p1", "SYD1", "OSA1", qty=2)])
+    out = client.get(URL, headers=FORECASTING).json()
+    left = out["pipeline_unpriced"]
+    assert [r["gbps"] for r in left] == sorted((r["gbps"] for r in left), reverse=True)      # biggest first
+    assert abs(sum(r["gbps"] for r in left) - out["pipeline_unpriced_gbps"]) < 1e-6          # the list adds up to the headline number
+    assert all(r["label"] and r["reason"] for r in left)
+
+
 def test_a_market_limit_caps_the_perfect_case_and_the_settings_levers_change_the_answer(client):
     _upload(client, INFRADEV)
     data_loader.upsert_projects([_deal("p1", "SYD1", "OSA1", qty=2)])

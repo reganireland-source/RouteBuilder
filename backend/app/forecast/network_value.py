@@ -323,17 +323,21 @@ def analyse(inp: Inputs) -> dict:
     d_limits = [(idx, inp.pipeline[pair]["protected" if prot else "unprotected"]) for (pair, prot), idx in lim.items()]
     demand = solve_case("demand", d_opts, caps, value[d_idx], d_limits)
 
+    n_routes: dict = {}
+    for r in routes:
+        n_routes[r.country_pair] = n_routes.get(r.country_pair, 0) + 1
     pairs = []
     for p in sorted(priced):
         pe, de = perfect.pairs.get(p, {}), demand.pairs.get(p, {})
         pipe = inp.pipeline.get(p, {"unprotected": 0.0, "protected": 0.0})
         pipe_g = pipe["unprotected"] + pipe["protected"]
-        if not pe and not de and pipe_g <= EPS:
+        # A priced pair is listed if it can be carried at all (it has a route) or has pipeline, so a price is never silently hidden.
+        if not pe and not de and pipe_g <= EPS and not n_routes.get(p):
             continue
         pairs.append({"pair": p, "value_per_gbps": inp.value_per_gbps[p], "region_pair": inp.region_of.get(p),
                       "perfect": {"gbps": pe.get("gbps", 0.0), "protected_gbps": pe.get("protected_gbps", 0.0), "value": pe.get("value", 0.0), "routes": pe.get("routes", [])},
                       "demand": {"gbps": de.get("gbps", 0.0), "protected_gbps": de.get("protected_gbps", 0.0), "value": de.get("value", 0.0), "routes": de.get("routes", [])},
-                      "pipeline_gbps": pipe_g, "pipeline_protected_gbps": pipe["protected"],
+                      "routes_available": n_routes.get(p, 0), "pipeline_gbps": pipe_g, "pipeline_protected_gbps": pipe["protected"],
                       "gap_gbps": pe.get("gbps", 0.0) - de.get("gbps", 0.0), "gap_value": pe.get("value", 0.0) - de.get("value", 0.0)})
     segments = []
     for sid, cap in sorted(caps.items()):
@@ -348,4 +352,7 @@ def analyse(inp: Inputs) -> dict:
         stranding[case.name] = {"max_value": mv, "min_stranded": ms, "cost_of_avoiding_stranding": mv["value"] - ms["value"],
                                 "status": {"best": case.best.status, "min_strand": case.min_strand.status}}
     return {"pairs": pairs, "segments": segments, "stranding": stranding, "routes_considered": len(routes), "options_considered": len(opts),
-            "pipeline_unpriced_gbps": sum(v["unprotected"] + v["protected"] for p, v in inp.pipeline.items() if p not in priced)}
+            "pipeline_unpriced_gbps": sum(v["unprotected"] + v["protected"] for p, v in inp.pipeline.items() if p not in priced),
+            # The same pipeline pair by pair, biggest first, so the screen can show where it is.
+            "pipeline_unpriced": sorted(({"pair": p, "gbps": v["unprotected"] + v["protected"]} for p, v in inp.pipeline.items() if p not in priced),
+                                        key=lambda r: -r["gbps"])}

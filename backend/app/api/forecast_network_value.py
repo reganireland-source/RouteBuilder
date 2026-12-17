@@ -121,13 +121,14 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     # 2. Value: USD a year per Gbps for every country pair we have a market at both ends of and a price for.
     ref = settings.nv_reference_gbps
     countries = sorted({c for _m, c in ends})
-    value, region_of = {}, {}
+    value, region_of, estimated = {}, {}, {}
     for i, a in enumerate(countries):
         for b in countries[i + 1:]:
             q = book.quote(a, b, ref)
             if q is not None and q.monthly > 0:
                 p = network_value.pair_key(a, b)
                 value[p] = 12.0 * q.monthly / ref
+                estimated[p] = q.estimated            # a region-pair average (or an older / scaled price) rather than this pair's own latest quote
                 region_of[p] = market._pair_key(subregions.subregion_of(a), subregions.subregion_of(b))[0]
     pipeline = _pipeline(svcs, net, quarter)
     year = int(quarter.split("-Q")[0])
@@ -140,6 +141,7 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     for p in out["pairs"]:
         a, b = p["pair"].split("|")
         p["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
+        p["price_estimated"] = estimated.get(p["pair"], False)
         p["market_cap_gbps"] = (caps_market or {}).get(p["region_pair"]) if caps_market is not None else None
     # The routes behind each pair: name every segment and cable, and the two ends, so the screen can show where the circuits would run.
     def seg_info(sid: str) -> dict:
@@ -169,8 +171,15 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
         sg["system"] = sy.name if sy else (seg.system_id if seg else "")
         sg["system_id"] = seg.system_id if seg else None
         sg["kind"] = str(getattr(seg.type, "value", seg.type)) if seg else None
+    # Why each left-out pair is left out: we have no on-net PoP in a country (it cannot be carried at all), or the price file has no price for the pair.
+    have = set(countries)
+    for u in out["pipeline_unpriced"]:
+        a, b = u["pair"].split("|")
+        u["label"] = f"{places.country_name(a)} ↔ {places.country_name(b)}"
+        absent = [places.country_name(c) for c in (a, b) if c not in have]
+        u["reason"] = f"No on-net PoP in {' or '.join(absent)}" if absent else "No price for this pair or for its region pair in the price file"
     if out["pipeline_unpriced_gbps"] > 0:
-        notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs with no TeleGeography price, so it is left out.")
+        notes.append(f"{round(out['pipeline_unpriced_gbps'])} Gbps of weighted pipeline is between country pairs we cannot price or carry (no TeleGeography price, or no on-net PoP at an end), so it is left out.")
     out.update({"ready": True, "quarter": quarter, "notes": notes, "currency": "USD",
                 "params": {"market_share": settings.nv_market_share, "reference_gbps": ref, "protection_multiplier": settings.nv_protection_multiplier,
                            "routes_per_pair": settings.nv_routes_per_pair, "max_detour": settings.nv_max_detour, "market_loaded": caps_market is not None}})

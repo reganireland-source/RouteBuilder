@@ -2529,6 +2529,10 @@ export interface NvRoute {
 }
 export interface NvCase { gbps: number; protected_gbps: number; value: number; routes: NvRoute[] }
 export interface NvPair {
+  /** True when the price is an estimate: the region-pair average, an older quarter or a scaled size, not this pair's own latest quote. */
+  price_estimated?: boolean
+  /** How many routes the pair could use (0 means no on-net route between its two countries within the detour limit). */
+  routes_available?: number
   pair: string; label: string; value_per_gbps: number; region_pair: string | null; market_cap_gbps?: number | null
   perfect: NvCase; demand: NvCase; pipeline_gbps: number; pipeline_protected_gbps: number
   /** Perfect less Demand profile: where there is capacity that the demand we have does not use. */
@@ -2549,6 +2553,8 @@ export interface NetworkValue {
   routes_considered: number
   options_considered: number
   pipeline_unpriced_gbps: number
+  /** The pipeline left out of the allocation, pair by pair, biggest first, with why. */
+  pipeline_unpriced: { pair: string; label: string; gbps: number; reason: string }[]
   notes: string[]
   currency?: string
   params: { market_share: number; reference_gbps: number; protection_multiplier: number; routes_per_pair: number; max_detour: number; market_loaded: boolean }

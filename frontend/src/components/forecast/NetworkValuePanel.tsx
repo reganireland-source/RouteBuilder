@@ -24,7 +24,7 @@ import { useFetch } from './useFetch'
 import { inputStyle } from '../fullViewChrome'
 
 type T = ReturnType<typeof useTheme>
-type Show = 'pairs' | 'segments' | 'stranding'
+type Show = 'pairs' | 'segments' | 'stranding' | 'unpriced'
 type CaseId = 'perfect' | 'demand'
 
 const CASE_LABEL: Record<CaseId, string> = { perfect: 'Perfectly optimal', demand: 'Demand profile' }
@@ -142,8 +142,8 @@ function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: strin
                   <button type="button" aria-expanded={isOpen} aria-label={`Routes for ${p.label}`} onClick={e => { e.stopPropagation(); toggle(p.pair) }}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: t.textFaint, fontSize: 11, padding: '0 6px 0 0', fontFamily: 'inherit' }}>{isOpen ? '▾' : '▸'}</button>{p.label}
                 </td>
-                <td style={c} title={per(p.value_per_gbps)}>{fmtUsd(p.value_per_gbps)}</td>
-                <td style={c}>{fmtGbps(p.perfect.gbps)}{p.perfect.protected_gbps > 0.5 && <span style={{ color: t.textFaint }}> ({fmtGbps(p.perfect.protected_gbps)} prot.)</span>}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.perfect.value)}/yr</div></td>
+                <td style={c} title={per(p.value_per_gbps)}>{fmtUsd(p.value_per_gbps)}{p.price_estimated && <div title="No latest price for this exact pair, so the region-pair average (or an older / scaled price) is used." style={{ fontSize: 10.5, color: t.textFaint }}>regional est.</div>}</td>
+                <td style={c}>{p.routes_available === 0 ? <span title="No on-net route joins these two countries within the longest-detour limit." style={{ color: t.textFaint }}>no route</span> : fmtGbps(p.perfect.gbps)}{p.perfect.protected_gbps > 0.5 && <span style={{ color: t.textFaint }}> ({fmtGbps(p.perfect.protected_gbps)} prot.)</span>}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.perfect.value)}/yr</div></td>
                 <td style={c}>{fmtGbps(p.demand.gbps)}<div style={{ fontSize: 11, color: t.textFaint }}>{fmtUsd(p.demand.value)}/yr</div></td>
                 <td style={c}>{fmtGbps(p.pipeline_gbps)}</td>
                 <td style={{ ...c, fontWeight: 700, color: p.gap_gbps > 0.5 ? t.orange : t.textMuted }}>{p.gap_gbps > 0.5 ? '+' : ''}{fmtGbps(p.gap_gbps)}</td>
@@ -172,6 +172,35 @@ function PairsTable({ t, pairs, filter }: { t: T; pairs: NvPair[]; filter: strin
 function fillColor(t: T, share: number): string {
   if (share > 0.98) return t.green
   return share > 0.4 ? t.blue : t.orange
+}
+
+// The pipeline the allocation cannot use, pair by pair with the biggest first, so a large total can be traced to the pairs behind it.
+function UnpricedTable({ t, rows, total, filter }: { t: T; rows: NetworkValue['pipeline_unpriced']; total: number; filter: string }) {
+  const shown = rows.filter(r => !filter || `${r.label} ${r.reason}`.toLowerCase().includes(filter))
+  const top = Math.max(...shown.map(r => r.gbps), 1e-9)
+  const h = head(t), c = cell(t)
+  return (
+    <div style={{ overflowX: 'auto', border: `1px solid ${t.border}`, borderRadius: 8, background: t.bgCard }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 760 }}>
+        <thead><tr>
+          <th style={{ ...h, textAlign: 'left' }}>#</th><th style={{ ...h, textAlign: 'left' }}>Country pair</th><th style={h}>Pipeline (weighted)</th>
+          <th style={{ ...h, textAlign: 'left' }}>Share of what is left out</th><th style={{ ...h, textAlign: 'left' }}>Why it is left out</th>
+        </tr></thead>
+        <tbody>
+          {shown.length === 0 && <tr><td colSpan={5} style={{ ...c, textAlign: 'left', color: t.textFaint }}>{rows.length === 0 ? 'Nothing is left out: every pipeline pair has a price and an on-net PoP at both ends.' : 'No country pair matches.'}</td></tr>}
+          {shown.map((r, i) => (
+            <tr key={r.pair}>
+              <td style={{ ...c, textAlign: 'left', color: t.textFaint }}>{i + 1}</td>
+              <td style={{ ...c, textAlign: 'left', fontWeight: 700 }}>{r.label}</td>
+              <td style={c}>{fmtGbps(r.gbps)}</td>
+              <td style={{ ...c, textAlign: 'left' }}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Bar t={t} share={r.gbps / top} color={t.orange} />{total > 0 ? Math.round(r.gbps / total * 100) : 0}%</span></td>
+              <td style={{ ...c, textAlign: 'left', color: t.textMuted }}>{r.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 // Segments: what the chosen case uses, what it leaves stranded, and what one more Gbps there would earn.
@@ -249,9 +278,9 @@ export function NetworkValuePanel({ f }: { f: Filters }) {
         <select aria-label="Capacity and pipeline up to" value={quarter} onChange={e => setQuarter(e.target.value)} style={{ ...inputStyle(t), flex: '0 0 auto' }}>
           <option value="">Default horizon</option>{quarterOptions(12).map(x => <option key={x} value={x}>Up to {x}</option>)}
         </select>
-        {(['pairs', 'segments', 'stranding'] as Show[]).map(s => <button key={s} type="button" aria-pressed={show === s} onClick={() => setShow(s)} style={chip(show === s)}>{{ pairs: 'Country pairs', segments: 'Segments', stranding: 'Is stranding better?' }[s]}</button>)}
+        {(['pairs', 'segments', 'stranding', 'unpriced'] as Show[]).map(s => <button key={s} type="button" aria-pressed={show === s} onClick={() => setShow(s)} style={chip(show === s)}>{{ pairs: 'Country pairs', segments: 'Segments', stranding: 'Is stranding better?', unpriced: `Left out (${shown?.pipeline_unpriced?.length ?? 0})` }[s]}</button>)}
         {show === 'segments' && (['perfect', 'demand'] as CaseId[]).map(c => <button key={c} type="button" aria-pressed={which === c} onClick={() => setWhich(c)} style={chip(which === c)}>{CASE_LABEL[c]}</button>)}
-        {show !== 'stranding' && <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter…" style={{ ...inputStyle(t), flex: '1 1 160px', maxWidth: 260 }} />}
+        {(show === 'pairs' || show === 'segments' || show === 'unpriced') && <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter…" style={{ ...inputStyle(t), flex: '1 1 160px', maxWidth: 260 }} />}
         {show === 'segments' && <label style={{ fontSize: 12, color: t.textMuted, display: 'inline-flex', gap: 5, alignItems: 'center' }}><input type="checkbox" checked={onlyStranded} onChange={e => setOnlyStranded(e.target.checked)} /> Stranded only</label>}
         <Hint text="The best way to consume the capacity we hold. Capacity is Free now plus scheduled builds by the chosen quarter (on-net segments: owned, consortium, IRU). Perfectly optimal is limited only by a share of the market per country pair; Demand profile by the probability-weighted pipeline. A circuit must run between two different countries along a simple route, no more than the longest detour times the shortest. All capacity is treated as costing the same. Levers are in Settings → Network value." />
       </div>
@@ -261,7 +290,8 @@ export function NetworkValuePanel({ f }: { f: Filters }) {
       {shown?.ready && (
         <>
           <Headline t={t} d={shown} />
-          {shown.notes.map(n => <div key={n} style={{ fontSize: 11.5, color: t.orange }}>⚠ {n}</div>)}
+          {shown.notes.map(n => <div key={n} style={{ fontSize: 11.5, color: t.orange }}>⚠ {n}{n.includes('cannot price or carry') && <> <button type="button" onClick={() => setShow('unpriced')} style={{ background: 'none', border: 'none', color: t.orange, textDecoration: 'underline', cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit', padding: 0 }}>See which pairs</button></>}</div>)}
+          {show === 'unpriced' && <UnpricedTable t={t} rows={shown.pipeline_unpriced ?? []} total={shown.pipeline_unpriced_gbps} filter={q} />}
           {show === 'pairs' && <PairsTable t={t} pairs={shown.pairs} filter={q} />}
           {show === 'segments' && <SegmentsTable t={t} segs={shown.segments} which={which} filter={q} onlyStranded={onlyStranded} />}
           {show === 'stranding' && (
