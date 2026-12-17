@@ -57,6 +57,7 @@ import { PyramidPanel } from './PyramidPanel'
 import { MarketPanel } from './MarketPanel'
 import { SegmentUsePanel } from './SegmentUsePanel'
 import { RoutePicker } from './RoutePicker'
+import { NetworkValuePanel } from './NetworkValuePanel'
 import { FilterPanel, ViewPanel } from './AnalyticsChrome'
 import type { ViewTab } from './AnalyticsChrome'
 import { SliceBar } from './SliceBar'
@@ -73,7 +74,7 @@ const DemandMap = lazy(() => import('./DemandMap').then(m => ({ default: m.Deman
 // The theme object type, for the panels below.
 type T = ReturnType<typeof useTheme>
 // The tabs. Which of these show depends on the viewer (see `tabs` in AnalyticsTab).
-type View = 'demand' | 'pyramid' | 'segments' | 'terrestrial' | 'unmet' | 'cables' | 'map' | 'price' | 'market'
+type View = 'demand' | 'pyramid' | 'segments' | 'terrestrial' | 'unmet' | 'cables' | 'map' | 'price' | 'value' | 'market'
 const VIEW_TABS: ViewTab<View>[] = [
   { id: 'demand', label: 'Demand', icon: 'demandbars' },
   { id: 'pyramid', label: 'Pyramid', icon: 'pyramid' },
@@ -83,6 +84,7 @@ const VIEW_TABS: ViewTab<View>[] = [
   { id: 'cables', label: 'Cables', icon: 'cables' },
   { id: 'map', label: 'Map', icon: 'map' },
   { id: 'price', label: 'Price', icon: 'price' },
+  { id: 'value', label: 'Network value', icon: 'networkvalue' },
   { id: 'market', label: 'Market', icon: 'market' },
 ]
 
@@ -139,7 +141,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
   const seesAll = viewer.roles.includes('forecasting') || viewer.roles.includes('infradev_nda')
   // The Map tab is dropped when embedded (the shell has a full Map page). The Market tab is for
   // Forecasting and InfraDev NDA only, as it compares our demand with the market file.
-  const tabs = VIEW_TABS.filter(x => !(embedded && x.id === 'map') && (x.id !== 'market' || seesAll))
+  const tabs = VIEW_TABS.filter(x => !(embedded && x.id === 'map') && (x.id !== 'market' || seesAll) && (x.id !== 'value' || seesAll))
   // Two ways to change the shared filters. Both use the functional form of setF so two quick changes
   // don't overwrite each other.
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }))
@@ -169,6 +171,7 @@ export function AnalyticsTab({ viewer, nodes, segments, systems, sites, currency
             {view === 'unmet' && <UnmetPanel t={t} phone={phone} f={f} set={set} sites={sites} systems={systems} />}
             {view === 'cables' && <CablesPanel f={f} />}
             {view === 'map' && <MapPanel t={t} f={f} nodes={nodes} segments={segments} />}
+            {view === 'value' && seesAll && <NetworkValuePanel f={f} />}
             {view === 'price' && <PricePanel t={t} f={f} currency={currency} seesAll={seesAll} />}
             {view === 'market' && seesAll && <MarketPanel t={t} phone={phone} f={f} />}
           </Suspense>

@@ -117,6 +117,12 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
   // The Projection settings: how many Monte Carlo runs, the chance a winning deal slips a quarter or two,
   // and which percentiles make the band (10 and 90 by default, so P10 and P90).
   const [pRuns, setPRuns] = useState(s.projection_runs ?? 2000)
+  // Network Value (BR-101): the levers of the capacity optimiser. The share is shown as a percent and sent as a fraction.
+  const [nvShare, setNvShare] = useState(Math.round((s.nv_market_share ?? 0.1) * 100))
+  const [nvRef, setNvRef] = useState(s.nv_reference_gbps ?? 100)
+  const [nvProt, setNvProt] = useState(s.nv_protection_multiplier ?? 1.4)
+  const [nvRoutes, setNvRoutes] = useState(s.nv_routes_per_pair ?? 3)
+  const [nvDetour, setNvDetour] = useState(s.nv_max_detour ?? 1.5)
   const [pSlip, setPSlip] = useState(Math.round((s.projection_slip ?? 0.25) * 100))
   const [pLow, setPLow] = useState(Math.round((s.projection_low ?? 0.1) * 100))
   const [pHigh, setPHigh] = useState(Math.round((s.projection_high ?? 0.9) * 100))
@@ -138,6 +144,7 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
       const saved = await api.saveForecastSettings({
         ...s, band_firm: firm / 100, band_likely: likely / 100, horizon_quarters: horizon,
         currency: currency.trim().toUpperCase(), stale_days: stale, auto_enrich_routes: routes, assume_fuzzy_backhaul: fuzzy, show_asv: showAsv, won_stages: list(won), lost_stages: list(lost),
+        nv_market_share: nvShare / 100, nv_reference_gbps: nvRef, nv_protection_multiplier: nvProt, nv_routes_per_pair: nvRoutes, nv_max_detour: nvDetour,
         projection_runs: pRuns, projection_slip: pSlip / 100, projection_low: pLow / 100, projection_high: pHigh / 100,
         crm_columns: Object.fromEntries(Object.entries(cols).map(([k, v]) => [k, list(v)]).filter(([, v]) => v.length)),
       })
@@ -182,6 +189,16 @@ function SettingsForm({ t, s, canEdit, onSaved }: { t: T; s: ForecastSettings; c
           <Labelled t={t} label="Band: low percentile"><NumberInput disabled={ro} value={pLow} min={1} max={49} integer hint onChange={n => setPLow(n ?? pLow)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Band: high percentile"><NumberInput disabled={ro} value={pHigh} min={51} max={99} integer hint onChange={n => setPHigh(n ?? pHigh)} style={inputStyle(t)} /></Labelled>
           <Labelled t={t} label="Simulated outcomes"><NumberInput disabled={ro} value={pRuns} min={200} max={10000} integer hint onChange={n => setPRuns(n ?? pRuns)} style={inputStyle(t)} /></Labelled>
+        </div>
+      </Section>
+      <Section t={t} title="Network value" readOnly={ro}
+        hint="The levers of the Network Value optimiser (Analytics → Network value). Market share: how much of TeleGeography's used capacity for a sub-region pair the Perfect case may sell. Reference size: the circuit size a country pair's price is quoted at (USD a year per Gbps = 12 × the monthly price ÷ this). Protection multiplier: what a protected circuit is worth per Gbps against an unprotected one; it takes capacity on two diverse routes, so a value below 2 favours unprotected circuits, and 0 turns protection off. Routes per pair and the longest detour keep the routes sensible: only the few best routes between two markets are tried, none more than the detour times as long as the shortest.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+          <Labelled t={t} label="Market share %"><NumberInput disabled={ro} value={nvShare} min={1} max={100} integer hint onChange={n => setNvShare(n ?? nvShare)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Reference size (Gbps)"><NumberInput disabled={ro} value={nvRef} min={1} hint onChange={n => setNvRef(n ?? nvRef)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Protection multiplier"><NumberInput disabled={ro} value={nvProt} min={0} decimals={2} hint onChange={n => setNvProt(n ?? nvProt)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Routes per pair"><NumberInput disabled={ro} value={nvRoutes} min={1} max={6} integer hint onChange={n => setNvRoutes(n ?? nvRoutes)} style={inputStyle(t)} /></Labelled>
+          <Labelled t={t} label="Longest detour (×)"><NumberInput disabled={ro} value={nvDetour} min={1} max={5} decimals={2} hint onChange={n => setNvDetour(n ?? nvDetour)} style={inputStyle(t)} /></Labelled>
         </div>
       </Section>
       <Section t={t} title="CRM stages" hint="Comma-separated. A stage containing one of these words is won or lost; anything else is open.">

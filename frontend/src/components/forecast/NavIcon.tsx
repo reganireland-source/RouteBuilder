@@ -54,6 +54,8 @@ const PATHS: Record<string, React.ReactNode> = {
   inseries: <><rect x="1.5" y="6" width="5" height="4" rx="2" /><rect x="9.5" y="6" width="5" height="4" rx="2" /><path d="M6.5 8h3" /></>,
   sameroutes: <><path d="M2 4.5h3c3 0 3 7 6 7h3M2 11.5h3c3 0 3-7 6-7h3" /><path d="m12.5 2.5 1.8 2-1.8 2M12.5 9.5l1.8 2-1.8 2" /></>,
   protect: <><path d="M8 1.8 13.5 4v4c0 3.2-2.4 5.4-5.5 6.4C4.9 13.4 2.5 11.2 2.5 8V4z" /><path d="m5.7 8.1 1.7 1.7 3-3.4" /></>,
+  // Network value: a network of nodes with a coin-like ring on the longest link, the value that rides on capacity.
+  networkvalue: <><circle cx="3" cy="12.5" r="1.4" /><circle cx="13" cy="12.5" r="1.4" /><path d="M4.4 12.5h7.2" /><circle cx="8" cy="5.2" r="3.2" /><path d="M8 3.6v3.2M6.9 4.6c.3-.5 1.9-.5 2.2 0s-.4 1-1.1 1.1-1.4.6-1.1 1.1 1.9.5 2.2 0" /></>,
   // Segment affinity: three segments linked by their shared demand, the nearest two bound tightest.
   affinity: <><circle cx="3" cy="12" r="1.5" /><circle cx="8" cy="4" r="1.5" /><circle cx="13" cy="12" r="1.5" /><path d="M4 10.6 7 5.5" strokeWidth="2.6" /><path d="M4.5 12h7M9 5.5l3 5.1" strokeDasharray="1.6 1.6" /></>,
   // Unmet demand: demand bars running past a dashed capacity line.

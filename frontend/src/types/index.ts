@@ -1617,6 +1617,13 @@ export interface ForecastSettings {
   show_asv?: boolean
   /** A solution with no route and a city at an end is assumed to have one backhaul leg there, to our primary PoP (BR-97). On by default. */
   assume_fuzzy_backhaul?: boolean
+  /** Network Value levers (backend forecast/network_value.py): the market share the Perfect case may sell, the circuit size prices are quoted at, what a protected
+   *  circuit is worth against an unprotected one (it takes twice the capacity; 0 turns protection off), routes tried per pair, and the longest detour allowed. */
+  nv_market_share?: number
+  nv_reference_gbps?: number
+  nv_protection_multiplier?: number
+  nv_routes_per_pair?: number
+  nv_max_detour?: number
 }
 
 export interface ImportDealRef { id: string; name: string; customer?: string | null; nda: boolean }
@@ -2509,4 +2516,32 @@ export interface PriceStatus {
   /** Country names in the file that could not be matched to one of our country codes. */
   unmatched?: string[]
   import_report?: ImportReport | null
+}
+
+/** Network Value (backend /forecast/network-value, BR-101): the best way to consume the capacity we hold, against the demand we have. USD a year, Gbps. */
+export interface NvCase { gbps: number; protected_gbps: number; value: number }
+export interface NvPair {
+  pair: string; label: string; value_per_gbps: number; region_pair: string | null; market_cap_gbps?: number | null
+  perfect: NvCase; demand: NvCase; pipeline_gbps: number; pipeline_protected_gbps: number
+  /** Perfect less Demand profile: where there is capacity that the demand we have does not use. */
+  gap_gbps: number; gap_value: number
+}
+export interface NvSegCase { used: number; stranded: number; shadow: number; min_strand_used: number }
+export interface NvSegment { id: string; name: string; system: string; system_id: string | null; kind: string | null; capacity_gbps: number; perfect: NvSegCase; demand: NvSegCase }
+export interface NvStrand { value: number; carried_gbps: number; stranded_gbps: number; stranded_segments: number }
+export interface NvStranding { max_value: NvStrand; min_stranded: NvStrand; cost_of_avoiding_stranding: number; status: { best: string; min_strand: string } }
+export interface NetworkValue {
+  ready: boolean
+  needs?: string
+  message?: string
+  quarter?: string
+  pairs: NvPair[]
+  segments: NvSegment[]
+  stranding: { perfect: NvStranding; demand: NvStranding }
+  routes_considered: number
+  options_considered: number
+  pipeline_unpriced_gbps: number
+  notes: string[]
+  currency?: string
+  params: { market_share: number; reference_gbps: number; protection_multiplier: number; routes_per_pair: number; max_detour: number; market_loaded: boolean }
 }
