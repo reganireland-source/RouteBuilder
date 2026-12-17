@@ -216,5 +216,13 @@ def test_sites_that_can_never_be_a_circuit_end_are_found():
     def node(i, name, city, country, typ="primary_pop"):
         return NS(id=i, name=name, city=city, country=country, type=typ, confidential=False)
     nodes = {n.id: n for n in (node("ok", "OK", "Sydney", "AU"), node("nocity", "NoCity", "", "AU"), node("longname", "LongName", "Perth", "Australia"),
-                               node("bu", "BU", "", "", "branching_unit"))}
-    assert _unusable_ends(NS(nodes=nodes), {"ok", "nocity", "longname", "bu"}) == ["LongName", "NoCity"]
+                               node("blank", "Blank", "Perth", ""), node("bu", "BU", "", "", "branching_unit"))}
+    assert _unusable_ends(NS(nodes=nodes), {"ok", "nocity", "longname", "blank", "bu"}) == ["Blank", "LongName"]       # a blank CITY is fine, a bad COUNTRY is not
+
+
+# A site with no city filled in (many landing stations) is still a circuit end: it is known by its name, as everywhere else in RouteForecaster.
+def test_a_site_with_no_city_is_still_a_circuit_end_known_by_its_name():
+    from app.api.forecast_network_value import _end_nodes
+    n = NS(id="auck", name="Auckland", type="landing_station", country="NZ", city="", on_net=None, confidential=False, lat=None, lng=None, market=None)
+    net = NS(nodes={"auck": n}, market_for=lambda *a: "never used with a blank city")
+    assert _end_nodes(net, {"auck"}) == {("Auckland", "NZ"): "auck"}

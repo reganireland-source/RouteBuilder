@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..data_loader import (
     load_capacity, load_forecast_docs, load_future_builds, load_nodes, load_projects, load_segments, load_systems, load_target_sites,
 )
-from ..forecast import demand, local_loops, market, network_value, places, prices, subregions
+from ..forecast import demand, local_loops, market, markets, network_value, places, prices, subregions
 from ..models import MarketData, PriceData
 from .forecast_analytics import Filters, _filters, _network
 from .forecast_crm import get_settings
@@ -39,9 +39,13 @@ def _end_nodes(net: demand.Network, in_graph: set) -> dict:
     a PoP over a landing station over anything else. Branching units are never an end. Hidden (confidential) nodes are left out."""
     best: dict = {}
     for n in net.nodes.values():
-        if n.id not in in_graph or getattr(n, "confidential", False) or not n.city or not n.country or local_loops._type(n) == "branching_unit":
+        if n.id not in in_graph or getattr(n, "confidential", False) or not (n.country or "").strip() or local_loops._type(n) == "branching_unit":
             continue
-        key = (net.market_for(n.city, n.country, getattr(n, "lat", None), getattr(n, "lng", None)), n.country.strip().upper())
+        # The market is found the way the rest of RouteForecaster finds a node's: the node's own market, else its city, else its NAME. A site with no
+        # city filled in (many landing stations) is therefore still a place, not dropped.
+        city = (n.city or "").strip()
+        market = net.market_for(city, n.country, getattr(n, "lat", None), getattr(n, "lng", None)) if city else markets.market_of(n)
+        key = (market, n.country.strip().upper())
         rank = (0 if local_loops.is_ours(n) else 1, _END_RANK.get(local_loops._type(n), 4), n.id)
         if key not in best or rank < best[key][0]:
             best[key] = (rank, n.id)
@@ -61,14 +65,14 @@ def _missing_record_hint(net: demand.Network, no_record: list, countries: list) 
 
 
 def _unusable_ends(net: demand.Network, in_graph: set) -> list:
-    """Sites on the on-net graph that can never be the end of a circuit because they have no city, no country, or a country that is not a 2-letter
-    code (deals and prices use codes). A cable can look on-net and still seem not to count when its end sites are like this."""
+    """Sites on the on-net graph that can never be the end of a circuit because they have no country, or one that is not a 2-letter code (deals and
+    prices use codes). A blank city is fine: the site is then known by its market or its name."""
     out = []
     for nid in sorted(in_graph):
         n = net.nodes.get(nid)
         if n is None or getattr(n, "confidential", False) or local_loops._type(n) == "branching_unit":
             continue
-        if not (n.city or "").strip() or len((n.country or "").strip()) != 2:
+        if len((n.country or "").strip()) != 2:
             out.append(n.name or nid)
     return sorted(out)
 
@@ -154,7 +158,7 @@ def network_value_view(quarter: Optional[str] = Query(None, description="capacit
     notes_early = []
     bad = _unusable_ends(net, in_graph)
     if bad:
-        notes_early.append(f"{len(bad)} on-net sites cannot be circuit ends because they have no city, or no 2-letter country code: {', '.join(bad[:8])}{' …' if len(bad) > 8 else ''}. Fix them in Ref data → Nodes.")
+        notes_early.append(f"{len(bad)} on-net sites cannot be circuit ends because their country is blank or not a 2-letter code: {', '.join(bad[:8])}{' …' if len(bad) > 8 else ''}. Fix them in Ref data → Nodes.")
     if no_record:
         names = sorted({(net.systems.get(s.system_id).name if net.systems.get(s.system_id) else s.system_id) for s in no_record})
         notes_early.append(f"{len(no_record)} on-net segments have no capacity record, so they carry nothing: {', '.join(names[:8])}{' …' if len(names) > 8 else ''}. Add them in Ref data → Capacity.")
