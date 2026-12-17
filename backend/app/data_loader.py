@@ -167,7 +167,7 @@ _ALLOWED_IDENTIFIERS = frozenset({
     "interfaces", "projects", "feature_requests", "solution_notes",
     "note_categories", "config", "ships",
     "target_sites", "forecast_roles", "forecast_audit", "username", "cable_drafts",
-    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel", "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data", "forecast_price_data", "forecast_price_history",
+    "forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel", "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data", "forecast_price_data", "forecast_price_history", "future_builds",
     "tech_service_types", "tech_bandwidths", "tech_protections",
     "tech_frame_sizes", "tech_access_types", "tech_arranged_by",
     "tech_l1_settings",
@@ -570,6 +570,12 @@ def delete_segment_row(segment_id: str) -> bool:
 
 # ── Capacity ──────────────────────────────────────────────────────────────────
 
+def load_future_builds() -> list:
+    """Scheduled capacity upgrades (models.FutureBuild), kept apart from the capacity records."""
+    from .models import FutureBuild
+    return load_forecast_docs("future_builds", FutureBuild)
+
+
 def load_capacity() -> list[SegmentCapacity]:
     """Return per-segment capacity records (total/available Tbps), keyed by
     segment_id. Cached."""
@@ -816,7 +822,7 @@ def append_forecast_audit(events: list[ForecastAudit]) -> None:
 # Phase 2–4 forecast documents share one shape: table == cache key ==
 # "<table>.json" in file mode, primary key "id".
 _FORECAST_DOC_TABLES = {"forecast_settings", "forecast_alias_rules", "forecast_imports", "forecast_linked_groups", "forecast_intel",
-                        "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data", "forecast_price_data", "forecast_price_history"}
+                        "forecast_unmapped_codes", "forecast_enrich_runs", "forecast_market_data", "forecast_price_data", "forecast_price_history", "future_builds"}
 
 
 def load_forecast_docs(table: str, model) -> list:

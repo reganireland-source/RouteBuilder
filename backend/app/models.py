@@ -615,6 +615,36 @@ class CableSystemUpdate(BaseModel):
     confidential: Optional[bool] = None
     code_name: Optional[str] = None
 
+_MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+class FutureBuild(BaseModel):
+    """A scheduled capacity upgrade on one segment: extra capacity that does not exist yet (so none of it can be used), part of which may
+    already be held back (reserved). It is a SEPARATE list from SegmentCapacity (Free / Total / Reserved) on purpose: the two come from
+    different sources. A segment can have several builds, each adds on top from its own timeframe. Capacity is in Tbps, like SegmentCapacity.
+
+    `timeframe` is a quarter ("2027-Q3") or a month ("2027-05"). In a quarterly view a build counts from the end of the quarter that
+    contains it. The sellable part of a build is build_capacity_t minus reserved_capacity_t. Once its quarter has passed, a build is "due":
+    it stops adding supply and is flagged, because the capacity file should by then carry it (see future_builds.py). Stored as a JSONB
+    document in the `future_builds` table, id = a hash of segment + timeframe, so loading the same row again replaces it."""
+    id: str
+    segment_id: str
+    build_capacity_t: float = Field(gt=0)
+    reserved_capacity_t: float = Field(default=0, ge=0)
+    timeframe: str
+    updated_by: Optional[str] = None
+    updated_at: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        import re
+        if not (re.match(_QUARTER_PATTERN, self.timeframe) or re.match(_MONTH_PATTERN, self.timeframe)):
+            raise ValueError("timeframe must be a quarter like 2027-Q3 or a month like 2027-05")
+        if self.reserved_capacity_t > self.build_capacity_t + 1e-9:
+            raise ValueError("Amount reserved cannot be more than the build capacity")
+        return self
+
+
 class SegmentCapacityUpdate(BaseModel):
     """Partial update for SegmentCapacity. The Free + Reserved <= Total rule
     needs all three figures, so it is checked by the router against the merged
