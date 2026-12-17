@@ -1,0 +1,109 @@
+"""
+Network Value (forecast/network_value.py): the best way to consume capacity, solved as a linear programme. These tests use tiny networks whose answers can
+be worked out by hand. Run with:  pytest backend/tests/test_network_value.py -v
+"""
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest
+
+from app.forecast import network_value as nv
+
+
+def seg(i, a, b, own="owned", km=100):
+    return NS(id=i, start_node_id=a, end_node_id=b, length_km=km, ownership=own)
+
+
+def run(segs, caps, ends, value, pipeline=None, market=None, region=None, **kw):
+    inp = nv.Inputs(segments=segs, caps_gbps=caps, ends=ends, value_per_gbps=value, region_of=region or {p: "R" for p in value},
+                    market_caps=market, pipeline=pipeline or {}, **kw)
+    return nv.analyse(inp)
+
+
+def pair(out, p):
+    return next(x for x in out["pairs"] if x["pair"] == p)
+
+
+# A line A - B - C. A circuit A to C uses BOTH segments, so selling it takes capacity from A to B and B to C.
+LINE = [seg("AB", "A", "B"), seg("BC", "B", "C")]
+ENDS = {("a", "AA"): "A", ("b", "BB"): "B", ("c", "CC"): "C"}
+
+
+def test_one_long_circuit_beats_two_short_ones_only_when_it_pays_more_than_both_together():
+    caps = {"AB": 100, "BC": 100}
+    dear = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, protection_multiplier=0)
+    assert pair(dear, "AA|CC")["perfect"]["gbps"] == pytest.approx(100) and "AA|BB" not in {p["pair"] for p in dear["pairs"] if p["perfect"]["gbps"] > 1}
+    assert dear["stranding"]["perfect"]["max_value"]["value"] == pytest.approx(500)
+    cheap = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 3}, protection_multiplier=0)
+    assert pair(cheap, "AA|BB")["perfect"]["gbps"] == pytest.approx(100) and pair(cheap, "BB|CC")["perfect"]["gbps"] == pytest.approx(100)
+    assert cheap["stranding"]["perfect"]["max_value"]["value"] == pytest.approx(400)
+
+
+def test_the_shadow_price_of_a_segment_is_what_one_more_gbps_there_would_earn():
+    caps = {"AB": 100, "BC": 100}
+    out = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 3}, protection_multiplier=0)
+    assert {s["id"]: s["perfect"]["shadow"] for s in out["segments"]} == pytest.approx({"AB": 2.0, "BC": 2.0})
+    big = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, protection_multiplier=0)
+    shadow = {s["id"]: s["perfect"]["shadow"] for s in big["segments"]}
+    assert shadow["AB"] + shadow["BC"] == pytest.approx(5.0) and min(shadow.values()) >= 2.0 - 1e-6              # the 5 a Gbps is shared between the two segments, each worth at least 2
+
+
+def test_the_market_limit_caps_the_perfect_case_and_shares_it_across_the_country_pairs_in_its_region_pair():
+    caps = {"AB": 100, "BC": 100}
+    out = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, market={"R": 30}, protection_multiplier=0)
+    assert sum(p["perfect"]["gbps"] for p in out["pairs"]) == pytest.approx(30)                              # 30 Gbps in all, whichever pair pays most
+    assert pair(out, "AA|CC")["perfect"]["gbps"] == pytest.approx(30)
+
+
+def test_the_demand_profile_is_limited_by_the_weighted_pipeline_and_the_gap_shows_where_to_drive_demand():
+    caps = {"AB": 100, "BC": 100}
+    out = run(LINE, caps, ENDS, {"AA|BB": 2, "BB|CC": 2, "AA|CC": 5}, pipeline={"AA|BB": {"unprotected": 40, "protected": 0}}, market={"R": 100}, protection_multiplier=0)
+    ab = pair(out, "AA|BB")
+    assert ab["demand"]["gbps"] == pytest.approx(40) and ab["pipeline_gbps"] == 40
+    ac = pair(out, "AA|CC")
+    assert ac["perfect"]["gbps"] == pytest.approx(100) and ac["demand"]["gbps"] == 0 and ac["gap_gbps"] == pytest.approx(100) and ac["gap_value"] == pytest.approx(500)
+
+
+def test_stranding_can_be_the_better_answer_and_the_cost_of_avoiding_it_is_a_number():
+    # A hub H with three spokes of 100 Gbps each. A to B pays 10 a Gbps, the other two pairs pay 1.
+    segs = [seg("SA", "H", "A"), seg("SB", "H", "B"), seg("SC", "H", "C")]
+    ends = {("a", "AA"): "A", ("b", "BB"): "B", ("c", "CC"): "C"}
+    out = run(segs, {"SA": 100, "SB": 100, "SC": 100}, ends, {"AA|BB": 10, "BB|CC": 1, "AA|CC": 1}, protection_multiplier=0)
+    best, least = out["stranding"]["perfect"]["max_value"], out["stranding"]["perfect"]["min_stranded"]
+    assert best["value"] == pytest.approx(1000) and best["stranded_segments"] == 1 and best["stranded_gbps"] == pytest.approx(100)     # C's spoke is left idle
+    assert least["stranded_gbps"] == pytest.approx(0, abs=1e-3) and least["value"] == pytest.approx(600)                              # every spoke full, but it earns less
+    assert out["stranding"]["perfect"]["cost_of_avoiding_stranding"] == pytest.approx(400)
+
+
+def test_circuits_only_run_between_two_different_countries_over_simple_paths_not_too_long():
+    segs = [seg("AB", "A", "B"), seg("BC", "B", "C"), seg("AC", "A", "C", km=1000)]
+    ends = {("a", "AA"): "A", ("a2", "AA"): "B", ("c", "CC"): "C"}                                       # two markets in the SAME country AA
+    gr = nv.build_graph(segs, {"AB": 10, "BC": 10, "AC": 10}, ends)
+    routes = nv.candidate_routes(gr, k=5, max_detour=1.5)
+    assert routes and all(r.country_pair == "AA|CC" for r in routes)                                       # nothing between the two AA markets (no AA-AA)
+    assert all(len(set(r.segs)) == len(r.segs) and len(set(r.nodes)) == len(r.nodes) for r in routes)       # no segment or node twice: no loops
+    by_ends = {}
+    for r in routes:
+        by_ends.setdefault((r.a_node, r.z_node), []).append(r.km)
+    assert by_ends == {("A", "C"): [200.0], ("B", "C"): [100.0]}                                             # the 1,000 km way round (and B to C via A) are silly detours: dropped
+
+
+def test_leased_segments_carry_no_capacity_and_make_no_routes():
+    gr = nv.build_graph([seg("AB", "A", "B", own="offnet_resell"), seg("BC", "B", "C")], {"AB": 10, "BC": 10}, ENDS)
+    assert set(gr.caps) == {"BC"} and nv.candidate_routes(gr) == [] or all("AB" not in r.segs for r in nv.candidate_routes(gr))
+
+
+def test_a_protected_circuit_needs_two_fully_diverse_routes_and_takes_capacity_on_both():
+    segs = [seg("AB", "A", "B"), seg("BC", "B", "C"), seg("AD", "A", "D"), seg("DC", "D", "C")]
+    gr = nv.build_graph(segs, {s.id: 100 for s in segs}, {("a", "AA"): "A", ("c", "CC"): "C"})
+    opts = nv.options_for(nv.candidate_routes(gr, k=3, max_detour=3))
+    prot = [o for o in opts if o.protect]
+    assert len(prot) == 1 and set(prot[0].segs) == {"AB", "BC", "AD", "DC"}                                  # both paths, so all four segments
+    # a 1.4 multiplier on 2x the capacity: with the segments free for it, protected earns 1.4 a Gbps on four segments, unprotected 1 on two
+    out = run(segs, {s.id: 100 for s in segs}, {("a", "AA"): "A", ("c", "CC"): "C"}, {"AA|CC": 1.0}, protection_multiplier=1.4, max_detour=3)
+    assert pair(out, "AA|CC")["perfect"]["gbps"] == pytest.approx(200) and pair(out, "AA|CC")["perfect"]["protected_gbps"] == pytest.approx(0)      # unprotected wins
+    cheap = run(segs, {s.id: 100 for s in segs}, {("a", "AA"): "A", ("c", "CC"): "C"}, {"AA|CC": 1.0}, protection_multiplier=2.5, max_detour=3)
+    assert cheap["stranding"]["perfect"]["max_value"]["value"] == pytest.approx(250)                         # at 2.5x, 100 protected earns 250 against 200 unprotected
