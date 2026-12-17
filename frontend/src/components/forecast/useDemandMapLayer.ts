@@ -23,15 +23,17 @@
 // cable.
 import { useMemo } from 'react'
 import { api } from '../../api/client'
-import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, MarketShare, SegmentAffinity, SegmentUse, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
+import type { CableNode, CableSegment, DemandGroup, DemandView, MarketRow, NetworkValue, NvSegment, MarketShare, SegmentAffinity, SegmentUse, ForecastEndpoint, ForecastOpportunity, TargetSite } from '../../types'
 import { useTheme } from '../../theme'
 import { geoLines, normalizeLng, normalizeLngPath } from '../../mapGeometry'
 import type { DealLeg, DealPoint, DemandCircle, DemandLayerData, DemandLine } from '../DemandMapLayer'
 import { demandQuery } from './demandView'
 import type { DemandViewFilters } from './demandView'
+import { fmtUsd } from './Asv'
 import { fmtGbps, plural } from './forecastUi'
-import { demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
-import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import { demandColor, demandLook, geoMarket, headroomGbps, serviceLook } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, NvMapOptions, SegView, ServiceAs } from './mapModes'
+import { NV_DEFAULTS } from './mapModes'
 import { segmentRows as segRows } from '../../utils/segmentSearch'
 import type { DemandRow } from '../../utils/segmentSearch'
 import { consumedByLines, fadeBackground, focusLines, usedWithLines } from './segmentUseLayer'
@@ -279,6 +281,13 @@ export function dealBounds(deal: NonNullable<DemandLayerData['deal']>): [[number
   return [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]]
 }
 
+// Network value mode: the optimiser's answer for the chosen quarter, fetched only while that mode is on.
+function useNetworkValueMap(on: boolean, quarter: string | undefined, dv: Query): { nv: NetworkValue | null; loading: boolean } {
+  const { data, loading } = useFetch<NetworkValue>(on && quarter ? () => api.getNetworkValue(demandQuery(dv, { quarter })) : null,
+    [on, quarter, dv.bands.join(), dv.includeWon, dv.includeWatchlist, dv.serviceType, dv.commercial, dv.sliceKey])
+  return { nv: data, loading }
+}
+
 // Everything the two builders below need, bundled so we don't pass ten arguments. Built once inside
 // the memo.
 interface Ctx {
@@ -296,6 +305,69 @@ interface Ctx {
   onPickSegment?: (key: string) => void
 }
 type Drawn = { lines: DemandLine[]; circles: DemandCircle[] }
+
+/** Network value mode: every on-net segment with capacity, coloured by how full / stranded / valuable it is under the chosen case, and (optionally) pink
+ *  arcs between the countries of the pairs with the biggest gap between Perfect and Demand profile. */
+// The segment colours: `fill` goes green (full) through blue to orange (mostly idle); `stranded` shows only the segments the best allocation leaves
+// idle, in orange, thicker for more stranded Gbps; `value` shades by shadow price, so the segments where one more Gbps earns most stand out. Width
+// follows capacity, so the big cables read as big. The arcs use the country centres and are sized by the gap in money.
+// The look of one segment in the chosen view: its colour and thickness.
+function nvLook(c: Ctx, s: NvSegment, o: NvMapOptions, max: { cap: number; shadow: number; stranded: number }): { color: string; weight: number } {
+  const k = s[o.which]
+  if (o.show === 'stranded') {
+    const idle = k.stranded > 0.5
+    return { color: idle ? c.t.orange : c.t.textFaint, weight: idle ? 2.5 + 7 * Math.sqrt(k.stranded / max.stranded) : 1.2 }
+  }
+  if (o.show === 'value') {
+    return k.shadow > 0 ? { color: demandColor(k.shadow / max.shadow), weight: 2.5 + 7 * Math.sqrt(k.shadow / max.shadow) } : { color: c.t.textFaint, weight: 1.2 }
+  }
+  const fill = s.capacity_gbps > 0 ? k.used / s.capacity_gbps : 0
+  let color = c.t.orange
+  if (fill > 0.98) color = c.t.green
+  else if (fill > 0.4) color = c.t.blue
+  return { color, weight: 1.5 + 5.5 * Math.sqrt(s.capacity_gbps / max.cap) }
+}
+
+// One line per segment that has capacity, coloured by the chosen view.
+function nvSegmentLines(c: Ctx, nv: NetworkValue, o: NvMapOptions): DemandLine[] {
+  const nodesById = Object.fromEntries(c.nodes.map(n => [n.id, n]))
+  const segById = Object.fromEntries(c.segments.map(x => [x.id, x]))
+  const max = { cap: Math.max(...nv.segments.map(s => s.capacity_gbps), 1e-9), shadow: Math.max(...nv.segments.map(s => s[o.which].shadow), 1e-9), stranded: Math.max(...nv.segments.map(s => s[o.which].stranded), 1e-9) }
+  const lines: DemandLine[] = []
+  for (const s of nv.segments) {
+    const seg = segById[s.id]
+    const a = seg && nodesById[seg.start_node_id]
+    const b = seg && nodesById[seg.end_node_id]
+    if (!seg || !a || !b) continue
+    const k = s[o.which]
+    const worth = k.shadow > 0 ? ' · one more Gbps earns ' + fmtUsd(k.shadow) + ' a year' : ''
+    lines.push({ id: s.id, paths: geoLines(a.lat, a.lng, b.lat, b.lng, seg.waypoints), ...nvLook(c, s, o, max), dashed: seg.ownership === 'target', label: s.name,
+      detail: fmtGbps(k.used) + ' of ' + fmtGbps(s.capacity_gbps) + ' used · ' + fmtGbps(k.stranded) + ' stranded' + worth, onClick: c.onPickSegment ? () => c.onPickSegment!(s.id) : undefined })
+  }
+  return lines
+}
+
+// Pink arcs between the countries of the twelve pairs with the biggest gap in money, thicker for a bigger gap.
+function nvArcLines(c: Ctx, nv: NetworkValue): DemandLine[] {
+  const top = [...nv.pairs].filter(p => p.gap_value > 0).sort((x, y) => y.gap_value - x.gap_value).slice(0, 12)
+  const maxGap = Math.max(...top.map(p => p.gap_value), 1e-9)
+  const centres = placesOf(c.nodes, 'country_pair')
+  const lines: DemandLine[] = []
+  for (const p of top) {
+    const [x, y] = p.pair.split('|')
+    const a = centres.get(x)
+    const b = centres.get(y)
+    if (!a || !b) continue
+    lines.push({ id: 'gap:' + p.pair, paths: geoLines(a.lat, a.lng, b.lat, b.lng), weight: 2.5 + 8 * Math.sqrt(p.gap_value / maxGap), color: c.t.pink, opacity: 0.6, label: p.label,
+      detail: 'gap ' + fmtGbps(p.gap_gbps) + ' · ' + fmtUsd(p.gap_value) + ' a year between the perfect and the demand-profile allocation' })
+  }
+  return lines
+}
+
+function networkValueData(c: Ctx, nv: NetworkValue | null, o: NvMapOptions): Drawn {
+  if (!nv || !nv.ready) return { lines: [], circles: [] }
+  return { lines: [...nvSegmentLines(c, nv, o), ...(o.arcs ? nvArcLines(c, nv) : [])], circles: [] }
+}
 
 /** Segment use mode: every other segment faded (to click on), the focus's pairs or partners, and the focus on top. */
 // Segment use mode. Layers from the bottom: every other segment faded (so you can still click one
@@ -370,7 +442,7 @@ function useSegmentUse(focusKey: string | null, segView: SegView, dv: Query): { 
 // The hook the page calls. Inputs: `enabled` (is the map in forecast mode at all), `dv` (the shared
 // demand view), `qiWanted` (slider position, may be null), the network (nodes, segments, sites),
 // the deal open in the panel (`selected`), and the mode options. Output: see MapLayerState.
-export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off', segFocus = null, segView = 'by' }: {
+export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, sites, selected, onPickSegment, mode = 'demand', serviceAs = 'abs', grain = 'segment', marketOverlay = 'off', segFocus = null, segView = 'by', nvOptions = NV_DEFAULTS }: {
   enabled: boolean
   dv: DemandViewFilters
   qiWanted: number | null
@@ -389,6 +461,8 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   /** Segment use mode: the segment being looked at (default: the one with the most demand) and what is drawn for it. */
   segFocus?: string | null
   segView?: SegView
+  /** Network value mode: the case, what the segments show, and the gap arcs. */
+  nvOptions?: NvMapOptions
 }): MapLayerState {
   // Serviceability and Segment use are judged per segment, so they ignore the grain the user
   // picked.
@@ -415,6 +489,7 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
   const market = useMarketRows(enabled, overlay, year, dv)
   const focusKey = mode === 'segmentuse' ? (segFocus ?? defaultFocus(data?.[0] ?? null, segments)) : null
   const segUse = useSegmentUse(focusKey, segView, dv)
+  const nvMap = useNetworkValueMap(enabled && mode === 'networkvalue', quarters[qi], dv)
 
   // Build the drawing data. It is memoised because the map redraws everything when this object
   // changes, so it must only change when an input really changed. Remember to add any new input to
@@ -426,18 +501,19 @@ export function useDemandMapLayer({ enabled, dv, qiWanted, nodes, segments, site
     const f: Fmt = { fp, fmt: (v: number) => (fp ? `${Math.round(v * 100) / 100} FP` : fmtGbps(v)) }
     const places: Map<string, Place> = subPlaces ?? placesOf(nodes, shown)
     const c: Ctx = { t, view: data?.[0] ?? null, sites: data?.[1] ?? null, qi, f, mode, serviceAs, shown, nodes, segments, places, onPickSegment }
-    const base = mode === 'segmentuse'
-      ? segmentUseData(c, { focusKey, segView, use: segUse.use, aff: segUse.aff })
-      : demandData(c, { overlay, market, year })
+    let base: Drawn
+    if (mode === 'segmentuse') base = segmentUseData(c, { focusKey, segView, use: segUse.use, aff: segUse.aff })
+    else if (mode === 'networkvalue') base = networkValueData(c, nvMap.nv, nvOptions)
+    else base = demandData(c, { overlay, market, year })
     return { ...base, deal: selected ? dealOverlay(selected, nodes, segments, sites) : null }
-  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subPlaces, market, overlay, year, focusKey, segView, segUse.use, segUse.aff])
+  }, [enabled, data, qi, dv.unit, mode, serviceAs, shown, nodes, segments, sites, selected, t, onPickSegment, subPlaces, market, overlay, year, focusKey, segView, segUse.use, segUse.aff, nvMap.nv, nvOptions])
 
   // The list for the segment search box in Segment use mode. Empty in other modes so we don't build
   // it for nothing.
   const segmentRows = useMemo(() => (mode === 'segmentuse' && shown === 'segment' ? segRows(data?.[0].groups ?? [], dv.unit) : []), [mode, shown, data, dv.unit])
   const focus = focusKey ? { key: focusKey, label: segments.find(x => x.id === focusKey)?.name ?? focusKey } : null
   return {
-    layer, quarters, qi, loading: loading || segUse.loading, error, focus, segmentRows,
+    layer, quarters, qi, loading: loading || segUse.loading || nvMap.loading, error, focus, segmentRows,
     grain: shown, segmentCount: layer?.lines.length ?? 0, siteCount: layer?.circles.length ?? 0,
   }
 }

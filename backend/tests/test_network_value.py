@@ -157,3 +157,11 @@ def test_a_market_limit_caps_the_perfect_case_and_the_settings_levers_change_the
     assert sum(p["perfect"]["gbps"] for p in bigger["pairs"] if p["region_pair"] == "East Asia|Oceania") > eao
     client.put("/api/forecast/settings", headers=FORECASTING, json={**s, "nv_protection_multiplier": 0})
     assert client.get(URL, headers=FORECASTING).json()["params"]["protection_multiplier"] == 0
+
+
+def test_an_nda_cable_never_appears_in_network_value_for_anyone_without_infradev_nda(client):
+    from tests.test_nda_redaction import SECRETS, _world
+    _world(client)                                                                   # a confidential cable; NDA cables are Prospective (not on-net), so they carry no capacity here
+    _upload(client, INFRADEV)
+    body = client.get(URL, headers=FORECASTING).text.lower()
+    assert not any(secret in body for secret in SECRETS)

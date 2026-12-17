@@ -20,7 +20,8 @@ import { MapSliceSearch } from './MapSliceSearch'
 import type { DemandViewFilters } from './demandView'
 import { dealBounds, useDemandMapLayer } from './useDemandMapLayer'
 import { useFetch } from './useFetch'
-import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, NvMapOptions, SegView, ServiceAs } from './mapModes'
+import { NV_DEFAULTS } from './mapModes'
 
 /** How the shared map should be framed and cleared for the demand layer. */
 export interface MapView { hideNetwork: boolean; hideSegments?: boolean; fitBounds?: { bounds: [[number, number], [number, number]]; key: number } }
@@ -82,6 +83,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   // The one segment Segment use mode is looking at.
   const [segFocus, setSegFocus] = useState<string | null>(null)
   const [segView, setSegView] = useState<SegView>('by')
+  const [nvOptions, setNvOptions] = useState<NvMapOptions>(NV_DEFAULTS)         // Network value mode: which allocation, what segments show, gap arcs
   const marketAvailable = useMarketAvailable(people)
   // Focus: with a deal drawn, the other demand fades back (or goes) and the deal stands out; the map zooms to it.
   const [focus, setFocus] = useState<DemandFocus>('fade')
@@ -89,7 +91,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const [zoomN, setZoomN] = useState(0)
   // All the data work happens in this hook. The market overlay is forced off when the data
   // isn't available, so a stale 'on' choice can't ask for something we can't show.
-  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: mode === 'segmentuse' ? setSegFocus : setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off', segFocus, segView })
+  const state = useDemandMapLayer({ enabled: true, dv, qiWanted: qi, nodes, segments, sites, selected: deal, onPickSegment: mode === 'segmentuse' ? setSegFocus : setPicked, mode, serviceAs, grain, marketOverlay: marketAvailable ? marketOverlay : 'off', segFocus, segView, nvOptions })
   // The name is null for a deal the viewer may not see (NDA redacted), so nothing about it is shown.
   const dealName = deal && !deal.redacted ? deal.name : null
   // Memoised so the map doesn't redraw unless the layer or the focus really changed.
@@ -99,7 +101,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
   const fitBounds = bounds && deal ? { bounds, key: hashKey(deal.id) * 100 + zoomN } : undefined
   // Segment use mode hides the core map's own cable lines (the nodes stay): only the segment you are looking at and the ones it is used with should stand out.
   // The other segments that carry demand are still there, drawn almost invisible by the demand layer, so they can be clicked.
-  const view: MapView = { hideNetwork: !!dealName && hideNetwork, hideSegments: mode === 'segmentuse', fitBounds }
+  const view: MapView = { hideNetwork: !!dealName && hideNetwork, hideSegments: mode === 'segmentuse' || mode === 'networkvalue', fitBounds }
   // Looks up a segment's name and cable system for the carry-over buttons. Falls back to the id
   // when a segment is not in the list we hold.
   const describe = (key: string) => {
@@ -114,7 +116,7 @@ export function MapPage({ renderMap, dv, setDv, nodes, segments, systems, sites,
     <div style={{ position: 'relative', flex: 1, minHeight: 0, background: t.bgDeep }}>
       {renderMap(layer, view)}
       <div ref={setHost} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 700 }} />
-      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay} segView={segView} setSegView={setSegView} nodes={nodes} segments={segments} systems={systems} onPickSegment={setSegFocus}
+      <DemandMapControls host={host} dv={dv} setDv={setDv} state={state} setQi={setQi} picked={picked} mode={mode} setMode={setMode} serviceAs={serviceAs} setServiceAs={setServiceAs} grain={grain} setGrain={setGrain} marketAvailable={marketAvailable} marketOverlay={marketOverlay} setMarketOverlay={setMarketOverlay} segView={segView} setSegView={setSegView} nvAvailable={people} nvOptions={nvOptions} setNvOptions={setNvOptions} nodes={nodes} segments={segments} systems={systems} onPickSegment={setSegFocus}
         onClearPick={() => setPicked(null)} onOpenDeal={onOpenDeal} dealName={dealName} describe={describe} onCarry={onCarry} />
       {/* Top left, beside the zoom buttons and clear of the legend at the right: the slicer's search, then the deal being shown. */}
       <div style={{ position: 'absolute', left: 64, top: 12, right: 380, maxWidth: 640, zIndex: 700, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>

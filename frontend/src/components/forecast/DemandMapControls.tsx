@@ -24,7 +24,7 @@ import { Hint } from './Hint'
 import { SegmentPicker } from './SegmentPicker'
 import { useState } from 'react'
 import { GRAIN_LABEL, GRAIN_NOTE, MODE_NOTE, MODE_TITLE, legendOf } from './mapModes'
-import type { MapGrain, MapMode, MarketOverlay, SegView, ServiceAs } from './mapModes'
+import type { MapGrain, MapMode, MarketOverlay, NvMapOptions, SegView, ServiceAs } from './mapModes'
 
 // The three states of the market overlay, as the buttons show them. Only used on the sub-region map.
 const OVERLAY_LABEL: Record<MarketOverlay, string> = { off: 'Off', used: 'Used', growth: 'Growth' }
@@ -56,7 +56,7 @@ export type CarryKind = 'deals' | 'slice'
 // Segment use (what makes up the demand on one segment). The card is drawn into the map's
 // own element with a portal, because it has to sit on top of the map while its state lives
 // somewhere else in the tree.
-export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, nodes, segments, systems, onPickSegment, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
+export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode, setMode, serviceAs, setServiceAs, grain, setGrain, marketAvailable, marketOverlay, setMarketOverlay, segView, setSegView, nvAvailable, nvOptions, setNvOptions, nodes, segments, systems, onPickSegment, onClearPick, onOpenDeal, dealName, describe, onCarry }: {
   host: HTMLElement | null
   dv: DemandViewFilters
   setDv: React.Dispatch<React.SetStateAction<DemandViewFilters>>
@@ -75,6 +75,10 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   setMarketOverlay: (m: MarketOverlay) => void
   segView: SegView
   setSegView: (v: SegView) => void
+  /** Network value mode (Forecasting / InfraDev NDA only): shown as a fourth mode, with its options. */
+  nvAvailable: boolean
+  nvOptions: NvMapOptions
+  setNvOptions: (o: NvMapOptions) => void
   /** The network, for the segment search of Segment use mode. */
   nodes: CableNode[]
   segments: CableSegment[]
@@ -129,7 +133,7 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
   // 10. When a cable is clicked, the deals behind it (the Picked card below).
   return createPortal(
     <div style={{
-      position: 'absolute', right: 12, top: 64, zIndex: 700, pointerEvents: 'auto', width: 'min(330px, calc(100% - 24px))', display: 'flex', flexDirection: 'column', gap: 8,
+      position: 'absolute', right: 12, top: 64, zIndex: 700, pointerEvents: 'auto', width: 'min(380px, calc(100% - 24px))', display: 'flex', flexDirection: 'column', gap: 8,
       padding: '10px 12px', borderRadius: 10, background: t.bgPanel + 'f2', border: `1px solid ${t.border}`, boxShadow: '0 4px 18px rgba(0,0,0,0.35)', color: t.text,
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
@@ -138,9 +142,9 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
         <span style={{ fontSize: 11, color: t.textFaint }}>{state.loading ? 'updating…' : `${state.segmentCount} ${lineWord} · ${state.siteCount} sites`}</span>
       </div>
       <div role="group" aria-label="What the map shows" style={{ display: 'flex', border: `1px solid ${t.border}`, borderRadius: 16, overflow: 'hidden', alignSelf: 'flex-start' }}>
-        {([['demand', 'Demand'], ['serviceability', 'Serviceability'], ['segmentuse', 'Segment use']] as [MapMode, string][]).map(([m, label]) => (
+        {([['demand', 'Demand'], ['serviceability', 'Serviceability'], ['segmentuse', 'Segment use'], ...(nvAvailable ? [['networkvalue', 'Network value']] : [])] as [MapMode, string][]).map(([m, label]) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
-            style={{ padding: '4px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
+            style={{ padding: '4px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: 'none', background: mode === m ? t.blue + '30' : 'transparent', color: mode === m ? t.blue : t.textMuted }}>{label}</button>
         ))}
       </div>
       {mode === 'demand' && (
@@ -159,6 +163,22 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
               <button key={m} type="button" aria-pressed={marketOverlay === m} onClick={() => setMarketOverlay(m)} style={chip(marketOverlay === m)}>{OVERLAY_LABEL[m]}</button>
             ))
             : <span style={{ color: t.textFaint }}>— load the data on Analytics → Market to overlay it</span>}
+        </div>
+      )}
+      {mode === 'networkvalue' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11, color: t.textMuted }}>
+          <div role="group" aria-label="Allocation" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+            Allocation
+            <button type="button" aria-pressed={nvOptions.which === 'demand'} onClick={() => setNvOptions({ ...nvOptions, which: 'demand' })} style={chip(nvOptions.which === 'demand')}>Demand profile</button>
+            <button type="button" aria-pressed={nvOptions.which === 'perfect'} onClick={() => setNvOptions({ ...nvOptions, which: 'perfect' })} style={chip(nvOptions.which === 'perfect')}>Perfectly optimal</button>
+          </div>
+          <div role="group" aria-label="Segments show" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+            Segments show
+            {([['fill', 'Fill'], ['stranded', 'Stranded'], ['value', 'Shadow value']] as [NvMapOptions['show'], string][]).map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={nvOptions.show === k} onClick={() => setNvOptions({ ...nvOptions, show: k })} style={chip(nvOptions.show === k)}>{label}</button>
+            ))}
+          </div>
+          <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}><input type="checkbox" checked={nvOptions.arcs} onChange={e => setNvOptions({ ...nvOptions, arcs: e.target.checked })} /> Gap arcs between country pairs</label>
         </div>
       )}
       {mode === 'serviceability' && (
@@ -200,9 +220,9 @@ export function DemandMapControls({ host, dv, setDv, state, setQi, picked, mode,
           title="Guesses and rumours kept off the firm forecast">+ Watchlist</button>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {legendOf(t, mode, segView).map(i => swatch(i.color, i.label))}
+        {legendOf(t, mode, segView, nvOptions.show).map(i => swatch(i.color, i.label))}
         {mode === 'demand' && grain === 'subregion_pair' && marketOverlay !== 'off' && swatch(t.textFaint, 'market (wide, faint) under ours')}
-        {mode !== 'segmentuse' && swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
+        {mode !== 'segmentuse' && mode !== 'networkvalue' && swatch(t.green, 'unmet at a site', true)}{dealName && swatch(DEAL_COLOR, 'open deal')}
       </div>
       {picked && <Picked t={t} dv={dv} segmentKey={picked} quarter={q} fp={fp} onClear={onClearPick} onOpenDeal={onOpenDeal} info={describe(picked)} onCarry={onCarry} />}
     </div>,

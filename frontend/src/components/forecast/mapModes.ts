@@ -17,7 +17,10 @@ import { fmtFp, fmtGbps } from './forecastUi'
 
 type T = ReturnType<typeof useTheme>
 
-export type MapMode = 'demand' | 'serviceability' | 'segmentuse'
+export type MapMode = 'demand' | 'serviceability' | 'segmentuse' | 'networkvalue'
+/** Network value mode (BR-101): which case is drawn, what the segments show, and whether the country-pair gap arcs are drawn. */
+export interface NvMapOptions { which: 'perfect' | 'demand'; show: 'fill' | 'stranded' | 'value'; arcs: boolean }
+export const NV_DEFAULTS: NvMapOptions = { which: 'demand', show: 'fill', arcs: true }
 /** Segment use on the map: the circuits' end-to-end pairs that CONSUME the focus segment, or the other segments consumed WITH it (affinity). */
 export type SegView = 'by' | 'with'
 /** Serviceability as headroom in capacity (default) or as the percentage of Free capacity in use. */
@@ -140,7 +143,13 @@ export function serviceLook(t: T, g: DemandGroup, v: number, o: { fp: boolean; a
 }
 
 /** The legend of each mode: what the colours and thickness mean. */
-export function legendOf(t: T, mode: MapMode, view: SegView = 'by'): { key: string; label: string; color: string }[] {
+export function legendOf(t: T, mode: MapMode, view: SegView = 'by', nvShow: NvMapOptions['show'] = 'fill'): { key: string; label: string; color: string }[] {
+  if (mode === 'networkvalue') {
+    const arcs = { key: 'a', label: 'country pair with a gap to drive', color: t.pink }
+    if (nvShow === 'stranded') return [{ key: 's', label: 'stranded capacity (left idle)', color: t.orange }, { key: 'n', label: 'fully used or no capacity left over', color: t.textFaint }, arcs]
+    if (nvShow === 'value') return [{ key: 'l', label: 'low shadow value', color: demandColor(0.05) }, { key: 'h', label: 'high: one more Gbps earns most here', color: demandColor(1) }, arcs]
+    return [{ key: 'f', label: 'full', color: t.green }, { key: 'p', label: 'well used', color: t.blue }, { key: 'i', label: 'mostly idle', color: t.orange }, arcs]
+  }
   if (mode === 'segmentuse') {
     if (view === 'by') {
       return [
@@ -162,8 +171,9 @@ export function legendOf(t: T, mode: MapMode, view: SegView = 'by'): { key: stri
   ]
 }
 
-export const MODE_TITLE: Record<MapMode, string> = { demand: 'Demand on the map', serviceability: 'Serviceability on the map', segmentuse: 'Segment use on the map' }
+export const MODE_TITLE: Record<MapMode, string> = { demand: 'Demand on the map', serviceability: 'Serviceability on the map', segmentuse: 'Segment use on the map', networkvalue: 'Network value on the map' }
 export const MODE_NOTE: Record<MapMode, string> = {
+  networkvalue: 'The best way to consume the capacity we hold. Segments show how full each is under the chosen allocation (Perfectly optimal, or the Demand profile), where capacity is stranded, or its shadow value (what one more Gbps there would earn). Pink arcs join the country pairs with the biggest gap between the two, where to drive more demand. The slider sets the quarter: capacity is Free now plus builds by then.',
   demand: 'How much is wanted: line thickness is SegmentWise demand — the capacity on each segment (what we build and plan), not the end-to-end circuit (RouteWise). Colour carries no judgement.',
   serviceability: 'Can the network carry it: supply less demand. Colour is the verdict against each segment’s Free capacity; thickness is how much headroom (or shortfall) it has. Segments with no demand are not drawn.',
   segmentuse: 'Click a segment. “Consumed by” draws the end-to-end pairs of the circuits that use it, coloured end to end / one end / through. “Used with” draws the other segments the same circuits use, by how much demand they share — thick and ringed ones are planned together.',
