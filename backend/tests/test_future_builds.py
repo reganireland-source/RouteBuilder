@@ -236,7 +236,12 @@ def test_the_simulated_builds_are_a_spread_over_owned_consortium_and_iru_wet_seg
     today = date(2026, 12, 17)
     rows = sample_builds.simulated_builds(load_segments(), load_systems(), today)
     segs = {s.id: s for s in load_segments()}
-    assert 20 <= len(rows) <= sample_builds.MAX_ROWS and len({b.id for b in rows}) == len(rows)
+    assert 30 <= len(rows) <= sample_builds.MAX_ROWS + sum(sample_builds.FOCUS.values()) + 2 * sample_builds.STACKED_PER_FOCUS and len({b.id for b in rows}) == len(rows)
+    # EAC and C2C get extra attention: several segments each, and some segments have a second, later build so the supply steps up twice
+    for cable, wanted in sample_builds.FOCUS.items():
+        theirs = [b for b in rows if segs[b.segment_id].system_id == cable]
+        assert len({b.segment_id for b in theirs}) >= wanted - 1 and len(theirs) >= wanted
+        assert any(sum(1 for x in theirs if x.segment_id == sid) >= 2 for sid in {b.segment_id for b in theirs})
     assert all(segs[b.segment_id].type == "wet" and str(getattr(segs[b.segment_id].ownership, "value", segs[b.segment_id].ownership)) in ("owned", "consortium", "iru") for b in rows)
     assert {fb.quarter_of(b.timeframe) for b in rows} == {"2027-Q1", "2027-Q2", "2027-Q3", "2027-Q4"}                   # the next four quarters, all used
     sizes = {b.build_capacity_t for b in rows}

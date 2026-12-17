@@ -3,7 +3,8 @@
 #
 # Builds a believable spread of scheduled upgrades on the segments of the loaded network: wet segments we OWN, share in a CONSORTIUM, or hold an
 # IRU on (never an NDA cable), a few per cable across about two dozen cables, sized from 200G to 2T (a mix, with plenty at each end), spaced over
-# the NEXT FOUR QUARTERS, some dated by month and some by quarter, and about half with part of the build reserved. It is deterministic: the same
+# the NEXT FOUR QUARTERS, some dated by month and some by quarter, and about half with part of the build reserved. East Asia Crossing (EAC) and City to
+# City (C2C) get extra attention: several segments each, two of them with a second, later build, so their capacity-over-time charts step up twice. It is deterministic: the same
 # network and the same date always give the same rows, so the file and the seeded data match.
 # Used by: the "Simulated future builds" buttons in Settings (api/future_builds.py loads them tagged updated_by "sample-data" and removes them
 # again; they are separate from the simulated demand) and scripts/make_future_builds_csv.py (writes the same rows as a CSV to upload).
@@ -20,6 +21,10 @@ WET_OWNERSHIP = ("owned", "consortium", "iru")
 SIZES_T = [0.2, 0.2, 0.2, 0.4, 0.8, 1.0, 2.0, 2.0, 2.0]
 RESERVE_SHARES = [0.1, 0.25, 0.5]
 MAX_ROWS = 26
+# Cables that get extra attention, so their supply-over-time chart has something to show: how many different segments get a build, on top of the
+# general spread. Two segments of each also get a SECOND build in a later quarter, so the supply line steps up twice.
+FOCUS = {"EAC": 8, "C2C": 6}
+STACKED_PER_FOCUS = 2
 
 
 def _next_quarters(today: date, n: int = 4) -> list[str]:
@@ -67,10 +72,26 @@ def simulated_builds(segments: Iterable, systems: Iterable, today: Optional[date
     sizes = [SIZES_T[i % len(SIZES_T)] for i in range(len(picks))]
     rng.shuffle(sizes)
     out: dict = {}
-    for seg, q, size in zip(picks, slots, sizes):
+
+    def add(seg, q: str, size: float) -> None:
         year, qn = q.split("-Q")
-        timeframe = f"{year}-{(int(qn) - 1) * 3 + rng.randint(1, 3):02d}" if rng.random() < 0.4 else q        # some by month, some by quarter
+        timeframe = f"{year}-{(int(qn) - 1) * 3 + rng.randint(1, 3):02d}" if rng.random() < 0.4 else q          # some by month, some by quarter
         reserved = round(size * rng.choice(RESERVE_SHARES), 3) if rng.random() < 0.5 else 0.0
         b = FutureBuild(id=fb.build_id(seg.id, timeframe), segment_id=seg.id, build_capacity_t=size, reserved_capacity_t=reserved, timeframe=timeframe, updated_by=updated_by)
-        out[b.id] = b
+        out.setdefault(b.id, b)
+
+    for seg, q, size in zip(picks, slots, sizes):
+        add(seg, q, size)
+    # The focus cables: several different segments each, quarters and sizes cycled so both ends of the 200G to 2T range and all four quarters show,
+    # and the first few segments get a second, later build.
+    for system, count in FOCUS.items():
+        segs = by.get(system, [])
+        chosen = rng.sample(segs, min(count, len(segs)))
+        for i, seg in enumerate(chosen):
+            add(seg, quarters[(i + rng.randint(0, 3)) % 4], SIZES_T[(i * 4 + rng.randint(0, 8)) % len(SIZES_T)])
+        for i, seg in enumerate(chosen[:STACKED_PER_FOCUS]):
+            first = next(b for b in out.values() if b.segment_id == seg.id)
+            later = [q for q in quarters if q > fb.quarter_of(first.timeframe)]
+            if later:
+                add(seg, later[min(i, len(later) - 1)], rng.choice([0.2, 1.0, 2.0]))
     return sorted(out.values(), key=lambda b: (fb.quarter_of(b.timeframe), b.timeframe, b.segment_id))
